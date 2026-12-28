@@ -4482,7 +4482,18 @@ export const run = () => new H().f(new ${argument}());`;
     expect.objectContaining({ message: expect.stringContaining('a value of type Other') }),
   );
   expect(bad.verified).not.toContain('H.f');
-  const good = await check({ name: 'class argument', isolated: true, source: source('B') });
+  const good = await check({
+    name: 'unrelated call outside the projection',
+    isolated: true,
+    source:
+      source('B') +
+      `
+class Unchecked {
+  /** @param {B} b */
+  ignore(b) {}
+}
+new Unchecked().ignore(new Other());`,
+  });
   expect(good.diagnostics).toEqual([]);
   expect(good.verified).toContain('H.f');
 });

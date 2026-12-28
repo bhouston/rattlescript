@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
@@ -440,9 +441,7 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker, isol
   const found: ClassStandIn[] = [];
   cache.set(file, found);
   const compare = (node: ts.Expression, own: ts.Type, declared: ts.Type | undefined, misfits: Misfits = 'none') => {
-    // Only the ordinary pass reports TypeScript errors for incompatible arguments.
-    const mode = isolated && misfits === 'classes' ? 'all' : misfits;
-    for (const wrong of declared ? misplaced(own, declared, checker, mode) : []) found.push({ node, ...wrong });
+    for (const wrong of declared ? misplaced(own, declared, checker, misfits) : []) found.push({ node, ...wrong });
   };
   /** What a loop or an assignment stores in each place of a pattern, as in `[shape] = squares`. */
   const store = (target: ts.Expression, given: ts.Type | undefined): void => {
@@ -635,7 +634,15 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker, isol
         ts.isBinaryExpression(parent) && parent.right === node && storing.has(parent.operatorToken.getText())
           ? checker.getTypeAtLocation(parent.left)
           : undefined;
-      compare(node, own, checker.getContextualType(node) ?? place, partial ? 'none' : 'classes');
+      // In isolated mode TypeScript does not report incompatible arguments. Check the
+      // calls of contracted methods without imposing their rules on unrelated code.
+      const method =
+        isolated && ts.isCallExpression(parent) && parent.expression !== node
+          ? checker.getResolvedSignature(parent)?.declaration
+          : undefined;
+      const checked =
+        method && method.getSourceFile() === file && ts.isMethodDeclaration(method) && hasContractTag(method);
+      compare(node, own, checker.getContextualType(node) ?? place, partial ? 'none' : checked ? 'all' : 'classes');
       compare(node, own, joined(node, checker));
       return;
     }
