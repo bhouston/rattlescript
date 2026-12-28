@@ -2,7 +2,8 @@ import { children, expressions, isMixed, statements, type Expr, type Fn, type St
 
 /** Whether a statement converts a value that can be an object, whose own code then runs and can throw. */
 export const converts = (s: Stmt): boolean => expressions(s).some(converting);
-export const converting = (e: Expr): boolean => (e.kind === 'coerce' && !e.text) || children(e).some(converting);
+export const converting = (e: Expr): boolean =>
+  (e.kind === 'coerce' && !e.text && !e.primitive) || children(e).some(converting);
 
 /** What cannot see a change that other code makes. A new kind of expression has to be added here on purpose. */
 const fixed = new Set<Expr['kind']>([
