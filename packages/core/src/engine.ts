@@ -1860,6 +1860,16 @@ class Execution {
     const source = this.cased.get(z.id());
     const literal = typeof pattern !== 'string' && pattern.kind === 'literal' ? pattern.value : undefined;
     if (!source || this.quantifierDepth || (typeof pattern !== 'string' && typeof literal !== 'string')) return;
+    // An exact ASCII lowercase result cannot come from an expansion. In particular
+    // U+0130 maps to i followed by U+0307. Uppercasing can turn ß into SS.
+    if (
+      source.to === 'Lower' &&
+      start === '^' &&
+      end === '$' &&
+      typeof literal === 'string' &&
+      Array.from(literal).every((c) => c <= '\x7f')
+    )
+      this.queries.push({ assume: test.implies(source.source.length().ge(literal.length)) });
     // The expression has one item for each character, and Z3 runs out of stack on a long one.
     if (typeof literal === 'string' && literal.length > 200) return;
     const regex = typeof pattern === 'string' ? pattern : `/${start}${literalPattern(String(literal))}${end}/`;
@@ -1926,6 +1936,63 @@ class Execution {
         );
     }
     return { array, index, range, body };
+  }
+
+  private flatMap(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+    const { ctx } = this;
+    const map = (body: Expr) => this.arrayValue({ ...e, method: 'map', body }, env, path);
+    if (e.body.kind === 'elements') {
+      // Each output position selects one column of a fixed-width row.
+      const columns = e.body.values.map(map);
+      const width = columns.length;
+      const { sort, length } = columns[0]!;
+      const total = length.mul(width);
+      // FlattenIntoArray uses CreateDataProperty. Keys above the last array index do not grow length.
+      return {
+        length: ctx.If(total.le(maxLength), total, ctx.Int.val(maxLength)),
+        sort,
+        read: (index) => {
+          const row = index.div(width);
+          const column = index.mod(width);
+          return columns
+            .slice(1)
+            .reduce(
+              (rest, item, i) => select(ctx, column.eq(i + 1), item.read(row), rest, e.loc),
+              columns[0]!.read(row),
+            );
+        },
+      };
+    }
+    if (e.body.kind !== 'parts') throw new Unsupported(e.loc, 'Expected a flatMap chunk');
+    // Each output is a substring of one source, without a complete separator. A
+    // nonempty separator yields at least one part per input, even for the empty string.
+    const source = map(e.body.operand);
+    const id = this.fresh++;
+    const length = ctx.Int.const('flatLength' + id);
+    const parts = freshArray(ctx, 'string[]', 'flatParts' + id, length);
+    const at = ctx.Int.const('bound' + this.fresh++);
+    // oxlint-disable-next-line unicorn/no-array-sort
+    const owner = ctx.Function.declare('flatOwner' + id, ctx.Int.sort(), ctx.Int.sort()).call(at) as Arith;
+    const input = (source.read(owner) as StringTerm).z;
+    const part = (parts.read(at) as StringTerm).z;
+    const separator = stringLiteral(ctx, e.body.separator);
+    const inside = at.ge(0).and(at.lt(length));
+    const facts = ctx.And(
+      owner.ge(0),
+      owner.lt(source.length),
+      input.contains(part),
+      part.contains(separator).not(),
+      input.contains(separator).not().implies(part.eq(input)),
+    );
+    this.queries.push({
+      assume: ctx.And(
+        length.ge(ctx.If(source.length.le(maxLength), source.length, ctx.Int.val(maxLength))),
+        length.le(maxLength),
+        source.length.eq(0).implies(length.eq(0)),
+        ctx.ForAll([at], inside.implies(facts)),
+      ),
+    });
+    return parts;
   }
 
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
@@ -2093,7 +2160,7 @@ class Execution {
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       e.kind === 'keys' ||
-      (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
+      (e.kind === 'iterate' && (e.method === 'map' || e.method === 'flatMap' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
   }
@@ -2218,6 +2285,7 @@ class Execution {
       }
       case 'iterate': {
         if (e.method === 'filter') return this.filter(e, env, path);
+        if (e.method === 'flatMap') return this.flatMap(e, env, path);
         if (e.method !== 'map' || !e.sort) break;
         const starting: typeof this.starting = e.waits && { facts: [] };
         this.starting = starting;
@@ -2444,6 +2512,7 @@ class Execution {
 
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
+    if (intrinsicCanThrow(e)) return true;
     if (e.kind === 'coerce' && !e.text) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
@@ -3534,7 +3603,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        const grows = /^(?:replace|pad|repeat)/.test(e.method);
+        if (e.method === 'encodeURIComponent') this.fresh++;
+        const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
@@ -3608,7 +3678,7 @@ class Execution {
         return result;
       }
       case 'iterate': {
-        if (e.method === 'map' || e.method === 'filter')
+        if (e.method === 'map' || e.method === 'flatMap' || e.method === 'filter')
           throw new Unsupported(loc, 'Bind an array result directly to a const or return it');
         const at = e.key && this.keyPosition(e, e.key, env, path);
         if (at) return e.method === 'some' ? bool(at.ge(0)) : { sort: 'number', z: at };
@@ -5013,6 +5083,14 @@ function escaping(body: Stmt[]): Stmt[] {
   });
 }
 
+// An unmatched surrogate causes URIError. A flatMap with many large chunks can
+// reach the safe integer limit of FlattenIntoArray, even after array length stops growing.
+const intrinsicCanThrow = (e: Expr): boolean =>
+  (e.kind === 'string' && e.method === 'encodeURIComponent') ||
+  (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+
+const intrinsicRaises = (e: Expr): boolean => intrinsicCanThrow(e) || children(e).some(intrinsicRaises);
+
 /** Whether an expression calls a method of a package that can throw. */
 const throwing = (e: Expr): boolean => (e.kind === 'external' && !!e.spec.throws) || children(e).some(throwing);
 
@@ -5030,7 +5108,10 @@ export function mayThrow(functions: Fn[], conversions = true): Set<string> {
       trusted ||
       waits ||
       [...statements(escaping(body))].some(
-        (s) => s.kind === 'throw' || (conversions && (converts(s) || expressions(s).some(throwing))),
+        (s) =>
+          s.kind === 'throw' ||
+          expressions(s).some(intrinsicRaises) ||
+          (conversions && (converts(s) || expressions(s).some(throwing))),
       )
     )
       throws.add(name);

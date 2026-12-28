@@ -457,7 +457,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (
     ts.isCallExpression(node) &&
     ts.isIdentifier(node.expression) &&
-    node.expression.text === 'String' &&
+    (node.expression.text === 'String' || node.expression.text === 'encodeURIComponent') &&
     !lowering.signatureOf(node.expression)
   ) {
     const [arg] = node.arguments;
@@ -468,7 +468,13 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       node.arguments.length !== 1 ||
       ts.isSpreadElement(arg!)
     )
-      fail(node, 'Expected String(x) with the global String and one argument');
+      fail(node, `Expected ${node.expression.text}(x) with the global ${node.expression.text} and one argument`);
+    if (node.expression.text === 'encodeURIComponent') {
+      if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion)
+        fail(node, 'encodeURIComponent can throw on a lone surrogate. Use it in executable code outside a callback');
+      const input = lowering.expected(arg!, scope, mode, 'string');
+      return { sort: 'string', expr: { kind: 'string', loc, method: 'encodeURIComponent', args: [input] } };
+    }
     return { sort: 'string', expr: toText(lowering.expression(arg!, scope, mode), arg!, fail) };
   }
   const access =

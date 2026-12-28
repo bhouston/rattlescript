@@ -859,7 +859,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return search(lowering, node, scope, mode, bound, receiverSort, 'includes');
     }
     if (isArray(receiverSort)) {
-      if (method === 'map' || method === 'filter' || method === 'slice')
+      if (method === 'map' || method === 'flatMap' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
       if (method === 'includes' || method === 'indexOf')

@@ -872,8 +872,7 @@ export function arraySort(
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
     if (sort) {
       if (isNullable(sort)) fail(element, nullableElements);
-      if (plain !== 'local' || (sort !== 'string' && sort !== 'boolean'))
-        return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
+      if (plain !== 'local' || sort !== 'boolean') return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
     }
     const missing = nil.null || nil.undefined;
     const value = missing ? scalarAnnotation(element)! : element;
@@ -881,7 +880,7 @@ export function arraySort(
     // An alias such as `type Num = number` has the flags of the type that it names.
     const { flags } = checker.getTypeFromTypeNode(value);
     if (flags & ts.TypeFlags.BigInt) return of('bigint');
-    if (plain !== 'local' && flags & ts.TypeFlags.String) return of('string');
+    if (flags & ts.TypeFlags.String) return of('string');
     if (plain !== 'local' && flags & ts.TypeFlags.Boolean) return of('boolean');
     if (flags & ts.TypeFlags.Number || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
@@ -893,7 +892,7 @@ export function arraySort(
       fail(
         element,
         plain === 'local'
-          ? 'A local array that changes needs elements of a numeric or bigint type, which null or undefined can join'
+          ? 'A local array that changes needs elements of a numeric, bigint or string type, which null or undefined can join'
           : 'Array elements that can be null or undefined need the type directly, as in (number | null)[]',
       );
   }

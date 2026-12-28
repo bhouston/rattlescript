@@ -70,7 +70,8 @@ export type StringMethod =
   | 'test'
   | 'search'
   // String(x) of a safe integer or bigint; args[0] is the number.
-  | 'String';
+  | 'String'
+  | 'encodeURIComponent';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
@@ -461,7 +462,16 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'map' | 'filter';
+export type ArrayMethod =
+  | 'every'
+  | 'some'
+  | 'find'
+  | 'findIndex'
+  | 'findLast'
+  | 'findLastIndex'
+  | 'map'
+  | 'flatMap'
+  | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = {
   loc: Location;

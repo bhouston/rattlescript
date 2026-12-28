@@ -9,7 +9,7 @@ Read arrays with callbacks, build new ones, and use `Map` and `Set`. The example
 
 ## Check array callbacks
 
-Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays require numeric or bigint elements or records.
+Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped results and mutable local arrays can also hold strings.
 
 In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
@@ -33,6 +33,19 @@ Remove the second precondition and the addition can overflow for some element. T
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. `xs.filter((x) => x > 0).length` counts the matches without a name for the result, and equals the same count in a contract. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. `xs.find((x) => x > 0) ?? 1` returns a match that is `0`, as in JavaScript. Class methods cannot use `find`.
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+
+## Flatten an array of parts
+
+In executable code, `flatMap` accepts an inline arrow whose expression returns a nonempty array literal of scalars without spreads. For `xs.flatMap((x, i) => [x, i])`, RattleScript checks both expressions at each input position and tracks the output order. The length is twice the input length up to JavaScript's maximum array length.
+
+A callback can also split a string on a nonempty literal separator. Each output is a substring of an input and excludes the separator. The verifier does not know the exact count or order of these parts. Consecutive separators can produce empty strings, so the filter below matters.
+
+```ts
+/** @ensures result.every(part => part.length > 0 && !part.includes('.')) */
+export function names(paths: string[]): string[] {
+  return paths.flatMap((path) => path.split('.')).filter((part) => part !== '');
+}
+```
 
 ## Search, copy and join arrays
 
@@ -156,7 +169,7 @@ export function range(n: int): readonly int[]
 
 The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so it needs invariants for the length and contents. RattleScript [guesses them from the postconditions](loops.md#infer-invariants-for-sums-counts-maxima-and-searches), so write those that it does not find. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
+- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []` or `const names: string[] = []`, unless the function returns it.
 - The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. It can also be passed to a checked function that does not return an array, which reads its current state. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
 

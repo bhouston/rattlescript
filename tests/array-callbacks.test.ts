@@ -573,7 +573,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
     ['xs.every(xs => xs > 0)', ''],
     [
       'xs.lastIndexOf(1) === 0',
-      'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice, join or reduce',
+      'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, flatMap, filter, slice, join or reduce',
     ],
     ['xs.map(x => x > 0)[0]', 'Array elements must be strings, bigint or numeric'],
     ['xs.every(x => { return x > 0; })', ''],

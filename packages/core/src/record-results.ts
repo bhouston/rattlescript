@@ -925,7 +925,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
-    ['filter', 'slice', 'map', 'toSorted'].includes(expression.name.text) &&
+    ['filter', 'slice', 'map', 'flatMap', 'toSorted'].includes(expression.name.text) &&
     checker.isArrayType(checker.getTypeAtLocation(expression.expression))
   );
 }
