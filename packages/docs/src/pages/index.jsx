@@ -52,27 +52,27 @@ const comparison = [
       ['JavaScript', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
       ['TypeScript', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
       ['JSDoc contracts', null, 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
-      ['Reads JavaScript types from JSDoc', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Every annotation can be a comment', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
-      ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
-      ['Restricts trusted contracts by package or file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
-      ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
+      ['JavaScript types via JSDoc', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['npm-only install', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Comment-only annotations', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Library contracts', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Trust by package or file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Export checks at runtime', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
+      ['Editor errors', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
     ],
   ],
   [
     'What a result tells you',
     [
-      ['Models floating-point rounding', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Models NaN and Infinity', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Verifies the contents of split() results', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
-      ['Proves that loops end', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
-      ['Gives a failing input', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
-      ['Runs a solver counterexample in JavaScript', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
-      ['Writes a regression test', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Can require proof coverage of individual clauses in CI', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Checks whether a contract allows trivial implementations', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Floating-point rounding', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['NaN and Infinity', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Contents of split() results', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
+      ['Loop termination', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
+      ['Failing inputs', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
+      ['Counterexample replay in JS', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
+      ['Regression test generation', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Clause coverage in CI', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Flags trivial implementations', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Proofs checked without the solver', 503, 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
     ],
   ],
@@ -80,8 +80,8 @@ const comparison = [
     'Help with writing contracts',
     [
       ['Infers loop invariants', 997, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Reads loop annotations from a separate file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Suggests preconditions and postconditions', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Separate loop proof files', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Suggests pre- and postconditions', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
       ['Reads Zod and Effect 3 schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 993, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
@@ -114,7 +114,7 @@ export default function Home() {
   return (
     <Layout
       title="Find the inputs that break your JavaScript"
-      description="Write a contract in a comment on ordinary JavaScript or TypeScript and get an input that breaks it. RattleScript is an experimental static verifier that runs locally."
+      description="RattleScript brings formal verification to TypeScript and JavaScript via JSDoc. Check contracts locally and find inputs that break them."
     >
       <main className={styles.page}>
         <section className={styles.hero}>
@@ -125,8 +125,8 @@ export default function Home() {
               <em>Get an input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
-              RattleScript checks JavaScript and TypeScript against every input your contract permits, within its model.
-              JSDoc contracts are comments and add nothing at runtime.
+              RattleScript brings <Link to="/docs/formal-verification">formal verification</Link> to TypeScript and
+              JavaScript via JSDoc.
             </p>
             <CodeBlock language="bash" className={styles.install}>
               npm install -g @rattlescript/cli
@@ -175,8 +175,8 @@ export default function Home() {
                 <code>@ensures result &gt;= 0n</code> and RattleScript finds the combination that breaks the rule.
               </p>
               <p>
-                Keep your types and tests. A contract is also short enough to review when an AI wrote the function under
-                it. <Link to="/docs/ai-agents">Use RattleScript with coding agents</Link>
+                <Link to="/docs/formal-verification">Formal verification</Link> checks the rule for every input the
+                contract permits, within the verifier’s model. Keep the tests too. They run the code you ship.
               </p>
             </div>
             <div>
@@ -273,11 +273,14 @@ export default function Home() {
             <Link to="/docs/loop-invariants#keep-loop-annotations-in-a-separate-file">loop annotations in JSON</Link>{' '}
             for TypeScript functions.
           </p>
+          <p className={styles.scrollHint}>
+            Scroll sideways to compare all six tools <span aria-hidden="true">→</span>
+          </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
             <table className={styles.comparison}>
               <thead>
                 <tr>
-                  <th scope="col">Capability</th>
+                  <th scope="col">Feature</th>
                   {comparedTools.map(([name, url]) => (
                     <th scope="col" key={name}>
                       <Link to={url}>{name}</Link>
@@ -289,7 +292,7 @@ export default function Home() {
                 <tbody key={group}>
                   <tr>
                     <th scope="rowgroup" colSpan={comparedTools.length + 1}>
-                      {group}
+                      <span>{group}</span>
                     </th>
                   </tr>
                   {rows.map(([capability, , ...cells]) => (
