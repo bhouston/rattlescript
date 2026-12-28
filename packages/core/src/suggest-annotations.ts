@@ -18,7 +18,14 @@ export interface AnnotationSuggestion extends Location {
   /** Only proved clauses have passed verification. */
   status: PropertySuggestion['status'];
   /** End of the loop and the names referenced in the suggested tags. */
-  loop?: { endLine: number; endColumn: number; variables: string[] };
+  loop?: {
+    /** One-based line of the exclusive end. */
+    endLine: number;
+    /** One-based column of the exclusive end. */
+    endColumn: number;
+    /** Names used in the proposed loop annotations. */
+    variables: string[];
+  };
   /** Why a candidate could not be proved. */
   reason?: string;
   /** A concrete refutation of the proposed postcondition. */
@@ -100,7 +107,12 @@ function loopClauses({ invariant, decreases }: Loop) {
 export async function suggestAnnotations(
   paths: string[],
   { ensures, loops, ...config }: Options & { ensures?: boolean; loops?: boolean },
-) {
+): Promise<{
+  /** Proposed annotations and their check results in source order. */
+  suggestions: AnnotationSuggestion[];
+  /** Diagnostics for inputs or loop annotations that could not be checked. */
+  unsupported: Diagnostic[];
+}> {
   const suggestions: AnnotationSuggestion[] = [];
   const unsupported: Diagnostic[] = [];
   const ambient = paths.filter((path) => declarationFile.test(path));
