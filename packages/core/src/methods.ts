@@ -727,7 +727,7 @@ export class Methods {
   }
 
   // Every dependency file whose declarations may reach a projection.
-  sources() {
+  sources(): IterableIterator<ts.SourceFile> {
     return this.files.values();
   }
 
