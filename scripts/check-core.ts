@@ -128,8 +128,11 @@ const replayedSat = goals.filter((g) => g.witness).length;
 const sat = goals.filter((g) => g.result === 'sat').length;
 const external = goals.filter((g) => g.support?.used.some((p) => p.kind === 'external')).length;
 const counts = { total, linear, sat, replayedSat, solverOnly: total - linear - replayedSat, external };
+const totalDeclarations = Object.values(inventory).reduce((sum, n) => sum + n, 0);
+const coverage = totalDeclarations ? Math.floor((10000 * proofs.length) / totalDeclarations) / 100 : 0;
 const summary = [
   '### RattleScript self-verification',
+  `- Verified ${proofs.length} of ${totalDeclarations} core and CLI declarations (${coverage}%)`,
   ...Object.entries(inventory).map(
     ([pkg, declarations]) =>
       '- ' +
@@ -170,3 +173,4 @@ mkdirSync('coverage/self', { recursive: true });
 writeFileSync('coverage/self/report.json', JSON.stringify({ inventory, counts, proofs }, null, 2));
 writeFileSync('coverage/self/summary.md', summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `coverage=${coverage}\n`);

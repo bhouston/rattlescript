@@ -8,7 +8,7 @@ inputs:
     description: Files to check, separated by spaces or newlines. Globs are expanded. Paths cannot contain spaces. Leave empty to check the project of the nearest tsconfig.json.
     default: ''
   version:
-    description: Version of @rattlescript/cli to install from npm
+    description: Version of @rattlescript/cli to install from npm, or workspace to use this action’s local build
     default: latest
   args:
     description: Extra options for rts check, separated by spaces, such as --lib es2022,dom
@@ -40,15 +40,20 @@ runs:
         RTS_VERSION: ${{ inputs.version }}
         RTS_ARGS: ${{ inputs.args }}
       run: |
-        # Install outside the checkout so its .npmrc and node_modules are not used.
-        npm install --prefix "$RUNNER_TEMP/rattlescript" --engine-strict --ignore-scripts --no-audit --no-fund "@rattlescript/cli@$RTS_VERSION"
+        if [[ "$RTS_VERSION" == workspace ]]; then
+          cli=(node "$GITHUB_ACTION_PATH/packages/cli/dist/cli.js")
+        else
+          # Install outside the checkout so its .npmrc and node_modules are not used.
+          npm install --prefix "$RUNNER_TEMP/rattlescript" --engine-strict --ignore-scripts --no-audit --no-fund "@rattlescript/cli@$RTS_VERSION"
+          cli=("$RUNNER_TEMP/rattlescript/node_modules/.bin/rts")
+        fi
         # Stop rather than match too few files on bash 3, which has no globstar.
         [[ "$RTS_FILES" != *'**'* ]] || shopt -s globstar
         files=($RTS_FILES)
         set -f
         args=($RTS_ARGS)
         # Prefix ./ so that a file name starting with a dash is not read as an option.
-        "$RUNNER_TEMP/rattlescript/node_modules/.bin/rts" check --format github "${args[@]}" "${files[@]/#-/./-}"
+        "${cli[@]}" check --format github "${args[@]}" "${files[@]/#-/./-}"
         if ! grep -q '^coverage=' "$GITHUB_OUTPUT"; then
           echo "::error::Missing coverage report. Use a CLI release that supports verification coverage."
           exit 1

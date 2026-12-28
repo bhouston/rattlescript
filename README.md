@@ -7,6 +7,7 @@
 [![npm version](https://img.shields.io/npm/v/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
 [![npm downloads](https://img.shields.io/npm/dw/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
 [![CI](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
+[![Verified core and CLI declarations](https://raw.githubusercontent.com/bhouston/rattlescript/rattlescript-badges/verified.svg)](https://github.com/bhouston/rattlescript/actions/workflows/verify.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-RattleScript-blue)](https://bhouston.github.io/rattlescript/)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
