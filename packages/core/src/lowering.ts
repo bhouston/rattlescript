@@ -824,13 +824,18 @@ export class Lowering {
     return visit(node) && found;
   }
 
-  // The function that a name means. A name that is not a checked function has none.
-  signatureOf(node: ts.Node | undefined) {
-    const name =
+  // A declaration can be known even if checking its signature failed.
+  functionName(node: ts.Node | undefined) {
+    return (
       node &&
       (ts.isIdentifier(node)
         ? declaredFunction(resolveSymbol(node, this.checker), this.functions)
-        : this.functions.get(node as ts.PropertyAccessExpression));
+        : this.functions.get(node as ts.PropertyAccessExpression))
+    );
+  }
+
+  signatureOf(node: ts.Node | undefined) {
+    const name = this.functionName(node);
     return name ? this.signatures.get(name) : undefined;
   }
 
