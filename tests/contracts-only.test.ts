@@ -903,3 +903,35 @@ export class Pool {
     [],
   );
 }, 60000);
+
+test.each([
+  ['bad(): string { return null; }', 'this.bad()', 'TS2322'],
+  ['name: string;', 'this.name', 'TS2564'],
+])('an independent method does not depend on %s', async (member, use, code) => {
+  const source = (result: string) => `export class A {
+    n = 1;
+    /** @ensures result === 1 */
+    one(): number { return ${result}; }
+    ${member}
+  }`;
+  expect(await check({ 'a.ts': source('1') })).toMatchObject({ verified: ['A.one'], problems: [] });
+  const dependent = await check({ 'a.ts': source(use + '.length') });
+  expect(dependent.verified).toEqual([]);
+  expect(dependent.problems).toContainEqual(contains(code));
+  const wrong = await check({ 'a.ts': source('2') });
+  expect(wrong.problems).toContainEqual(contains('Postcondition failed'));
+});
+
+test('external readers still depend on the class type and its uninitialized fields', async () => {
+  const report = await check({
+    'a.ts': `export class A {
+    name: string;
+    /** @ensures result === 1 */
+    one(): number { return 1; }
+  }
+  /** @ensures result >= 0 */
+  export function size(a: A): number { return a.name.length; }`,
+  });
+  expect(report.verified).toEqual(['A.one']);
+  expect(report.problems).toContainEqual(contains('TS2564'));
+});

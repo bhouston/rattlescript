@@ -300,7 +300,7 @@ function acceptErrors(program: ts.Program, files: string[]) {
     if (!errors.length || errors.some(matters)) continue;
     acceptedErrors.set(
       source,
-      errors.map((error) => ({ start: error.start!, problem: typeError(error) })),
+      errors.map((error) => ({ start: error.start!, code: error.code, problem: typeError(error) })),
     );
   }
 }
