@@ -1,6 +1,6 @@
 import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
-import { bodyTags, clauseCode, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
+import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
@@ -416,7 +416,7 @@ export function contractCalls(file: ts.SourceFile, byName: boolean) {
     for (const host of [statement, ...members])
       for (const tag of [...ts.getJSDocTags(host), ...bodyTags(host)]) {
         if (!['requires', 'ensures', 'invariant', 'decreases', 'assert'].includes(tag.tagName.text)) continue;
-        for (const [name] of clauseCode(tag).matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
+        for (const name of clauseCalls(tag))
           if (byName || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });
       }
   }

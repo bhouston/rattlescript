@@ -1,3 +1,4 @@
+import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 import { limitEdits } from './numeric-limits.js';
@@ -47,14 +48,13 @@ const isLiteralText = (node: ts.Node) =>
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
 // The braces of an object literal or a pattern are a pair like any other. Those of a block stay.
-function blankLiterals(text: string, all = false): string {
-  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+function blankLiterals({ text, source }: ClauseSyntax): string {
   let output = text;
   const replace = (node: ts.Node, blank: string) => {
     output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
   };
   (function visit(node: ts.Node) {
-    if (isLiteralText(node) && (all || !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())))
+    if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
       // Not a letter or a digit, which would join the name after the `${` of a template.
       replace(node, '+'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
@@ -70,24 +70,19 @@ function blankLiterals(text: string, all = false): string {
   return output;
 }
 
-/** The syntax tree of a text without syntax errors. */
-function parses(text: string): ts.SourceFile | undefined {
-  const source = ts.createSourceFile('predicate.ts', text, ts.ScriptTarget.ES2022);
-  return (source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length ? undefined : source;
-}
-
-/** Whether `text` can follow a contract tag. */
-export function tagExpression(text: string): boolean {
-  return singleExpression(blankLiterals(text)) && parsesAsExpression(text);
-}
-
-// Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
-// would otherwise surface as several TypeScript errors in the generated call.
-function parsesAsExpression(text: string): boolean {
-  const source = parses('(' + text + ')');
-  if (!source) return false;
-  // singleExpression has balanced the delimiters, so the outer parentheses match.
-  const { expression } = (source.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression;
+/** Whether a tag contains exactly one expression and cannot escape the generated call. */
+export function tagExpression(clause: ClauseSyntax): boolean {
+  const { source, diagnostics } = clause;
+  if (diagnostics.length || !singleExpression(blankLiterals(clause))) return false;
+  const [statement] = source.statements;
+  if (
+    source.statements.length !== 1 ||
+    !ts.isExpressionStatement(statement) ||
+    !ts.isParenthesizedExpression(statement.expression)
+  )
+    return false;
+  const { expression } = statement.expression;
+  // Reject trailing prose such as `x > 0, always`.
   return !ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.CommaToken;
 }
 
@@ -288,18 +283,28 @@ export const bodyTags = (host: ts.Node) => bodyComments(host).flatMap(({ tags })
 export function bodyClause(tag: ts.JSDocTag): string {
   const raw = tag.getSourceFile().text.slice(tag.tagName.end, tag.end);
   const text = raw.replaceAll(/\r?\n[ \t]*\*?/g, (line) => ' '.repeat(line.length));
+  if (text === raw) return text;
+  const start = text.length - text.trimStart().length - 1;
   const broken = (node: ts.Node): boolean =>
-    (isLiteralText(node) && /[\r\n]/.test(raw.slice(node.getStart() - 1, node.end - 1))) ||
+    (isLiteralText(node) && /[\r\n]/.test(raw.slice(start + node.getStart(), start + node.end))) ||
     !!ts.forEachChild(node, broken);
-  return text !== raw && broken(ts.createSourceFile('clause.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true))
-    ? raw
-    : text;
+  return broken(clauseSyntax(normalizeClause(text), tag).source) ? raw : text;
 }
 
-/** The code after the name of a tag, with every literal blank. Only the code in the `${…}` of a template stays. */
-export function clauseCode(tag: ts.JSDocTag): string {
-  const text = bodyClause(tag);
-  return parses('(' + text + ')') ? blankLiterals(text, true) : text;
+export const normalizeClause = (text: string) => text.trim().replace(/;$/, '').trimEnd();
+
+/** Find calls by syntax, including those inside template substitutions. Labels are still
+ * present when checking a dependency before the annotation pass blanks them. */
+export function clauseCalls(tag: ts.JSDocTag): string[] {
+  let text = normalizeClause(bodyClause(tag));
+  if (tag.tagName.text === 'ensures') text = text.replace(/^[A-Za-z_]\w*[ \t]*:[ \t]*/, '');
+  const names: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) names.push(node.expression.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(clauseSyntax(text, tag).source);
+  return names;
 }
 
 /** The first problem in a comment before a loop or a statement. The tags of a misplaced comment stay unbound. */
@@ -327,7 +332,7 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
       return { tag, message: nothingGetsTo('@' + name) };
     const clause = bodyClause(tag);
     // Only a space, a tab or a line break, which is blank here, ends the name of the tag for the rewrite.
-    if (!/^[ \t]/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
+    if (!/^[ \t]/.test(clause) || !tagExpression(clauseSyntax(normalizeClause(clause), tag)))
       return { tag, message: name === 'lemma' ? lemmaUse : expressionExpected(name, '') };
     if (name === 'decreases' && measured) return { tag, message: 'Expected one @decreases before a loop' };
     measured ||= name === 'decreases';
@@ -381,11 +386,9 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
 // Implication is syntax inside a proof clause. Lower it before type checking so
 // a guard narrows the consequent just as it does in an ordinary disjunction.
 // Process call nodes, not text matches, to handle nested calls and commas.
-function implicationEdits(text: string, base: number) {
+function implicationEdits({ text, source, diagnostics }: ClauseSyntax, base: number) {
   const edits: { start: number; end: number; text: string }[] = [];
-  if (!text.includes('implies')) return edits;
-  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
-  if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return edits;
+  if (!text.includes('implies') || diagnostics.length) return edits;
   function replace(node: ts.Node, replacement: string) {
     edits.push({ start: base + node.getStart() - 1, end: base + node.end - 1, text: replacement });
   }
@@ -422,7 +425,7 @@ function implicationEdits(text: string, base: number) {
  * Name the quantifiers by an import that no code can use, where `forall` in code could be the program's own. A name
  * that the clause itself binds, as in `(forall) => forall(...)`, is no quantifier.
  */
-export function quantifierEdits(text: string, prefix: string) {
+export function quantifierEdits({ source }: ClauseSyntax, prefix: string) {
   const edits: { start: number; end: number; text: string }[] = [];
   const own = new Set<string>();
   (function visit(node: ts.Node) {
@@ -434,15 +437,19 @@ export function quantifierEdits(text: string, prefix: string) {
         text: prefix + node.expression.text,
       });
     ts.forEachChild(node, visit);
-  })(ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true));
+  })(source);
   return edits.filter((edit) => !own.has(edit.text));
 }
 
 // Both rewrites refer to the original expression. Numeric limits replace
 // property accesses while implications replace only delimiters and the callee.
-export function contractEdits(text: string, base = 0, declaresImplies = false) {
-  const edits = limitEdits(text, base);
-  if (!declaresImplies) edits.push(...implicationEdits(text, base));
+export function contractEdits(input: string | ClauseSyntax, base = 0, declaresImplies = false) {
+  // Native .rts clauses are already in the program. Parse a fragment only if it needs edits.
+  if (typeof input === 'string' && !input.includes('_VALUE') && (declaresImplies || !input.includes('implies')))
+    return [];
+  const clause = typeof input === 'string' ? clauseSyntax(input) : input;
+  const edits = limitEdits(clause, base);
+  if (!declaresImplies) edits.push(...implicationEdits(clause, base));
   return edits.toSorted((a, b) => a.start - b.start);
 }
 
