@@ -171,3 +171,16 @@ test.each(["'magnitude'", "['magnitude']", '[key]', 'magn\\u0069tude', "get 'mag
     });
   },
 );
+
+test('copies constants used only by parameter defaults', async () => {
+  const text = `const K = 3;
+  /** @param {number} n
+   * @returns {number}
+   * @ensures result === n */
+  export function f(n, m = K) {const K = 4; return n;}`;
+  expect(await check(text)).toEqual({ verified: ['f'] });
+  expect(await check(text.replace('result === n', 'result !== n'))).toMatchObject({ message: 'Postcondition failed' });
+  expect(await check(text.replace('m = K', 'm = UNKNOWN'))).toMatchObject({
+    message: expect.stringContaining("Cannot find name 'UNKNOWN'"),
+  });
+});
