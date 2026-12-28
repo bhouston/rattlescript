@@ -124,7 +124,9 @@ test.each([
 ])('%s', async (_, requires, head, body, right, wrong) => {
   expect((await check(requires, right, head, body)).verified).toEqual(['f']);
   const found = await messages(requires, wrong, head, body);
-  expect(found).toEqual([expect.stringMatching(/^(?:Inconclusive solver result for )?Postcondition failed/)]);
+  expect(found).toEqual([
+    expect.stringMatching(/^(?:Inconclusive solver result for unproved postcondition|Postcondition failed)/),
+  ]);
 });
 
 test.each([

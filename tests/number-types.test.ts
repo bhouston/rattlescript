@@ -99,7 +99,26 @@ test('suggests the type that a precondition describes if the solver gives up', a
     expect([requires, messages[0]]).toEqual([requires, expect.stringContaining('resource limit')]);
     expect([requires, hints[0]]).toEqual([
       requires,
-      type && `The preconditions say that x is whole. Declare it as ${type}, which can be easier to prove`,
+      type &&
+        `The preconditions say that x is whole. Declare it as ${type}, which can be easier to prove. Use import type { ${type} } from '@rattlescript/core' and write x: ${type}`,
     ]);
+  }
+});
+
+test('bounded safe integer requirements prove alignment without changing the TypeScript signature', async () => {
+  const pad = `/**
+ * @requires Number.isSafeInteger(n) && n >= 0 && n <= 4294967295
+ * @ensures result >= n
+ * @ensures result % 4 === 0
+ */
+export function pad(n: number): number {
+  return Math.ceil(n / 4) * 4;
+}`;
+  expect((await check(pad)).verified).toEqual(['pad']);
+  expect((await check(pad.replace(' * @ensures result % 4 === 0', ''))).verified).toEqual(['pad']);
+  expect((await check(pad.replace('Math.ceil', 'Math.floor'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(pad.replace('% 4', '% 8'))).messages).toEqual(['Postcondition failed']);
+  for (const guard of ['(Number.isSafeInteger(n) || n === 0.5)', 'Number.isFinite(n)']) {
+    expect((await check(pad.replace('Number.isSafeInteger(n)', guard))).verified).toEqual([]);
   }
 });

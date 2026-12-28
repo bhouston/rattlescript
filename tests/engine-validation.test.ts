@@ -207,7 +207,7 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
         {
           ...loc,
           kind: 'postcondition',
-          message: 'Inconclusive solver result for Postcondition failed. The solver gave up. Tighter bounds may help',
+          message: 'Inconclusive solver result for unproved postcondition. The solver gave up. Tighter bounds may help',
         },
       ]);
     }
@@ -242,7 +242,7 @@ test('an unanswered feasibility check does not claim that the preconditions conf
 test.each([
   ['input sample', 'float32', 2, ': could not confirm that any input satisfies the preconditions'],
   ['feasibility check', 'float64', 1, ': could not confirm that any input satisfies the preconditions'],
-  ['violation', 'number', 1, ' for Postcondition failed'],
+  ['violation', 'number', 1, ' for unproved postcondition'],
 ] as const)('a satisfiable %s without a model is inconclusive', async (_, sort, requests, subject) => {
   const ctx = await sharedContext();
   const empty = new ctx.Solver();

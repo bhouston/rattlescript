@@ -111,7 +111,9 @@ export const inconclusive = (q?: Query) =>
       ? ': could not confirm that any permitted input keeps its strings short enough'
       : q.expectSat
         ? ': could not confirm that any input satisfies the preconditions'
-        : ' for ' + q.message);
+        : q.kind === 'postcondition'
+          ? ' for unproved postcondition'
+          : ' for ' + q.message);
 
 export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,
