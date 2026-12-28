@@ -70,7 +70,9 @@ A namespace is reported even if no checked function uses it, so the command fail
 
 `constructor(private min: number) {}` declares a parameter, a field and an assignment at once.
 
-The field and the assignment are hidden in a parameter list, where a single `private` or `readonly` creates them. TypeScript generates the assignment. A contract is about fields and what is assigned to them, so they should be visible:
+A getter can use these fields in a class with only fields, getters and one empty constructor, without inheritance, type parameters or a contract on the constructor. Each parameter must be a non-optional parameter property of type `number`. You can give it a numeric literal as a default and omit the type, as in `constructor(public width = 300) {}`. The constructor assigns the property after field initializers run. A getter that reads it during field initialization can therefore read `undefined`.
+
+For other classes, declare the fields and write out the assignments.
 
 ```ts
 export class Range {
