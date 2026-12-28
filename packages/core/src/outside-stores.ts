@@ -5,7 +5,7 @@ import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { classesIn, derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
@@ -535,6 +535,21 @@ export function outsideStores(
     if (namedOnly && object.kind === ts.SyntaxKind.ThisKeyword) {
       const scope = ts.findAncestor(object, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
       if (scope && ts.isConstructorDeclaration(scope) && classOf(given) === scope.parent) return false;
+    }
+    // A cast elsewhere does not change the object of `const c = new C()`. An unknown constructor,
+    // including one that can return a different object, still needs the full search.
+    if (namedOnly && ts.isIdentifier(object)) {
+      const d = resolveSymbol(object, checker)?.valueDeclaration;
+      if (
+        d &&
+        ts.isVariableDeclaration(d) &&
+        ts.isIdentifier(d.name) &&
+        ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const
+      ) {
+        const value = d.initializer && unwrap(d.initializer);
+        const made = value && ts.isNewExpression(value) && classesIn(value.expression, checker);
+        if (made && made.length && made.every((c) => c !== 'other')) return made.some((c) => related(c, cls));
+      }
     }
     // For a method name in an unrelated file, follow the actual types along a chain of casts.
     // Connecting every shape would let unrelated casts link any two classes in the project.

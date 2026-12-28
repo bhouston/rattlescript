@@ -1166,5 +1166,6 @@ const q = new B() as unknown as Other;
 ${extra}`,
     });
   expect((await run('void q;')).verified).toEqual(methods);
+  expect((await run('const other = new Other(); other.get = () => -1;')).verified).toEqual(methods);
   expect((await run('q.get = () => -1;')).verified).not.toContain('B.other');
 });
