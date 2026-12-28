@@ -4,7 +4,7 @@ slug: /
 
 # Get started
 
-RattleScript checks JavaScript and TypeScript functions against contracts you write in a comment, and reports an input that breaks them. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
+RattleScript brings [formal verification](formal-verification.md) to TypeScript and JavaScript via JSDoc. Write a contract in a comment and the checker looks for an input that breaks it. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
 
 It is experimental and handles a [subset of the language](supported.md). You need Node.js 22.12 or later.
 
