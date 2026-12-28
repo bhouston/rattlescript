@@ -358,7 +358,7 @@ test('contracts hold for the classes that Node implements', () => {
 });
 
 test('checks typical handlers, and finds the missing guards', async () => {
-  const readme = readFileSync('packages/core/contracts/dom/README.md', 'utf8');
+  const readme = readFileSync('packages/core/contracts/dom/README.md', 'utf8').replaceAll('\r\n', '\n');
   const example = /```text\n(\/\/ Seconds of media[^]*?)```/.exec(readme)![1]!;
   const report = await check(`${example}
     export function wheelPixels(event: WheelEvent, lineHeight: float64): float64
