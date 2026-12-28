@@ -113,12 +113,15 @@ RattleScript looks for the common forms of this mistake. It follows the code tha
 - base classes, class fields and the constructor
 - the methods, getters and setters that they use through `this`, `super` or a local name for `this`
 - functions that get `this` or an object that holds it, also through `import * as`, an object, a list, another name, a default or a rest parameter
-- local functions and classes, other constructors, and callbacks of built-in methods such as `forEach`
+- local functions and classes, other constructors, and callbacks of built-in methods such as `forEach` and `reduce`, including their receiver or initial value
 - `this` in a list, a `Map`, a static field or a variable of the module, and a local name that is `this` only in some cases
+- arguments supplied by `bind`, a list literal passed to `apply` or `Reflect.apply`, and reads through `arguments[0]`
+- calls after a captured variable or a field has changed, and recursive calls that pass the object to a different parameter
+- setters that `Object.assign` runs, and implicit calls such as `toString` in `'' + this`
 
 If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
-A field also counts as set if a function that runs before the read sets it. The call has to certainly run that function. So the code calls it by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to.
+A field also counts as set if a function that runs before the read sets it. The call has to certainly run that function. So the code calls it by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to. After `Object.assign(this, options)` with a parameter, even an extra property that the type of `options` omits can replace a method. An argument of type `any` also gives no assurance that a particular field was set.
 
 A method can also read a field that the constructor leaves without a value:
 
@@ -141,22 +144,22 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 
-- a function that gets `this` through `bind`, `apply` or `arguments`, through `call` if the function comes from a list, or as the second argument of `forEach`
-- a function or an object whose type is `any`, as in `handlers.run = () => this.start; handlers.run()` with `handlers: any`
-- a callback that another object keeps and calls before the constructor ends
-- a function that calls itself with other arguments
+- a function that gets `this` through an argument list built at run time, or through `call` if the function comes from a list
+- a function or an object whose type is `any` that code accesses through several aliases
+- a callback that another object keeps under a dynamic key and calls before the constructor ends
+- a recursive call that changes only a callback or a value inside another object
 - a key that is only known at run time
 - code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
 
 Set each field at the top of the constructor, before `this` goes to other code.
 
-**A value can hide that it is missing.** RattleScript treats `undefined!`, `null as any` and the like as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#when-a-method-is-rejected).
+**A value can hide that it is missing.** RattleScript treats `undefined!`, `null as any` and the like as no value where a class field or a constructor stores them, including through a local constant. In a method they count as a [value of another type](#when-a-method-is-rejected).
 
 **An interface can stand for such an object.** With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. RattleScript looks for the places where the code uses an object of a class as an interface or as a type such as `{ start: number }`: arguments, results, stores, casts, and elements of an array. It rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
 
 RattleScript assumes that a constructor does none of these:
 
-- call a method that other code replaces, through `Object.assign(this, options)` with `options: any`, in a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, or in a subclass of another object that it passes `this` to
+- call a method that other code replaces, in a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, or in a subclass of another object that it passes `this` to
 - write a field through a setter that `Object.defineProperty` hides on the object
 - copy `undefined` from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
 - set a field that the class does not declare only with `this.start ??= value` in JavaScript
