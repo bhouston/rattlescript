@@ -594,7 +594,7 @@ test.each([
     'number | undefined',
     'result === 2n',
     'return this.rows;',
-    'Expected null or undefined in a comparison',
+    'only tracks whether result is null or undefined',
   ],
   ['a caller that uses an unknown object', 'boolean', 'result', 'return this.texture() === null;', unknownResult],
 ])('rejects %s', async (_, type, claim, body, message) => {
@@ -606,3 +606,21 @@ test('a call can ignore a result of an unknown type', async () => {
   const method = results(`${contract('boolean', 'result')}\nrun(f) { this.texture(); return true; }`);
   expect(await check(method)).toEqual({ verified: ['Holder.run'], diagnostics: [] });
 });
+
+test.each(['?int', '?string', '?AudioNode', 'TypedArray', 'AudioNode'])(
+  'explains the limitation comparing the value of a %s field',
+  async (type) => {
+    const message = await failure(`class Output {
+      constructor() {
+        /** @type {${type}} */
+        this.mode = null;
+      }
+      /** @return {${type}}
+       * @ensures result === this.mode */
+      getMode() { return this.mode; }
+    }`);
+    expect(message).toContain(
+      type.startsWith('?') ? 'only tracks whether result is null or undefined' : 'cannot establish that ' + type,
+    );
+  },
+);

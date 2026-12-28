@@ -760,7 +760,7 @@ export class A {
   const { verified, messages } = await check(code, false, 'ts');
   expect(verified).toEqual([]);
   expect(messages).toContain(
-    'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
+    'Cannot compare a value whose type may name a number, null or undefined by identity. The verifier cannot establish that E is an object type',
   );
 });
 

@@ -1999,10 +1999,7 @@ function lowerWith(
       const number = (value: Typed | undefined, side: ts.Expression) =>
         value
           ? convert(value, plainSort, side)
-          : fail(
-              side,
-              'Expected null or undefined in a comparison with the nullable object field in ' + node.getText(),
-            );
+          : fail(side, `The verifier only tracks whether ${side.getText()} is null or undefined in ${node.getText()}`);
       const equal = () => {
         // Safe integers have two zeros, and only binary64 comparisons tell them apart.
         if (same && integers) fail(node, 'Unsupported library method ObjectConstructor.is');
