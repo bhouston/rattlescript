@@ -673,6 +673,8 @@ class Execution {
     return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
   }
   // Optimization hint only. We still guard each rewrite with the predicate.
+  // Use executable isInteger guards for later comparisons. Preconditions on loop limits use the loop encoding.
+  private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
   /** The array parameters that something reads. */
@@ -1841,7 +1843,8 @@ class Execution {
       else refuse(numberOnly, 'string', 'bigint');
       return this.unread(e.to, e.loc, env, path);
     }
-    if (!this.runs(e.operand)) refuse(code, 'object', 'function');
+    if (e.primitive) refuse(numberOnly, 'object', 'function', 'symbol');
+    else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
     return result;
@@ -2515,7 +2518,7 @@ class Execution {
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
     if (intrinsicCanThrow(e)) return true;
-    if (e.kind === 'coerce' && !e.text) return true;
+    if (e.kind === 'coerce' && !e.text && !e.primitive) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {
@@ -3173,7 +3176,7 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checked(x.z)) return bool(test);
+              if (!this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
               const left = a.integer?.z ?? this.project(a.z);
               const right = b.integer?.z ?? this.project(b.z);
               const exact = compareIntegers(e.op, left, right);
@@ -3373,6 +3376,7 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
+            if (e.method === 'isInteger' && this.executing && !this.inClause) this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
@@ -5040,7 +5044,7 @@ class Execution {
       free,
       parsed,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
-      hasGuardedIntegers: this.checkedIntegers.size > 0,
+      hasGuardedIntegers: this.checkedIntegers.size > 0 || this.integerTests.size > 0,
       guardedCalls: this.guardedCalls,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };

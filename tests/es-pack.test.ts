@@ -421,3 +421,44 @@ test('contracts hold for the host on boundary and random inputs', () => {
   expect(checked).toContain('Math.pow');
   expect(new Set(checked).size).toBe(checked.length);
 });
+
+test('an integer guard and bounds narrow a calculated number to a byte', async () => {
+  const file = join(dir, 'parsed-byte.ts');
+  const guard = '!Number.isInteger(n) || n < 0 || n > 255';
+  const check = async (condition: string) => {
+    writeFileSync(
+      file,
+      `import type { uint8 } from '@rattlescript/core';
+      export function narrow(s: string): uint8 {
+        const n = parseInt(s, 10);
+        if (${condition}) return 0;
+        const b: uint8 = n;
+        return b;
+      }`,
+    );
+    return verify([file]);
+  };
+  const report = await check(guard);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['narrow']);
+  for (const condition of ['n < 0 || n > 255', guard.replace('255', '256'), guard.replace('< 0', '< -1')]) {
+    expect((await check(condition)).verified).toEqual([]);
+  }
+});
+
+test('Number conversion of primitive unions cannot throw', async () => {
+  const file = join(dir, 'union-number.ts');
+  writeFileSync(
+    file,
+    ['number', 'boolean', 'bigint']
+      .map(
+        (type, i) =>
+          `/** @ensures true */
+    export function convert${i}(x: string | ${type}): number { return Number(x); }`,
+      )
+      .join('\n'),
+  );
+  const report = await verify([file]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.mayThrow ?? []).toEqual([]);
+});

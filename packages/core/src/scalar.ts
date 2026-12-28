@@ -350,7 +350,7 @@ function anyText(operand: Expr, kinds: Kind[]): Expr {
 }
 
 /** `Number(x)` or `String(x)` of a value that can be anything. Only the engine knows whether it can be an object here. */
-export function convertAny(operand: Expr, to: 'float64' | 'string'): Expr {
+export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = false): Expr {
   const { loc } = operand;
   const value = operand.kind === 'var' ? operand : ({ kind: 'var', name: '__rattlescript_any', loc } as const);
   const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand: value, loc });
@@ -363,7 +363,7 @@ export function convertAny(operand: Expr, to: 'float64' | 'string'): Expr {
     toText(as(sort), undefined!, () => {
       throw new Error('Expected a scalar');
     });
-  const last: Expr = { kind: 'coerce', to, operand: value, loc };
+  const last: Expr = { kind: 'coerce', to, operand: value, loc, ...(primitive && { primitive: true }) };
   const results: [is: Expr, result: Expr][] =
     to === 'string'
       ? [
