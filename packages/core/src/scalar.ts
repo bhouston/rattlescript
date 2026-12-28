@@ -326,7 +326,8 @@ function anyText(operand: Expr, kinds: Kind[]): Expr {
   const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
   const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
   const as = (sort: Scalar): Expr => {
-    const expr: Expr = { kind: 'convert', target: sort, operand: value, message: textOnly, loc };
+    const message = `Conversion to string requires a value of type ${kinds.map(kindOf).join(' | ')}`;
+    const expr: Expr = { kind: 'convert', target: sort, operand: value, message, loc };
     return toText({ sort, expr }, undefined!, () => {
       throw new Error('Expected a scalar');
     });

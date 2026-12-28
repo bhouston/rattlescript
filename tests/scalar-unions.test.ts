@@ -762,3 +762,15 @@ export function k(m: { [key: string]: null }): boolean { return m.a === null; }`
   for (const x of [undefined, {}, { x: 1 }, { x: null, y: null }]) expect(() => p!(x)).toThrow();
   for (const m of [{ a: 1 }, null]) expect(() => k!(m)).toThrow();
 });
+
+test('text of a scalar union names the types the overload allows', async () => {
+  const source = (body: string) => `function get(x: true): string | number;
+function get(x: boolean): string | number | null;
+/** @ensures ${body === 'null' ? 'result === null' : "result === 'ok'"} */
+function get(x: boolean): string | number | null { return ${body}; }
+export function f(): string { return \`\${get(true)}\`; }`;
+  const bad = await check(source('null'));
+  expect(bad.verified).not.toContain('f');
+  expect(bad.messages).toEqual(['Conversion to string requires a value of type string | number']);
+  expect((await check(source("'ok'"))).verified).toContain('f');
+});
