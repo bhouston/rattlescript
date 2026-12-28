@@ -1879,7 +1879,9 @@ export function lower(
   /** Whether a statement or function is left out, unless a function with a contract uses it. */
   const optional = (node: ts.Node) =>
     contractsOnly && !isNative(node.getSourceFile()) && !statesContract(node, checker);
-  function attempt(action: () => void, external?: LibraryImport) {
+  // Imported functions, collected from the sources and then read like their functions.
+  const externals = new Map<ts.Node, LibraryImport>();
+  function attempt(action: () => void, item?: ts.Node) {
     owner = undefined;
     try {
       action();
@@ -1887,16 +1889,32 @@ export function lower(
       if (!(e instanceof Unsupported)) throw e;
       for (const type of libraryTypes(e.node, checker)) unmodeled.add(type);
       // The author of the project can act on the import, not on the library.
-      const found = external
+      const external = item && externals.get(item);
+      const found: Diagnostic = external
         ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
         : {
             ...location(e.node),
             message: owner && assumed.has(owner) ? `Cannot trust ${declaredName(owner)}: ${e.message}` : e.message,
           };
       // Code such as `eval` stops the check of its function and then that of the file.
-      if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
+      const previous = diagnostics.find(
+        (d) =>
+          d.file === found.file && d.line === found.line && d.column === found.column && d.message === found.message,
+      );
+      if (!previous) diagnostics.push(found);
       if (owner === undefined) fatal ??= found;
-      else if (owner) unsupported.add(owner);
+      else if (owner) {
+        unsupported.add(owner);
+        // Several functions can fail at the same shared type or helper. Keep its
+        // diagnostic once and give each affected contract a location of its own.
+        if (item && !external && topLevel(e.node) !== topLevel(item)) {
+          const value = inertArrowBinding(item) ? item.initializer : item;
+          if (statesContract(value, checker)) {
+            const affected = ((previous ?? found).affected ??= []);
+            affected.push({ ...location(item), name: declaredName(owner) });
+          }
+        }
+      }
     }
   }
 
@@ -1953,8 +1971,6 @@ export function lower(
           fatal ??= problem;
         }
       }
-  // Imported functions, collected from the sources and then read like their functions.
-  const externals = new Map<ts.Node, LibraryImport>();
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
   // The files behind type imports. They are not checked, but their types are read.
@@ -2628,7 +2644,7 @@ export function lower(
         });
         if (changing) signatures.set(name, changing);
         if (!external && !uncallable) for (const part of readParts(node)) checkNames(part);
-      }, external);
+      }, item);
     }
   // The predicate of each refinement, found where the refinement is declared.
   const predicates = new Map<ts.Declaration, string>();
@@ -2696,7 +2712,7 @@ export function lower(
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
       wider.set(entry.fn, inferNumbers(entry, environment));
-    }, externals.get(entry.declaration));
+    }, entry.declaration);
   }
   for (const [name, problem] of unknownTypes) {
     if (!unsupported.has(name)) diagnostics.push(problem);

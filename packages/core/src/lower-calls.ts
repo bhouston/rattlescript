@@ -491,10 +491,14 @@ export function functionCall(
     return givesPromise(declaration) && mode.inContract
       ? lowering.expression(node.arguments[0]!, scope, mode, use)
       : fail(node, entryOnly);
-  if (!target)
-    return (
-      aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
-    );
+  if (!target) {
+    const alias = aliasCall(lowering, node, scope, mode);
+    if (alias) return alias;
+    const callee = lowering.functionName(node.expression);
+    if (callee)
+      fail(node, `Cannot check ${declaredName(fn.name)} because ${declaredName(callee)} has no checked signature`);
+    return fail(node, 'Only direct calls to verified functions are supported');
+  }
   if (givesPromise(target.declaration)) refuseUnawaited(lowering, node);
   if (target.uncallable)
     fail(

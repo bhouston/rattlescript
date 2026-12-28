@@ -95,9 +95,17 @@ export function replaces(node: ts.Node): boolean {
 }
 
 /** The field whose value a variable starts with, as in `const xs = p.xs` and `const { xs } = p`. */
-function heldField(use: ts.Identifier): Pick<FieldChange, 'key' | 'object'> | undefined {
+export function heldField(
+  use: ts.Expression,
+  seen = new Set<ts.Node>(),
+): Pick<FieldChange, 'key' | 'object'> | undefined {
+  if (wrapper(use)) return heldField(use.expression, seen);
+  if (ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use))
+    return { key: accessKey(use), object: use.expression };
+  if (!ts.isIdentifier(use)) return;
   const name = bindingOf(use);
-  if (!name) return;
+  if (!name || seen.has(name)) return;
+  seen.add(name);
   const { parent } = name;
   if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent)) {
     const holder = parent.parent.parent;
@@ -105,11 +113,7 @@ function heldField(use: ts.Identifier): Pick<FieldChange, 'key' | 'object'> | un
     return { key: memberKey((parent.propertyName ?? name) as ts.PropertyName), object: holder.initializer };
   }
   if (!ts.isVariableDeclaration(parent) || !parent.initializer) return;
-  let value = parent.initializer;
-  while (wrapper(value)) value = value.expression;
-  if (ts.isIdentifier(value) && value.text !== name.text) return heldField(value);
-  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
-    return { key: accessKey(value), object: value.expression };
+  return heldField(parent.initializer, seen);
 }
 
 /** Where a file changes any field in any way, with the object that holds the field. */

@@ -125,6 +125,8 @@ export const byPlace = (a: Location, b: Location) => a.line - b.line || a.column
 export interface Diagnostic extends Location {
   /** Description of the problem or failed obligation. */
   message: string;
+  /** Contracts that this error in a separate declaration prevents the verifier from checking. */
+  affected?: (Location & { name: string })[];
   /** Label of the failing postcondition, when named in the source. */
   clause?: string;
   /** True when a model may describe an unreachable state, for example after a loop. */

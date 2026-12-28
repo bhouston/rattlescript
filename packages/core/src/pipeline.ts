@@ -910,7 +910,10 @@ async function checkProgram(
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
     if (loaded.placed.has(d)) return { ...d, file };
-    return atLoops(d, (at) => parsedSource(file)?.original({ ...at, file }) ?? { ...at, file });
+    return atLoops(d, (at) => {
+      const path = isAbsolute(at.file) ? resolve(at.file) : at.file;
+      return parsedSource(path)?.original({ ...at, file: path }) ?? { ...at, file: path };
+    });
   });
   original.push(...suppressed);
   if (tests)
@@ -1070,6 +1073,11 @@ const schemaInClass =
 // they get their places too.
 function atLoops(d: ProofDiagnostic, place: (at: ProofDiagnostic) => ProofDiagnostic): ProofDiagnostic {
   const mapped = place(d);
+  if (d.affected)
+    mapped.affected = d.affected.map((contract) => {
+      const { file, line, column } = place({ ...contract, message: '' });
+      return { file, line, column, name: contract.name };
+    });
   if (!d.loops) return mapped;
   const loops = d.loops.map((loop): Location => {
     const { file, line, column } = place({ ...loop, message: '' });

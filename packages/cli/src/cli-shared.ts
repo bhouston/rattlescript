@@ -204,6 +204,12 @@ export function printReport(
       if (d.counterexample) console.error('  ' + model(d));
       if (d.hint) console.error('  ' + d.hint);
       if (github) console.log(annotation(d));
+      for (const contract of d.affected ?? []) {
+        const cause = relative(process.cwd(), d.file) || '.';
+        const message = `Cannot check ${contract.name} because of the error at ${cause}:${d.line}`;
+        console.error(`  ${relative(process.cwd(), contract.file)}:${contract.line}:${contract.column}  ${message}`);
+        if (github) console.log(annotation({ ...contract, message }));
+      }
     }
     for (const d of report.warnings ?? [])
       console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  Warning: ${d.message}`);
