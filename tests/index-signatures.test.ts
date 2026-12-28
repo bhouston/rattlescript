@@ -19,6 +19,7 @@ async function check(source: string, extension?: string) {
 
 const types = `import { forall } from '@rattlescript/core';
 type Text = Record<string, string>;
+type License = { name: string; url?: string } & { [key: \`x-\${string}\`]: unknown };
 interface Link { rel: string; [key: string]: unknown }
 interface Page { title: string; attrs: { [key: string]: string } }
 `;
@@ -27,6 +28,7 @@ const one = (param: string, body: string, post = 'true', result = 'string') =>
 
 describe('reads of a literal key', () => {
   test.each([
+    ["r: Pick<License, 'name'>", 'return r.name;', 'result === r.name'],
     ['r: Text', "return r.a ?? '';", "r.a === undefined ? result === '' : result === r['a']"],
     ['r: Text', "return r['a'] === undefined ? '' : r.a;", "r.a === undefined ? result === '' : result === r.a"],
     ['r: { [key: string]: string }', "if (r.a) return r.a; return 'x';", "result !== ''"],
@@ -611,5 +613,15 @@ export function f(y: int, us: readonly U[]): void {
     ['const c = t(y - 1); return num(rec(y - 1, us), c ? us[0]! : { n: 1 });'],
   ])('accepts %s', async (body, requires?: string) => {
     expect(await check(source(body, requires))).toEqual({ verified: [...helpers, 'rec', 'f'], messages: [] });
+  });
+});
+
+test('inline readonly string results preserve the returned value', async () => {
+  const result = '{ readonly send_to: string }';
+  const post = 'result.send_to === id';
+  expect(await one('id: string', 'return {send_to: id};', post, result)).toEqual({ verified: ['f'], messages: [] });
+  expect(await one('id: string', "return {send_to: ''};", post, result)).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
   });
 });

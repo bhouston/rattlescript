@@ -21,6 +21,8 @@ const types = `type Layout = {
 
 // The type, a result, a contract that holds and one that does not.
 const cases = [
+  ["Pick<{ x: int } & { y: int }, 'x'>", 'int', 's.x', 'result === s.x', 'result >= 0'],
+  ["Pick<{ x: uint8 } & { y: int }, 'x'>", 'int', 's.x', '0 <= result && result <= 255', 'result < 255'],
   ["Pick<Layout, 'kind'>", 'string', 's.kind', 'result === s.kind', "result === 'a'"],
   ["Pick<Layout, 'n'>", 'boolean', 's.n === undefined', 'result === (s.n === undefined)', '!result'],
   ["Omit<Layout, 'size'>", 'int', 's.b', '0 <= result && result <= 255', 'result < 255'],
@@ -88,7 +90,7 @@ export function f(s) { return s.n; }`;
 test.each([
   ['an optional record', 't: Partial<{ at: { x: int } }>, u: { n: int }', 't.at!.x', 't.at can be undefined'],
   ['a recursive type', 't: Tree', 't.next.next.next.v', 'Recursive record types are unsupported'],
-  ['no record', "t: Pick<{ x: int } & { y: int }, 'x'>", 't.x', 'found Pick'],
+  ['two declarations of the selected field', "t: Pick<{ x: int } & { x: int }, 'x'>", 't.x', 'found Pick'],
   ['a type parameter', 't: Partial<T>', '1', 'found Partial'],
   ['an open list of fields', 't: Pick<{ x: int; y: int }, K>', '1', 'at least one field'],
   [

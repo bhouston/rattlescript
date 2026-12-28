@@ -24,7 +24,7 @@ test.each([
   [success + '|{readonly ok: boolean}', 'literal boolean ok tag'],
   [success + '|{readonly ok: false; readonly extra: number}', 'bare false ok tag'],
   [success + '|{readonly ok:true}', 'Invalid record result'],
-  ['{readonly x:string}', 'scalar field type'],
+  ['{readonly x:symbol}', 'scalar field type'],
   ['{readonly x:bigint;readonly x:bigint}', 'Duplicate record field'],
   ['{readonly __proto__:number}', 'readonly data field'],
   ['{}', 'Invalid record result'],

@@ -215,7 +215,7 @@ export function f(${param}): { readonly ok: true; readonly v: ${type} } | { read
   expect(report.diagnostics[0]!.counterexample).toBeDefined();
 });
 
-test.each(['string', 'Alias', 'int | uint8'])('rejects a record result field of type %s', async (type) => {
+test.each(['symbol', 'Alias', 'int | uint8'])('rejects a record result field of type %s', async (type) => {
   const path = join(dir, 'unsupported.ts');
   writeFileSync(
     path,
