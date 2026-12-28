@@ -629,6 +629,8 @@ async function checkGroup(
     if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
       return 'Expected an explicit postcondition other than true for ' + summary.name;
   };
+  // As in solve's verified list, omit expanded calls and additional contracts of an override.
+  config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides).length);
   const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
     review,

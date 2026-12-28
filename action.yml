@@ -13,11 +13,29 @@ inputs:
   args:
     description: Extra options for rts check, separated by spaces, such as --lib es2022,dom
     default: ''
+  minimum-coverage:
+    description: Minimum verified percentage, from 0 to 100
+    default: '0'
+outputs:
+  verified:
+    description: Functions verified
+    value: ${{ steps.check.outputs.verified }}
+  trusted:
+    description: Functions trusted
+    value: ${{ steps.check.outputs.trusted }}
+  checked:
+    description: Functions submitted for verification, including failed checks
+    value: ${{ steps.check.outputs.checked }}
+  coverage:
+    description: Verified percentage of the selected scope
+    value: ${{ steps.check.outputs.coverage }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: check
+      shell: bash
       env:
+        RTS_MINIMUM_COVERAGE: ${{ inputs.minimum-coverage }}
         RTS_FILES: ${{ inputs.files }}
         RTS_VERSION: ${{ inputs.version }}
         RTS_ARGS: ${{ inputs.args }}
@@ -31,3 +49,7 @@ runs:
         args=($RTS_ARGS)
         # Prefix ./ so that a file name starting with a dash is not read as an option.
         "$RUNNER_TEMP/rattlescript/node_modules/.bin/rts" check --format github "${args[@]}" "${files[@]/#-/./-}"
+        if ! grep -q '^coverage=' "$GITHUB_OUTPUT"; then
+          echo "::error::Missing coverage report. Use a CLI release that supports verification coverage."
+          exit 1
+        fi

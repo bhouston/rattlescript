@@ -273,6 +273,38 @@ function project(name: string, files: Record<string, string>) {
   return path;
 }
 
+test('the action counts functions and enforces coverage without masking failures', () => {
+  const cwd = project('coverage', {
+    'tsconfig.json': '{"compilerOptions":{"strict":true,"target":"es2022","types":[]}}',
+    'input.ts':
+      source('1n') +
+      `/** @trusted @ensures result === 1 */
+export function assumed(): number { return eval('1') as number; }
+export function other(): number { return 2; }`,
+  });
+  const run = (minimum: string) => {
+    const output = join(cwd, 'output');
+    const summary = join(cwd, 'summary');
+    writeFileSync(output, '');
+    writeFileSync(summary, '');
+    const result = spawnSync(process.execPath, [...cli, 'check', '--format', 'github'], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, RTS_MINIMUM_COVERAGE: minimum, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    });
+    return { ...result, output: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
+  };
+  expect(run('33.33')).toMatchObject({
+    status: 0,
+    output: 'verified=1\ntrusted=1\nchecked=1\ncoverage=33.33\n',
+    summary: expect.stringContaining('1 verified, 1 trusted, 1 checked, 1 skipped'),
+  });
+  expect(run('33.34')).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::Verified coverage') });
+  expect(run('101').status).toBe(2);
+  writeFileSync(join(cwd, 'input.ts'), source('2n'));
+  expect(run('0')).toMatchObject({ status: 1, output: 'verified=0\ntrusted=0\nchecked=1\ncoverage=0\n' });
+}, 60000);
+
 test('a project without null checks gets a warning', () => {
   const run = (name: string, options: string, ...args: string[]) => {
     const cwd = project(name, {
