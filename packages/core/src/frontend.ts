@@ -2892,7 +2892,7 @@ export function lower(
             field.at,
           );
       }
-      const standIn = standInForClass(standIns, members, checker);
+      const standIn = standInForClass(standIns, members, checker, elsewhere);
       if (standIn) reject(cls, standIn.message, standIn.node);
       // Its own check reports what is wrong with its file.
       if (!use && unknown && unknown !== written.get(own))

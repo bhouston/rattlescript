@@ -459,16 +459,20 @@ export function outsideStores(
   };
 
   const disguises = new Map<ts.Type, ts.Type[]>();
+  const namedDisguises = new Map<ts.Type, ts.Type[]>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
-  function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
-    if (!owner || overlaps(type, owner)) return true;
-    let others = disguises.get(owner);
+  function maySame(type: ts.Type, owner: ts.Type | undefined, namedOnly = false): boolean {
+    if (!owner || (namedOnly ? names(type, owner) : overlaps(type, owner))) return true;
+    const cache = namedOnly ? namedDisguises : disguises;
+    let others = cache.get(owner);
     if (!others) {
       const found = (others = [owner]);
       const { named, shapes } = conversions();
-      const [rest, open] = [new Set(named.keys()), new Set(shapes.keys())];
+      const [rest, open] = [new Set(named.keys()), new Set(namedOnly ? [] : shapes.keys())];
       const add = (types: Set<ts.Type>) =>
-        found.push(...[...types].flatMap(partsOf).filter((to) => to.isIntersection() || !overlaps(to, owner)));
+        found.push(
+          ...[...types].flatMap(partsOf).filter((to) => namedOnly || to.isIntersection() || !overlaps(to, owner)),
+        );
       // An object can get a type in more than one step.
       for (const other of found) {
         const any = dictionary(other);
@@ -477,15 +481,16 @@ export function outsideStores(
             add(named.get(from)!);
         for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
       }
-      disguises.set(owner, others);
+      cache.set(owner, others);
     }
-    return others.some((other) => sees(type, other));
+    return others.some((other) => (namedOnly ? names(type, other) : sees(type, other)));
   }
 
   const isContainer = (type: ts.Type) => checker.isArrayLikeType(type) || isCollection(type);
   /**
-   * Whether an object of a type may be the value of an expression in a file apart. A type that says nothing, such as
-   * `any` or a dictionary, counts if the file names both the class and the field.
+   * Whether an expression in a file apart can have the object as its value. For writes to fields that
+   * an invariant reads, the field name alone is enough on an object of type `any`. For method replacements
+   * and type errors the file must name the class or the types must show how the object can reach the store.
    */
   function holds(
     object: ts.Node,
@@ -493,6 +498,7 @@ export function outsideStores(
     cls: ts.ClassLikeDeclaration,
     namesField: boolean,
     given = typeOf(object),
+    namedOnly = false,
   ): boolean {
     // `Object.assign` can give the functions of an object literal to any class.
     const mixin =
@@ -524,8 +530,20 @@ export function outsideStores(
       return fits(type, of) || (!!named && fitsClass(named, b ? type : of));
     };
     if (may(given, owner)) return true;
-    if (namesField && owner && !isContainer(owner) && maySame(given, owner)) return true;
-    return ts.isExpression(object) && wrapper(object) && holds(object.expression, owner, cls, namesField);
+    // A call can give a method another receiver, but it cannot do that with a class constructor.
+    // The base classes (including an unknown base) already count in `may`.
+    if (namedOnly && object.kind === ts.SyntaxKind.ThisKeyword) {
+      const scope = ts.findAncestor(object, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
+      if (scope && ts.isConstructorDeclaration(scope) && classOf(given) === scope.parent) return false;
+    }
+    // For a method name in an unrelated file, follow the actual types along a chain of casts.
+    // Connecting every shape would let unrelated casts link any two classes in the project.
+    if (namesField && owner && !isContainer(owner) && maySame(given, owner, namedOnly)) return true;
+    return (
+      ts.isExpression(object) &&
+      wrapper(object) &&
+      holds(object.expression, owner, cls, namesField, undefined, namedOnly)
+    );
   }
 
   /** Whether a key can be the name. The type of a calculated one can list its names. */
@@ -880,7 +898,7 @@ export function outsideStores(
      */
     holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
       !(!ts.isClassLike(object) && literal(object)) &&
-      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true)),
+      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
     rangeStore,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {

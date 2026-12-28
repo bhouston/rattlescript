@@ -639,7 +639,20 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     // The type of an entry of `Object.defineProperties` describes its value.
     if (ts.isPropertyAssignment(parent) && placeValue({ node: parent, object: node }) !== node) return;
     const own = typeAt(node, checker);
-    const declared = checker.getContextualType(node);
+    // In `const bounds = rectangle || { x, y }`, TypeScript gives the literal the type of the
+    // left side as context. The inferred union still has a separate place for that literal.
+    const context = checker.getContextualType(node);
+    const fallback =
+      context &&
+      ts.isBinaryExpression(parent) &&
+      parent.right === node &&
+      (parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) &&
+      ts.isVariableDeclaration(parent.parent) &&
+      !parent.parent.type &&
+      !checker.getContextualType(parent) &&
+      !checker.isTypeAssignableTo(own, context);
+    const declared = fallback ? typeAt(parent, checker) : context;
     const members = declared?.isUnion() ? declared.types : declared ? [declared] : [];
     const classes = members.flatMap((type) => classesOf(type, checker));
     if (
@@ -676,7 +689,12 @@ const collectionSize = (d: ts.Declaration) =>
  * field is what an object of the class would hold, unless the class has an invariant. What a method only uses of `this`
  * matters if the value can hold that method.
  */
-export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], checker: ts.TypeChecker) {
+export function standInForClass(
+  standIns: ClassStandIn[],
+  members: MemberUse[],
+  checker: ts.TypeChecker,
+  elsewhere?: ReadonlySet<ts.SourceFile>,
+) {
   for (const { node, own, classes, literal } of standIns) {
     const holdsMethod = borrows(own, checker);
     for (const { cls, key, data, self } of members) {
@@ -691,6 +709,8 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
       // What a contract reads is only known by name, so it can be of any class or no member at all.
       const member = checker.getTypeAtLocation(cls).getProperty(key);
       const replaces = member && classes.some((c) => c === cls || mayDerive(c, cls, checker));
+      // A getter of an unrelated class in a separate group can have the same name as this field.
+      if (!replaces && elsewhere?.has(node.getSourceFile())) continue;
       const missing = member && !value && !optional(member);
       if (data ? accessor || (replaces && (missing || classInvariants(cls).length)) : replaces) {
         const name = classes[0]!.name?.text ?? 'The type';

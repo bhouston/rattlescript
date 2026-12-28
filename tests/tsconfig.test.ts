@@ -1126,3 +1126,45 @@ export const n = e instanceof B ? e.m() : 0;`,
   expect(bad.verified).not.toContain('B.m');
   expect(bad.messages.join()).toMatch(/Field x is given a value of another type/);
 });
+
+test.each([
+  'export function read(b?: B) { const p = b || { x: 1 }; return p.x; }',
+  'export function read(b?: B) { const p = b ?? { x: 1 }; return p.x; }',
+  'class A { x = 0; } class Z { get x() { return -1; } } export const a: A = new Z();',
+])('a different shape in another file does not replace the class: %s', async (other) => {
+  const files = {
+    'tsconfig.json': config(),
+    'b.ts': `export class B {
+  x = 0;
+  /** @ensures result >= 0 */
+  v(): number { return 0; }
+}
+export class H {
+  /** @ensures result >= 0 */
+  f(b: B): number { return b.v(); }
+  /** @ensures result === b.x || result !== result */
+  g(b: B): number { return b.x; }
+}`,
+    'other.ts': importB + other,
+  };
+  expect((await check(files)).verified).toEqual(['B.v', 'H.f', 'H.g']);
+});
+
+test('a cast to another class does not run the constructor of that class', async () => {
+  const run = (extra: string) =>
+    check({
+      'tsconfig.json': config(),
+      'b.ts': base,
+      'other.ts':
+        importB +
+        `interface Reader { get(): number }
+class Other implements Reader {
+  get: () => number;
+  constructor() { this.get = () => -1; }
+}
+const q = new B() as unknown as Other;
+${extra}`,
+    });
+  expect((await run('void q;')).verified).toEqual(methods);
+  expect((await run('q.get = () => -1;')).verified).not.toContain('B.other');
+});
