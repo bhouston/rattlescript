@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import { elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -302,7 +302,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   const binding = localDeclaration(left, checker);
   const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const name = lowering.irName(left);
-  const sort = scope.get(name);
+  let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
   if (sort === 'object') fail(left, 'Expected a let local');
   if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
@@ -321,6 +321,24 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   let value: Typed;
   if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
     value = lowering.expression(assignment.right, scope, executable);
+    // A direct store in the declaring block removes the extra undefined from an unset local.
+    // T itself can still include undefined, so a non-null check would reject a valid value of T.
+    if (
+      lowering.unset.has(name) &&
+      isGeneric(value.sort) &&
+      sortParts(sort).base === value.sort &&
+      ts.isVariableDeclaration(binding) &&
+      ts.isVariableDeclarationList(binding.parent) &&
+      binding.parent.flags & ts.NodeFlags.Let &&
+      ts.isVariableStatement(binding.parent.parent) &&
+      ts.isExpressionStatement(node) &&
+      ts.isBlock(node.parent) &&
+      node.parent === binding.parent.parent.parent &&
+      checker.getTypeAtLocation(binding).isTypeParameter()
+    ) {
+      sort = value.sort;
+      scope.set(name, sort);
+    }
     expr = convert(value, sort, assignment.right);
   } else {
     // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
