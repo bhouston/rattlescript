@@ -2024,11 +2024,11 @@ export class Methods {
 
   // The declared type of a field. It must cover every other type that the
   // checked code gives the field, since the field may hold any of them.
-  fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
+  fieldTypeNode(type: ClassRef, key: string, recordElement = false): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = this.initialTypeNode(type, key);
-    if (declared) checkStringField(key, declared);
+    if (declared && !recordElement) checkStringField(key, declared);
     const problem = this.disagreement(cls, key, declared);
     if (problem) throw new Error(problem);
     return declared;

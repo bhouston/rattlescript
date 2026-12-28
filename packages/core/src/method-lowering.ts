@@ -617,7 +617,8 @@ function lowerWith(
       fail(type, `${ref.name} is a class, so an array of its objects needs the type Array<${ref.name}>`);
     for (const { name, sort } of shape) {
       if (methods.accessor(ref, name)) fail(type, `${name} is a getter`);
-      if (ref) methods.fieldTypeNode(ref, name);
+      // The record shape already accounts for optional strings, which are unsupported as class fields.
+      if (ref) methods.fieldTypeNode(ref, name, true);
       stableKeys.add(name);
       if (typeof sort === 'string') continue;
       const field = members(type, checker)?.list.find(({ node }) => 'name' in node && node.name?.getText() === name);
