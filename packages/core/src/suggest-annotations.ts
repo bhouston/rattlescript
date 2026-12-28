@@ -154,7 +154,7 @@ export async function suggestAnnotations(
       const fn = node && ts.findAncestor(node, ts.isFunctionDeclaration);
       if (!node || !fn || !clauses.length) continue;
       const insert = (tags: string[]) =>
-        input.slice(0, offset) + '/** ' + tags.join('\n * ') + ' */\n' + input.slice(offset);
+        input.slice(0, offset) + '\n/** ' + tags.join('\n * ') + ' */\n' + input.slice(offset);
       // Prefer the simpler upper bound if the input domain already excludes a negative limit.
       const compact = clauses.map((tag) => tag.replace(/\(([^()]+ <= [^()]+) \|\| [\w$]+ === 0n?\)/, '$1'));
       const valid = async (tags: string[]) => {

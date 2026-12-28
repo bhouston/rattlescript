@@ -4854,6 +4854,7 @@ class Execution {
         const holds = predicate(this.clause(condition, scope, permitted), at);
         this.queries.push({
           loc: at,
+          coverage: this.coverage('ensures', condition.loc, permitted),
           message: 'Callback obligation failed: ' + fn.name + ' must satisfy ' + contract.name,
           formula: permitted.and(holds.not()),
           result,

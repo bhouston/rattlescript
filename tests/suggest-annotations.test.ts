@@ -93,6 +93,9 @@ test('a loop proposal verifies when inserted as a group at the original position
   const annotated = scan.replace('while', comment(suggestions[0]!.clauses) + 'while');
   expect(await verify([save(annotated)])).toMatchObject({ verified: ['scan'], diagnostics: [] });
   expect(readFileSync(file, 'utf8')).toBe(scan);
+  const compact = save(scan.replace('0n;\n  while', '0n; while'));
+  const inline = await suggestAnnotations([compact], { loops: true });
+  expect(inline.suggestions[0]?.clauses).toEqual(suggestions[0]!.clauses);
   const negative = save(scan.slice(scan.indexOf('export')));
   const { suggestions: unbounded } = await suggestAnnotations([negative], { loops: true });
   expect(unbounded[0]!.clauses[0]).toContain('i <= n || i === 0n');

@@ -83,6 +83,7 @@ function inventory(file: string, input: string): Entry[] {
     const tags = ts.getJSDocTags(node);
     if (
       ts.isFunctionDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
       ts.isMethodDeclaration(node) ||
       ts.isAccessor(node) ||
       ts.isClassDeclaration(node) ||

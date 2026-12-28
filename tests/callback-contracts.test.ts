@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, createVerificationSession, verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
+import {
+  compile,
+  createVerificationSession,
+  verify,
+  verifyWithClauseCoverage,
+  verifyWithAssumptions,
+} from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rts-callback-contracts-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -136,4 +142,14 @@ export function demo(): bigint { return down(sub, 0n); }`;
     const failed = await verify(save(code.replace('k - 2n', replacement)));
     expect(failed.diagnostics[0].message).toContain('sub must satisfy Drop');
   }
+});
+
+test('clause coverage checks the callback guarantee for both implementations', async () => {
+  const ok = await verifyWithClauseCoverage(save(example));
+  expect(ok.clauses.find((c) => c.name === 'Step' && c.clause === 'growth')).toMatchObject({
+    status: 'proved',
+    branches: ['proved', 'proved'],
+  });
+  const bad = await verifyWithClauseCoverage(save(example.replace('twice(addTwo,', 'twice(identity,')));
+  expect(bad.clauses.find((c) => c.name === 'Step' && c.clause === 'growth')?.status).toBe('refuted');
 });

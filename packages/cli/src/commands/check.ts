@@ -49,12 +49,12 @@ export const command = defineCommand({
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       'clause-coverage': {
         type: 'boolean',
-        conflicts: ['watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
         describe: 'Show outcomes for individual source clauses, even if no goal was checked',
       },
       'require-clause-coverage': {
         type: 'boolean',
-        conflicts: ['watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
         describe: 'Show clause coverage and fail if any non-trusted proof clause lacks a proved path',
       },
       evidence: {
