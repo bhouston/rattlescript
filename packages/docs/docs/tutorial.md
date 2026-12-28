@@ -211,16 +211,16 @@ jobs:
 
 Keep the tests. They run the code you ship, and RattleScript checks a [model of it](verification.md#what-you-still-have-to-trust).
 
-The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.17](https://github.com/bhouston/rattlescript/releases/tag/v0.0.17).
+The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.18](https://github.com/bhouston/rattlescript/releases/tag/v0.0.18).
 
 ```yaml
 - uses: actions/setup-node@v6
   with:
     node-version: 22
-- uses: bhouston/rattlescript@v0.0.17
+- uses: bhouston/rattlescript@v0.0.18
   id: verify
   with:
-    version: '0.0.17'
+    version: '0.0.18'
     files: src/pages.js src/prices.js
     args: --isolated
     minimum-coverage: 80

@@ -45,7 +45,9 @@ checkout.js:8:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. Stop at zero instead:
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`rts replay checkout.js`](packages/docs/docs/cli-guide.md#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
+
+Keep the comment and stop at zero in the function body:
 
 ```js
 export function amountDue(price, coupon, credit) {

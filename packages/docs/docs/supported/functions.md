@@ -157,9 +157,11 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 }
 ```
 
-**`@pure test` is a requirement on every caller.** RattleScript checks it where a [checked function passes the function](#pass-a-function), and for no other caller. It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved. Without `@pure`, a function with such a parameter is an error.
+**`@pure test` is a requirement on every caller.** RattleScript checks it where a [checked function passes the function](#pass-a-function), and for no other caller. It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved.
 
-Nothing else is known of the function, so a proof holds for each one that callers may pass. Contracts can call it too, also in `forall`, `exists` and array callbacks.
+With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
+
+For a unary bigint callback you can also [put a contract on a TypeScript type alias](../rts/callbacks.md#define-your-own-callback-contract-in-typescript). For example, a private function that applies a step twice can prove a total increase of at least four if each step adds at least two.
 
 - **Arguments and results** can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
 - **Literal types** such as `0 | 1` are not assumed for a result. Test the value before you rely on it.

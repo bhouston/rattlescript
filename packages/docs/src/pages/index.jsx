@@ -69,7 +69,9 @@ const comparison = [
       ['Verifies the contents of split() results', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
       ['Proves that loops end', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
       ['Gives a failing input', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
+      ['Runs a solver counterexample in JavaScript', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
       ['Writes a regression test', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Can require proof coverage of individual clauses in CI', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Checks whether a contract allows trivial implementations', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Proofs checked without the solver', 503, 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
     ],
@@ -78,7 +80,8 @@ const comparison = [
     'Help with writing contracts',
     [
       ['Infers loop invariants', 997, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Suggests contracts', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads loop annotations from a separate file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Suggests preconditions and postconditions', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
       ['Reads Zod and Effect 3 schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 993, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
@@ -177,7 +180,15 @@ export default function Home() {
               </p>
             </div>
             <div>
-              <h3>The fix</h3>
+              <h3>Confirm the bug and fix it</h3>
+              <p>
+                On this example,{' '}
+                <Link to="/docs/cli-guide#replay-a-counterexample">
+                  <code>rts replay checkout.js</code>
+                </Link>{' '}
+                calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
+                you trust.
+              </p>
               <p>Replace the last line of the function. The comment stays as it is, and there is no build step.</p>
               <CodeBlock language="js" title="checkout.js">
                 {fix}
@@ -257,7 +268,10 @@ export default function Home() {
           <h2 id="comparison">Which verifier can I use on my existing JavaScript?</h2>
           <p>
             Other tools check contracts in JavaScript and TypeScript too. The first rows show which of them read the
-            files you have. The rest show what a result tells you and which code each tool accepts.
+            files you have. Each tool accepts a subset of its input language. For example, RattleScript can{' '}
+            <Link to="/docs/cli-guide#replay-a-counterexample">replay scalar counterexamples</Link> and read{' '}
+            <Link to="/docs/loop-invariants#keep-loop-annotations-in-a-separate-file">loop annotations in JSON</Link>{' '}
+            for TypeScript functions.
           </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
             <table className={styles.comparison}>
