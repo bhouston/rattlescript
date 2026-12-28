@@ -1,4 +1,5 @@
 import { clauseSyntax } from './clause-syntax.js';
+import { callbackAlias, callbackTags } from './callback-contract.js';
 import { notificationTag } from './notifications.js';
 import type { MethodFields } from './field-access.js';
 import {
@@ -604,6 +605,11 @@ export function annotate(
       ...(findJsx(node) ? [] : bodyTags(node)),
     ])
       unbound.delete(tag.getStart());
+  for (const node of source.statements) {
+    if (!ts.isTypeAliasDeclaration(node)) continue;
+    const tags = callbackTags(node);
+    if (tags.length && callbackAlias(node)) for (const tag of tags) unbound.delete(tag.getStart());
+  }
   // Class contracts are checked by a separate pass with the isolated method checker.
   for (const offset of unbound)
     if (

@@ -124,3 +124,9 @@ RATTLE_SEED=191 RATTLE_ROUNDS=1 pnpm exec vitest run tests/generated-differentia
 ```
 
 Unsupported, inconclusive and rejected programs fail the test separately from runtime mismatches. For a verified program that throws or returns an unexpected value, the harness keeps the first failing input in corpus order, the original source and executable module in `build/differential-*/`. CI uploads these directories as `differential-repros` on failure. Restore the directory under the checkout and run `node build/differential-<id>/replay.mjs` after building. The replay records the seed, expected and observed values and preserves aliases and signed zeros. This finite input search can expose false proofs but cannot establish soundness.
+
+### Test both outcomes of a proof
+
+For each new verifier feature, include a program that verifies and a negative control with one deliberately false claim on a reachable input. Keep the implementation and assumptions fixed. Check the failing clause, location and counterexample. A parser error, an unrelated failure or an inconclusive check cannot establish that the verifier caught the false claim. Test unsupported constructs separately.
+
+Use [expectProofPair](tests/proof-pair.ts) for a named TypeScript postcondition, or check both outcomes directly for other kinds of goals. The [control matrix](tests/negative-controls.test.ts) covers built-ins, local and imported bindings, external receivers, arithmetic, arrays and loops. For callbacks and erased lemmas, extend the dedicated [callback](tests/callbacks.test.ts) and [lemma](tests/lemmas.test.ts) suites. The matrix still needs coverage of asynchronous calls and class invariants. CI runs these tests in the regular Vitest shards alongside the separate generated programs in `pnpm check:sound`.

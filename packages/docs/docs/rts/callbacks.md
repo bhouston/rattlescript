@@ -23,6 +23,44 @@ Pass a named function such as `increment` or `addTen` as the first argument. Rat
 
 The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from '@rattlescript/core'`. The type alone checks only the function signature. Run RattleScript to check the contract.
 
+## Define your own callback contract in TypeScript
+
+A local type alias can say which inputs a callback accepts and what it returns. In this example `Step` accepts every nonnegative bigint and increases it by at least two.
+
+```ts title="twice.ts"
+/**
+ * @requires x >= 0n
+ * @ensures result >= x + 2n
+ */
+type Step = (x: bigint) => bigint;
+
+/**
+ * @requires n >= 0n
+ * @ensures result >= n + 4n
+ */
+function twice(step: Step, n: bigint): bigint {
+  return step(step(n));
+}
+
+function addTwo(k: bigint): bigint {
+  return k + 2n;
+}
+
+function addTen(k: bigint): bigint {
+  return k + 10n;
+}
+
+export function demo(): bigint {
+  return twice(addTwo, 0n) + twice(addTen, 1n);
+}
+```
+
+Run `rts check twice.ts`. The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Both calls together increase the input by at least four. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
+
+At each call to `twice`, the checker proves the supplied function keeps the guarantee across the whole domain of `Step`. For example, adding `/** @requires k > 0n */` to `addTen` fails at the argument even though `demo` passes one. The type promises that zero is also accepted. Parameter names may differ.
+
+Use a local, unary `bigint` to `bigint` alias with at least one `@ensures`. Clauses can use bigint arithmetic, comparisons and boolean tests on the input and the result. Division, remainder, calls and captures are unsupported. The same restrictions on pure arithmetic bodies apply as above. Call the private receiver directly inside a named top-level function in the same module. A project check includes those callers even when they have no contract. The annotations add no runtime wrapper.
+
 ## Pass a read-only context to a generic callback
 
 [GrowingStep<T>](https://github.com/bhouston/rattlescript/blob/main/examples/native/growing-step.rts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
