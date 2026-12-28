@@ -17,7 +17,7 @@ Each link opens the full list of flags, which is generated from the program. [In
 
 ### check
 
-Checks each contract and prints an input for each one that can fail.
+Checks contracts and built-in rules. A failure can include a concrete input or an abstract model. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) for the status of each clause, including any the checker could not reach.
 
 ```sh
 rts check search.js
@@ -31,6 +31,8 @@ rts check search.js
 - `--json` prints the report as JSON.
 
 [Diagnostics](diagnostics.md) explains each kind of result.
+
+To add a loop invariant without editing a TypeScript function, use `rts check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `rts check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
 
 ### build
 
@@ -50,7 +52,7 @@ See [RattleScript modules](rts.md).
 
 ### suggest
 
-Checks functions that have no contract as they are. For each built-in check that can fail, such as a division by zero or an array index out of bounds, it prints the input and a `@requires` that rules it out, if a simple one exists.
+By default, checks functions that have no contract as they are. For each built-in check that can fail, such as a division by zero or an array index out of bounds, it prints the input and a `@requires` that rules it out, if a simple one exists.
 
 ```ts title="average.ts"
 export function average(total: bigint, count: bigint): bigint {
@@ -70,7 +72,7 @@ average.ts:2:10  average: Division by zero
 
 Use `rts suggest --ensures bounds.ts` for independently checked postconditions or `rts suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
 
-`suggest` needs at least one file. It writes nothing to disk, and no suggestion is used in a proof. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
+`suggest` needs at least one file. It writes nothing to disk. A later `rts check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
 
 ### Exit codes
 

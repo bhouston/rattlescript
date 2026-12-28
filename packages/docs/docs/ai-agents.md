@@ -87,9 +87,9 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
-3. **Run a `Counterexample` by hand** when one is reported. Decide whether the code or the contract is wrong.
+3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs, [`rts replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
 4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
-5. **Review the contract** once it verifies, with `--review`.
+5. **Review the contract** once it verifies, with `--review`. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs. Compare any [suggested guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations) with the original request before adopting them.
 6. **Report** what was promised, what callers must provide, and what was not checked.
 
 ## Install the skill

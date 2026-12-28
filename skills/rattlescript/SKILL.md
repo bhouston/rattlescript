@@ -68,13 +68,16 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - One expression per tag. `result` is the return value. Name a clause with `@ensures name: expression`.
 - `implies(a, b)` for conditional promises. `xs.every((x) => ...)` and `xs.some((x) => ...)` over arrays.
 - Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`. A scalar can include `null` or `undefined`, as in `int | null`. Compare it or use `??` before you use the value.
+- Try `rts suggest --loops file.ts` for checked invariants and measures. For named top-level TypeScript functions with `for` or `while` loops, `rts check file.ts --init-proof file.proof.json` writes a template. Check the completed file with `rts check file.ts --proof file.proof.json`.
 - For `Unsupported loop`, write a `/** ... */` comment with `@invariant expression` and `@decreases expression` tags on its own line directly before the loop. `/** @assert expression */` on its own line before a statement, or before the closing brace of a block, states a fact that must hold there. Do not import `invariant` or `assert`.
-- For an `Inconclusive solver result` that needs a fact with a proof of its own, state a lemma: a top-level `function` with `@lemma` alone on a line of its comment, `@requires`, `@ensures`, a `void` result and the proof as its body. It can call itself with `@decreases`. Use it with `/** @lemma name(a, b) */` on its own line before a statement. Never call it in code. Not in classes or with `--isolated`.
+- For an `Inconclusive solver result` that needs a fact with a proof of its own, state a lemma: a top-level `function` with `@lemma` alone on a line of its comment, `@requires`, `@ensures`, a `void` result and the proof as its body. It can call itself with `@decreases`. Use it with `/** @lemma name(a, b) */` on its own line before a statement. Use it only in proof comments. Class methods cannot use lemmas. With `--isolated`, functions can use lemmas declared in the same file.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
 - `try`, `catch` and `throw new RangeError(...)` are supported. An `async` function is supported with `await` of a `Promise<T>` parameter or of a call of a checked async function, or of a function with `@trusted` or of a package that returns `Promise<T>` and has a contract, or with `const [a, b] = await Promise.all([f(x), g(y)])` and `await Promise.all(xs.map((x) => f(x)))`. It can read the objects and arrays that it gets, but every `await` forgets their fields and elements, so read them into constants first. The result of `S.parse(x)` keeps its facts. Its `@ensures` reads them in `old(...)`. An `async` method of a class can also write fields. Each class `@invariant` has to hold at every `await`, and afterwards only the invariants are known, so write `this.x = await e` or test the fields again after the `await`. State what the object keeps in the `@invariant`, not in `@ensures`.
 - Use `?.` for supported reads such as `s?.length` or a field of a nullable record. In function bodies, `flatMap` supports fixed-length array literals and splitting on a nonempty string literal. A split can produce empty parts.
-- Not supported: arrays of objects in class methods, changing parameters, most library calls, `Promise.race`, `.then` and promises in locals.
+- Not supported: arrays of objects in class methods, most library calls, `Promise.race`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
+- Use `rts replay file.ts` only on trusted code. It runs the module and dependencies with your permissions and can confirm scalar counterexamples for synchronous exports.
+- `rts check --clause-coverage file.ts` separates proved clauses from assumptions and unchecked promises. `--require-clause-coverage` enforces proof coverage in CI.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 
 ## Run in GitHub Actions
@@ -82,16 +85,16 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [RattleScript GitHub Action](https://github.com/bhouston/rattlescript/blob/main/action.yml). Keep the action and npm CLI on the same [release](https://github.com/bhouston/rattlescript/releases).
 
 ```yaml
-- uses: bhouston/rattlescript@v0.0.17
+- uses: bhouston/rattlescript@v0.0.18
   id: verify
   with:
-    version: '0.0.17'
+    version: '0.0.18'
     minimum-coverage: 0
 ```
 
 Omit `files` to check the current project. For a monorepo, use `args: --project packages/core` with the actual package path. Report the scope alongside `verified`, `trusted`, `checked` and `coverage`. The minimum is a percentage and defaults to zero. Verification errors still fail CI. Preserve existing thresholds and tests.
 
-See the [CI tutorial](https://bhouston.github.io/rattlescript/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/rattlescript/blob/main/badge/README.md), pass the coverage output to `bhouston/rattlescript/badge@v0.0.17` in a separate job with write access only on default-branch pushes.
+See the [CI tutorial](https://bhouston.github.io/rattlescript/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/rattlescript/blob/main/badge/README.md), pass the coverage output to `bhouston/rattlescript/badge@v0.0.18` in a separate job with write access only on default-branch pushes.
 
 ## More
 

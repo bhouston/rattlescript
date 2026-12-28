@@ -44,6 +44,8 @@ The test suite compares results with Node and includes adversarial cases, but th
 
 No. A `Counterexample` gives inputs you can run yourself. With loops, arrays, `Map` and `Set`, or calls to helpers, you may get a `Solver model (may be abstract)` instead. It shows a state that the contracts and invariants allow, and your program might never reach it. The usual cause is a loop invariant or a helper's contract that says too little. See [how to read a model](diagnostics.md#read-a-model).
 
+For a synchronous export with scalar inputs in code you trust, try [`rts replay file.ts`](cli-guide.md#replay-a-counterexample). It runs the function in Node. A `confirmed` result means the same promise failed on that call. If replay skips a case, the diagnostic still needs investigation.
+
 ## Will it work on my existing code?
 
 On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `rts check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
