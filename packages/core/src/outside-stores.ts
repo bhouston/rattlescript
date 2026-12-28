@@ -726,10 +726,14 @@ export function outsideStores(
     { owner, key }: Read,
     cls: ts.ClassLikeDeclaration,
     ignored: (change: FieldChange) => boolean = () => false,
+    // When tracking a freshly allocated field, require a connection to its owner for indirect keys.
+    trackOwner = false,
   ): ts.Node | undefined {
+    const possible = (type: ts.Type, explicit: boolean) => (explicit && !classOf(type)) || maySame(type, owner, true);
     const direct = allChanges().find(
       (change) =>
         writes(change, key) &&
+        (!trackOwner || possible(typeOf(change.object), change.key === key)) &&
         !(owner && classOf(owner) && !ts.isClassLike(change.object) && literal(change.object)) &&
         // The name of the field is a stronger sign than a key of a `Record`, which mostly holds other names.
         (apart
@@ -746,6 +750,7 @@ export function outsideStores(
         name === 'assign' || name === 'defineProperties'
           ? rest.some((value) => !!checker.getPropertyOfType(constraint(value.type), key))
           : !!rest[0]?.type.isStringLiteral();
+      if (trackOwner && !possible(type, namesField())) return false;
       if (!(apart ? holds(target.value ?? node, owner, cls, namesField(), type) : maySame(type, owner))) return false;
       // This changes an object that the code makes there.
       if (target.value && ts.isObjectLiteralExpression(target.value)) return false;
@@ -1001,6 +1006,8 @@ export function outsideStores(
       !(!ts.isClassLike(object) && literal(object)) &&
       (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
     rangeStore,
+    replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>
+      storeOf(read, cls, ignored, true),
     maySame,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, owner: ts.Type, key: string, ignored: (change: FieldChange) => boolean) {
