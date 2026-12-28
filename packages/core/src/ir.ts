@@ -476,7 +476,8 @@ export type ArrayMethod =
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = {
   loc: Location;
-  calls?: boolean;
+  /** A name identifies the call in an abstract counterexample if the model lets it throw. */
+  calls?: boolean | string;
   /**
    * The check of a default. No caller that leaves the argument out gives a value that a requirement could restrict, so
    * the check assumes only the requirements up to `after`, or none of them.

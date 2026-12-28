@@ -696,6 +696,7 @@ class Execution {
   private readonly universals: Problem['universals'] = [];
   private readonly free: Problem['free'] = [];
   private readonly parsed: Problem['parsed'] = [];
+  private readonly guardedCalls: Problem['guardedCalls'] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -2581,7 +2582,9 @@ class Execution {
     if (!this.handler || !fails) return path;
     this.step.risky = true;
     const completes = this.ctx.Bool.const('completes' + this.fresh++);
-    this.raise(env, path.and(completes.not()), stmt.loc);
+    const interrupted = path.and(completes.not());
+    if (typeof stmt.calls === 'string') this.guardedCalls.push({ name: stmt.calls, loc: stmt.loc, interrupted });
+    this.raise(env, interrupted, stmt.loc);
     return path.and(completes);
   }
 
@@ -5037,6 +5040,7 @@ class Execution {
       parsed,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
+      guardedCalls: this.guardedCalls,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
   }
