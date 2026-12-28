@@ -843,6 +843,13 @@ export function parseCall(node: ts.Node, checker: ts.TypeChecker) {
 /** Whether an expression gives the value of a parse. The promise of `parseAsync` is none without its `await`. */
 export const isParse = (node: ts.Node, checker: ts.TypeChecker) => !!parseCall(node, checker);
 
+/** An optional key can disappear during a parse, even in an object inside an array. */
+const hasOptionalField = ({ element, fields }: Schema): boolean =>
+  (!!element && hasOptionalField(element)) ||
+  [...(fields?.values() ?? [])].some(
+    (field) => !(field instanceof Unsupported) && (field.nil.undefined || hasOptionalField(field)),
+  );
+
 /** Whether a schema gives a Date. Zod 4 gives the one of the input, so code that has the input can change it. */
 const holdsDate = ({ scalars, element, fields }: Schema): boolean =>
   !!scalars?.some(({ kind }) => kind === 'Date') ||
@@ -902,6 +909,11 @@ export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy
     fail(
       call,
       `${method} is unsupported for Zod 4 before 4.0.6, which accepts a wrong value of an optional field if other code removes the field from the input during the await. Zod 3.25 has such a version as zod/v4`,
+    );
+  if (!effect && hasOptionalField(schema) && losesRules(installed(symbol)))
+    fail(
+      call,
+      `${method} with an optional field is unsupported for Zod 4 before 4.0.6, including zod/v4 in Zod 3.25. Without the generated parser a getter can remove the field and Zod can accept an invalid value`,
     );
   if (waitingParses.includes(method) && holdsDate(schema))
     fail(

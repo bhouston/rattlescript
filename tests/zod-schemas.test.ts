@@ -1272,6 +1272,36 @@ export async function f(input: unknown): Promise<number> { const v = await S.par
   expect(await waiting('3.25.76', 'v4/index.d.ts')).toBe(early);
   expect(await waiting('4.0.6', 'v4/index.d.ts')).toBe('read');
   expect(await waiting('3.25.76', 'v3/index.d.ts')).toBe('read');
+  // Without the generated parser, a getter can delete its own key during a synchronous parse.
+  const optional = async (version: string, entry: string, method: string) => {
+    const folder = 'optional' + version + entry + method;
+    const root = join(dir, folder, 'node_modules', 'zod');
+    mkdirSync(join(root, entry), { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'zod', version, types: entry + '/index.d.ts' }));
+    writeFileSync(
+      join(root, entry, 'index.d.ts'),
+      declarations
+        .replace('min(n: number): Num;', '$& optional(): Num;')
+        .replace('parse(x: unknown): T', '$&; safeParse(x: unknown): { success: true; data: T } | { success: false }')
+        .replace('[K in keyof T]: number', '[K in keyof T]?: number'),
+    );
+    const text = `import { z } from 'zod';
+const S = z.object({ n: z.number().min(1).optional() });
+/** @ensures result >= 1 */
+export function f(input: unknown): number {
+  const v = S.${method}(input);
+  ${method === 'safeParse' ? 'if (!v.success) return 1; const n = v.data.n;' : 'const n = v.n;'}
+  return n === undefined ? 1 : n;
+}`;
+    const { verified, diagnostics } = await verify([fixture(text, join(folder, 'use.ts'))]);
+    return verified.length ? 'read' : diagnostics[0]!.message;
+  };
+  for (const method of ['parse', 'safeParse']) {
+    expect(await optional('4.0.5', 'v4', method)).toContain('Zod 4 before 4.0.6');
+    expect(await optional('3.25.76', 'v4', method)).toContain('Zod 4 before 4.0.6');
+    expect(await optional('4.0.6', 'v4', method)).toBe('read');
+    expect(await optional('3.25.76', 'v3', method)).toBe('read');
+  }
   // A patch that is newer than the comparison is read, and the assumptions say so.
   const { assumptions } = await verifyWithAssumptions([join(dir, '4.6.99', 'use.ts')]);
   expect(assumptions.find((a) => a.name === 'parsed')!.trusted.map((one) => one.package)).toEqual([
