@@ -1169,3 +1169,19 @@ ${extra}`,
   expect((await run('const other = new Other(); other.get = () => -1;')).verified).toEqual(methods);
   expect((await run('q.get = () => -1;')).verified).not.toContain('B.other');
 });
+
+test('a null literal does not pass an object that was cast to null elsewhere', async () => {
+  const run = (value: string) =>
+    check({
+      'tsconfig.json': config(),
+      'b.ts': base,
+      'other.ts':
+        importB +
+        `class Q { get = () => 0; }
+const n = new B() as unknown as null;
+const q: Q = ${value};
+if (q) q.get = () => -1;`,
+    });
+  expect((await run('null')).verified).toEqual(methods);
+  expect((await run('n')).verified).not.toContain('B.other');
+});

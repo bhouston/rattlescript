@@ -366,8 +366,23 @@ export function outsideStores(
           if (result.isIntersection()) for (const part of result.types) convert(part, result, named);
         }
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
-        if (ts.isExpression(node) && [node, node.parent].some((at) => errors.has(at.getStart())))
-          add(node, checker.getContextualType(node));
+        if (
+          ts.isExpression(node) &&
+          node.kind !== ts.SyntaxKind.NullKeyword &&
+          [node, node.parent].some((at) => errors.has(at.getStart())) &&
+          !replacedBy(node)
+        ) {
+          // The error may be elsewhere in the statement. Passing an object to an optional
+          // parameter does not convert it to undefined, nor can a literal null hold an object.
+          const expected = checker.getContextualType(node);
+          const concrete = expected?.isUnion() && checker.getNonNullableType(expected);
+          add(
+            node,
+            concrete && checker.isTypeAssignableTo(checker.getNonNullableType(typeOf(node)), concrete)
+              ? concrete
+              : expected,
+          );
+        }
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
         if (to && shaped(typeOf(node)) && (narrow(to) || (shaped(to) && !classOf(to) && !classOf(typeOf(node)))))
           add(node, to, shapes);
