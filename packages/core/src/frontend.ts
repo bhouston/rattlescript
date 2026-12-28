@@ -1890,14 +1890,18 @@ export function lower(
       for (const type of libraryTypes(e.node, checker)) unmodeled.add(type);
       // The author of the project can act on the import, not on the library.
       const external = item && externals.get(item);
-      const found = external
+      const found: Diagnostic = external
         ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
         : {
             ...location(e.node),
             message: owner && assumed.has(owner) ? `Cannot trust ${declaredName(owner)}: ${e.message}` : e.message,
           };
       // Code such as `eval` stops the check of its function and then that of the file.
-      if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
+      const previous = diagnostics.find(
+        (d) =>
+          d.file === found.file && d.line === found.line && d.column === found.column && d.message === found.message,
+      );
+      if (!previous) diagnostics.push(found);
       if (owner === undefined) fatal ??= found;
       else if (owner) {
         unsupported.add(owner);
@@ -1906,11 +1910,8 @@ export function lower(
         if (item && !external && topLevel(e.node) !== topLevel(item)) {
           const value = inertArrowBinding(item) ? item.initializer : item;
           if (statesContract(value, checker)) {
-            const cause = relative(process.cwd(), found.file);
-            diagnostics.push({
-              ...location(item),
-              message: `Cannot check ${declaredName(owner)} because of the error at ${cause}:${found.line}`,
-            });
+            const affected = ((previous ?? found).affected ??= []);
+            affected.push({ ...location(item), name: declaredName(owner) });
           }
         }
       }

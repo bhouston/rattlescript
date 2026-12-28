@@ -25,6 +25,11 @@ async function check(files: Record<string, string>, contractsOnly = true) {
   const report = await verify(paths, { compilerOptions, contractsOnly });
   return {
     verified: report.verified.toSorted(),
+    ...(report.diagnostics.some((d) => d.affected) && {
+      affected: report.diagnostics.flatMap((d) =>
+        (d.affected ?? []).map((c) => `${c.file.slice(dir.length + 1)}:${c.line} ${c.name}`),
+      ),
+    }),
     problems: report.diagnostics.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.message}`),
     without: report.withoutContract,
     errors: report.typeErrors?.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.contracts}`),
@@ -913,16 +918,14 @@ test('names both contracts when a shared type cannot be checked', async () => {
 export function first(b: Box): number { return b.value; }
 /** @ensures result > 0 */
 export const second = (b: Box): number => b.value;
+export function withoutContract(b: Box): number { return b.value; }
 ` + one,
   };
   for (const contractsOnly of [true, false])
     expect(await check(files, contractsOnly)).toMatchObject({
       verified: ['one'],
-      problems: [
-        contains('types.ts:1 TS2304'),
-        expect.stringMatching(/^a\.ts:3 Cannot check first because of the error at .*types\.ts:1$/),
-        expect.stringMatching(/^a\.ts:5 Cannot check second because of the error at .*types\.ts:1$/),
-      ],
+      problems: [contains('types.ts:1 TS2304')],
+      affected: ['a.ts:3 first', 'a.ts:5 second'],
     });
   expect(await check({ ...files, 'types.ts': 'export interface Box { value: 1 }' })).toMatchObject({
     verified: ['first', 'one', 'second'],
@@ -941,7 +944,8 @@ export function use(n: ReturnType<typeof helper>): number { return 1; }
   };
   expect(await check(files)).toMatchObject({
     verified: ['one'],
-    problems: [contains('helper.ts:1 TS2304'), expect.stringMatching(/^a\.ts:3 Cannot check use .*helper\.ts:1$/)],
+    problems: [contains('helper.ts:1 TS2304')],
+    affected: ['a.ts:3 use'],
   });
   expect(await check({ ...files, 'helper.ts': files['helper.ts'].replace('Missing', 'number') })).toMatchObject({
     verified: ['one', 'use'],
