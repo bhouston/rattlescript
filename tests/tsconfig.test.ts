@@ -731,10 +731,7 @@ test.each<[string, string]>([
   ['a type error', "import { gone } from 'nowhere';\nexport const n: number = 'a';\ngone(n);"],
   ['unsupported code', 'export enum E { A }\nconsole.log(E.A);'],
   ['code in a text', "export const f = new Function('a', 'return a');\neval('f(1)');"],
-  [
-    'a write to an object of type any in a file that does not name the class',
-    'export const f = (o: any) => { o.x = -1; };',
-  ],
+  ['a write to another field on an object of type any', 'export const f = (o: any) => { o.y = -1; };'],
 ])('a project check accepts %s in a file without a contract', async (_, code) => {
   const files = { 'a.ts': largest, 'b.ts': base, 'd.ts': code, 'tsconfig.json': config() };
   for (const contractsOnly of [true, false])
@@ -1024,4 +1021,108 @@ test('more files of a package do not lead to more reads of its package.json', as
   };
   expect(await reads(9)).toBe(await reads(1));
   read.mockRestore();
+});
+
+test.each([
+  'const q = b as unknown as Q; q.get = () => -1;',
+  'const s = b as unknown as string; const q = s as unknown as Q; q.get = () => -1;',
+  'const h = { o: new Q() }; (h.o as unknown as B) = b; h.o.x = -1;',
+  'class Other { static x = 0; static reset() { this.x = -1; } } Other.reset.call(b);',
+  'b.other({ x: 1, get: () => -1, other: () => 0 });',
+])('a project check follows a change of class in a skipped file: %s', async (code) => {
+  const other = 'class Q { x = 0; get = () => 1; }\nconst b = new B();\n';
+  const report = await check({ 'tsconfig.json': config(), 'b.ts': base, 'd.ts': importB + other + code });
+  expect(report.verified).not.toContain('B.other');
+  expect(report.messages.join()).toMatch(/may be replaced|field x is changed|B is a class/);
+});
+
+test.each([
+  'o.x = -1;',
+  'Object.assign(o, { x: -1 });',
+  'Reflect.set(o, "x", -1);',
+  'Object.defineProperty(o, "x", { value: -1 });',
+])('a project check counts a write through an open type even without a class name: %s', async (code) => {
+  for (const type of ['any', 'object']) {
+    const file = `export const f = (o: ${type}) => { ${code} };`;
+    const report = await check({ 'tsconfig.json': config(), 'b.ts': base, 'd.ts': file });
+    expect(report.messages.join()).toMatch(/field x is changed/);
+    expect(report.verified).not.toContain('B.get');
+  }
+});
+
+test('a project check sees a change to a list taken from an unnamed class', async () => {
+  const list = `/** @invariant this.items.length === 0 */
+export class B {
+  items: Array<number>;
+  constructor() { this.items = []; }
+  /** @ensures result === 0 */
+  size(): number { return this.items.length; }
+}
+`;
+  const run = (code: string) =>
+    check({ 'tsconfig.json': config(), 'b.ts': list, 'd.ts': `export function add(counter: any) { ${code} }` });
+  expect((await run('const xs = []; xs.push(-1);')).verified).toContain('B.size');
+  expect((await run('const xs = counter.items; xs.push(-1);')).verified).not.toContain('B.size');
+});
+
+test.each(['v(): number', 'get v(): number'])(
+  'a project check finds a stand-in for an imported class with %s',
+  async (member) => {
+    const call = member.startsWith('get') ? 'v' : 'v()';
+    const files = {
+      'tsconfig.json': config(),
+      'b.ts': `export class B {
+  x = 0;
+  /** @ensures result >= 0 */
+  ${member} { return this.x >= 0 ? this.x : 0; }
+}`,
+      'h.ts':
+        importB +
+        `export class H {
+  b: B;
+  constructor(b: B) { this.b = b; }
+  /** @ensures result >= 0 */
+  f(): number { return this.b.${call}; }
+}`,
+    };
+    const run = (name: string) =>
+      check({
+        ...files,
+        'k.ts':
+          importB +
+          `import { H } from './h.js';
+class Q { x = 0; ${member} { return -5; } }
+export const h = new H(new ${name}());`,
+      });
+    expect((await run('B')).verified).toContain('H.f');
+    expect((await run('Q')).verified).not.toContain('H.f');
+  },
+);
+
+test.each([
+  'const Z: typeof Y = B; class E extends Z',
+  'let Z: typeof Y = B; class E extends Z',
+  'class C { static Z: typeof Y = B; } class E extends C.Z',
+  "const z: typeof import('./z.js') = { Z: B }; class E extends z.Z",
+])('a project check finds a retyped field behind a wide base: %s', async (derived) => {
+  const run = (value: string) =>
+    check({
+      'tsconfig.json': config(),
+      'b.ts': `export class B {
+  x: number = 0;
+  /** @requires this.x >= 0
+   * @ensures result >= 0 */
+  m(): number { return this.x; }
+}`,
+      'z.ts': 'export class Z {}',
+      'e.ts':
+        importB +
+        `class Y {}\n${derived} { x = ${value}; }
+const e: object = new E();
+export const n = e instanceof B ? e.m() : 0;`,
+    });
+  expect((await run('3')).verified).toContain('B.m');
+  const bad = await run("'a'");
+  expect(bad.verified).not.toContain('B.m');
+  expect(bad.messages.join()).toMatch(/Field x is given a value of another type/);
 });

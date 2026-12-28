@@ -2786,7 +2786,7 @@ export function lower(
   const replacedMembers = new Map<string, string>();
   const overriders = new Map<string, Overrider[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
-  const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
+  const standIns = needed.length ? [...all].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
   // that the code adds.
   const mayGive = (source: ts.Expression, key: string) => {

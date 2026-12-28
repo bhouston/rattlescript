@@ -47,7 +47,8 @@ The other project files still count where their code can make a proof wrong, als
 
 - changes a built-in, or replaces a method or getter that the proof uses,
 - has a subclass that overrides a member that the proof uses, unless both are methods or both are getters with a contract, which are [compared](classes/inheritance.md#override-a-method),
-- writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. In a file that no import connects, an object counts by its type at that place, and one of type `any` or `object` only if the file names the class. An object that [has another type there](verification.md#hidden-writes-to-a-field) is not found,
+- passes an object of another class in place of an instance whose methods or getters the proof uses,
+- writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. The search follows casts and changes of type by shape. A write such as `o.x = -1` on an object of type `any` or `object` can break an invariant on `x` even if the file does not name the class,
 - has a syntax error, because the file could then hold any such code.
 
 Nothing else in these files is reported. This covers each source file of the project and the source files that it imports, but no declaration files, JSON files, packages in `node_modules` or files that `tsconfig.json` leaves out.
