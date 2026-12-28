@@ -761,6 +761,9 @@ export function functionCall(
       for (const [part] of reads) lowering.updates.delete(part);
     }
   };
+  // The call must stay outermost for an array or object result. A previous field of a literal can
+  // also have a check of its own. Evaluate these indices with the arguments, in source order.
+  const indices = new Map<ts.Expression, { name: string; value: Expr }>();
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
     if (functionTypes[input]) return [];
@@ -816,6 +819,18 @@ export function functionCall(
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
+    if (lowering.nullable && arg && shape) {
+      for (const part of objectsIn(lowering, arg, shape.sort as Shape)) {
+        const object = armOf(lowering, part);
+        if (!ts.isElementAccessExpression(object) || object.questionDotToken || !ts.isIdentifier(object.expression))
+          continue;
+        const index = indexCall(lowering, object);
+        if (!index || !checker.isArrayType(checker.getTypeAtLocation(object.expression))) continue;
+        const name = lowering.freshCallbackBinding();
+        indices.set(index, { name, value: lowering.expected(index, scope, mode, 'number') });
+        lowering.updates.set(index, { sort: 'number', expr: { kind: 'var', name, loc: location(index) } });
+      }
+    }
     if (shape?.nil) {
       const given = arg ?? defaults[i];
       if (given) checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
@@ -855,6 +870,17 @@ export function functionCall(
     const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
+  const passed = [...args, ...unread];
+  const bindings = [...indices].map(([index, { name, value }]) => {
+    lowering.updates.delete(index);
+    const at = passed.reduce(
+      (first, arg, i) =>
+        names(arg).includes(name) && (first < 0 || byPlace(arg.loc, passed[first]!.loc) < 0) ? i : first,
+      -1,
+    );
+    if (at < 0) fail(index, 'Store this index in a const before the call');
+    return { name, value, at };
+  });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
   if (target.fn.recordResult && !use.bind) fail(node, unbound);
   const result: Typed = {
@@ -864,7 +890,8 @@ export function functionCall(
       kind: 'call',
       name: target.fn.name,
       ...(types && { types }),
-      args: [...args, ...unread],
+      args: passed,
+      ...(bindings.length && { indices: bindings }),
       ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
       ...(callback && { callback }),
       ...(functions.length && { functions: Object.fromEntries(functions) }),

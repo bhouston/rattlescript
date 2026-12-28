@@ -256,6 +256,8 @@ export type Expr = { loc: Location } & (
       types?: TypeArguments;
       bind?: string;
       args: Expr[];
+      /** Evaluate an element index once at the first argument that reads the element. */
+      indices?: { name: string; value: Expr; at: number }[];
       callback?: { name: string; loc: Location };
       /** What the call passes to each parameter that is a function. */
       functions?: { [parameter: string]: FunctionArgument };
@@ -370,13 +372,15 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'apply':
       return { ...e, args: e.args.map((x) => f(x)) };
     case 'call': {
+      const indices = e.indices?.map((index) => ({ ...index, value: f(index.value) }));
       const args = e.args.map((x) => f(x));
-      if (!e.functions) return { ...e, args };
+      const call = { ...e, args, ...(indices && { indices }) };
+      if (!e.functions) return call;
       const functions = Object.entries(e.functions).map(([name, given]) => [
         name,
         'body' in given ? { ...given, body: f(given.body) } : given,
       ]);
-      return { ...e, args, functions: Object.fromEntries(functions) };
+      return { ...call, functions: Object.fromEntries(functions) };
     }
     case 'elements':
     case 'fresh':
