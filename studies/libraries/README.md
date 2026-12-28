@@ -1,6 +1,10 @@
 # Checking a fixed sample outside Three.js
 
-RattleScript verifies seven of the twelve selected declarations. Four use unsupported constructs. One has no contract. No original failed a runtime case. RattleScript [v0.0.18](https://github.com/bhouston/rattlescript/tree/v0.0.18) reproduced the v0.0.11 results. A [second pass with extra annotations](../../packages/docs/docs/case-studies/inventories.md#a-second-pass-with-stronger-contracts) verified eleven of the same twelve bodies in the default mode. This small [preselected sample](PLAN.md) measures particular contracts on standalone excerpts. It cannot estimate whole-package coverage or establish general correctness.
+RattleScript verifies [eleven of the twelve selected declarations](../../packages/docs/docs/case-studies/inventories.md#a-fixed-sample) with the study annotations in the default numeric mode. This small [preselected sample](PLAN.md) cannot estimate whole-package coverage or establish general correctness.
+
+## Fixed protocol results
+
+The table below records the control run with the checked-in excerpts and `--float64`. It uses the exact contracts and settings specified in the protocol.
 
 | npm release and license                                         | Selected | Attempted | Verified | Missing contract | Unsupported | Inconclusive | Refuted | JSDoc tags |
 | --------------------------------------------------------------- | -------: | --------: | -------: | ---------------: | ----------: | -----------: | ------: | ---------: |

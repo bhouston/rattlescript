@@ -1,35 +1,29 @@
 ---
-title: 'lodash: 104 of 478 functions'
+title: 'lodash: 107 of 478 functions'
 ---
 
-# lodash: 104 of 478 functions
+# lodash: 107 of 478 functions
 
 We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/f35254a68bab355bdb5817645367f9a575ee1815) and checked them with one project file.
 
-- **Verified:** 104 of the 478 functions (22%), 53 of them resting on 11 trusted helpers. Twenty lines of code in 15 files are different. The other files only have new comments. In a separate copy, we [restored two upstream loops](#two-rewrites-we-can-drop) and [verified three more functions](#three-more-contracts), bringing the count to 107.
+- **Verified:** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
 - **Found:** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
-[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts. We repeated the lodash-es 4.18.1 project check with RattleScript 0.0.18. A [second check](#two-rewrites-we-can-drop) restores two original loops and adds three proofs. The earlier runtime comparisons, diagnostic excerpt and mutation study are from 0.0.15.
+[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
 ## How it was integrated
 
-The fork has three kinds of changes: a contract in a JSDoc comment above each function, a project file `rattlescript.tsconfig.json` that names the files to check, and small rewrites that helped the original check. To run the check:
+Check out the fork of lodash-es 4.18.1. Before running the checker, [restore the upstream trimming loops](#trimming-loops) and [add the study contracts](#prefix-and-reduction-contracts) to the project.
 
 ```sh
 git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
 cd lodash
 git checkout f35254a68bab355bdb5817645367f9a575ee1815
-npx -p @rattlescript/cli@0.0.18 rts check -p rattlescript.tsconfig.json
+# Apply the edits below, then run
+npx -p @rattlescript/cli rts check -p rattlescript.tsconfig.json
 ```
 
-The check ends with `104 verified, 11 trusted, 0 diagnostics`.
-
-| Group                                                               | Functions | Of them resting on a trusted helper |
-| ------------------------------------------------------------------- | --------: | ----------------------------------: |
-| Verified with the original code                                     |        47 |                                   4 |
-| Verified after a rewrite of the function itself                     |        14 |                                   9 |
-| Verified with original code that imports one of the rewritten files |        43 |                                  40 |
-| Total                                                               |       104 |                                  53 |
+The check ends with `107 verified, 11 trusted, 0 diagnostics`.
 
 A trusted helper is a function whose contract is assumed and not proved, because RattleScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
 
@@ -63,25 +57,24 @@ The [pull request](https://github.com/bhouston/lodash/pull/1) lists the inputs a
 
 ### The changed code
 
-| File                                               | Before                                        | After                                                |
-| -------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
-| `_arrayMap`, `_baseSlice`, `_baseTimes`            | `Array(length)`, then `result[index] = value` | `[]`, then `result.push(value)`                      |
-| `_root`                                            | `Function('return this')()`                   | `globalThis`                                         |
-| `clone`, `cloneDeep`, `cloneWith`, `cloneDeepWith` | `var` for constants at the top level          | `const`                                              |
-| `isArray`                                          | `var isArray = Array.isArray`                 | a function that returns `Array.isArray(value)`       |
-| `isFinite`                                         | `root.isFinite`                               | `Number.isFinite`                                    |
-| `_toKey`                                           | `1 / value`                                   | `1 / +value`                                         |
-| `sortedLastIndexOf`                                | `if (eq(array[index], value))`                | `if (index > -1 && eq(array[index], value))`         |
-| `_charsStartIndex`, `_charsEndIndex`               | an empty loop with a call in its condition    | the call in an `if` inside the loop, with a `return` |
-| `_compareMultiple`                                 | `var` for the two arrays                      | `const`                                              |
+| File                                               | Before                                        | After                                          |
+| -------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
+| `_arrayMap`, `_baseSlice`, `_baseTimes`            | `Array(length)`, then `result[index] = value` | `[]`, then `result.push(value)`                |
+| `_root`                                            | `Function('return this')()`                   | `globalThis`                                   |
+| `clone`, `cloneDeep`, `cloneWith`, `cloneDeepWith` | `var` for constants at the top level          | `const`                                        |
+| `isArray`                                          | `var isArray = Array.isArray`                 | a function that returns `Array.isArray(value)` |
+| `isFinite`                                         | `root.isFinite`                               | `Number.isFinite`                              |
+| `_toKey`                                           | `1 / value`                                   | `1 / +value`                                   |
+| `sortedLastIndexOf`                                | `if (eq(array[index], value))`                | `if (index > -1 && eq(array[index], value))`   |
+| `_compareMultiple`                                 | `var` for the two arrays                      | `const`                                        |
 
-Arrays with holes and functions made from text are [unsupported on purpose](../unsupported.md). Few lines are enough because lodash builds many functions from a few small ones: 43 functions import one of these files.
+Arrays with holes and functions made from text are [unsupported on purpose](../unsupported.md).
 
-We compared the 60 public functions that verify, and nine internal ones, with the original build in about 77,000 calls, also with array-likes, proxies and unusual numbers. No result differs. If the internal `_arrayMap` and `_baseTimes` are called directly with a length that is no whole number of at least 0, such as `2.5`, they give another result than the original.
+We compared 60 verified public functions, and nine internal ones, with the original build in about 77,000 calls, also with array-likes, proxies and unusual numbers. No result differs. If the internal `_arrayMap` and `_baseTimes` are called directly with a length that is no whole number of at least 0, such as `2.5`, they give another result than the original.
 
-## Two rewrites we can drop
+## Trimming loops
 
-The original lodash loops for trimming characters call `baseIndexOf` in the loop condition. RattleScript 0.0.18 can check that call. In a copy of the pinned fork, keep the contracts and loop invariants. Replace each `while` loop, including its body, with the corresponding original line below.
+The original lodash loops for trimming characters call `baseIndexOf` in the loop condition. In a copy of the pinned fork, keep the contracts and loop invariants. Replace each `while` loop, including its body, with the corresponding original line below.
 
 ```js
 // _charsStartIndex.js
@@ -91,11 +84,11 @@ while (++index < length && baseIndexOf(chrSymbols, strSymbols[index], 0) > -1) {
 while (index-- && baseIndexOf(chrSymbols, strSymbols[index], 0) > -1) {}
 ```
 
-The whole project still gives `104 verified, 11 trusted, 0 diagnostics`. Both helpers prove where trimming stops. Every symbol they skip belongs to the set of characters to trim, and the first symbol left over, if any, does not. This brings the number of files with changed code down from 15 to 13.
+Both helpers prove where trimming stops. Every symbol they skip belongs to the set of characters to trim, and the first symbol left over, if any, does not.
 
-## Three more contracts
+## Prefix and reduction contracts
 
-In the same copy, add `startsWith.js`, `_arrayReduce.js` and `_arrayReduceRight.js` to `files` in `rattlescript.tsconfig.json`. Add only the comments below and repeat the project check. The result is **107 verified, 11 trusted, 0 diagnostics**. These three additional proofs are separate from the 104 in the linked fork.
+In the same copy, add `startsWith.js`, `_arrayReduce.js` and `_arrayReduceRight.js` to `files` in `rattlescript.tsconfig.json`. Add the comments below before running the project check.
 
 ### A prefix check for strings
 
@@ -224,7 +217,7 @@ Without a start position, `index` is `length`, one place after the last element.
 var index = length - 1;
 ```
 
-With this line, the contract above verifies, and the check ends with `104 verified, 11 trusted, 0 diagnostics` again.
+With this line, the contract above verifies.
 
 The bug is reported as [lodash issue 6320](https://github.com/lodash/lodash/issues/6320), and [pull request 6326](https://github.com/lodash/lodash/pull/6326) with a fix is open there.
 
@@ -235,7 +228,7 @@ The bug is reported as [lodash issue 6320](https://github.com/lodash/lodash/issu
 
 ## Can the proofs be trusted?
 
-We made 403 copies of the 104 functions with one small change each, such as `<=` changed to `<`, and compared the verdict with running the code on edge values. **No copy that breaks its contract was verified.**
+We made 403 copies across a sample of 104 functions with one small change each, such as `<=` changed to `<`, and compared the verdict with running the code on edge values. **No copy that breaks its contract was verified.**
 
 | Copies | RattleScript | Running the code                                                                           |
 | -----: | ------------ | ------------------------------------------------------------------------------------------ |
@@ -250,5 +243,5 @@ This is evidence for these functions, not a proof that RattleScript is sound. Th
 ## Limits of this study
 
 - The functions come from trying candidates, not from a complete search, so more may verify.
-- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places on the pinned fork, lodash code without a contract calls a function with a precondition that nothing checks.
+- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 13 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. The single file `lodash.js` cannot be checked, because all its functions are inside another function.

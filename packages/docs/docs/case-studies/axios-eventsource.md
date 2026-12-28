@@ -7,15 +7,15 @@ title: 'axios-eventsource: 6 of 30 functions'
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. We added JSDoc contracts to its TypeScript source and followed the retry delay from a server message to the timer.
 
 - **Verified** 6 of 30 functions (20%) across the client package.
-- **Found** six reconnect bugs while reviewing the callers and testing the client. Five have fixes. The 0.0.18 review found one more in the handling of event IDs. The solver verified the helpers but did not produce counterexamples for these bugs.
+- **Found** six reconnect bugs while reviewing the callers and testing the client. Five have fixes. The sixth involves the handling of event IDs. The solver verified the helpers but did not produce counterexamples for these bugs.
 
 ## How it was integrated
 
-The package uses its own `tsconfig.json`. The root `verify` script pins RattleScript 0.0.17. We repeated the project check with 0.0.18. To repeat the study, run these commands from the root of [the measured revision](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) with Node.js 26 and pnpm.
+The package uses its own `tsconfig.json`. To repeat the study, run these commands from the root of [the measured revision](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) with Node.js 26 and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli@0.0.18 rts check --project packages/axios-eventsource
+npx --yes --package=@rattlescript/cli rts check --project packages/axios-eventsource
 pnpm exec vitest run packages/axios-eventsource/src
 ```
 
@@ -42,7 +42,7 @@ Does each retry wait **strictly longer** until it reaches the maximum? We tried 
 The [replay command](../cli-guide.md) loads and runs the source file. Use it only on code you trust.
 
 ```sh
-npx --yes --package=@rattlescript/cli@0.0.18 rts replay packages/axios-eventsource/src/reconnect.ts --json
+npx --yes --package=@rattlescript/cli rts replay packages/axios-eventsource/src/reconnect.ts --json
 ```
 
 The solver chose a current delay of 0 ms. Replay called `getNextDelay(0, 100)` and confirmed a result of 0. Doubling zero keeps it at zero. The original contract allows this, so the example refutes our stronger claim. It adds no bug to the count.

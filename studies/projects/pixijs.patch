@@ -1,0 +1,109 @@
+diff --git a/src/compressed-textures/dds/const.ts b/src/compressed-textures/dds/const.ts
+index 8d87651..b5acfc6 100644
+--- a/src/compressed-textures/dds/const.ts
++++ b/src/compressed-textures/dds/const.ts
+@@ -1,4 +1,5 @@
+ import type { TEXTURE_FORMATS } from '../../rendering/renderers/shared/texture/const';
++import type { float64 } from '@rattlescript/core';
+
+ // http://msdn.microsoft.com/en-us/library/bb943991.aspx/
+ /**
+@@ -177,7 +178,13 @@ export enum D3D10_RESOURCE_DIMENSION
+     DDS_DIMENSION_TEXTURE3D = 6
+ }
+
+-function fourCCToInt32(value: string)
++/**
++ * @param value - the four characters of the code
++ * @requires value.length >= 4
++ * @ensures whole: Number.isInteger(result)
++ * @ensures low: implies(value.charCodeAt(1) === 0 && value.charCodeAt(2) === 0 && value.charCodeAt(3) === 0, result === value.charCodeAt(0))
++ */
++function fourCCToInt32(value: string): float64
+ {
+     return value.charCodeAt(0)
+         + (value.charCodeAt(1) << 8)
+diff --git a/src/math-extras/util.ts b/src/math-extras/util.ts
+index 506c7c2..724659e 100644
+--- a/src/math-extras/util.ts
++++ b/src/math-extras/util.ts
+@@ -3,6 +3,7 @@ import './pointExtras';
+ import './rectangleExtras';
+
+ import type { PointData } from '../maths/point/PointData';
++import type { float64 } from '@rattlescript/core';
+
+ /**
+  * The idea of a relative epsilon comparison is to find the difference between the two numbers,
+@@ -18,8 +19,11 @@ import type { PointData } from '../maths/point/PointData';
+  * otherwise `false`.
+  * @category maths
+  * @advanced
++ * @ensures same: implies(a === b, result)
++ * @ensures far: implies(a !== b && Math.abs(a - b) >= epsilon, !result)
++ * @ensures near: implies(Math.abs(a - b) < epsilon, result)
+  */
+-export function floatEqual(a: number, b: number, epsilon: number = Number.EPSILON): boolean
++export function floatEqual(a: float64, b: float64, epsilon: float64 = Number.EPSILON): boolean
+ {
+     if (a === b)
+     {
+diff --git a/src/rendering/renderers/gpu/shader/utils/generateGpuLayoutGroups.ts b/src/rendering/renderers/gpu/shader/utils/generateGpuLayoutGroups.ts
+index 9dbde50..e622a9b 100644
+--- a/src/rendering/renderers/gpu/shader/utils/generateGpuLayoutGroups.ts
++++ b/src/rendering/renderers/gpu/shader/utils/generateGpuLayoutGroups.ts
+@@ -7,6 +7,9 @@ import type { StructsAndGroups } from './extractStructAndGroups';
+  * Maps a WGSL texture declaration's texel type to the bind group layout sample type
+  * @param type - The WGSL binding type, e.g. `texture_2d<u32>`.
+  * @returns The matching bind group layout sample type.
++ * @ensures uint: implies(type.endsWith('<u32>'), result === 'uint')
++ * @ensures sint: implies(type.endsWith('<i32>'), result === 'sint')
++ * @ensures float: implies(!type.endsWith('<u32>') && !type.endsWith('<i32>'), result === 'float')
+  */
+ function getTextureSampleType(type: string): GPUTextureSampleType
+ {
+diff --git a/src/scene/graphics/shared/svg/buildSVGPath.ts b/src/scene/graphics/shared/svg/buildSVGPath.ts
+index a8b6458..b9333f8 100644
+--- a/src/scene/graphics/shared/svg/buildSVGPath.ts
++++ b/src/scene/graphics/shared/svg/buildSVGPath.ts
+@@ -5,6 +5,7 @@ import type { Polygon } from '../../../../maths/shapes/Polygon';
+ import type { Rectangle } from '../../../../maths/shapes/Rectangle';
+ import type { RoundedRectangle } from '../../../../maths/shapes/RoundedRectangle';
+ import type { GraphicsPath, PathInstruction } from '../path/GraphicsPath';
++import type { float64 } from '@rattlescript/core';
+
+ const PI2 = Math.PI * 2;
+
+@@ -126,7 +127,14 @@ export function buildSVGPath(path: GraphicsPath, precision = 2, flatten = false)
+     return parts.join('');
+ }
+
+-function isFullCircle(startAngle: number, endAngle: number, ccw: boolean): boolean
++/**
++ * @param startAngle - in radians
++ * @param endAngle - in radians
++ * @param ccw - whether the arc runs counterclockwise
++ * @ensures none: implies(startAngle === endAngle, !result)
++ * @ensures clockwise: implies(!ccw && endAngle - startAngle >= Math.PI * 2, result)
++ */
++function isFullCircle(startAngle: float64, endAngle: float64, ccw: boolean): boolean
+ {
+     let sweep = endAngle - startAngle;
+
+diff --git a/src/utils/path.ts b/src/utils/path.ts
+index 1214e0d..6f71be2 100644
+--- a/src/utils/path.ts
++++ b/src/utils/path.ts
+@@ -8,6 +8,12 @@ function assertPath(path: string)
+     }
+ }
+
++/**
++ * @param url - the address to cut
++ * @ensures query: !result.includes('?')
++ * @ensures hash: !result.includes('#')
++ * @ensures same: implies(!url.includes('?') && !url.includes('#'), result === url)
++ */
+ function removeUrlParams(url: string): string
+ {
+     const re = url.split('?')[0];

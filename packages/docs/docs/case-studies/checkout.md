@@ -9,7 +9,7 @@ Checkout is a worked example, not someone else's project. We wrote five short fu
 - **Verified:** all five functions, in their fixed versions.
 - **Found:** the five bugs that we planted, each with an input that shows it. This study found no bug in anyone else's code, because it checked none.
 
-**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript 0.0.18.
+**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript.
 
 ## How it was integrated
 

@@ -1,25 +1,22 @@
 ---
-title: 'Five open-source projects: 583 of 5,500 functions'
+title: 'Five open-source projects: 588 of 5,500 functions'
 ---
 
-# Five open-source projects: 583 of 5,500 functions
+# Five open-source projects: 588 of 5,500 functions
 
-We checked five TypeScript projects with RattleScript [0.0.18](https://github.com/bhouston/rattlescript/tree/v0.0.18). Each fork uses the project's own TypeScript configuration. We kept the original set of 5,500 functions and methods so that we could compare the results with [0.0.15](https://github.com/bhouston/rattlescript/tree/v0.0.15).
+RattleScript verifies **588 of 5,500 functions (10.7%)** with the study contracts and each project’s own TypeScript configuration. We found a [containment bug in PixiJS](#an-empty-rectangle-contains-another-rectangle) and reproduced a [calendar bug in date-fns](#getdaysinmonth-returns-1-for-a-month-of-30-days) in ten functions.
 
-**583 functions verified with a contract (10.6%), up from 530.** The forks now have 53 more contracts on functions in the study. Of those, 40 needed only comments or number types. The 13 in date-fns depend on a rewrite. We found a [containment bug in PixiJS](#an-empty-rectangle-contains-another-rectangle) and reproduced the [date-fns calendar bug](#getdaysinmonth-returns-1-for-a-month-of-30-days) in nine more functions.
+| Project                           | Functions | Original code | After a change | Total verified |
+| --------------------------------- | --------: | ------------: | -------------: | -------------: |
+| [date-fns](#date-fns) v4.4.0      |       360 |           120 |             13 |            133 |
+| [es-toolkit](#es-toolkit) v1.54.0 |       643 |           145 |             16 |            161 |
+| [PixiJS](#pixijs) v8.24.0         |     2,763 |             0 |             99 |             99 |
+| [Hono](#hono) v5.0.5              |       567 |            32 |              0 |             32 |
+| [Recharts](#recharts) v3.11.3     |     1,167 |           139 |             24 |            163 |
+| Total                             |     5,500 |           436 |            152 |            588 |
 
-| Project                           | Functions | Earlier proofs | Original code | After a change | Total verified |
-| --------------------------------- | --------: | -------------: | ------------: | -------------: | -------------: |
-| [date-fns](#date-fns) v4.4.0      |       360 |            120 |           120 |             13 |            133 |
-| [es-toolkit](#es-toolkit) v1.54.0 |       643 |            154 |           145 |             16 |            161 |
-| [PixiJS](#pixijs) v8.24.0         |     2,763 |             94 |             0 |             94 |             94 |
-| [Hono](#hono) v5.0.5              |       567 |             28 |            32 |              0 |             32 |
-| [Recharts](#recharts) v3.11.3     |     1,167 |            134 |           139 |             24 |            163 |
-| Total                             |     5,500 |            530 |           436 |            147 |            583 |
-
-- **Earlier proofs** shows how many functions verified in 0.0.15. The last three columns use 0.0.18 on the newer forks linked below. On the [original revisions](inventories.md#how-to-read-the-project-tables), 0.0.18 verified 528 functions. It flagged two unreachable clauses in Recharts. The updated fork removes them.
 - **Original code** means that only contracts and types of numbers were added, such as `float64` for `number`. The code that runs is the same.
-- **After a change** covers rewrites, type changes beyond number annotations and functions whose proof depends on a change elsewhere in the project. In PixiJS, no function with a contract was changed.
+- **After a change** covers rewrites, type changes beyond number annotations and functions whose proof depends on a change elsewhere in the project. The verified PixiJS functions depend on fixes elsewhere in the project.
 
 The projects were chosen by kind before we tried any of them. They cover dates, utilities, graphics, a server and React components. These percentages do not predict how much of your own code will verify. See [Will it work on my code?](../supported.md).
 
@@ -39,19 +36,19 @@ git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns
 cd date-fns
 git checkout 134e2ec3d697f8f2d3511282ee0da8962986b7ce
 pnpm install --frozen-lockfile --ignore-scripts
-npx -p @rattlescript/cli@0.0.18 rts check -p pkgs/core/tsconfig.json
+npx -p @rattlescript/cli rts check -p pkgs/core/tsconfig.json
 ```
 
 The forks of the other projects work in the same way, with their own package manager and the `tsconfig.json` that is named below.
 
 A proof covers only the properties in the contract. For example, a postcondition about invalid dates can verify even if a valid date gives the wrong month. We count each function once, regardless of the number of clauses. We exclude trusted functions, helpers added for the proof and functions that passed only built-in checks.
 
-We also tried a [deliberately wrong postcondition](inventories.md#how-to-read-the-project-tables) for each of the 53 new contracts. None verified. RattleScript reported 49 failures and reached its resource limit on four.
+The [inventories](inventories.md#how-to-read-the-project-tables) show how we tested contracts by deliberately making them wrong or changing the code they describe.
 
 ## date-fns
 
 - **Integrated** with `pkgs/core/tsconfig.json`. The fork adds number types and contracts and replaces a call that returned a pair of dates with two calls to a helper that returns one date.
-- **Verified** 133 of 360 functions and parser methods. The 13 additional functions include `isSameDay` and `differenceInCalendarYears`. The checker also verifies the new helper, `normalizeDate`, outside the original 360. It trusts `toDate` and `constructFrom`.
+- **Verified** 133 of 360 functions and parser methods. The 13 functions that depend on the rewrite include `isSameDay` and `differenceInCalendarYears`. The checker also verifies the new helper, `normalizeDate`, outside the original 360. It trusts `toDate` and `constructFrom`.
 - **Found** one problem with a skipped day that affects ten functions.
 
 `isBefore` compares the two times exactly. `getQuarter` returns a whole number from 1 to 4. Many other proofs cover only a special case, such as what happens when one of the two dates is invalid. See the [date-fns inventory](inventories.md#date-fns).
@@ -122,22 +119,22 @@ The contracts and the rewrite are at [bhouston/date-fns](https://github.com/bhou
 - **Verified** 161 of 643 functions, 145 with their original code and 16 after a rewrite.
 - **Found** no bug.
 
-Seven more functions verify on the original code. The contracts for `every` and `some` on a `Map` or `Set` say that the result agrees with the corresponding array method on the entries. The callback must be pure. The three search contracts are weaker. For example, `findKey` must return `undefined` if there is no match, and any key it returns other than `undefined` must match. This allows it to miss a match or return a later one. See the [es-toolkit inventory](inventories.md#es-toolkit).
+The contracts for `every` and `some` on a `Map` or `Set` say that the result agrees with the corresponding array method on the entries. The callback must be pure. The three search contracts are weaker. For example, `findKey` must return `undefined` if there is no match, and any key it returns other than `undefined` must match. This allows it to miss a match or return a later one. See the [es-toolkit inventory](inventories.md#es-toolkit).
 
 The contracts and the rewrites are at [bhouston/es-toolkit](https://github.com/bhouston/es-toolkit/tree/553021a2505a506a15c1bae687940d086bc847f3).
 
 ## PixiJS
 
 - **Integrated** with `.configs/tsconfig.build.json`. The fork adds contracts and number types and corrects types in four places.
-- **Verified** 94 of 2,763 functions and methods. No function with a contract was changed.
+- **Verified** 99 of 2,763 functions and methods with the [study annotations](inventories.md#pixijs). Their executable bodies are unchanged.
 - **Found** one case where an empty rectangle reports that it contains another rectangle.
 
-PixiJS compiles without `strictNullChecks`. The fork corrects four places that failed under stricter null checks in the original study.
+PixiJS compiles without `strictNullChecks`. The fork corrects four places that failed under stricter null checks.
 
 - `Bounds._rectangle`, `Transform.observer` and `UboBatch.data` can be empty, but their types did not say so. `UboBatch` also got two guards, which throw where the code throws today.
 - `Pool.clear` looks only whether the first object has a `destroy` method and then calls it on every object. If a class gives `destroy` only to some of its objects, this throws and the pool is not cleared. The fork calls `destroy?.()`.
 
-The fork also moves the compilation of generated code into a separate package. The check still rejects `Rectangle.containsRect`, which the optional `math-extras` module replaces. In a [separate local experiment](inventories.md#five-more-pixijs-contracts-checked-locally), five more functions verified. We leave them out of the totals because their contracts are absent from the fork.
+The fork also moves the compilation of generated code into a separate package. The check still rejects `Rectangle.containsRect`, which the optional `math-extras` module replaces.
 
 ### An empty rectangle contains another rectangle
 
@@ -171,7 +168,7 @@ The contracts and the corrections are at [bhouston/pixijs](https://github.com/bh
 - **Verified** 32 of 567 functions and methods.
 - **Found** no bug.
 
-Four more functions verify, including `signalToText` with an `unknown` parameter. It returns an empty string for `null`, `undefined` and booleans, and leaves strings unchanged. The other three are `dirname`, `colorStatus` and `endsWithWildcard`.
+`signalToText` accepts an `unknown` parameter. It returns an empty string for `null`, `undefined` and booleans, and leaves strings unchanged. Other verified helpers include `dirname`, `colorStatus` and `endsWithWildcard`.
 
 The CLI reports 33 verified functions. We exclude `getMediaType`, a helper without a contract. The command still exits with an error because `timing.ts` has a side-effect import, `import '../../context'`. See the [Hono inventory](inventories.md#hono).
 
@@ -183,12 +180,12 @@ The contracts are at [bhouston/hono](https://github.com/bhouston/hono/tree/17e1b
 - **Verified** 163 of 1,167 functions and methods, 139 with their original code and 24 after a change.
 - **Found** no bug in Recharts.
 
-The 29 additional proofs cover chart helpers and selectors. For example, `selectMargin` returns all four margins from the layout in the chart state. `getActiveCartesianCoordinate` returns the origin if no tick has the active index, and preserves the pointer's vertical coordinate for a matching tick in a horizontal chart.
+The proofs cover chart helpers and selectors. For example, `selectMargin` returns all four margins from the layout in the chart state. `getActiveCartesianCoordinate` returns the origin if no tick has the active index, and preserves the pointer's vertical coordinate for a matching tick in a horizontal chart.
 
 The checker found two of our own contracts that looked right but were too strong: one missed that an index can be `undefined`, the other that an angle can be `NaN`. Both are mistakes in the contract, not in Recharts. Ten of the 24 changes are only types, and the [Recharts inventory](inventories.md#recharts) lists the others.
 
 The contracts and the changes are at [bhouston/recharts](https://github.com/bhouston/recharts/tree/7067d34ebfce78a56688d1c08e9386fa4ab27f72).
 
-## What stops the other functions
+## Limits of the results
 
-The [inventories](inventories.md) record the first obstacle for each remaining function in the original study. Some of those obstacles have since been removed. A function may still have other problems, so the tables alone cannot tell us how many more contracts will verify.
+A function outside the verified count may lack a contract, depend on unsupported code or exceed a solver limit. The [inventories](inventories.md) describe the scope of the proofs and the checks we ran against them.
