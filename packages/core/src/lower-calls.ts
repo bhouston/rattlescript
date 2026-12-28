@@ -75,6 +75,7 @@ function checkCallback(
   candidate: Signature | undefined,
   checker: ts.TypeChecker,
   generic: boolean,
+  contract?: Fn['callbackContract'],
 ) {
   if (!candidate || candidate.declaration.getSourceFile() !== arg.getSourceFile())
     fail(arg, 'Expected a named callback declared in this module');
@@ -84,6 +85,8 @@ function checkCallback(
   if (
     fn.spec ||
     fn.lemma ||
+    fn.trusted ||
+    fn.promise ||
     declaration.parameters.length !== (generic ? 2 : 1) ||
     (generic && context?.type?.kind !== ts.SyntaxKind.BigIntKeyword && !field) ||
     input.type?.kind !== ts.SyntaxKind.BigIntKeyword ||
@@ -99,6 +102,7 @@ function checkCallback(
   for (const stmt of statements.slice(0, -1)) {
     if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
       const kind = marker(checker, stmt.expression);
+      if (kind === 'requires' && contract) continue;
       if (kind === 'requires') fail(arg, 'Callback obligation failed: preconditions are unsupported');
       if (kind === 'ensures') continue;
     }
@@ -131,7 +135,8 @@ function checkCallback(
   const result = ts.isBlock(body) ? last && ts.isReturnStatement(last) && last.expression : body;
   if (!result || !arithmetic(result)) fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
   const loc = location(arg);
-  fn.growthObligation ??= loc;
+  if (contract) (fn.callbackObligations ??= []).push({ contract, loc });
+  else fn.growthObligation ??= loc;
   return { name: fn.name, loc, field };
 }
 
@@ -312,7 +317,12 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
     fail(node, 'Expected one bigint callback argument in executable code');
   return {
     sort: 'bigint',
-    expr: { kind: 'increase', loc, operand: lowering.expected(node.arguments[0], scope, mode, 'bigint') },
+    expr: {
+      kind: 'increase',
+      loc,
+      ...(fn.callbackContract && { contract: fn.callbackContract }),
+      operand: lowering.expected(node.arguments[0], scope, mode, 'bigint'),
+    },
   };
 }
 
@@ -622,7 +632,13 @@ export function functionCall(
     return { sort: yes.sort, expr: { kind: 'conditional', test, yes: yes.expr, else: no.expr, loc } };
   }
   const callback = target.fn.callback
-    ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
+    ? checkCallback(
+        node.arguments[0],
+        lowering.signatureOf(node.arguments[0]),
+        checker,
+        generic,
+        target.fn.callbackContract,
+      )
     : undefined;
   if (generic) {
     const context = node.arguments[2];

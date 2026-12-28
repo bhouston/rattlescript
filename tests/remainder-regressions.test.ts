@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -297,4 +297,30 @@ test.each(['round', 'floor', 'ceil', 'trunc'])('Math.%s remainder rejects the wr
   const report = await verify([source(code)]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+test('normalizes a signed integral number and rejects a constant that satisfies the bounds', async () => {
+  const path = 'examples/normalize-angle.ts';
+  expect(await verify([path])).toEqual({ verified: ['normalizeAngle'], diagnostics: [] });
+  const code = readFileSync(path, 'utf8');
+  const check = async (from: string, to: string) => {
+    const text = code.replace(from, to);
+    const file = join(directory, 'angle.ts');
+    writeFileSync(file, text);
+    return (await verify([file])).diagnostics;
+  };
+  expect(await check('((angle % 180) + 180) % 180', '0')).toMatchObject([
+    { message: 'Postcondition failed', clause: 'congruent' },
+  ]);
+  expect((await check(' && angle >= -360 && angle <= 360', ''))[0]?.message).toMatch(/safe integer/);
+});
+
+test('an integral parameter does not justify a fractional dividend', async () => {
+  const code = remainder('(x + 0.5) % 180', 'true', 'Number.isSafeInteger(x) && x === 0');
+  expect((await verify([source(code)])).diagnostics[0]?.message).toMatch(/safe integer/);
+});
+
+test('guarded remainder preserves negative zero for a negative multiple', async () => {
+  const code = remainder('x % 180', 'Object.is(result, -0)', 'Number.isSafeInteger(x) && x === -180');
+  expect((await verify([source(code)])).verified).toEqual(['f']);
 });

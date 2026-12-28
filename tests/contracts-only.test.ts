@@ -1076,3 +1076,39 @@ export function read(p: Byte): number { return p.n; }`;
   expect((await check({ 'a.ts': source(300) })).problems).toContainEqual(contains('can break the range'));
   expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
 });
+
+test.each([
+  ["for (const k of ['e']) s[k] = null;", true],
+  ["for (const k of ['e','n']) s[k] = null;", false],
+  ["for (let k of ['e']) { k = 'n'; s[k] = null; }", false],
+  ['const p: Record<string, null> = { e: null }; Object.assign(s, p);', true],
+  ['const p: Record<string, null> = { n: null }; Object.assign(s, p);', false],
+  ['const p: Record<string, null> = { e: null }; p.n = null; Object.assign(s, p);', false],
+  ['const p: Record<string, null> = { ...{ n: null } }; Object.assign(s, p);', false],
+])('checks the possible keys of a dictionary write in %s', async (body, valid) => {
+  const text = `export class Box {
+  n = 1;
+  /** @ensures result <= 0 || result > 0 || result !== result */
+  read(): number { return this.n; }
+}
+export function change(s: Box) { ${body} }`;
+  const result = await check({ 'a.ts': text });
+  expect(result.verified, JSON.stringify(result.problems)).toEqual(valid ? ['Box.read'] : []);
+  if (!valid) expect(result.problems).toContainEqual(contains('Field n is given a value'));
+});
+
+test.each([true, false])(
+  'a numeric field is independent of the same name on the other side of the class (static %s)',
+  async (isStatic) => {
+    const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+export class Byte {
+  ${isStatic ? 'static ' : ''}n: uint8 = ${value};
+  ${isStatic ? '' : 'static '}n: number = 300;
+}
+type Same<T> = { [K in keyof T]: T[K] };
+/** @ensures result <= 255 */
+export function read(p: Same<${isStatic ? 'typeof ' : ''}Byte>): number { return p.n; }`;
+    expect((await check({ 'a.ts': source(300) })).problems).toContainEqual(contains('can break the range'));
+    expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
+  },
+);

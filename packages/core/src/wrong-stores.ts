@@ -23,6 +23,7 @@ import type { Location } from './ir.js';
 export type WrongStore = (
   type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
   key?: string,
+  isStatic?: boolean,
 ) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
@@ -93,6 +94,53 @@ function writtenHere(object: ts.Expression, checker: ts.TypeChecker) {
   const at = ts.isIdentifier(object) && checker.getSymbolAtLocation(object)?.valueDeclaration;
   if (!at || !ts.isVariableDeclaration(at) || !(ts.getCombinedNodeFlags(at) & ts.NodeFlags.Const)) return false;
   return !at.type && !!at.initializer && ts.isObjectLiteralExpression(unwrap(at.initializer));
+}
+
+function constantBinding(id: ts.Expression, checker: ts.TypeChecker) {
+  const d = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
+  if (
+    d &&
+    ts.isVariableDeclaration(d) &&
+    ts.isIdentifier(d.name) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    d.parent.flags & ts.NodeFlags.Const
+  )
+    return { declaration: d, list: d.parent };
+}
+
+/** TypeScript widens the key in `for (const k of ['s'])` to string. */
+function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const loop = constantBinding(index, checker)?.list.parent;
+  if (!loop) return false;
+  return (
+    ts.isForOfStatement(loop) &&
+    ts.isArrayLiteralExpression(loop.expression) &&
+    loop.expression.elements.every((e) => ts.isStringLiteralLike(e) && e.text !== key)
+  );
+}
+
+/** A fresh dictionary copied in the next statement can only contribute its own literal keys. */
+function omitsKey(call: ts.CallExpression, from: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const [target, patch] = call.arguments;
+  if (
+    !target ||
+    !(ts.isIdentifier(target) || target.kind === ts.SyntaxKind.ThisKeyword) ||
+    patch !== from ||
+    call.arguments.length !== 2 ||
+    !ts.isExpressionStatement(call.parent)
+  )
+    return false;
+  const binding = constantBinding(from, checker);
+  if (!binding || binding.list.declarations.length !== 1) return false;
+  const { initializer } = binding.declaration;
+  if (!initializer || !ts.isObjectLiteralExpression(initializer)) return false;
+  const statement = binding.list.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    statement.parent === call.parent.parent &&
+    statement.end === call.parent.pos &&
+    initializer.properties.every((p) => p.name && ![undefined, key].includes(memberKey(p.name)))
+  );
 }
 
 /** The line of a node in the file that the user wrote. */
@@ -224,7 +272,9 @@ export function wrongStores(
           for (const from of copied) {
             const type = checker.getTypeAtLocation(from);
             for (const part of type.isUnion() ? type.types : [type]) {
-              const given = typeOf(part, key, from) ?? part.getStringIndexType();
+              const index = part.getStringIndexType();
+              const given =
+                typeOf(part, key, from) ?? (index && !omitsKey(call, from, key, checker) ? index : undefined);
               if (given) add(call, object, given);
               const symbol = checker.getPropertyOfType(part, key);
               const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
@@ -273,16 +323,13 @@ export function wrongStores(
     }
     return shapes.get(id);
   };
-  const numeric = (cls: ts.ClassDeclaration, key: string) =>
-    checker
-      .getTypeAtLocation(cls)
-      .getProperty(key)
-      ?.declarations?.some((d) =>
-        wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
-          (word) => word !== 'float64' && knownNumericType(word),
-        ),
-      );
-  return (given, key) => {
+  const numeric = (property: ts.Symbol | undefined) =>
+    property?.declarations?.some((d) =>
+      wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
+        (word) => word !== 'float64' && knownNumericType(word),
+      ),
+    );
+  return (given, key, isStatic = false) => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
@@ -299,7 +346,10 @@ export function wrongStores(
       const reason = owner && owner !== cls && mayDerive(owner, cls, checker) ? unseenBase(owner, checker) : '';
       return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}${reason}. Move the change to a method of a class with contracts`;
     }
-    const property = checker.getPropertyOfType(shape?.type ?? checker.getTypeAtLocation(cls!), key);
+    // A static field belongs to the constructor. The instance can have an unrelated field with the same name.
+    const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
+    const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
+    const property = checker.getPropertyOfType(owner, key);
     const target = property && checker.getTypeOfSymbol(property);
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
@@ -319,7 +369,8 @@ export function wrongStores(
           store.key === undefined &&
           ts.isElementAccessExpression(store.node) &&
           !!(checker.getTypeAtLocation(store.node.argumentExpression).flags & ts.TypeFlags.String) &&
-          !checker.getTypeAtLocation(store.object).getStringIndexType();
+          !checker.getTypeAtLocation(store.object).getStringIndexType() &&
+          !otherLoopKeys(store.node.argumentExpression, key, checker);
         if (!dynamic && !changes(store, key, checker)) continue;
         if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
@@ -370,8 +421,14 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    const ignored = (change: FieldChange) =>
+      small(change) ||
+      (ts.isPropertyDeclaration(change.node) &&
+        !!(ts.getCombinedModifierFlags(change.node) & ts.ModifierFlags.Static) !== isStatic);
     const store =
-      cls && numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
+      cls &&
+      numeric(property) &&
+      (outside.storeFrom(cls, owner, key, ignored) ?? elsewhere?.storeFrom(cls, owner, key, ignored));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };

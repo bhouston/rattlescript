@@ -1003,8 +1003,7 @@ export function outsideStores(
     rangeStore,
     maySame,
     /** A store in code that is not checked and that can break the numeric type of a field. */
-    storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {
-      const owner = checker.getTypeAtLocation(cls);
+    storeFrom(cls: ts.ClassDeclaration, owner: ts.Type, key: string, ignored: (change: FieldChange) => boolean) {
       const [type] = (owner.getProperty(key)?.declarations ?? []).flatMap((d) => numericClaim(typeNodeOf(d)) ?? []);
       return rangeStore({ owner, key }, cls, type, ignored);
     },

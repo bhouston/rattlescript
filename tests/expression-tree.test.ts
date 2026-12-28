@@ -71,7 +71,10 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   convert: { target: 'number', operand: a, message: '', hint: '' },
   coerce: { to: 'string', operand: a, text: true, primitive: true },
   unary: { op: '!', operand: a },
-  increase: { operand: a },
+  increase: {
+    operand: a,
+    contract: { name: 'Step', input: 'x', requires: [], ensures: [{ kind: 'literal', value: true, loc }] },
+  },
   binary: { op: '+', left: a, right: b },
   conditional: { test: a, yes: b, else: c },
   binding: { name: 'x', value: a, check: { expr: b, refinement: 'R' }, body: c },
