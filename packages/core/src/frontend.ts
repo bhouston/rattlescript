@@ -102,7 +102,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, readsResultArray, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -114,6 +114,7 @@ import {
   missingBinding,
   ofRecord,
   mapUses,
+  claimAbout,
   recordValue,
   refuseUnclaimed,
 } from './lower-records.js';
@@ -173,6 +174,7 @@ import {
   onlyBranch,
   recordDeclaration,
   taggedShape,
+  withUnions,
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
@@ -262,7 +264,7 @@ import {
   schemaTypeName,
   unnamedParse,
 } from './zod-schemas.js';
-import { parsed } from './zod-parses.js';
+import { parsed, readCondition } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
@@ -1431,7 +1433,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const nil =
           fn.records?.find(({ name }) => name === text)?.nil ??
           (fn.params.find(({ name }) => name === presenceOf(text))?.sort as Nullable | undefined);
-        const rules = schemaFacts(type, text, checker, lowering.policy, undefined, nil);
+        const rules = schemaFacts(type, text, checker, lowering.policy, readCondition(lowering), undefined, nil);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
       }
@@ -1479,6 +1481,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       resultName,
       checker,
       lowering.policy,
+      readCondition(lowering),
       single,
     ))
       fn.ensures.push({ result: resultName, expr, message: 'The result does not meet a rule of its schema' });
@@ -1784,7 +1787,8 @@ export function lower(
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
   // so a top-level function with a readonly array needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
-  forceMixed: boolean | 'arrays' = false,
+  // With 'results', a function that returns an object with an array needs it too.
+  forceMixed: boolean | 'arrays' | 'results' = false,
   allNames = functionNames(Array.isArray(source) ? source : [source]),
   // The sources are projections of isolated mode.
   projected = false,
@@ -1931,8 +1935,10 @@ export function lower(
     if (!ts.isIdentifier(node)) return;
     // A proof that uses the result of `Schema.parse` trusts the library.
     const parse = parsesWith(node, checker);
-    if (library && !library.approves('zod') && parse)
-      fail(node.parent, `Cannot use ${node.text}.${parse}: the contracts of zod are not approved`);
+    if (library && parse && !library.approves(parse.from))
+      fail(node.parent, `Cannot use ${node.text}.${parse.method}: the contracts of ${parse.from} are not approved`);
+    // The function of the package that makes a decoder. `readParse` reads its call.
+    if (parse?.callee) return;
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
@@ -2228,14 +2234,14 @@ export function lower(
           // A library cannot know the mode of this run, and no check reads trusted code, so a plain number is any number.
           trusted
             ? true
-            : forceMixed === 'arrays'
+            : forceMixed === 'arrays' || forceMixed === 'results'
               ? !declaredName(name).includes('$') &&
                 (node.parameters.some((p) => {
                   const type = parameterType(p, checker);
                   return array(type, 'parameter') || readsFieldArray(p, type, checker);
                 }) ||
                   array(resultType(node, checker)) ||
-                  readsResultArray(node, checker))
+                  (forceMixed === 'results' && givesArrays(node, checker)))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -2359,7 +2365,11 @@ export function lower(
                 : (ofSchema ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
-                  recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
+                  recordShape(type, checker, numericPolicy, {
+                    ...reading(keys),
+                    arrays: true,
+                    ...withUnions(checker, numericPolicy),
+                  }));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2384,7 +2394,7 @@ export function lower(
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
               pairShape(array, checker, numericPolicy) ??
-              recordShape(array, checker, numericPolicy, reading(keys)) ??
+              recordShape(array, checker, numericPolicy, { ...reading(keys), ...withUnions(checker, numericPolicy) }) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;
           if (omitted && trusted && shape)
@@ -2473,8 +2483,24 @@ export function lower(
         const plain = !(uncallable || trusted || callback || proofOnly(node) || (float64 && !numericPolicy.mixed));
         const object = plain && !hasDate(result) ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
+        // With 'results', a claim about the array changes the mode.
+        const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
+        const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
+        if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
+          fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
         const inline = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        if (
+          plain &&
+          !object &&
+          inline &&
+          ts.isTypeLiteralNode(inline) &&
+          objectResult(node, checker, numericPolicy, true)
+        )
+          fail(
+            inline,
+            `A result type written in place can have an array only if the contract reads one. Add a claim, such as @ensures ${claimAbout('result', result, checker)}`,
+          );
         const nil = nilOf(written ? checker.getTypeFromTypeNode(written) : result);
         // The type of an array beside null or undefined.
         const present = plain && !object && (nil.null || nil.undefined) ? presentType(written, checker) : undefined;

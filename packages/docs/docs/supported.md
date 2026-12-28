@@ -74,13 +74,14 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | Optional parameters          | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](rts/records.md#pass-a-record-that-can-be-missing)                                        |
 | Records                      | Partial     | [Object parameters](rts/records.md#pass-a-record) and [instances of a class](classes/instances-in-functions.md#read-an-instance-in-a-function)                        |
 | Changing an object parameter | Partial     | [Assign to fields](rts/records.md#change-a-record) in a top-level function                                                                                            |
-| Unions of object types       | Partial     | [Parameters with a tag](rts/records.md#pass-a-tagged-union) such as `kind`                                                                                            |
+| Unions of object types       | Partial     | [Parameters, elements and fields with a tag](rts/records.md#pass-a-tagged-union) such as `kind`                                                                       |
 | Literal unions               | Partial     | [Literal types](supported/values.md#literal-types)                                                                                                                    |
 | `string \| number`           | Partial     | [Unions of scalar types](supported/values.md#unions-of-scalar-types)                                                                                                  |
 | Generic functions            | Partial     | [Type parameters](supported/generics.md)                                                                                                                              |
 | `unknown` and `any`          | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
 | `Date`                       | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
 | Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
+| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
 | Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 

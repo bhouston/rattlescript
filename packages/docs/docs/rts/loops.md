@@ -91,6 +91,31 @@ export function strictIndexOf(array, value, fromIndex) {
 - Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
 - Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
 
+## Call a function in the condition
+
+The condition of a `while` or `for` loop can call a checked function, a trusted function or a library function such as `Math.random()`:
+
+```ts
+/** @ensures result === s.length */
+export function size(s: string): number {
+  return s.length;
+}
+
+/** @ensures result === words.length || words[result]!.length === 0 */
+export function firstEmpty(words: readonly string[]): number {
+  let i = 0;
+  while (i < words.length && size(words[i]!) > 0) i++;
+  return i;
+}
+```
+
+The call has to prove the `@requires` of the function at each evaluation, from the invariants and the left side of `&&`. What the contract says of the result holds in the body, and after the loop with the condition being false.
+
+- Each evaluation is a new call. So a trusted function or `Math.random()` can give another value in the body, in the next evaluation and after the loop.
+- If the call throws, the loop ends with the error, as for a call in the body.
+- An invariant or a measure cannot call the function. Bounds and progress are inferred from the other comparisons, such as `i < words.length`.
+- `await`, a function that returns an array or an object or changes an object, a method of a class, and a function inside the function whose body has statements are errors in a condition. So is any call of a checked function in the condition of a loop in a method. Store the result in a `const` at the start of the body, and leave the loop there with `if (...) break`.
+
 ## Update a counter in an index
 
 An index can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`:

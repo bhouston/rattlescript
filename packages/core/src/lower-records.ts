@@ -5,6 +5,7 @@ import {
   collectionParts,
   elementSort,
   excluded,
+  arrayName,
   identities,
   isArray,
   isCollection,
@@ -252,20 +253,25 @@ export function optionalPath(
   return missing(node, symbol, checker, tagged ? other : undefined);
 }
 
+/** A claim that reads the first array in a value of this type, for which `read` stands. */
+export function claimAbout(read: string, type: ts.Type, checker: ts.TypeChecker): string | undefined {
+  if (checker.isArrayType(checker.getNonNullableType(type))) {
+    const nil = nilOf(type);
+    return `${nil.null || nil.undefined ? `${read} == null || ` : ''}${read}.length >= 0`;
+  }
+  const [key] = arrayKeys(type, checker).keys();
+  return key && claimAbout(`${read}.${key}`, checker.getTypeOfSymbol(type.getProperty(key)!), checker);
+}
+
 /**
  * Why an array in the result of a function cannot be read, or one in an object there. Undefined for any other value.
  * Without a type, the field is known to have an array.
  */
 function resultArray({ name, claimable }: RecordPath, key: string, type?: ts.Type, checker?: ts.TypeChecker) {
   if (!claimable) return;
-  let read = `result${name.slice(name.lastIndexOf('[]') + 2)}.${key}`;
-  if (type && !checker!.isArrayType(checker!.getNonNullableType(type))) {
-    let [first] = arrayKeys(type, checker!);
-    if (!first) return;
-    for (; first; [first] = first[1]) read += '.' + first[0];
-  }
-  const nil = type && nilOf(type);
-  const claim = `${nil?.null || nil?.undefined ? `${read} == null || ` : ''}${read}.length >= 0`;
+  const read = `result${name.slice(name.lastIndexOf('[]') + 2)}.${key}`;
+  const claim = type ? claimAbout(read, type, checker!) : `${read}.length >= 0`;
+  if (!claim) return;
   return claimable()
     ? `The arrays in this result can be read only if the contract of the function reads one of them. Add a claim to it, such as @ensures ${claim}`
     : 'The arrays in this result cannot be read. That needs a checked function that always returns one object, whose type has no type parameter, and that gives a new object or an object parameter, and not an element of an array';
@@ -279,7 +285,7 @@ export function refuseUnclaimed(lowering: Lowering, given: ts.Expression, scope:
 }
 
 const innerArray =
-  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, or a filter, slice or spread of one';
+  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, a filter or slice of one, or a new array that starts with a spread of one, as in [...xs, x]';
 
 /** The way to the element of an array of records at an index. */
 export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
@@ -503,12 +509,33 @@ function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
   return path.index ? withIndex(lowering, path, (index) => ({ sort: 'number', expr: guarded(index) })).expr : guarded();
 }
 
+/** Whether an object stands for an array of which only the length is known, as in an element. See `lengthsRead`. */
+const lengthOnly = (shape: Shape) => shape.length === 1 && shape[0]!.name === 'length' && shape[0]!.sort === 'number';
+const lengthOf = (array: RecordPath, loc: Location): Expr => ({ kind: 'length', name: firstField(array).name, loc });
+
+/** Why an object has no length of an array that the elements of another array need. */
+const unreadLength = (arg: ts.Expression, name: string, { index }: RecordPath) =>
+  index || !ts.isIdentifier(arg)
+    ? innerArray
+    : `The code reads the length of ${name} in an element, but nothing reads it in ${arg.text}. Read it first, as in const size = ${arg.text}.${name}.length`;
+
+/** The length of `[]`, or of an array with a name that this code does not change. */
+function sizeOf(lowering: Lowering, arg: ts.Expression, source: RecordPath | undefined, scope: Scope) {
+  const loc = location(arg);
+  if (ts.isArrayLiteralExpression(arg) && !arg.elements.length) return { kind: 'literal', value: 0, loc } as const;
+  if (lowering.missing(arg)) return;
+  const name = source?.array ? source.name : !source && lowering.isName(arg) ? lowering.irName(arg) : '';
+  if (!name || !(source || isArray(scope.get(name)))) return;
+  if (lowering.mutable.has(name))
+    return fail(arg, 'An object in an array cannot hold a mutable local array. Pass a copy made with map');
+  return source ? lengthOf(source, loc) : ({ kind: 'length', name, loc } as const);
+}
+
 /** The first field of an array of records. It stands for the array where only the length matters. */
 export function firstField({ name, sort }: RecordPath) {
   // An array of scalars that a parse gives.
   if (typeof sort === 'string') return { name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) };
-  const [field] = leaves(name + '[]', sort as Shape);
-  return { name: field!.name, sort: arrayOf(field!.sort as Exclude<Sort, 'object' | 'unknown'>) };
+  return fieldArrays(name, sort as Shape)[0]!;
 }
 
 /**
@@ -586,10 +613,13 @@ export const isElement = ({ name }: RecordPath) => name.endsWith('[]');
 export const withIndex = (lowering: Lowering, { index }: RecordPath, body: (index: Expr) => Typed) =>
   once(lowering, { sort: 'number', expr: index! }, ({ expr }) => body(expr));
 
+/** The array of the first field of an element. An element without fields has only its number. */
+const firstCell = (name: string, fields: { name: string }[]) => fields[0]?.name ?? identities(arrayName(name));
+
 /** Whether an array has an element at the index of a path. */
 export function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
   // The first array of elements that can be missing says which ones are there.
-  const array = leaves(name, sort as Shape)[0]?.name ?? name;
+  const array = firstCell(name, leaves(name, sort as Shape));
   const zero: Expr = { kind: 'literal', value: 0, loc };
   return {
     kind: 'binary',
@@ -637,7 +667,7 @@ export function hasAny(lowering: Lowering, node: ts.Expression, scope: Scope, mo
 
 /** A read that obliges the element around an object to exist. */
 export const existing = ({ name, sort, nil, index }: RecordPath, loc: Location) =>
-  read(objectLeaves(name, { sort: sort as Shape, ...(nil && { nil }) })[0]!.name, index, loc);
+  read(firstCell(name, objectLeaves(name, { sort: sort as Shape, ...(nil && { nil }) })), index, loc);
 
 /**
  * Let a name, or the names in an object pattern, stand for a record or parts of it. No checked function changes a
@@ -1180,7 +1210,7 @@ export function recordArgument(
           return fail(
             arg,
             resultArray(source, name) ??
-              `The type of the argument needs an array ${name} of a supported type in an object that is always there`,
+              `The type of the argument needs an array ${name} of a supported type in an object that is always there. Give a parameter, the result of a function or an object literal in this place`,
           );
         const from = fieldOf(source, field);
         const values = () => {
@@ -1189,9 +1219,21 @@ export function recordArgument(
         };
         return nil ? missableArray(lowering, from.name, nil, values, arg) : values();
       }
-      if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
-      const object = fieldOf(source, field);
       const shape = sort as Shape;
+      const ofLength = lengthOnly(shape);
+      if (!field)
+        return fail(
+          arg,
+          (ofLength && (resultArray(source, name) ?? unreadLength(arg, name, source))) ||
+            `The type of the argument needs a field ${name} of a supported type`,
+        );
+      const object = fieldOf(source, field);
+      if (field.array && ofLength) {
+        if (field.nil || whenOf(source))
+          return fail(arg, `The code reads the length of ${name} in an element, so ${name} cannot be missing here`);
+        const there: Typed = { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+        return [...(nil ? [convert(there, nil, arg)] : []), lengthOf(object, loc)];
+      }
       const values = nil
         ? pathInputs(lowering, arg, object, { sort: shape, nil }, scope, mode)
         : project(object, shape);
@@ -1206,6 +1248,8 @@ export function recordArgument(
       }));
     });
   const source = from ?? recordPath(lowering, arg, scope, mode);
+  const size = lengthOnly(shape) && sizeOf(lowering, arg, source, scope);
+  if (size) return [size];
   if (source?.array) return fail(arg, 'Expected an object, not an array');
   if (source) {
     if (isPair(all) && source.sort.length !== all.length) fail(arg, otherLength);

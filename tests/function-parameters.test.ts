@@ -191,3 +191,309 @@ test('words can follow the name of a pure function', async () => {
 export function f(g: (x: bigint) => bigint, x: bigint): bigint { return g(x); }`;
   expect(await check(code)).toEqual({ verified: ['f'], messages: '' });
 });
+
+test('a function with its own contract is passed by its body', async () => {
+  const code = `/** @ensures Object.is(result, value) */
+export function identity(value: number): number { return value; }
+/** @ensures result > k */
+export const weak = (k: bigint): bigint => { return k + 1n; };
+/** @ensures result === k + 1n */
+export function wrong(k: bigint): bigint { return k; }
+/** @ensures result > k && result < k */
+export function never(k: bigint): bigint { return k; }
+/** @requires k > 0n */
+export function positive(k: bigint): bigint { return k; }
+/** @ensures result >= k */
+export function steps(k: bigint): bigint { if (k > 3n) return k + 1n; return k; }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function apply(f: (x: number) => number, x: number): number { return f(x); }
+/** @pure f
+ * @ensures result === f(x) */
+export function big(f: (x: bigint) => bigint, x: bigint): bigint { return f(x); }
+/** @ensures Object.is(result, x) */
+export function user(x: number): number { return apply(identity, x); }
+`;
+  const calls: [string, string, string][] = [
+    // The body says more than the contract, and a contract that does not hold says nothing.
+    ['weak', 'result === x + 1n', ''],
+    ['wrong', 'result === x', ''],
+    ['wrong', 'result === x + 1n', 'Postcondition failed'],
+    ['never', 'false', 'Postcondition failed'],
+    ['positive', 'result === x', 'positive has a @requires, and nothing proves it for the calls in the function'],
+    ['steps', 'result >= x', 'so its body has to be one expression, or one return of an expression'],
+  ];
+  const uses = calls.map(
+    ([name, claim], i) =>
+      `/** @ensures ${claim} */\nexport function f${i}(x: bigint): bigint { return big(${name}, x); }\n`,
+  );
+  const { verified, messages } = await check(code + uses.join(''));
+  expect(verified).toContain('user');
+  for (const [i, [name, claim, problem]] of calls.entries()) {
+    expect(verified.includes(`f${i}`), `${name}: ${claim}`).toBe(!problem);
+    expect(messages).toContain(problem);
+  }
+});
+
+const takers = `import type { float32, int, uint8 } from '@rattlescript/core';
+interface Methods { any(k: number): number }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function ap(f: (k: number) => number, x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function on(f: (k: number) => number, x: number): number { return ap(f, x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function whole(f: (k: int) => number, x: int): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function loose(f: Methods['any'], x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+/** @ensures result <= 255 */
+export function low(k: uint8): number { return k; }
+export function bare(k: uint8): number { return k; }
+export function lowInt(k: int): number { return k; }
+export function single(k: float32): number { return k; }
+export function bit(k: 0 | 1): number { return k; }
+/** @numeric int
+ * @ensures Number.isInteger(result) */
+export function integers(k: number): number { return k; }
+export function num(k: number): number { return k; }
+export function maybe(k: number | null): number { return k ?? 1; }
+export function other(k: number = 3): number { return k; }
+export function poly<T>(k: T): T { return k; }
+`;
+
+test('a passed function takes every argument that the function type allows', async () => {
+  const narrow = (type: string, all: string) =>
+    `k has the type ${type} here, and the parameter f of CALLEE allows every ${all}`;
+  const calls: [string, string, string?][] = [
+    ['ap(low, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap(bare, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['on(low, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['whole(low, 300)', 'result === 300', narrow('uint8', 'int')],
+    ['gen(low, 300)', 'result === 300', 'k has the type uint8 here, and the parameter f of gen allows 300'],
+    ['ap(lowInt, 0.5)', 'result === 0.5', narrow('int', 'number')],
+    ['ap(integers, 0.5)', 'result === 0.5', narrow('int', 'number')],
+    ['ap(single, 0.1)', 'result === 0.1', narrow('float32', 'number')],
+    // TypeScript compares the parameters of a method in both directions.
+    ['loose(bit, 300)', 'result === 300', narrow('0 | 1', 'number')],
+    ['ap((k: uint8) => k, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap((k: uint8 | null) => k ?? 1, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap((k: number): uint8 => k, 300)', 'result === 300', 'Conversion to int requires a safe integer'],
+    ['ap(other, 300)', 'result === 300', 'needs simple required parameters, and k is optional'],
+    ['ap(poly, 300)', 'result === 300', 'passed to a checked function cannot have type parameters'],
+    ['ap(num, 300)', 'result === 300'],
+    ['ap(maybe, 300)', 'result === 300'],
+    ['whole(num, 300)', 'result === 300'],
+    ['whole(lowInt, 300)', 'result === 300'],
+    ['ap((k: number) => k, 300)', 'result === 300'],
+  ];
+  // One file for each call, because equal messages on one line of the callee would hide each other.
+  for (const [call, claim, problem] of calls) {
+    const { verified, messages } = await check(
+      `${takers}/** @ensures ${claim} */\nexport function use(): number { return ${call}; }\n`,
+    );
+    expect(verified.includes('use'), call).toBe(!problem);
+    if (problem) expect(messages).toContain(problem.replace('CALLEE', call.split('(')[0]!));
+  }
+});
+
+test('a function type gives its callers the range that it names', async () => {
+  const { verified, messages } = await check(`${int}
+/** @pure f */
+export function byte(f: (k: uint8) => number, x: number): number { return f(x); }
+/** @pure f */
+export function whole(f: (k: int) => number, x: number): number { return f(x); }
+/** @pure f */
+export function bytes(f: (k: number) => uint8, x: number): number { return f(x); }
+/** @pure f
+ * @ensures Number.isInteger(result) */
+export function ints(f: (k: number) => int, x: number): number { return f(x); }
+/** @ensures result === 0.5 */
+export function use(): number { return ints((k) => k, 0.5); }
+`);
+  expect(verified).toEqual(['ints']);
+  expect(messages.split('The type uint8 is unsupported in the type of a function parameter')).toHaveLength(3);
+  expect(messages.split('Conversion to int requires a safe integer')).toHaveLength(3);
+});
+
+test('narrower parameters are refused in JavaScript and in safe-integer mode', async () => {
+  const js = `/** @pure f
+ * @param {(k: number) => number} f
+ * @param {number} x
+ * @returns {number}
+ * @ensures result === f(x) */
+export function ap(f, x) { return f(x); }
+/** @param {import('@rattlescript/core').uint8} k
+ * @returns {number}
+ * @ensures result <= 255 */
+export function low(k) { return k; }
+/** @returns {number}
+ * @ensures result === 300 */
+export function use() { return ap(low, 300); }
+`;
+  const path = join(dir, 'narrow.js');
+  writeFileSync(path, js);
+  const { verified, diagnostics } = await verify([path], { numericMode: 'safe-integer' });
+  expect(verified.toSorted()).toEqual(['ap', 'low']);
+  expect(diagnostics.map((d) => d.message).join()).toContain('the parameter f of ap allows every int');
+  const mixed = await check(js.replace('result === f(x)', 'Object.is(result, f(x))'), 'js');
+  expect(mixed.verified.toSorted()).toEqual(['ap', 'low']);
+  expect(mixed.messages).toContain('the parameter f of ap allows every number');
+  // The type of k stands in a comment on the whole function, where the parameter does not show it.
+  const cast = await check(
+    js
+      .replace('result === f(x)', 'Object.is(result, f(x))')
+      .replace('ap(low, 300)', 'ap(/** @type {Low} */ ((k) => k), 300)')
+      .concat("/** @callback Low\n * @param {import('@rattlescript/core').uint8} k\n * @returns {number} */\n"),
+    'js',
+  );
+  expect(cast.verified.toSorted()).toEqual(['ap', 'low']);
+  expect(cast.messages).toContain('Write the type of k on the parameter itself');
+});
+
+test('a function parameter is passed on only where it takes every argument', async () => {
+  const code = `interface M { any(k: number): number; bit(k: 0 | 1): number; str(k: string): number; ab(k: 'a' | 'b'): number }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function m(f: M['any'], x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function ms(f: M['str'], x: string): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function same(f: M['any'], x: number): number { return m(f, x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function sameT<T>(f: (k: T) => number, x: T): number { return gen(f, x); }
+/** @pure f */
+export function wider(f: (k: number) => number): number { return bits(f); }
+/** @pure f */
+export function bits(f: (k: 0 | 1) => number): number { return f(1); }
+/** @pure f */
+export function method(f: M['bit']): number { return m(f, 300); }
+/** @pure f */
+export function plain(f: (k: 0 | 1) => number): number { return m(f, 300); }
+/** @pure f */
+export function text(f: (k: 'a' | 'b') => number): number { return ms(f, 'zz'); }
+/** @pure f */
+export function param<T extends number>(f: (k: T) => number, x: T): number { return m(f, 300); }
+/** @pure f */
+export function big(f: (k: bigint) => number): number { return gen(f, 1n); }
+`;
+  const { verified, messages } = await check(code);
+  expect(verified.toSorted()).toEqual(['big', 'bits', 'gen', 'm', 'ms', 'same', 'sameT', 'wider']);
+  expect(messages.split('k has the type 0 | 1 here, and the parameter f of m allows every number')).toHaveLength(3);
+  expect(messages).toContain('k has the type "a" | "b" here, and the parameter f of ms allows every string');
+  expect(messages).toContain('k has the type T here, and the parameter f of m allows every number');
+  const other = await check(`${int}/** @pure f */
+export function m(f: (k: number) => number, x: number): number { return f(x); }
+/** @pure f */
+export function whole(f: (k: int) => number): number { return m(f, 300); }
+`);
+  expect(other.verified).toEqual(['m']);
+  expect(other.messages).toContain('its type is the type of the parameter f of m');
+});
+
+// TypeScript compares the function with the type that callers see, and the body passes what its own type allows.
+const seen = `interface M { any(k: number): number; bit(k: 0 | 1): number }
+interface P { (k: 0 | 1): number; tag?: 1 }
+interface Two { (k: 0 | 1): number; (k: 0 | 1, z: 1): number }
+/** @ensures result <= 1 */
+export function bit(k: 0 | 1): number { return k; }
+export function num(k: number): number { return k; }
+`;
+const contract = '/** @pure f\n * @ensures Object.is(result, f(300)) */\n';
+const body = `(f: M['any']): number { return f(300); }`;
+const narrowBit = 'k has the type 0 | 1 here, and the parameter f of run allows every number';
+test.each([
+  ['any', `export function run(f: any): number;\n${contract}export function run${body}`],
+  ['an interface', `export function run(f: P): number;\n${contract}export function run${body}`],
+  ['a union', `export function run(f: P | M['bit']): number;\n${contract}export function run${body}`],
+  ['a type parameter', `export function run<F>(f: F): number;\n${contract}export function run${body}`],
+  [
+    'a type parameter with a constraint',
+    `export function run<F extends M['bit']>(f: F): number;\n${contract}export function run${body}`,
+  ],
+  ['several signatures', `export function run(f: Two): number;\n${contract}export function run${body}`],
+  ['a constant with a type', `${contract}export const run: (f: P) => number = (f: M['any']) => f(300);`],
+  ['a constant that takes any', `${contract}export const run: (f: any) => number = (f: M['any']) => f(300);`],
+])('compares a passed function with the implementation behind %s', async (_, run) => {
+  const uses = `
+/** @ensures result === 300 */
+export function use(): number { return run(bit); }
+/** @ensures result === 300 */
+export function wide(): number { return run(num); }
+/** @pure f */
+export function on(f: (k: 0 | 1) => number): number { return run(f); }
+/** @pure f
+ * @ensures Object.is(result, f(300)) */
+export function onWide(f: (k: number) => number): number { return run(f); }
+`;
+  const { verified, messages } = await check(seen + run + uses);
+  expect(verified.toSorted()).toEqual(['bit', 'num', 'onWide', 'run', 'wide']);
+  expect(messages.split(narrowBit)).toHaveLength(3);
+});
+
+test('compares a passed function with the implementation behind an @overload', async () => {
+  const { verified, messages } = await check(
+    `/** @typedef {{ any(k: number): number }} M */
+/** @param {0 | 1} k
+ * @returns {number}
+ * @ensures result <= 1 */
+export function bit(k) { return k; }
+/** @param {number} k
+ * @returns {number} */
+export function num(k) { return k; }
+/** @overload
+ * @param {any} f
+ * @returns {number} */
+/** @pure f
+ * @param {M['any']} f
+ * @returns {number}
+ * @ensures Object.is(result, f(300)) */
+export function run(f) { return f(300); }
+/** @returns {number}
+ * @ensures result === 300 */
+export function use() { return run(bit); }
+/** @returns {number}
+ * @ensures result === 300 */
+export function wide() { return run(num); }
+/** @pure f
+ * @param {(k: 0 | 1) => number} f
+ * @returns {number} */
+export function on(f) { return run(f); }
+`,
+    'js',
+  );
+  expect(verified.toSorted()).toEqual(['bit', 'num', 'run', 'wide']);
+  expect(messages.split(narrowBit)).toHaveLength(3);
+});
+
+test('a type parameter behind an overload can be any type that it allows', async () => {
+  const { verified, messages } = await check(`${seen}
+export function gen(f: (k: 0 | 1) => number, x: number): number;
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+export function some(f: any, x: number): number;
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function some<T extends number>(f: (k: T) => number, x: T): number { return f(x); }
+/** @ensures result === 300 */
+export function a(): number { return gen(bit, 300); }
+/** @ensures result === 300 */
+export function b(): number { return some(bit, 300); }
+/** @ensures result === 300 */
+export function c(): number { return some(num, 300); }
+`);
+  expect(verified.toSorted()).toEqual(['bit', 'c', 'gen', 'num', 'some']);
+  expect(messages.split('does not say what T is in the type of f')).toHaveLength(3);
+});

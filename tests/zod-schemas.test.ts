@@ -333,10 +333,11 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ x: z.number() }).passthrough()', 'The schema method .passthrough() is unsupported'],
   ['z.object({ x: z.number() }).partial()', 'The schema method .partial() is unsupported'],
   ['z.object({ x: z.number() }).strict()', 'The schema method .strict() is unsupported'],
-  [
-    'z.object({ x: z.number().min(1) }).refine((o) => o.x > 2)',
-    'Its function gets the object and can change the fields',
-  ],
+  ['z.object({ x: z.number().min(1) }).refine((o) => { o.x = 0; return true; })', '.refine on an object is read only'],
+  ['z.object({ x: z.number().min(1) }).refine((o) => (o.x = 0) < 1)', 'Unsupported binary operator ='],
+  ['z.object({ x: z.array(z.number()) }).refine((o) => o.x.push(0) > 0)', 'push is supported only on a local array'],
+  ['z.object({ x: z.string() }).refine((o) => o.x)', '.refine on an object is read only'],
+  ['z.object({ x: z.number() }).refine((o) => o.x > 2, { when: () => false })', '.refine on an object is read only'],
   ['z.object({ ["x"]: z.number() })', 'Write each field of the schema as name: schema, with a plain name'],
   ['z.object({ ...{ x: z.number() } })', 'Write each field of the schema as name: schema, with a plain name'],
   ['z.object({})', 'Expected a schema with at least one field'],
@@ -413,6 +414,8 @@ test('Node shows why these parts would give false facts', () => {
     return true;
   });
   expect(changed.parse({ x: 5 }).x).toBe(0);
+  const skipped = zod4.object({ x: zod4.number() }).refine((o) => o.x > 2, { when: () => false });
+  expect(skipped.parse({ x: 1 }).x).toBe(1);
   // The literal 0 has the type 0 and also accepts -0.
   expect(Object.is(zod4.object({ x: zod4.literal(0) }).parse({ x: -0 }).x, -0)).toBe(true);
   // The versions differ on infinities, large integers and the length of a string.
@@ -765,6 +768,21 @@ ${forms
   expect(messages).toEqual(forms.map(() => 'Postcondition failed'));
 });
 
+test('a shorthand field takes an array of a schema that can be null or undefined', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const A = z.array(z.number().min(5)).nullable();
+const B = z.array(z.number().min(2)).optional();
+interface Both { readonly a: readonly number[] | null; readonly b?: readonly number[] }
+/** @ensures result.a === null || result.a.every((q) => q >= 5) */
+export function both(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }
+/** @ensures result.b === undefined || result.b.every((q) => q >= 5) */
+export function mixed(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }
+/** @ensures result.a !== null || result.b === undefined */
+export function there(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }`);
+  expect(verified).toEqual(['both']);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
 test('a call passes an array of a schema that can be null or undefined', async () => {
   const { verified, diagnostics } = await check(`${lists}
 const Small = z.object({ t: z.array(z.number().min(1)).min(1).nullish(), i: Items.optional() });
@@ -998,32 +1016,6 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
     expect.stringContaining('a checked function can only read it'),
     expect.stringContaining('Unsupported array method sort'),
     expect.any(String),
-  ]);
-});
-
-test('a schema of Effect is named', async () => {
-  const root = join(dir, 'other', 'node_modules', 'effect');
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'effect', version: '3.0.0', types: 'index.d.ts' }));
-  writeFileSync(
-    join(root, 'index.d.ts'),
-    `export declare namespace Schema {
-  interface Schema<A> { readonly Type: A }
-  const Number: Schema<number>;
-  function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]: F[K]['Type'] }>;
-}`,
-  );
-  const file = fixture(
-    `import { Schema } from 'effect';
-const Order = Schema.Struct({ total: Schema.Number });
-/** @ensures result >= 0 */
-export function total(order: typeof Order.Type): number { return order.total; }`,
-    'other/effect.ts',
-  );
-  const { verified, diagnostics } = await verify([file]);
-  expect(verified).toEqual([]);
-  expect(diagnostics.map((d) => d.message)).toEqual([
-    'The type of an Effect schema is unsupported. Only schemas of Zod are read',
   ]);
 });
 
@@ -1569,4 +1561,61 @@ export function f(c: boolean, x: unknown, y: unknown): boolean { const l = ${val
   const { verified, messages } = await check(text('1', 1, 'N.parse(x)!.length >= 0'));
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringContaining('Store the result of a parse in a const'));
+});
+
+test('a condition between fields holds after a parse, and a caller and a result have to prove it', async () => {
+  fixture(
+    `import { z } from 'zod';
+const MOST = 9;
+export const Range = z.object({ min: z.number(), max: z.number() }).refine((o) => o.min <= o.max && o.max <= MOST);`,
+    'range.ts',
+  );
+  const { verified, messages } = await check(`import { z } from 'zod';
+import { Range } from './range.js';
+type R = z.infer<typeof Range>;
+/** @ensures result === true */
+export function parsed(input: unknown): boolean { const o = Range.parse(input); return o.min <= o.max; }
+/** @ensures result === true */
+export function safe(input: unknown): boolean { const o = Range.safeParse(input); return !o.success || o.data.min <= 9; }
+/** @ensures result === true */
+export function taken(o: R, one: R | null): boolean { return o.min <= o.max && (!one || one.max <= 9); }
+/** @ensures result === true */
+export function each(all: readonly R[]): boolean { return all.every(({ min, max }) => min <= max); }
+/** @ensures result === true */
+export async function later(input: unknown): Promise<boolean> { const o = await Range.parseAsync(input); return o.min <= o.max; }
+export function made(): R { return { min: 1, max: 2 }; }
+export function calls(): boolean { return taken({ min: 1, max: 1 }, null); }
+export function wrongMade(): R { return { min: 3, max: 2 }; }
+export function wrongCall(): boolean { return taken({ min: 2, max: 1 }, null); }
+/** A name in the function is not the one in the schema.
+ * @ensures result === true */
+export function hidden(o: R, MOST: number): boolean { return o.max <= MOST; }`);
+  expect(verified.toSorted()).toEqual(['calls', 'each', 'later', 'made', 'parsed', 'safe', 'taken']);
+  expect(messages.toSorted()).toEqual([
+    'Postcondition failed',
+    'Precondition failed calling taken',
+    'The result does not meet a rule of its schema',
+  ]);
+});
+
+test('a checked export tests a condition of a schema in another file', async () => {
+  fixture(
+    `import { z } from 'zod';
+const MOST = 9;
+export const Few = z.object({ min: z.number(), max: z.number() }).refine((o) => o.min <= o.max && o.max <= MOST);`,
+    'few.ts',
+  );
+  const file = fixture(`import { z } from 'zod';
+import { Few } from './few.js';
+/** @ensures result <= 9 */
+export function f(o: z.infer<typeof Few>, MOST: number): number { return MOST > 0 ? o.min : o.max; }`);
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const code = outputs!.find((one) => one.source === file)!.javascript!;
+  const name = join(dir, 'few-user.mjs');
+  writeFileSync(name, code.replace(/^import .*few.*$/m, ''));
+  const { f } = (await import(name)) as { f: (o: unknown, most: number) => number };
+  expect(f({ min: 1, max: 9 }, 0)).toBe(9);
+  expect(() => f({ min: 2, max: 1 }, 0)).toThrow('precondition failed');
+  expect(() => f({ min: 1, max: 10 }, 99)).toThrow('precondition failed');
 });

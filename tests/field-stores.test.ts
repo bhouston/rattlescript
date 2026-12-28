@@ -837,6 +837,28 @@ test.each([
 });
 
 test.each([
+  'const n = v(1); this.box = { n: n };',
+  'const n = v(1); this.box = { n };',
+  'const n = v(1); const b: Box = { n }; this.box = b;',
+  'const n = v(1); const o = { n }; this.box = { ...o };',
+  'this.box = { ...w() };',
+])('finds the wrong result of a function in an object that a field gets: %s', async (store) => {
+  const code = (result: string) => `function v(a: number): number;
+function v(a: string): undefined;
+function v(a: any): any { return ${result}; }
+interface Box { readonly n: number }
+function w(): Box { const n = v(1); return { n }; }
+export class Lamp {
+  box: Box = { n: 1 };
+  fill(): void { ${store} }
+  /** @ensures result <= 0 || result >= 0 || result !== result */
+  read(): number { return this.box.n; }
+}`;
+  expect((await run({ 'main.ts': code("'a'") })).verified).not.toContain('Lamp.read');
+  expect((await run({ 'main.ts': code('1') })).verified).toContain('Lamp.read');
+});
+
+test.each([
   // The function calls itself by another overload.
   [
     "const v: { (a: number): number; (a: string): number } = (a: any): any => (typeof a === 'number' ? v('q') : RESULT);",

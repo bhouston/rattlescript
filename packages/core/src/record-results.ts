@@ -74,6 +74,7 @@ import {
   leaves,
   maybeOf,
   objectLeaves,
+  objectShape,
   padding,
   pairShape,
   presentType,
@@ -93,10 +94,10 @@ import {
   sortedPositions,
   type Declared,
 } from './record-storage.js';
-import { arrayKeys, givesElement, readsResultArray } from './read-keys.js';
+import { arrayKeys, givesElement, givesArrays } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
-import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
+import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './zod-parses.js';
@@ -127,16 +128,19 @@ export function recordResult(
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const given = schemaElement(element, checker, policy);
   if (given) return { ...given, made: true, ...(optional && { optional }) };
-  const shape = taggedShape(element, checker, policy) ?? recordShape(element, checker, policy);
+  const shape =
+    taggedShape(element, checker, policy) ?? objectShape(element, checker, policy, withUnions(checker, policy));
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
 type ObjectResult = NonNullable<Fn['object']>;
 
+/** Whether a field is an array or an object with one. A member of a tagged union has none. */
+const hasArray = (field: Shape[number]) => inputsOf('', [field]).some(({ sort }) => isArray(sort));
+
 /** The paths to the arrays in an object whose types let a caller change them. */
 const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path = ''): string[] =>
-  shape.flatMap(({ name, sort, array }) => {
-    if (!array && typeof sort === 'string') return [];
+  shape.filter(hasArray).flatMap(({ name, sort, array }) => {
     const own = checker.getNonNullableType(checker.getTypeOfSymbol(type.getProperty(name)!));
     if (!array) return changeable(checker, own, sort as Shape, `${path}.${name}`);
     return own.symbol.name === 'ReadonlyArray' ? [] : [`${path}.${name}`];
@@ -151,7 +155,7 @@ export function objectResult(
   node: ts.SignatureDeclaration,
   checker: ts.TypeChecker,
   policy: Policy,
-  claimed = readsResultArray(node, checker),
+  claimed = givesArrays(node, checker),
 ): ObjectResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
   if (!type) return;
@@ -159,10 +163,11 @@ export function objectResult(
   const nil = nilOf(whole);
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  const single = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy) : undefined);
+  const reads = { ...reading(), ...withUnions(checker, policy) };
+  const single = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy, reads) : undefined);
   if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
-  const sort = recordShape(type, checker, policy, { ...reading(), arrays: true });
+  const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
   return { sort, made: changeable(checker, whole, sort) };
 }
@@ -328,7 +333,7 @@ function namedArrays(
   if (!ts.isObjectLiteralExpression(literal)) return [];
   return dataFields(literal).flatMap(([key, value]) => {
     const field = shape.find(({ name }) => name === key);
-    if (!field || (!field.array && typeof field.sort === 'string') || lowering.parts.has(value)) return [];
+    if (!field || !hasArray(field) || lowering.parts.has(value)) return [];
     const at = `${path}.${key}`;
     const wanted = checker.getNonNullableType(checker.getTypeOfSymbol(type.getProperty(key)!));
     if (!field.array)

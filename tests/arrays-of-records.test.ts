@@ -644,7 +644,7 @@ test.each([
   ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types needs a tag'],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'An element of an array with a fixed length must be a number'],
-  ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],
+  ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Of an array inside an element, only the length can be read'],
 ])('%s with %s is rejected', async (params, body, message) => {
   const report = await check(`export function f(${params}): int { ${body} }`);
   expect(report.verified).not.toContain('f');

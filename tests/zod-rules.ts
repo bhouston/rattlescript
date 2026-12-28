@@ -506,6 +506,37 @@ export const forms: { rule: string; type: string; fact: string; more?: string }[
     fact: 'typeof $ === "number" ? $ >= 1 : !Number.isNaN($.getTime())',
     more: 'typeof $ === "number"',
   },
+  // A condition between the fields of an object.
+  {
+    rule: 'z.object({ a: z.number(), b: z.number() }).refine((o) => o.a <= o.b, { message: "order", path: ["b"] })',
+    type: '{ a: number, b: number }',
+    fact: '$.a <= $.b',
+    more: '$.a < $.b',
+  },
+  {
+    rule: 'z.object({ a: z.number(), b: z.number() }).refine(({ a, b }) => a <= b).refine((o) => o.a > 0)',
+    type: '{ a: number, b: number }',
+    fact: '$.a <= $.b && $.b > 0',
+    more: '$.a < $.b',
+  },
+  {
+    rule: 'z.object({ a: z.number(), b: z.number().optional() }).refine((o) => o.b === undefined || o.a <= o.b)',
+    type: '{ a: number, b: number | undefined }',
+    fact: '$.b === undefined || $.a <= $.b',
+    more: '$.b !== undefined',
+  },
+  {
+    rule: 'z.object({ a: z.number(), b: z.number() }).refine((o) => o.a <= o.b).optional()',
+    type: '{ a: number, b: number } | undefined',
+    fact: '$ === undefined || $.a <= $.b',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'z.array(z.object({ a: z.number(), b: z.number() }).refine((o) => o.a <= o.b))',
+    type: '{ a: number, b: number }[]',
+    fact: '$.every((v) => v.a <= v.b)',
+    more: '$.every((v) => v.a < v.b)',
+  },
   { rule: 'z.coerce.date()', type: 'Date', fact: '!Number.isNaN($.getTime())', more: '$.getTime() > 0' },
   { rule: 'z.coerce.number().min(1)', type: 'number', fact: '$ >= 1', more: '$ >= 2' },
   { rule: 'z.coerce.number()', type: 'number', fact: '!Number.isNaN($)', more: '$ >= 1' },
@@ -525,6 +556,9 @@ const scalars = [...Object.values(samples).flat(), null, undefined, '12', '-1', 
 const few = [1, 2, -1, 0, NaN, 'a', 'ab', 'b', null, undefined];
 const objects = [
   ...few.map((a) => ({ a, b: 1 })),
+  { a: 1, b: 2 },
+  { a: 2, b: 1 },
+  { a: NaN, b: 1 },
   { b: 1 },
   { a: [] },
   { a: [1, 2] },
@@ -548,7 +582,7 @@ export const inputs: object[] = [
   ].map((x) => ({ x, unknown: 1 })),
 ];
 
-/** Whether a value has the type, which is a union, an array or an object with the field `a` alone, which can be null or undefined. */
+/** Whether a value has the type, which is a union, an array or an object with the field `a`, and perhaps `b`, which can be null or undefined. */
 export function fits(value: unknown, type: string): boolean {
   const [, whole, nil] = /^(.*[}\]]) \| (null|undefined|null \| undefined)$/.exec(type) ?? [];
   if (whole)
@@ -558,8 +592,11 @@ export function fits(value: unknown, type: string): boolean {
     return Array.isArray(value) && Array.from(value as unknown[]).every((one) => fits(one, element));
   }
   if (type.startsWith('{')) {
-    const given = value as { a?: unknown };
-    return Object.keys(given).every((key) => key === 'a') && fits(given.a, type.slice('{ a: '.length, -' }'.length));
+    const given = value as { a?: unknown; b?: unknown };
+    const [, a, b] = /^\{ a: (.*?)(?:, b: (.*))? \}$/.exec(type)!;
+    if (typeof value !== 'object' || !value || !Object.keys(given).every((key) => key === 'a' || (b && key === 'b')))
+      return false;
+    return fits(given.a, a!) && (!b || fits(given.b, b));
   }
   const kind = value === null ? 'null' : value instanceof Date ? 'Date' : typeof value;
   return type.split(' | ').includes(kind);

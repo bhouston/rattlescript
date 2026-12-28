@@ -45,6 +45,16 @@ export function namesOf(file: ts.SourceFile) {
   return found;
 }
 
+const declarations = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
+/** The identifiers that declare a name in a file. A long list of objects has the same names at each item. */
+function declarationsOf(name: string, file: ts.SourceFile) {
+  const found = declarations.get(file) ?? new Map<string, ts.Identifier[]>();
+  declarations.set(file, found);
+  const all = found.get(name) ?? (namesOf(file).get(name) ?? []).filter(bindingName);
+  found.set(name, all);
+  return all;
+}
+
 // The declaration that a use of a name refers to, or undefined for a global or
 // a name that is declared twice in one scope.
 export function bindingOf(use: ts.Identifier): ts.Identifier | undefined {
@@ -67,7 +77,7 @@ const findBindings = (use: ts.Identifier) => bindingsFrom(use.text, use, use);
  * comment is such code: it is no node of the file, and it is read where its call goes.
  */
 export function bindingsFrom(text: string, from: ts.Node, inside: ts.Node): ts.Identifier[] {
-  const declared = (namesOf(from.getSourceFile()).get(text) ?? []).filter(bindingName);
+  const declared = declarationsOf(text, from.getSourceFile());
   let child = inside;
   // The function that has the decorator which contains the use. The decorator runs outside it.
   let decorated: ts.Node | undefined;

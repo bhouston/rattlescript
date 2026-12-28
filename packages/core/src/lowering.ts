@@ -31,7 +31,7 @@ import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, Wh
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
-import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
+import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
@@ -53,7 +53,7 @@ export interface Mode {
   readonly inContract?: boolean;
   /** In `assert(...)`. Unlike a contract, it can call a verified function. */
   readonly inAssertion?: boolean;
-  /** In the test of a loop. It is as pure as a contract, but it runs, so nothing proof-only is allowed. */
+  /** In the test of a loop. It changes nothing, but it runs. So it can call functions, and nothing proof-only is allowed. */
   readonly loopTest?: boolean;
   /** Evaluated for every index of a range or an array. */
   readonly quantified?: boolean;
@@ -687,9 +687,7 @@ export class Lowering {
     const set = this.spreadSet(node);
     if (set) return this.listName(set) ?? this.nameOf(set);
     const id = plainName(node);
-    const binding = ts.isShorthandPropertyAssignment(id.parent)
-      ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
-      : this.checker.getSymbolAtLocation(id);
+    const binding = valueSymbol(id, this.checker);
     return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
   }
 
@@ -697,7 +695,7 @@ export class Lowering {
   missing(node: ts.Expression): string | undefined {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
-    const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
+    const symbol = ts.isIdentifier(id) && valueSymbol(id, this.checker);
     const part = this.parts.get(node);
     const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
@@ -817,7 +815,7 @@ export class Lowering {
         // TypeScript does not say that a key of an index signature can be absent, so it does not narrow the type either.
         const symbol = ts.isPropertyAccessExpression(at)
           ? this.checker.getTypeAtLocation(at.expression).getProperty(id.text)
-          : this.checker.getSymbolAtLocation(id);
+          : valueSymbol(id, this.checker);
         const known = symbol && missable(this.checker.getTypeOfSymbol(symbol));
         if (!known || missable(this.checker.getTypeAtLocation(at)) || ts.isNonNullExpression(at.parent)) return false;
       }

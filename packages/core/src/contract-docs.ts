@@ -55,6 +55,9 @@ const literal: Replace = (node) => {
   return text.replaceAll('*/', '*\\/');
 };
 
+/** The code of a node in a form that a comment can hold, with the same meaning: no comments, and escapes in literals. */
+export const commentText = (node: ts.Node) => print(node, literal);
+
 const markers = new Map([
   ['__rattlescript_requires', 'requires'],
   ['__rattlescript_ensures', 'ensures'],
@@ -74,7 +77,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
     return print(node, (child) => {
       if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
       if (ts.isTypeLiteralNode(child)) return record(child.members);
-      if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return;
+      if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return literal(child);
       // The definition replaces the name, also if it is in another .rts file.
       const type = resolveSymbol(child.typeName, checker)?.declarations?.find(
         (d) => (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d)) && isNative(d.getSourceFile()),
