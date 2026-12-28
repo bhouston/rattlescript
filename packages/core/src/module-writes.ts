@@ -715,10 +715,22 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
     if (ts.isIdentifier(node)) writes.bindings.add(node.text);
     else if (isAccess(node)) {
-      const key = accessKey(node)?.text;
-      if (key === '__proto__') unknownNames(node.expression, true);
-      else if (key !== undefined) property(key, node.expression, value);
-      else writes.computed.push(node.expression);
+      const record = (key: string) => {
+        if (key === '__proto__') unknownNames(node.expression, true);
+        else property(key, node.expression, value);
+      };
+      if (ts.isPropertyAccessExpression(node)) return record(node.name.text);
+      const key = constantKey(node.argumentExpression);
+      if (key !== undefined) return record(key);
+      // A write using a literal union can replace any member named by it.
+      const index = unwrap(node.argumentExpression);
+      const binding = ts.isIdentifier(index) && bindingOf(index)?.parent;
+      const type = binding && (ts.isVariableDeclaration(binding) || ts.isParameter(binding)) && binding.type;
+      if (type) {
+        for (const part of ts.isUnionTypeNode(type) ? type.types : [type])
+          if (ts.isLiteralTypeNode(part) && ts.isStringLiteralLike(part.literal)) record(part.literal.text);
+      }
+      writes.computed.push(node.expression);
     } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach((item) => target(item, 'unseen'));
     else if (ts.isSpreadElement(node)) target(node.expression, 'unseen');
     else if (ts.isBinaryExpression(node)) target(node.left, 'unseen');

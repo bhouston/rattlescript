@@ -4497,3 +4497,66 @@ new Unchecked().ignore(new Other());`,
   expect(good.diagnostics).toEqual([]);
   expect(good.verified).toContain('H.f');
 });
+
+test('a constant key or a literal union can replace a method that a proof calls', async () => {
+  const lamp = `export class Lamp {
+  on: boolean = false;
+  /** @ensures this.on */
+  light(): void { this.on = true; }
+  other(): void {}
+}
+export class Room {
+  lamp: Lamp = new Lamp();
+  /** @ensures this.lamp.on */
+  enter(): void { this.lamp.light(); }
+}`;
+  const run = (key: string) =>
+    check({
+      name: 'method replacement',
+      ext: 'ts',
+      source:
+        lamp +
+        `
+export function run(room: Room, pick: boolean): boolean {
+  ${key}
+  room.lamp[name] = () => {};
+  room.enter();
+  return room.lamp.on;
+}`,
+    });
+  const good = await run("const name = 'other';");
+  expect(good.verified).toContain('Room.enter');
+  for (const key of [
+    "const name = 'light';",
+    "const name: 'light' = 'light';",
+    "const name: 'light' | 'other' = pick ? 'light' : 'other';",
+  ]) {
+    const bad = await run(key);
+    expect(bad.verified).not.toContain('Room.enter');
+    expect(bad.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Lamp.light may be replaced'));
+  }
+});
+
+test('a write through a constant key can replace a Set method', async () => {
+  const run = (write: string) =>
+    check({
+      name: 'Set method replacement',
+      ext: 'ts',
+      source: `export class Room {
+  names: Set<string> = new Set();
+  /** @ensures this.names.has(name) */
+  enter(name: string): void { this.names.add(name); }
+}
+export function run(room: Room): boolean {
+  ${write}
+  room.enter('a');
+  return room.names.has('a');
+}`,
+    });
+  expect((await run('')).verified).toContain('Room.enter');
+  const bad = await run("const key: 'has' = 'has'; room.names[key] = () => false;");
+  expect(bad.verified).not.toContain('Room.enter');
+  expect(bad.diagnostics.map((d) => d.message)).toContainEqual(
+    expect.stringContaining('can replace a method of a Set'),
+  );
+});
