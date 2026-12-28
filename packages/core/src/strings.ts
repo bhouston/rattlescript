@@ -296,6 +296,8 @@ export function stringOperation(
       const { found, before } = firstMatch(ctx, s, regex!, define);
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
+    case 'toFixed':
+      throw new Error('The engine evaluates numeric formatting');
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
   }

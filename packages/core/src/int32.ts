@@ -150,6 +150,20 @@ export function compareWords(op: string, a: IntegerTerm, b: IntegerTerm, prefer:
   const literal = (x: IntegerTerm) => ctx.isIntVal(x.z);
   if (!a.word?.native && !b.word?.native && !(prefer && (exact(a) || literal(a)) && (exact(b) || literal(b)))) return;
   if (!exact(a) && !exact(b)) return;
+  // A word equals an arbitrary integer exactly when the integer fits the
+  // interpretation of the word and their low bits agree. Keeping these
+  // tests separate lets Z3 solve mask identities without a signed extension.
+  if ((op === '===' || op === '!==') && !exact(a) !== !exact(b)) {
+    const [known, other] = exact(a) ? [a, b] : [b, a];
+    if (!literal(other)) {
+      const lower = exact(known) === 'int32' ? -(2 ** 31) : 0;
+      const equal = other.z
+        .ge(lower)
+        .and(other.z.lt(lower + 2 ** 32))
+        .and(toWord(known).eq(toWord(other)));
+      return op === '===' ? equal : equal.not();
+    }
+  }
   // 34 bits hold every int32, every uint32 and one value beyond each end.
   const wide = (x: IntegerTerm): BitVec => {
     if (exact(x)) return exact(x) === 'int32' ? toWord(x).signExt(2) : toWord(x).zeroExt(2);

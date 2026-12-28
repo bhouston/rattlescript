@@ -18,7 +18,7 @@ import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
-import { toText, untested, type Typed } from './scalar.js';
+import { numeric, toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -376,12 +376,10 @@ function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
-/**
- * Whether a call is `x.toString()` with a method that only the default library declares. A scalar then has the text
- * of `String(x)`.
- */
+// Allow only methods declared exclusively in the standard library.
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'toString' || args.length) return false;
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  if (callee.name.text !== 'toFixed' && (callee.name.text !== 'toString' || args.length)) return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
   return !!found?.length && found.every(builtIn);
 }
@@ -494,6 +492,29 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const regex = parsed(tested.text, access.expression);
     const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
     return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
+  }
+  if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toFixed' && builtInText(call, checker)) {
+    if (
+      ts.isOptionalChain(call) ||
+      call.typeArguments ||
+      call.arguments.length > 1 ||
+      call.arguments.some(ts.isSpreadElement)
+    )
+      fail(node, 'Expected number.toFixed() or number.toFixed(digits)');
+    const receiver = lowering.expression(access.expression, scope, mode);
+    const precision = call.arguments.at(0);
+    const digits = precision && lowering.expression(precision, scope, mode);
+    if (!numeric(receiver.sort) || (digits && !numeric(digits.sort)))
+      fail(node, 'toFixed requires a numeric receiver and numeric precision');
+    return {
+      sort: 'string',
+      expr: {
+        loc,
+        kind: 'string',
+        method: 'toFixed',
+        args: [receiver.expr, digits?.expr ?? { kind: 'literal', loc, value: 0 }],
+      },
+    };
   }
   if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString') {
     if (ts.isOptionalChain(call))

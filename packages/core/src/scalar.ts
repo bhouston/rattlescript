@@ -160,6 +160,7 @@ export function scalar(
   expression: (node: ts.Expression) => Typed,
   condition: (node: ts.Expression) => Expr,
   fail: (node: ts.Node, message: string) => never,
+  exactDivision = false,
 ): Typed | undefined {
   if (ts.isParenthesizedExpression(node)) return expression(node.expression);
   if (ts.isBigIntLiteral(node)) {
@@ -228,6 +229,7 @@ export function scalar(
       float64,
       mixed,
       fail,
+      exactDivision,
     );
   }
   if (ts.isConditionalExpression(node)) {
@@ -405,6 +407,7 @@ export function binary(
   float64: boolean,
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
+  exactDivision = false,
 ): Typed {
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
@@ -497,6 +500,16 @@ export function binary(
         (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
     );
   }
+  if (
+    op === '/' &&
+    sort === 'number' &&
+    !mixed &&
+    exactDivision &&
+    b.expr.kind === 'literal' &&
+    typeof b.expr.value === 'number' &&
+    b.expr.value > 0
+  )
+    return { sort, expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
   const left = convert(a, sort, leftNode, fail),

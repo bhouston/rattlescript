@@ -3077,7 +3077,7 @@ class Execution {
             if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
               return bool(fp.classify('isNaN', upper).not());
           }
-          const rounded = fp.compare(e.op, a.z, b.z);
+          const rounded = fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
@@ -3211,6 +3211,21 @@ class Execution {
               const magnitude = abs(a.z).mod(abs(b.z));
               const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
               return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+            }
+            if (
+              a.sort === 'number' &&
+              e.right.kind === 'literal' &&
+              typeof e.right.value === 'number' &&
+              e.right.value > 0
+            ) {
+              // For a positive integer divisor an exact quotient is itself a safe integer.
+              // Its zero, if any, has the sign of the dividend.
+              this.queries.push({
+                loc,
+                message: 'Unsupported division: the quotient may not be an integer',
+                formula: path.and(a.z.mod(b.z).neq(0)),
+              });
+              return { sort: 'number', z: a.z.div(b.z), negativeZero: minusZero(a) };
             }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
             this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
@@ -3449,6 +3464,23 @@ class Execution {
         return { sort: 'number', z, negativeZero };
       }
       case 'string': {
+        if (e.method === 'toFixed') {
+          const x = evaluate(e.args[0]!);
+          const digits = evaluate(e.args[1]!);
+          if ((x.sort !== 'number' && x.sort !== 'float64') || (digits.sort !== 'number' && digits.sort !== 'float64'))
+            throw new Unsupported(loc, 'Expected numbers in toFixed');
+          // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
+          const invalid = digits.z.le(-1).or(digits.z.ge(101));
+          this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
+          // Keep equal calls consistent, but leave the actual digits unspecified.
+          const { ctx } = this;
+          const z = ctx.Function.declare('#toFixed', x.z.sort, digits.z.sort, ctx.String.sort()).call(
+            x.z,
+            digits.z,
+          ) as Seq;
+          this.fresh++;
+          return { sort: 'string', z: ctx.If(z.length().gt(0), z, ctx.String.val('0')) };
+        }
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
         if (e.method === 'test') {

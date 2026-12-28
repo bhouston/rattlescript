@@ -144,12 +144,14 @@ The first three types emit as `number` in declarations. They introduce no runtim
 ### Arithmetic and conversions
 
 - In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
-- Integer division with `/` produces binary64, except inside rounding (see [below](#integer-division)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- In mixed mode, integer division with `/` produces binary64, except inside rounding (see [below](#integer-division)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
 - An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
 - An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
 - Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. The only floating-point remainder is [`x % 1`](#integer-division). Complex conversions can reach the solver limit.
 
 ### Integer division
+
+In safe-integer mode, a function body can divide by a positive integer literal when the dividend is an exact multiple. For example, both divisions in `u % 2 === 0 ? u / 2 : -(u + 1) / 2` are exact. As usual, `u + 1` must stay in range. Each division must pass a divisibility check on every path that reaches it. Use explicit rounding for fractional quotients. This form is unavailable in contracts and array callbacks.
 
 Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 

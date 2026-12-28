@@ -347,7 +347,9 @@ export function label(n: int): string {
 }
 ```
 
-An `int` or bigint converts without conditions. A plain `number` is binary64 by default and may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition. Non-integer values are not modeled. `toString(radix)` and `toFixed` are unsupported. So is `toString()` on an object, or on a value that can be `null` or `undefined`: compare it with them first. A boolean converts to `"true"` or `"false"`.
+An `int` or bigint converts without conditions. A plain `number` is binary64 by default and may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition. Non-integer values are not modeled. `toString(radix)` is unsupported. So is `toString()` on an object, or on a value that can be `null` or `undefined`: compare it with them first. A boolean converts to `"true"` or `"false"`.
+
+For a numeric receiver, `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string even for NaN or infinity. The numeric precision must be between 0 and 100 inclusive after truncating toward zero. An omitted precision or NaN means zero. The checker verifies this range and treats the resulting text as unknown, so you can prove `result.length > 0` but cannot rely on specific decimal digits.
 
 Facts that mix the digits of a symbolic integer with other string operations can exceed the solver budget. Bounding the sign helps. For example, a length bound on `String(n)` proves or fails quickly for `n < 0`, but may be inconclusive across both signs.
 
