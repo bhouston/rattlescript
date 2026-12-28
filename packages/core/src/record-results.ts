@@ -939,13 +939,16 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
 export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, lower?: () => Stmt[]): Stmt[] {
   const before: Stmt[] = [];
   const early: Early[] = [];
-  const name = (node: ts.Expression): boolean => {
-    const made: Stmt[] = [];
-    const part = chained(lowering, scope, made)(node);
-    if (!part) return false;
+  const keep = (node: ts.Expression, part: Source, made: Stmt[]) => {
     before.push(...made);
     lowering.parts.set(node, part);
     early.push({ node, name: part.records?.name ?? part.name, values: [...statements(made)].flatMap(expressions) });
+  };
+  const nameArray = (node: ts.Expression): boolean => {
+    const made: Stmt[] = [];
+    const part = chained(lowering, scope, made)(node);
+    if (!part) return false;
+    keep(node, part, made);
     return true;
   };
   const visit = (node: ts.Node): void => {
@@ -956,22 +959,31 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
       // A read in a larger expression has no proof that there is an array.
       if (node !== given && lowering.optionalArrays.has(name)) fail(node, unnamedParse);
       const array = path.array && firstField(path);
-      before.push(...made);
-      lowering.parts.set(node as ts.Expression, { name: array ? array.name : name, records: path });
-      early.push({ node: node as ts.Expression, name, values: [...statements(made)].flatMap(expressions) });
+      keep(node as ts.Expression, { name: array ? array.name : name, records: path }, made);
       return;
     }
     if (ts.isOptionalChain(node)) return visit(node.expression);
+    if (ts.isPropertyAccessExpression(node)) {
+      const call = plainName(node.expression);
+      const object = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn.object;
+      if (object && !object.nil && object.sort.some((field) => field.array && field.name === node.name.text)) {
+        // Keep the whole result of make(x).items so the array and its presence come from the same call.
+        const name = hidden(lowering, 'part');
+        const { path, made } = created(lowering, call, name, scope)!;
+        keep(call, { name, records: path }, made);
+        return;
+      }
+    }
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
-    if (read && makesArray(lowering, node.expression) && name(node.expression))
+    if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
     ts.forEachChild(node, visit);
   };
   const whole = makesArray(lowering, given);
   if (!lower) {
-    if (whole) name(given);
+    if (whole) nameArray(given);
     return before;
   }
   if (!whole && !lowering.methods) visit(given);

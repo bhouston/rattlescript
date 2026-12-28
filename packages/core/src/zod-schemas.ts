@@ -6,6 +6,7 @@ import { isDate, arrayType, literalText, nilOf, type Policy } from './declared-s
 import { decodeCall, decodesWith, effectParts, readEffect } from './effect-schemas.js';
 import { isNullable, nullable, presenceOf } from './ir.js';
 import type { Expr, Location, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
+import { fromZod, schemaCall, schemaConst } from './schema-calls.js';
 import { resolveSymbol } from './module-scope.js';
 import { predicate } from './numeric-refinement.js';
 import {
@@ -75,8 +76,6 @@ import { fail, location, Unsupported } from './unsupported.js';
 // the rules before it never saw. Only the field with such a schema has no value then: the schema of a field gets the
 // value of that field alone. tests/zod-schemas.test.ts runs both versions against each fact.
 
-const fromZod = (symbol: ts.Symbol | undefined) => schemaPackage(symbol) === 'zod';
-
 /** Whether an entry of the package is Zod 4 before `4.minor.patch`. Versions of Zod 3.25 have Zod 4.0.0 as `zod/v4`. */
 function before({ file, version }: { file: string; version?: unknown }, least: readonly [number, number]): boolean {
   const [major, minor, patch] = String(version).split('.').map(Number) as [number, number, number];
@@ -90,18 +89,6 @@ export const sharesDefaults = (entry: { file: string; version?: unknown }) => be
  * as other code can do while `parseAsync` waits.
  */
 export const losesRules = (entry: { file: string; version?: unknown }) => before(entry, [0, 6]);
-
-/** The top-level `const` with an initializer that a name stands for, also through an import. */
-function schemaConst(name: ts.Node, checker: ts.TypeChecker): ts.VariableDeclaration | undefined {
-  if (!ts.isIdentifier(name)) return;
-  const d = resolveSymbol(name, checker)?.valueDeclaration;
-  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isIdentifier(d.name)) return;
-  if (!ts.isVariableDeclarationList(d.parent)) return;
-  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  const statement = d.parent.parent;
-  if (!ts.isVariableStatement(statement) || !ts.isSourceFile(statement.parent)) return;
-  return d.getSourceFile().isDeclarationFile ? undefined : d;
-}
 
 const supported = 'z.object, z.array, z.number, z.string, z.boolean, z.bigint, z.date, z.literal, z.enum and z.union';
 
@@ -823,15 +810,6 @@ export const unnamedParse =
 
 const parses = ['parse', 'safeParse', 'decodeUnknownSync'];
 const waitingParses = ['parseAsync', 'safeParseAsync'];
-
-/** The call of a method of a schema, as in `Order.parse(input)`. */
-function schemaCall(node: ts.Node, checker: ts.TypeChecker) {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
-  const { expression: receiver, name } = node.expression;
-  if (!schemaConst(receiver, checker)) return;
-  const symbol = checker.getSymbolAtLocation(name);
-  return fromZod(symbol) ? { call: node, receiver, symbol: symbol!, method: name.text } : undefined;
-}
 
 /** The call in `Schema.parse(x)`, `Schema.safeParse(x)`, `await Schema.parseAsync(x)` or `await Schema.safeParseAsync(x)`. */
 export function parseCall(node: ts.Node, checker: ts.TypeChecker) {
