@@ -1,3 +1,4 @@
+import { validIntegerBounds } from './verified-es.js';
 import { withinDomain, validReadWidth, validEncodingWidth } from './verified-ranges.js';
 import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
@@ -329,8 +330,7 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         if (tagsOnType.length !== 1 || tag.tagName.text !== 'elements' || !bounds)
           reject(node, 'Expected @elements min max');
         const { min, max } = bounds;
-        if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
-          reject(node, 'Invalid element range');
+        if (!validIntegerBounds(min, max)) reject(node, 'Invalid element range');
         lib.elements = { min, max };
       }
       let hasIndex = false;
@@ -431,8 +431,7 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         const pair = rangeTag ? typeof range === 'string' && rangePair(range) : domain;
         if (!pair) reject(member, 'Expected @range min max');
         const { min, max } = pair;
-        if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max)
-          reject(member, 'Invalid safe integer range');
+        if (!validIntegerBounds(min, max)) reject(member, 'Invalid safe integer range');
         if (domain && !withinDomain(min, max, domain.min, domain.max)) reject(member, 'Range exceeds declared type');
         const rangeCount = rangeTag ? 1 : 0;
         if (ts.isPropertySignature(member)) {

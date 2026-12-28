@@ -238,6 +238,76 @@
     }
   },
   {
+    "key": "core/src/verified-es.js",
+    "name": "validIntegerBounds",
+    "clauses": ["complete", "ordered", "safe"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "integerInRange",
+    "clauses": ["complete", "contained", "integral"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validNormalizedValue",
+    "clauses": ["complete", "finite", "magnitude", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.isFinite"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 5
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validSchemaLength",
+    "clauses": ["complete", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validQueryLimit",
+    "clauses": ["complete", "positive"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
     "key": "core/src/verified-ranges.js",
     "name": "fitsWindow",
     "clauses": ["bounds", "complete", "fits"],

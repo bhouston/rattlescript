@@ -1,3 +1,4 @@
+import { validQueryLimit } from './verified-es.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { hasContractTag, trustedBodies } from './contract-expression.js';
@@ -1277,7 +1278,7 @@ function warnNumbers({ program, options, sourceHost, native, parsedSource }: Loa
 function validate(paths: string[], build: boolean, config: Options) {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
-    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 2147483647))
+    if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
   const mode = config.numericMode ?? 'mixed';

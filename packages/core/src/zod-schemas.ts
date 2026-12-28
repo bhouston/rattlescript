@@ -1,3 +1,4 @@
+import { validSchemaLength } from './verified-es.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
@@ -191,7 +192,7 @@ function lengths(method: string, call: ts.CallExpression): [least?: number, most
   if (method === 'nonempty') return values(call, 0) ? [1] : [];
   if (method !== 'min' && method !== 'max' && method !== 'length') return;
   const limit = numberOf(values(call, 1)?.[0]);
-  if (limit === undefined || !Number.isSafeInteger(limit) || limit < 0 || limit > 2 ** 31) return [];
+  if (limit === undefined || !validSchemaLength(limit)) return [];
   return [method === 'max' ? undefined : limit, method === 'min' ? undefined : limit];
 }
 

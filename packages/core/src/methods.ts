@@ -1,3 +1,4 @@
+import { integerInRange } from './verified-es.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
@@ -2692,7 +2693,7 @@ function excludes(type: Member, value: ts.Expression) {
   const literal = negative ? value.operand : value;
   if (!ts.isNumericLiteral(literal)) return false;
   const number = Number(literal.text) * (negative ? -1 : 1);
-  return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
+  return !!domain && !integerInRange(number, domain.min, domain.max);
 }
 
 /**

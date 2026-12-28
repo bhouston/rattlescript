@@ -1,3 +1,4 @@
+import { integerInRange } from './verified-es.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -323,7 +324,7 @@ function closedValue(node: ts.Expression): number {
 /** Whether a number is a value of a numeric type. */
 function fits(value: number, type: string) {
   const domain = integerDomain(type);
-  if (domain) return Number.isInteger(value) && domain.min <= value && value <= domain.max;
+  if (domain) return integerInRange(value, domain.min, domain.max);
   if (type === 'float32') return Object.is(Math.fround(value), value);
   return Number.isFinite(value) && (type === 'FiniteNumber' || (0 <= value && value <= 1));
 }
