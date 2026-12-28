@@ -1260,3 +1260,57 @@ test.each([
     expect(report.verified).toHaveLength(expected.length ? 0 : 1);
   },
 );
+
+test('a type error behind a global variable stops only contracts that use that name', async () => {
+  const files = {
+    'tsconfig.json': config({ strict: false }),
+    'good.ts': id1,
+    'box.ts': 'export class Box { name: string = null; }',
+    'hooks.ts': `import type { Box } from './box.js';
+declare global { var __BOX__: Box | undefined; var __COUNT__: number; }
+export const x = 1;`,
+    'other.ts': `import { Box } from './box.js';
+export function make() { return new Box(); }
+/** @ensures Object.is(result, a + a) */
+export function twice(a: number): number { return a + a; }
+/** @ensures Object.is(result, a) */
+export function count(a: (typeof globalThis)['__COUNT__']): number { return a; }
+`,
+  };
+  expect(await check(files, {}, { contractsOnly: true })).toMatchObject({
+    verified: ['count', 'id', 'twice'],
+    messages: [],
+  });
+  const users = `/** @ensures result === b */
+export function use(b: NonNullable<typeof __BOX__>['name']): string { return b; }
+/** @ensures result === b */
+export function qualified(b: NonNullable<typeof globalThis.__BOX__>['name']): string { return b; }
+/** @ensures result === b */
+export function indexed(b: NonNullable<(typeof globalThis)['__BOX__']>['name']): string { return b; }
+/** @ensures result === b */
+export function browser(b: NonNullable<(typeof window)['__BOX__']>['name']): string { return b; }
+type Key = '__BOX__';
+/** @ensures result === b */
+export function alias(b: NonNullable<(typeof globalThis)[Key]>['name']): string { return b; }`;
+  const withUsers = { ...files, 'other.ts': files['other.ts'] + users };
+  expect(await check(withUsers, {}, { contractsOnly: true })).toMatchObject({
+    verified: ['count', 'id', 'twice'],
+    messages: ['use', 'qualified', 'indexed', 'browser', 'alias'].map((name) =>
+      expect.stringContaining(`${name} uses code with a type error. TS2322`),
+    ),
+  });
+  expect(
+    await check({ ...withUsers, 'box.ts': "export class Box { name: string = ''; }" }, {}, { contractsOnly: true }),
+  ).toEqual({
+    verified: ['alias', 'browser', 'count', 'id', 'indexed', 'qualified', 'twice', 'use'],
+    messages: [],
+  });
+  const array = files['hooks.ts'].replace(
+    'declare global {',
+    'declare global { interface Array<T> { extra: typeof __BOX__ }',
+  );
+  expect(await check({ ...files, 'hooks.ts': array }, {}, { contractsOnly: true })).toEqual({
+    verified: [],
+    messages: [expect.stringContaining('global uses code with a type error. TS2322')],
+  });
+});

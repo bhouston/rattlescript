@@ -154,6 +154,7 @@ export class MethodSources {
     readonly overridden?: ClassInputs['overridden'],
     /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
     readonly mayDerive?: ClassInputs['mayDerive'],
+    readonly indirectStores?: ClassInputs['indirectStores'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

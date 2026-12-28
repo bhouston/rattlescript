@@ -203,7 +203,7 @@ function growsFrom(type: ts.Type, before: ts.Type[], checker: ts.TypeChecker): n
 }
 
 /** The type of what a function gets at a place, also for a rest parameter. */
-function parameterAt({ parameters }: ts.Signature, i: number, checker: ts.TypeChecker) {
+export function parameterAt({ parameters }: ts.Signature, i: number, checker: ts.TypeChecker) {
   const parameter = parameters[Math.min(i, parameters.length - 1)];
   const d = parameter?.valueDeclaration;
   const type = parameter && checker.getTypeOfSymbol(parameter);

@@ -528,6 +528,35 @@ test.each<[string, string[]]>([
   else expect(problems).toEqual([]);
 });
 
+test.each([
+  'function low(...xs: D[]) { set(xs[0]!, "n"); } const go: (q: Q) => void = low;',
+  'function low(xs: D[]) { set(xs[0]!, "n"); } const go: (xs: Q[]) => void = low;',
+  'function low(o: { a: D }) { set(o.a, "n"); } const go: (o: { a: Q }) => void = low;',
+  'function get(q: Q): Q { return q; } const go: (q: Q) => D = get;',
+  'const methods = { low(o: D) { set(o, "n"); } }; const go: { low(q: Q): void } = methods;',
+  'interface I { low(q: Q): void } class C implements I { low(o: D) { set(o, "n"); } }',
+  'class B { low(_q: Q) {} } class C extends B { override low(o: D) { set(o, "n"); } }',
+  'class C { constructor(o: D) { set(o, "n"); } } const make: new (q: Q) => C = C;',
+])('a callback can pass a field to a dictionary writer: %s', async (code) => {
+  const run = (key: string) =>
+    check({
+      'a.ts':
+        nested +
+        `
+type Q = { ${key}: number };
+type D = Record<string, number>;
+${set}
+${code}
+`,
+    });
+  const bad = await run('n');
+  expect(bad.verified).not.toContain('User.read');
+  expect(bad.problems).toContainEqual(contains('Cannot use the invariant of Outer'));
+  const good = await run('z');
+  expect(good.verified).toContain('User.read');
+  expect(good.problems).toEqual([]);
+});
+
 test('an invariant is not used if JavaScript that is not checked can break it through an object with any keys', async () => {
   const type = (at: string, code: string) => `/** @param {${at}} c */\nexport function g(c) { ${code} }\n`;
   const js = counter.replace('count: number', 'count').replace('get(): number', 'get()');
