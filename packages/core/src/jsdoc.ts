@@ -1,3 +1,4 @@
+import { clauseSyntax } from './clause-syntax.js';
 import { notificationTag } from './notifications.js';
 import type { MethodFields } from './field-access.js';
 import {
@@ -12,6 +13,7 @@ import {
   expressionExpected,
   inBody,
   loopMarkers,
+  normalizeClause,
   operations,
   quantifierEdits,
   quantifiers,
@@ -280,19 +282,20 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       const raw = comment ? bodyClause(tag) : input.slice(tag.tagName.end, tag.end);
       const value = comment ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
-      let expr = value.slice(assigned.length).replace(/;$/, '').trimEnd();
+      let clause = clauseSyntax(normalizeClause(value.slice(assigned.length)), tag);
       const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
       if (
         !leading ||
         !raw.startsWith(value, leading.length) ||
-        !tagExpression(expr) ||
+        !tagExpression(clause) ||
         (kind === 'snapshot' && !assigned)
       ) {
         if (!method && !comment) return { malformed: tag };
         // Lowering rejects a call without an argument, and with it only this method.
-        expr = '';
+        clause = clauseSyntax('');
       }
 
+      const expr = clause.text;
       const at = body
         ? body.getStart() + (concise ? 0 : 1)
         : !comment
@@ -336,7 +339,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       if (kind === 'assert') text += '(';
       const end = kind === 'assert' ? ') ? true : false);' : ');';
       const expression = text.length;
-      const edits = [...contractEdits(expr), ...(projected ? quantifierEdits(expr, prefix) : [])].toSorted(
+      const edits = [...contractEdits(clause), ...(projected ? quantifierEdits(clause, prefix) : [])].toSorted(
         (a, b) => a.start - b.start,
       );
       let from = 0;
