@@ -1,5 +1,3 @@
-import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import type { Diagnostic, Report } from './ir.js';
 import { analyze } from './pipeline.js';
 import type { replayPlan } from './regression.js';
@@ -37,6 +35,7 @@ type Plan = ReturnType<typeof replayPlan>;
 /** The child runs with the user's permissions. File descriptor 3 keeps the report separate from project output. */
 export function replayCounterexample(file: string, plan: Plan, timeout: number): ReplayObservation {
   if (plan.reason !== undefined) return { status: 'skipped', reason: plan.reason };
+  const { pathToFileURL } = process.getBuiltinModule('node:url');
   const input = `
 import { writeFileSync } from 'node:fs';
 import { inspect } from 'node:util';
@@ -62,6 +61,8 @@ try {
   writeFileSync(3, JSON.stringify({ status: 'error', reason: String(error) }));
 }
 `;
+  // Load Node's process runner only for explicit replays. The static verifier also runs in the browser.
+  const { spawnSync } = process.getBuiltinModule('node:child_process');
   const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module'], {
     input,
     timeout,
