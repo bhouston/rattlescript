@@ -166,7 +166,12 @@ export function collectAssumptions(
       ...numericAssumptions(policy),
       parameters: [
         ...(fn.callback
-          ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
+          ? [
+              {
+                name: fn.callback,
+                sort: fn.callbackContract?.name ?? (fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt'),
+              },
+            ]
           : []),
         ...Object.entries(fn.functions ?? {}).map(([parameter, { promise }]) => ({
           name: parameter,

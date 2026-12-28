@@ -3710,6 +3710,18 @@ class Execution {
         // Each invocation can make a different jump. Even inlining the helper
         // must not specialize it to the concrete function supplied by a caller.
         const z = this.ctx.Int.const('increase' + this.fresh++);
+        if (e.contract) {
+          const { name, input: formal, ensures } = e.contract;
+          const scope: Env = new Map([[formal, input]]);
+          const domain = this.preconditions(e.contract, scope, path, loc);
+          const result = { sort: 'bigint' as const, z };
+          scope.set('result', result);
+          const facts = ensures.map((condition) => predicate(this.clause(condition, scope, domain), loc));
+          this.satisfiable(e.contract, facts, domain, loc);
+          for (const holds of facts)
+            this.queries.push({ source: { kind: 'callback', name }, assume: domain.implies(holds) });
+          return result;
+        }
         this.queries.push({
           source: { kind: 'callback', name: 'IncreasingBigInt' },
           assume: path.implies(z.gt(input.z)),
@@ -4453,7 +4465,7 @@ class Execution {
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
-  private satisfiable(fn: Fn, facts: Bool[], path: Bool, loc: Location) {
+  private satisfiable(fn: Pick<Fn, 'name'>, facts: Bool[], path: Bool, loc: Location) {
     if (!facts.length) return;
     this.queries.push({
       loc,
@@ -4511,6 +4523,29 @@ class Execution {
     }
     const reached = new Map<Expr, Bool>();
     path = this.preconditions(fn, env, path, call, reached);
+    // A candidate must admit the alias's entire domain, even when a particular caller uses only part of it.
+    const owed = call
+      ? undefined
+      : fn.callbackObligations?.map(({ contract, loc: at }) => {
+          const input = args[0];
+          if (input.sort !== 'bigint') throw new Unsupported(at, 'Expected bigint callback');
+          const scope: Env = new Map([[contract.input, input]]);
+          const domain = this.preconditions(contract, scope, entry);
+          if (contract.requires.length)
+            this.queries.push({
+              loc: at,
+              message: 'Unsatisfiable callback preconditions: ' + contract.name,
+              formula: domain,
+              expectSat: true,
+            });
+          if (fn.requires.length)
+            this.queries.push({
+              loc: at,
+              message: 'Callback obligation failed: ' + fn.name + ' requires more than ' + contract.name,
+              formula: domain.and(path.not()),
+            });
+          return { domain, scope, contract, at };
+        });
     const feasible = path;
     const assumed = this.live.length;
     const satisfiable = () =>
@@ -4811,6 +4846,19 @@ class Execution {
     for (const live of passed) {
       path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
       if (live.object === made) this.live.push({ ...live, since: [{ holds: path }] });
+    }
+    for (const { domain, scope, contract, at } of owed ?? []) {
+      scope.set('result', result);
+      const permitted = path.and(domain);
+      for (const condition of contract.ensures) {
+        const holds = predicate(this.clause(condition, scope, permitted), at);
+        this.queries.push({
+          loc: at,
+          message: 'Callback obligation failed: ' + fn.name + ' must satisfy ' + contract.name,
+          formula: permitted.and(holds.not()),
+          result,
+        });
+      }
     }
     if (!call && fn.growthObligation) {
       const input = args[0];
@@ -5441,7 +5489,7 @@ async function solveAlone(
       const each = async (widened: Proof['widened']): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
-          if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
+          if (fn.trusted || (fn.expanded && !fn.growthObligation && !fn.callbackObligations)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
           // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
