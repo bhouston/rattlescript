@@ -119,6 +119,8 @@ If the options of the project allow it, as with `moduleResolution: bundler`, the
 
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
 
+A bundler can replace a file even when the import names it exactly. For example, `"browser": { "./math.js": "./other.js" }` in `package.json` can make the bundle use `other.js` in place of the checked `math.ts`. RattleScript rejects imports and re-exports if a `browser`, `react-native` or `alias` map in a parent folder names the source or compiled file. A package name such as `"fs": false` does not affect this check. Check separately that your bundler configuration loads the same files.
+
 ### Files that are not code
 
 A bundler can also load files such as `./shader.frag`, `./style.css` or `./text.txt?raw`. Such an import is accepted if the file exists, the path cannot lead to code, and a declaration gives its types, as TypeScript requires:

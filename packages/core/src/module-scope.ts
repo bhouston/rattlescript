@@ -11,6 +11,7 @@ import {
   extensionOf,
   implementationFile,
   javascriptFile,
+  mapped,
   pathCandidates,
   relativePath,
   typescriptFile,
@@ -654,6 +655,10 @@ export function checkModule(
       const files = rival && ts.sys.fileExists(rival) ? `'${path}' can mean ${resolved} or ${rival}. ` : '';
       if (!exact || rival) fail(node, `Ambiguous relative import. ${files}Use the exact implementation path`);
     }
+  }
+  if ((relative || alias) && target && !isNative(source) && implementationFile(target.fileName)) {
+    const mapping = mapped(resolve(target.fileName));
+    if (mapping) fail(node, `Ambiguous import. A bundler can replace '${path}' because ${mapping}`);
   }
   for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
     if (clause!.phaseModifier === ts.SyntaxKind.TypeKeyword || specifier.isTypeOnly) {
