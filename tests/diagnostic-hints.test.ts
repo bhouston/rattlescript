@@ -224,3 +224,21 @@ test('says that an input is a directory', async () => {
   const [message] = await messages(dir);
   expect(message).toMatch(/^This is a directory\. Pass files instead, for example .*rattlescript-hints-.*\*\.js$/);
 });
+
+const config = (type: string) =>
+  fixture(
+    `/** @ensures result.x >= 0 */
+export function config(): ${type} {
+  return { x: 1, y: 0 };
+}`,
+    '.ts',
+  );
+
+test('an intersection return type suggests one readonly record', async () => {
+  const record = '{ readonly x: number, readonly y: number }';
+  expect(await messages(config('{ readonly x: number } & { readonly y: number }'))).toEqual([
+    'An intersection return type is unsupported here. Combine the fields in a single readonly record, such as ' +
+      record,
+  ]);
+  expect(await verify([config(record)])).toMatchObject({ verified: ['config'], diagnostics: [] });
+});
