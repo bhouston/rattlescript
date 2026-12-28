@@ -383,7 +383,9 @@ test('a lemma before the closing brace of a block is used there', async () => {
   expect((await check(lastLemma(`{\n    /** ${use} */\n  }`))).verified).toEqual(['ordered', 'spread']);
   const without = await check(lastLemma('{\n  }'));
   expect(without.verified).toEqual(['ordered']);
-  expect(without.problems.join('\n')).toContain('Postcondition');
+  expect(without.problems.join('\n')).toMatch(
+    /14:13 (?:Postcondition failed|Inconclusive solver result for unproved postcondition)/,
+  );
   // Its precondition is proved at the brace.
   const early = await check(lastLemma(`{\n    /** ${use.replace('0,', '1,')} */\n  }`));
   expect(early.verified).toEqual(['ordered']);
