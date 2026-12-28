@@ -1,8 +1,9 @@
 import ts from 'typescript';
 import { innerDeclaration } from './local-functions.js';
-import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
+import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
+import { numericRefinement } from './numeric-refinement.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
@@ -40,6 +41,34 @@ import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
 import { parsedLocal } from './zod-parses.js';
 
+// Scalar writes have obligations. A local array or record may instead share
+// storage with another name, so an initializer check alone would be insufficient.
+function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker) {
+  const seen = new Set<ts.TypeNode>();
+  const visit = (node: ts.TypeNode, nested: boolean): void => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    const range = numericAnnotationName(node, checker);
+    if (range) {
+      if (nested && numericRefinement(range, '', location(type), false))
+        fail(
+          type,
+          `A local array or object cannot enforce the range of ${range}. Omit the annotation or check the range explicitly`,
+        );
+      return;
+    }
+    if (ts.isUnionTypeNode(node)) return node.types.forEach((part) => visit(part, nested));
+    if (ts.isParenthesizedTypeNode(node) || ts.isJSDocNullableType(node)) return visit(node.type, nested);
+    const alias = aliased(node, checker);
+    if (alias) return visit(alias, nested);
+    const array = arrayType(node, checker);
+    if (array) return visit(array.element, true);
+    if (ts.isTypeLiteralNode(node))
+      for (const field of node.members) if (ts.isPropertySignature(field) && field.type) visit(field.type, true);
+  };
+  visit(type, false);
+}
+
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
   const flags = list.flags & ts.NodeFlags.BlockScoped;
@@ -47,6 +76,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
+    const note = d.type ?? ts.getJSDocType(d);
+    if (note) checkLocalRange(note, checker);
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
@@ -120,7 +151,6 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       return split;
     }
-    const note = d.type ?? ts.getJSDocType(d);
     // The first element does not show that others can have another type, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
     const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
