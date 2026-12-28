@@ -3372,7 +3372,8 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
-            if (e.method === 'isInteger' && this.executing && !this.inClause) this.integerTests.add(value.z.id());
+            if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
+              this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
@@ -5127,6 +5128,18 @@ function escaping(body: Stmt[]): Stmt[] {
 const intrinsicCanThrow = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'encodeURIComponent') ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+
+// Projecting a float into integer arithmetic helps an upcoming conversion but can make
+// unrelated floating-point proofs (for instance, division by a schema field) much harder.
+const narrowing = new WeakMap<Fn, boolean>();
+function narrowsNumbers(fn: Fn) {
+  const known = narrowing.get(fn);
+  if (known !== undefined) return known;
+  const narrows = (e: Expr): boolean => (e.kind === 'convert' && e.target === 'number') || children(e).some(narrows);
+  const found = [...statements(fn.body)].some((s) => expressions(s).some(narrows));
+  narrowing.set(fn, found);
+  return found;
+}
 
 const intrinsicRaises = (e: Expr): boolean => intrinsicCanThrow(e) || children(e).some(intrinsicRaises);
 
