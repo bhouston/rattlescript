@@ -1369,7 +1369,10 @@ class Execution {
     const id = this.fresh++;
     if (!this.wholeTimes) return fp.dateTime(this.ctx.Float.const('parsed' + id, this.ctx.Float.sort64()));
     const z = this.ctx.Int.const('#time' + id);
-    return fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime });
+    return {
+      ...fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime }),
+      time: true,
+    };
   }
 
   /** The time value of a Date that the function makes, after a setter. */
@@ -1458,6 +1461,8 @@ class Execution {
     if (value.views.string) time = choose('string', this.someTime());
     const number = value.views.number as fp.FloatTerm | undefined;
     if (!number) return time;
+    // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
+    if (number.time) return this.ctx.isIntVal(value.tag) ? number : choose('number', number);
     const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
