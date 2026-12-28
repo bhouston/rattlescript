@@ -682,6 +682,9 @@ export class Methods {
     const known = this.files.get(path);
     if (known) return known;
     const source = this.read(path);
+    // Looking for a possible receiver needs only declarations. A change to a built-in in a module on
+    // the import path must not hide a store. A proof that uses the module still checks its code.
+    if (this.consulting === 'receiver') return source;
     // A name that a module declares changes nothing in another file, so it only matters where the file is checked.
     if (this.consulting) for (const problem of foreignWrites(source).refused.values()) throw problem;
     else {
@@ -712,10 +715,10 @@ export class Methods {
 
   // Finding where a stored value comes from may read modules that the checked
   // method does not depend on. They must not affect any other check.
-  private consulting = false;
-  private consult<T>(find: () => T): T {
+  private consulting: false | 'receiver' | 'dependency' = false;
+  private consult<T>(find: () => T, mode = this.consulting || 'dependency'): T {
     const outer = this.consulting;
-    this.consulting = true;
+    this.consulting = mode;
     try {
       return find();
     } finally {
@@ -735,7 +738,7 @@ export class Methods {
     seen: readonly string[] = [],
   ): T | undefined {
     const local = file.statements.filter(match).filter((c) => c.name?.text === name);
-    if (local.length === 1) return stable(local[0]!);
+    if (local.length === 1) return this.consulting === 'receiver' ? local[0]! : stable(local[0]!);
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
         continue;
@@ -753,7 +756,7 @@ export class Methods {
       const found = this.consult(() => this.exported(path, exported, match, seen));
       if (!found) continue;
       this.load(found.getSourceFile().fileName);
-      return stable(found);
+      return this.consulting === 'receiver' ? found : stable(found);
     }
   }
 
@@ -777,7 +780,7 @@ export class Methods {
     // A type of that name takes its place in comments.
     if (typedef({ file, name })) return null;
     const through = (found: T | null | undefined) => {
-      if (found && found.getSourceFile() !== file) this.between.add(file);
+      if (this.consulting !== 'receiver' && found && found.getSourceFile() !== file) this.between.add(file);
       return found;
     };
     const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
@@ -2087,7 +2090,7 @@ export class Methods {
   // stands for its instances.
   private mayHold(object: TypedPlace['object'], cls: ts.ClassDeclaration): boolean | 'unknown' {
     if (ts.isClassLike(object)) return this.related(object, cls);
-    const classes = this.classesOf(object);
+    const classes = this.consult(() => this.classesOf(object), 'receiver');
     return classes ? classes.some((c) => this.related(c, cls)) : 'unknown';
   }
 
