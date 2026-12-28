@@ -95,6 +95,53 @@ function writtenHere(object: ts.Expression, checker: ts.TypeChecker) {
   return !at.type && !!at.initializer && ts.isObjectLiteralExpression(unwrap(at.initializer));
 }
 
+function constantBinding(id: ts.Expression, checker: ts.TypeChecker) {
+  const d = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
+  if (
+    d &&
+    ts.isVariableDeclaration(d) &&
+    ts.isIdentifier(d.name) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    d.parent.flags & ts.NodeFlags.Const
+  )
+    return { declaration: d, list: d.parent };
+}
+
+/** TypeScript widens the key in `for (const k of ['s'])` to string. */
+function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const loop = constantBinding(index, checker)?.list.parent;
+  if (!loop) return false;
+  return (
+    ts.isForOfStatement(loop) &&
+    ts.isArrayLiteralExpression(loop.expression) &&
+    loop.expression.elements.every((e) => ts.isStringLiteralLike(e) && e.text !== key)
+  );
+}
+
+/** A fresh dictionary copied in the next statement can only contribute its own literal keys. */
+function omitsKey(call: ts.CallExpression, from: ts.Expression, key: string, checker: ts.TypeChecker) {
+  const [target, patch] = call.arguments;
+  if (
+    !target ||
+    !(ts.isIdentifier(target) || target.kind === ts.SyntaxKind.ThisKeyword) ||
+    patch !== from ||
+    call.arguments.length !== 2 ||
+    !ts.isExpressionStatement(call.parent)
+  )
+    return false;
+  const binding = constantBinding(from, checker);
+  if (!binding || binding.list.declarations.length !== 1) return false;
+  const { initializer } = binding.declaration;
+  if (!initializer || !ts.isObjectLiteralExpression(initializer)) return false;
+  const statement = binding.list.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    statement.parent === call.parent.parent &&
+    statement.end === call.parent.pos &&
+    initializer.properties.every((p) => p.name && ![undefined, key].includes(memberKey(p.name)))
+  );
+}
+
 /** The line of a node in the file that the user wrote. */
 function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location) => Location) {
   const { line, character } = source.getLineAndCharacterOfPosition(offset);
@@ -224,7 +271,9 @@ export function wrongStores(
           for (const from of copied) {
             const type = checker.getTypeAtLocation(from);
             for (const part of type.isUnion() ? type.types : [type]) {
-              const given = typeOf(part, key, from) ?? part.getStringIndexType();
+              const index = part.getStringIndexType();
+              const given =
+                typeOf(part, key, from) ?? (index && !omitsKey(call, from, key, checker) ? index : undefined);
               if (given) add(call, object, given);
               const symbol = checker.getPropertyOfType(part, key);
               const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
@@ -317,7 +366,8 @@ export function wrongStores(
           store.key === undefined &&
           ts.isElementAccessExpression(store.node) &&
           !!(checker.getTypeAtLocation(store.node.argumentExpression).flags & ts.TypeFlags.String) &&
-          !checker.getTypeAtLocation(store.object).getStringIndexType();
+          !checker.getTypeAtLocation(store.object).getStringIndexType() &&
+          !otherLoopKeys(store.node.argumentExpression, key, checker);
         if (!dynamic && !changes(store, key, checker)) continue;
         if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
