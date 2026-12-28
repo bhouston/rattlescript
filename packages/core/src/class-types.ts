@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
@@ -423,6 +424,7 @@ function itemsOf(type: ts.Type, checker: ts.TypeChecker) {
   return type.getNumberIndexType() ?? (made && typeArguments(made, checker)[0]);
 }
 
+const isolatedStandIns = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, ClassStandIn[]>>();
 const standIns = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, ClassStandIn[]>>();
 
 /**
@@ -430,9 +432,10 @@ const standIns = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, ClassStandIn[]>>
  * shape and accepts them. `Partial<C>` names no class, and neither does a union that has another place for the value. A
  * cast says that the value is an object of the class, except for an object literal.
  */
-export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
-  const cache = standIns.get(checker) ?? new Map<ts.SourceFile, ClassStandIn[]>();
-  standIns.set(checker, cache);
+export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker, isolated = false) {
+  const byChecker = isolated ? isolatedStandIns : standIns;
+  const cache = byChecker.get(checker) ?? new Map<ts.SourceFile, ClassStandIn[]>();
+  byChecker.set(checker, cache);
   const cached = cache.get(file);
   if (cached) return cached;
   const found: ClassStandIn[] = [];
@@ -631,7 +634,15 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
         ts.isBinaryExpression(parent) && parent.right === node && storing.has(parent.operatorToken.getText())
           ? checker.getTypeAtLocation(parent.left)
           : undefined;
-      compare(node, own, checker.getContextualType(node) ?? place, partial ? 'none' : 'classes');
+      // In isolated mode TypeScript does not report incompatible arguments. Check the
+      // calls of contracted methods without imposing their rules on unrelated code.
+      const method =
+        isolated && ts.isCallExpression(parent) && parent.expression !== node
+          ? checker.getResolvedSignature(parent)?.declaration
+          : undefined;
+      const checked =
+        method && method.getSourceFile() === file && ts.isMethodDeclaration(method) && hasContractTag(method);
+      compare(node, own, checker.getContextualType(node) ?? place, partial ? 'none' : checked ? 'all' : 'classes');
       compare(node, own, joined(node, checker));
       return;
     }

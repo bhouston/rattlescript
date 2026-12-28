@@ -1649,3 +1649,17 @@ export function f(o: z.infer<typeof Few>, MOST: number): number { return MOST > 
   expect(() => f({ min: 2, max: 1 }, 0)).toThrow('precondition failed');
   expect(() => f({ min: 1, max: 10 }, 99)).toThrow('precondition failed');
 });
+
+test('return a parsed object with an array that can be null', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const S = z.object({ items: z.array(z.number().min(1)).nullable() });
+interface Box { readonly items: readonly number[] | null }
+/** @ensures result.items === null || result.items.every(x => x >= 1) */
+export function good(x: unknown): Box { const o = S.parse(x); return o; }
+/** @ensures result.items !== null */
+export function bad(x: unknown): Box { const o = S.parse(x); return o; }
+/** @ensures result.items === null || result.items.every(x => x > 1) */
+export function tooLarge(x: unknown): Box { const o = S.parse(x); return o; }`);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(verified).toEqual(['good']);
+});

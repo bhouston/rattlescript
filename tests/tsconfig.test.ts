@@ -1207,28 +1207,56 @@ if (q) q.get = () => -1;`,
   expect((await run('n')).verified).not.toContain('B.other');
 });
 
-test('a getter can ignore a declaration conflict only on an unused field', async () => {
-  const run = (value: string, post = 'result === this.width') =>
-    check(
-      {
-        'tsconfig.json': config({ strict: true, skipLibCheck: true }),
-        'a.d.ts': 'interface Config { max: number }',
-        'b.d.ts': 'interface Config { max: number | undefined }',
-        'model.ts': `export class Surface {
-        width = 300;
+test.each(['width = 300;', 'constructor(public width = 300) {}'])(
+  'a getter with %s can ignore a declaration conflict only on an unused field',
+  async (width) => {
+    const run = (value: string, post = 'result === this.width') =>
+      check(
+        {
+          'tsconfig.json': config({ strict: true, skipLibCheck: true }),
+          'a.d.ts': 'interface Config { max: number }',
+          'b.d.ts': 'interface Config { max: number | undefined }',
+          'model.ts': `export class Surface {
+        ${width}
         config: Config | undefined;
         /** @ensures ${post} */
         get clientWidth(): number { return ${value}; }
+      }`,
+        },
+        {},
+        { numericMode: 'safe-integer' },
+      );
+    const ok = await run('this.width');
+    expect(ok.messages).toEqual([]);
+    expect(ok.verified).toHaveLength(1);
+    expect((await run('this.config?.max ?? 0')).messages.join()).toContain('TS2717');
+    expect(
+      (await run('this.width', 'this.config === undefined || result === this.config.max')).messages.join(),
+    ).toContain('TS2717');
+  },
+);
+
+test.each([
+  ['', 'result === this.height', []],
+  ['', 'result === 300', ['Postcondition failed']],
+  ['copy = this.clientHeight;', 'result === this.height', [expect.stringContaining('read before')]],
+] as const)(
+  'a getter with field "%s" and postcondition %s respects initialization order',
+  async (field, post, expected) => {
+    const report = await check(
+      {
+        'tsconfig.json': config({ strict: true }),
+        'model.ts': `export class Surface {
+        constructor(public width = 300, readonly height: number = 300) {}
+        ${field}
+        /** @ensures ${post} */
+        get clientHeight(): number { return this.height; }
       }`,
       },
       {},
       { numericMode: 'safe-integer' },
     );
-  const ok = await run('this.width');
-  expect(ok.messages).toEqual([]);
-  expect(ok.verified).toHaveLength(1);
-  expect((await run('this.config?.max ?? 0')).messages.join()).toContain('TS2717');
-  expect(
-    (await run('this.width', 'this.config === undefined || result === this.config.max')).messages.join(),
-  ).toContain('TS2717');
-});
+    expect(report.messages).toEqual(expected);
+    expect(report.verified).toHaveLength(expected.length ? 0 : 1);
+  },
+);

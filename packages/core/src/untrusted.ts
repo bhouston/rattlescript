@@ -520,6 +520,27 @@ function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node
   return found;
 }
 
+// An empty constructor with only numeric parameter properties cannot read
+// another field or pass the receiver on. A default must be a literal too.
+export function numericConstructor(member: ts.ConstructorDeclaration) {
+  return (
+    !!member.body &&
+    !member.body.statements.length &&
+    !hasContractTag(member) &&
+    member.parameters.length > 0 &&
+    member.parameters.every(
+      (p) =>
+        ts.isParameterPropertyDeclaration(p, member) &&
+        ts.isIdentifier(p.name) &&
+        !(p.name.text in Object.prototype) &&
+        !ts.getDecorators(p)?.length &&
+        !p.questionToken &&
+        (!p.initializer || ts.isNumericLiteral(p.initializer)) &&
+        (p.type ? p.type.kind === ts.SyntaxKind.NumberKeyword : !!p.initializer),
+    )
+  );
+}
+
 // A standalone getter can depend on the types of the fields it reads, without
 // needing the type of every uninitialized field. Keep the whole dependency
 // when the receiver escapes, a key is computed or another class participates.
@@ -528,6 +549,7 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   if (cls.heritageClauses || cls.typeParameters || ts.getDecorators(cls)?.length) return unused;
   const fields = new Map<string, ts.TypeNode>();
   for (const member of cls.members) {
+    if (ts.isConstructorDeclaration(member) && numericConstructor(member)) continue;
     if (
       !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
       !ts.isIdentifier(member.name) ||

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { numericConstructor } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
@@ -99,7 +100,17 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
       (node) =>
         (ts.isPropertyDeclaration(node) && node.questionToken) || ts.isParameterPropertyDeclaration(node, member),
     );
-    if (optional) return optional;
+    if (!optional) continue;
+    if (
+      ts.isConstructorDeclaration(member) &&
+      numericConstructor(member) &&
+      !cls.heritageClauses &&
+      !cls.typeParameters &&
+      cls.members.some(ts.isGetAccessorDeclaration) &&
+      cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m))
+    )
+      continue;
+    return optional;
   }
 }
 
@@ -329,6 +340,14 @@ export function classesAsJavaScript(
         }
       }
       for (const [i, param] of method.parameters.entries()) {
+        if (ts.isParameterPropertyDeclaration(param, method)) {
+          // Instance field initializers run before the constructor assigns these
+          // properties. The default belongs to the parameter, not the field.
+          modifiers(param);
+          const start = method.body!.getStart() + 1;
+          const name = param.name.getText();
+          edits.push({ start, end: start, text: '\n/** @type {number} */ this.' + name + ' = ' + name + ';' });
+        }
         const optional = param.questionToken;
         if (optional) remove(optional);
         if (!param.type) continue;

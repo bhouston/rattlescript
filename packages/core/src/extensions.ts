@@ -146,15 +146,25 @@ export const assetExtension = new RegExp(
   'i',
 );
 
-/** Whether a map in the package of a file names it, such as `browser`, so that a bundler loads another file. */
-function mapped(path: string) {
+/** The package map that can replace a file or its compiled output when a bundler loads it. */
+export function mapped(path: string): string | undefined {
+  // A nearer package.json can set only options, so check every parent folder.
   for (let dir = dirname(path); ; dir = dirname(dir)) {
     const manifest = resolve(dir, 'package.json');
-    const json = ts.parseConfigFileTextToJson(manifest, ts.sys.readFile(manifest) ?? '').config ?? {};
-    const maps = [json.browser, json['react-native'], json.alias].filter((map) => map && typeof map === 'object');
-    // The package can be further up, because a folder can have a package.json that only sets options.
-    if (maps.flatMap(Object.keys).some((key) => resolve(dir, key) === path)) return true;
-    if (dir === dirname(dir)) return false;
+    if (ts.sys.fileExists(manifest)) {
+      const json = ts.parseConfigFileTextToJson(manifest, ts.sys.readFile(manifest) ?? '').config;
+      for (const field of ['browser', 'react-native', 'alias']) {
+        const map = json?.[field];
+        if (!map || typeof map !== 'object') continue;
+        for (const key of Object.keys(map)) {
+          // A bare key such as "fs" names a package. Keep treating any matching asset name as possible code.
+          if (implementationFile(path) && !relativePath(key)) continue;
+          const file = resolve(dir, key);
+          if (file === path || compilesTo(path, file)) return `${field} in ${manifest} maps '${key}'`;
+        }
+      }
+    }
+    if (dir === dirname(dir)) return;
   }
 }
 

@@ -268,7 +268,11 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.
 
 ### What is trusted
 
-For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. It also trusts that no getter of the input and no function in a schema, such as one of `.refine` or `.transform`, changes a `Date` that Zod has already checked. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. The input must stay unchanged while Zod reads it. This applies to getters on the input and to functions in the schema, such as a callback passed to `.refine()`. They must also leave any `Date` that Zod has already checked unchanged.
+
+For example, a getter for the first element of `[1, 2, 3]` can shorten the array to length 1 and return 1. Zod 4 can then accept it for `z.array(z.number().min(1))` and return an array of length 3 with two holes. Reading element `[1]` gives `undefined` even though the proof assumes a number of at least 1. In Zod 4 before 4.0.6, a getter that deletes an [optional field](#zod-schemas) can also make the parser accept an invalid value. RattleScript rejects those versions for optional fields.
+
+With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {

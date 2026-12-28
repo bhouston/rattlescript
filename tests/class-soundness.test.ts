@@ -4456,3 +4456,44 @@ export const two = one;`,
     expect.stringMatching(/^Cannot resolve Point, so x may be an accessor/),
   );
 });
+
+test('isolated checks reject an unrelated class even when it lacks another required method', async () => {
+  const source = (argument: string) => `export class B {
+  /** @returns {number}
+   * @ensures result === 1 */
+  v() { return 1; }
+  /** @returns {number}
+   * @ensures result === 2 */
+  w() { return 2; }
+}
+export class H {
+  /** @param {B} b
+   * @returns {number}
+   * @ensures result === 1 */
+  f(b) { return b.v(); }
+}
+class Other { v() { return -7; } }
+export const run = () => new H().f(new ${argument}());`;
+  const ordinary = await check({ name: 'class argument', source: source('Other') });
+  expect(ordinary.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('TS2345'));
+  expect(ordinary.verified).toContain('H.f');
+  const bad = await check({ name: 'class argument', isolated: true, source: source('Other') });
+  expect(bad.diagnostics).toContainEqual(
+    expect.objectContaining({ message: expect.stringContaining('a value of type Other') }),
+  );
+  expect(bad.verified).not.toContain('H.f');
+  const good = await check({
+    name: 'unrelated call outside the projection',
+    isolated: true,
+    source:
+      source('B') +
+      `
+class Unchecked {
+  /** @param {B} b */
+  ignore(b) {}
+}
+new Unchecked().ignore(new Other());`,
+  });
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toContain('H.f');
+});

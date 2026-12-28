@@ -119,6 +119,8 @@ If the options of the project allow it, as with `moduleResolution: bundler`, the
 
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
 
+A bundler can replace a file even when the import names it exactly. For example, `"browser": { "./math.js": "./other.js" }` in `package.json` can make the bundle use `other.js` in place of the checked `math.ts`. RattleScript rejects imports and re-exports if a `browser`, `react-native` or `alias` map in a parent folder names the source or compiled file. A package name such as `"fs": false` does not affect this check. Check separately that your bundler configuration loads the same files.
+
 ### Files that are not code
 
 A bundler can also load files such as `./shader.frag`, `./style.css` or `./text.txt?raw`. Such an import is accepted if the file exists, the path cannot lead to code, and a declaration gives its types, as TypeScript requires:
@@ -254,7 +256,7 @@ The comment stops more than that in these places:
 
 If a declaration file imports from a module that is not installed, or uses a name that does not exist, TypeScript often leaves that part out of a type without an error in your code. RattleScript rejects a function whose types depend on an error in a declaration file, also in the file of a package, and names what is missing. Two declarations of one name that differ, in the files of your project, count as an error too. Install the missing package, or declare the type. The other functions of the file are checked, and a missing type that no checked function uses does not matter.
 
-For a class with just fields and getters, a conflict in the type of an unused field without an initializer need not block a getter. For example, a getter that returns `this.width` can still verify if two declarations disagree on a property of `this.config`. Reading `this.config` in the body or contract brings the conflict back into scope. Inheritance and passing the receiver to other code keep the full dependency.
+For a class with just fields, getters and possibly an empty constructor with [numeric parameter properties](unsupported.md#parameter-properties), a conflict in the type of an unused field without an initializer need not block a getter. For example, a getter that returns `this.width` can still verify if two declarations disagree on a property of `this.config`. Reading `this.config` in the body or contract brings the conflict back into scope. Inheritance and passing the receiver to other code keep the full dependency.
 
 A missing file that would only add to global types is not reported, because no name in your code leads to it. Examples are `/// <reference types="not-installed" />` and `import 'not-installed'` in a declaration file. If a contract depends on such an addition, make sure that the package is installed.
 

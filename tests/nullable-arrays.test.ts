@@ -413,3 +413,21 @@ export function size(l: Lists): number { return l.a ? l.a.length : -1; }
   expect(verified.toSorted()).toEqual(['size', ...forms.map(([name]) => name)].toSorted());
   expect(messages).toEqual(forms.map(() => 'Postcondition failed'));
 });
+
+test.each(['null', 'undefined'])('read an array that can be %s on a call result', async (absent) => {
+  const source = `interface Box { readonly items: readonly number[] | null }
+/** @ensures (result.items === null) === x */
+export function make(x: boolean): Box { return { items: x ? null : [1] }; }
+/** @ensures x === (result === -1) */
+export function local(x: boolean): number { const t = make(x).items; return t?.length ?? -1; }
+/** @ensures x === (result === -1) */
+export function chain(x: boolean): number { return make(x).items?.length ?? -1; }
+/** @ensures result !== -1 */
+export function wrongLocal(x: boolean): number { const t = make(x).items; return t?.length ?? -1; }
+/** @ensures result === -1 */
+export function wrongChain(x: boolean): number { return make(x).items?.length ?? -1; }
+export function unguarded(x: boolean): number { return make(x).items!.length; }`;
+  const { verified, messages } = await check(source.replaceAll('null', absent));
+  expect(messages.toSorted()).toEqual(['Postcondition failed', 'Postcondition failed', `items can be ${absent}`]);
+  expect(verified.toSorted()).toEqual(['chain', 'local', 'make']);
+});
