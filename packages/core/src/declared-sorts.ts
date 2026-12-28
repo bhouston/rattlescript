@@ -271,6 +271,15 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
   if (type.flags & ts.TypeFlags.StringLike) return 'string';
+  if (
+    type.isIntersection() &&
+    (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
+    type.types.every((part) => part.flags & ts.TypeFlags.Object)
+  )
+    fail(
+      written(node),
+      'An intersection return type is unsupported here. Combine the fields in a single readonly record, such as { readonly x: number, readonly y: number }',
+    );
   const name = type.aliasSymbol?.name ?? type.getSymbol()?.name;
   if (name === 'Date') fail(node, dateHint);
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
