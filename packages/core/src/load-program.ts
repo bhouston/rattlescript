@@ -42,6 +42,7 @@ import { usedClasses, type Overrider } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic, Location } from './ir.js';
 import type { Settings } from './settings.js';
+import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
@@ -57,6 +58,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** Reflective stores which need the ordinary program to identify the callee. */
+  indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
   /** The classes in other files that override a member of a class. */
@@ -342,6 +345,7 @@ function rewriteProgram(
     classes?.replaced,
     classes?.overridden,
     classes?.mayDerive,
+    classes?.indirectStores,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

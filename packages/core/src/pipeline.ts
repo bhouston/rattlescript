@@ -39,7 +39,7 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
-import { outsideStores } from './outside-stores.js';
+import { indirectStores, outsideStores } from './outside-stores.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
@@ -300,7 +300,7 @@ function acceptErrors(program: ts.Program, files: string[]) {
     if (!errors.length || errors.some(matters)) continue;
     acceptedErrors.set(
       source,
-      errors.map((error) => ({ start: error.start!, problem: typeError(error) })),
+      errors.map((error) => ({ start: error.start!, code: error.code, problem: typeError(error) })),
     );
   }
 }
@@ -1046,6 +1046,7 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
+      indirectStores: indirectStores(program),
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
       overridden: (cls, key) =>
