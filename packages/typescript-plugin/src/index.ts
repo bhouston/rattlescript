@@ -111,7 +111,7 @@ class Checker {
 
   private start(): ChildProcess {
     const log = (text: string) => this.project.projectService.logger.info('[rattlescript] ' + text);
-    const child = fork(join(__dirname, 'verifier.mjs'), {
+    const child = fork(join(import.meta.dirname, 'verifier.mjs'), {
       // Settings such as approved contracts are relative to the project.
       cwd: this.project.getCurrentDirectory(),
       // Flags of the editor's process, such as a debugging port, are not meant for this one.
@@ -197,7 +197,7 @@ function toDiagnostic(file: ts.SourceFile, start: number, length: number, catego
 
 const checkers = new WeakMap<ts.server.Project, Checker>();
 
-function init({ typescript }: { typescript: typeof ts }): ts.server.PluginModule {
+export default function init({ typescript }: { typescript: typeof ts }): ts.server.PluginModule {
   const { Error, Warning } = typescript.DiagnosticCategory;
   function place(source: ts.SourceFile, { line, column, message, model, warning }: Finding) {
     // TypeScript throws for a position outside of the text, which would hide its own errors too.
@@ -257,4 +257,5 @@ function init({ typescript }: { typescript: typeof ts }): ts.server.PluginModule
   };
 }
 
-export = init;
+/** @internal tsserver calls require() directly. Omit this Node 22.12+ export from declarations for TS < 5.6. */
+export { init as 'module.exports' };
