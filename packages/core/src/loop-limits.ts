@@ -64,9 +64,24 @@ export class LoopLimits {
 
   constructor(private readonly ctx: Context) {}
 
-  /** Remember that an operation or a function of Math gives `z`. */
+  /** Remember the source of `z`. A difference with a promoted integer can use floors even outside a loop. */
   from(op: string, z: FP, args: fp.FloatTerm[]) {
     this.sources.set(z.id(), { z, op, args });
+    if (
+      op === '-' &&
+      args[0]?.integer &&
+      args[1] &&
+      !args[1].integer &&
+      this.ctx.isConst(args[1].z) &&
+      fp.constant(args[1].z) === undefined
+    ) {
+      this.looped = true;
+      this.later.push(() => {
+        this.floor(z).loop = true;
+      });
+      return true;
+    }
+    return false;
   }
 
   /** Remember that `test` compares two values. `loop` says that a loop does. */
@@ -163,7 +178,7 @@ export class LoopLimits {
       // A constant connects nothing.
       if (value === undefined) own.near.push(limit);
       limit.near.push(own);
-      return { value, floor: own.floor, fraction: own.fraction };
+      return { value, floor: own.floor, fraction: own.fraction, nan: own.nan };
     });
     const [x, y] = operands;
     if (!x) return;
@@ -191,6 +206,20 @@ export class LoopLimits {
         return [whole, floor.ge(x.floor), floor.le(up)];
       case '+':
       case '-': {
+        if (op === '-' && y && y.value === undefined && args[0]!.integer) {
+          // Within the safe range the floors of whole operands are exact, and so is their nonnegative difference.
+          const exact = ctx.And(
+            x.nan.not(),
+            y.nan.not(),
+            x.fraction.not(),
+            y.fraction.not(),
+            y.floor.ge(0),
+            y.floor.le(x.floor),
+            x.floor.le(Number.MAX_SAFE_INTEGER),
+          );
+          limit.facts = limit.facts.and(exact.implies(ctx.And(limit.nan.not(), whole, floor.eq(x.floor.sub(y.floor)))));
+          return;
+        }
         if (!Number.isSafeInteger(y?.value)) return;
         // The value is between two integers, and rounding keeps the order of the sums. From 2^53, all of them are whole.
         const low = x.floor.add(op === '+' ? y!.value! : -y!.value!);

@@ -3195,7 +3195,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (result) this.loopLimits.from(e.op, result.z, [a, b]);
+          if (result && this.loopLimits.from(e.op, result.z, [a, b])) this.eager = true;
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
             a.integer &&
