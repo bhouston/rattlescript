@@ -562,3 +562,26 @@ export function f${i}(): number { return +new Date(${show(x)}); }`,
   );
   expect(await check(source.join('\n'))).toEqual({ verified: values.map((_, i) => 'f' + i), messages: [] });
 });
+
+test.each(['setTime', 'setUTCMilliseconds'])('explains a modeled throw at Date.%s', async (setter) => {
+  const code = (post: string) => `/** @ensures ${post} */
+export function f(b: boolean): number {
+  const e = new Date(7);
+  try {
+    if (b) throw new Error('x');
+    e.${setter}(8);
+  } catch {}
+  return e.getTime();
+}`;
+  const report = await verify(save({ 'date.ts': code('result === (b ? 7 : 8)') }));
+  expect(report.diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      abstract: true,
+      counterexample: { b: 'false', $result: '7', $throw: expect.stringContaining(`Date.${setter} at line 6`) },
+    },
+  ]);
+  const early = await verify(save({ 'early.ts': code('!b || result === 8') }));
+  expect(early.diagnostics[0]?.counterexample).not.toHaveProperty('$throw');
+  expect(await check(code('result === 7 || result === 8'))).toEqual({ verified: ['f'], messages: [] });
+});
