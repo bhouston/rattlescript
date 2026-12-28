@@ -138,7 +138,7 @@ test.each(['string | number', "'xyz' | number", "('xyz' | null)", "'xyz' | strin
   async (type) => {
     const report = await check(`class Helper {
       /** @type {${type}} */
-      color;
+      color = 'xyz';
       /** @type {boolean} */
       visible = true;
       /** @ensures this.visible === false */
@@ -147,7 +147,9 @@ test.each(['string | number', "'xyz' | number", "('xyz' | null)", "'xyz' | strin
       read() { return this.color === 'xyz'; }
     }`);
     expect(report.verified).toEqual(['Helper.hide']);
-    expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/Only plain string.*color/)]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual([
+      expect.stringMatching(type.includes('null') ? /this\.color/ : /Only plain string.*color/),
+    ]);
   },
 );
 
