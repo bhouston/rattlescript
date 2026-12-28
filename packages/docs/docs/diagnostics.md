@@ -136,6 +136,31 @@ Use the same syntax in JSDoc, including isolated methods, as in `@ensures inRang
 
 On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnostics carry `clause: "inRange"` alongside the usual message and source location. Labels have no effect on proof obligations or emitted code.
 
+## Find clauses that did not get a proof
+
+A safe division can still give a wrong answer. Save this as `quotient.ts` and run `rts check --clause-coverage quotient.ts`.
+
+```ts
+/**
+ * @requires d > 0n
+ * @ensures sign: result >= 0n
+ * @ensures exact: result * d === 5n
+ */
+export function quotient(d: bigint): bigint {
+  return 5n / d;
+}
+```
+
+The checker assumes `d > 0n`, proves `sign` and refutes `exact` for `d = 2n`. Integer division rounds down here, so multiplying the result by two gives four. Change `===` to `<=` and both guarantees verify.
+
+Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(files, options)` from `@rattlescript/core`. Each entry gives the declaration, source span, kind, optional label, status and individual checks in execution order. A merged return can yield one check for several paths. When returns are checked separately, every check must pass or be unreachable, and at least one must pass. The checker makes extra queries to identify guards that cannot hold. If it cannot decide reachability, a proved conditional guarantee remains proved.
+
+- `assumed` identifies a precondition and `trusted` marks a trusted declaration. Neither counts toward proof coverage.
+- `proved` and `refuted` describe a clause under the verifier's model. An earlier clause may pass in a function that fails later. Use the overall result to decide whether the function verified.
+- `inconclusive` means the solver could not establish the clause. `unsupported` identifies a translation problem. `unchecked` means a check was missing or verification stopped early. `unreachable` means every checked path to that clause was ruled out.
+
+Use `rts check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
+
 ## Check whether a contract permits a simpler implementation
 
 ```sh

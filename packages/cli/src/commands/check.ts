@@ -7,6 +7,7 @@ import {
   verify,
   verifyWithAssumptions,
   verifyWithEvidence,
+  verifyWithClauseCoverage,
   reviewContracts,
   verifyWithTests,
 } from '@rattlescript/core';
@@ -32,6 +33,16 @@ export const command = defineCommand({
       },
       'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
+      'clause-coverage': {
+        type: 'boolean',
+        conflicts: ['watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        describe: 'Show outcomes for individual source clauses, even if no goal was checked',
+      },
+      'require-clause-coverage': {
+        type: 'boolean',
+        conflicts: ['watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        describe: 'Show clause coverage and fail if any non-trusted proof clause lacks a proved path',
+      },
       evidence: {
         type: 'boolean',
         conflicts: ['assumptions', 'review', 'gen-tests'],
@@ -99,6 +110,22 @@ export const command = defineCommand({
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
       printReport({ ...report, ...rest }, json, github);
+      if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
+      return;
+    }
+    if (args.clauseCoverage || args.requireClauseCoverage) {
+      const report = await verifyWithClauseCoverage(files, options);
+      const required = report.clauses.filter((clause) => !['assumed', 'trusted'].includes(clause.status));
+      const missing = required.filter((clause) => clause.status !== 'proved');
+      printReport({ ...report, ...rest }, json, github);
+      if (!json) {
+        for (const item of report.clauses)
+          console.log(
+            `  ${item.file}:${item.line}:${item.column} ${item.name} ${item.kind} ${item.clause ?? ''} — ${item.status}${item.reason ? ' (' + item.reason + ')' : ''}`,
+          );
+        console.log(`${required.length - missing.length}/${required.length} proof clauses proved`);
+      }
+      if (args.requireClauseCoverage && missing.length) process.exitCode = 1;
       if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
       return;
     }
