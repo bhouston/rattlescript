@@ -32,7 +32,7 @@ import {
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { declaredType, stringFields } from './string-tokens.js';
+import { checkStringField, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
@@ -1991,6 +1991,7 @@ export class Methods {
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = this.initialTypeNode(type, key);
+    if (declared) checkStringField(key, declared);
     const problem = this.disagreement(cls, key, declared);
     if (problem) throw new Error(problem);
     return declared;
