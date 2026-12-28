@@ -240,3 +240,35 @@ export async function g(s = 1) { return s; }`,
   expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message)).toEqual([replaced('s', '1'), replaced('s', '1')]);
 });
+
+test.each([
+  ['number', 'v'],
+  ['number | null', 'v'],
+  ['string | number', 'v'],
+  ['number', 'v === 2 ? undefined : v'],
+])('a present or undefined argument %s from %s', async (type, argument) => {
+  const text = (claim: string) => `/** @ensures Object.is(result, x) */
+function g(x: ${type} = 4): ${type} { return x; }
+/** @ensures ${claim} */
+export function f(v: ${type} | undefined): ${type} { return g(${argument}); }`;
+  const expected = `(${argument}) === undefined ? 4 : v`;
+  expect(await check(text(`Object.is(result, ${expected})`))).toEqual({ verified: ['g', 'f'], messages: '' });
+  expect((await check(text('Object.is(result, v)'))).messages).toContain('Postcondition failed');
+});
+
+test('a later default reads the earlier argument after its default', async () => {
+  const text = `/** @ensures Object.is(result, y) */
+function g(x: number = 4, y: number = x): number { return y; }
+/** @ensures Object.is(result, v === undefined ? 4 : v) */
+export function f(v: number | undefined): number { return g(v); }`;
+  expect(await check(text)).toEqual({ verified: ['g', 'f'], messages: '' });
+});
+
+test('a possible default must meet the precondition', async () => {
+  const text = (value: number) => `/** @requires x !== 0 */
+function g(x: number = ${value}): number { return x; }
+/** @requires v !== 0 */
+export function f(v: number | undefined): number { return g(v); }`;
+  expect((await check(text(0))).messages).toContain('Precondition failed calling g');
+  expect((await check(text(1))).verified).toContain('f');
+});
