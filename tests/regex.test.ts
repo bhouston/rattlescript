@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { getContext } from '../packages/core/src/engine.js';
-import { parseRegex, regexTerm } from '../packages/core/src/regex.js';
+import { parseMatch, parseRegex, regexTerm } from '../packages/core/src/regex.js';
 import { stringLiteral } from '../packages/core/src/terms.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -24,6 +24,33 @@ async function check(body: string) {
     counterexamples: report.diagnostics.map((d) => d.counterexample),
   };
 }
+
+test('plain characters use singleton ranges even in a long pattern', () => {
+  const regex = parseRegex('/' + 'a'.repeat(1024) + '/');
+  if (regex.kind !== 'seq') throw new Error('Expected a sequence');
+  const leaves = regex.items.filter((item) => item.kind === 'units');
+  expect(leaves).toHaveLength(1024);
+  expect(leaves.every(({ units }) => units.ranges.length === 1 && units.size === 1 && units.has(97))).toBe(true);
+});
+
+test('membership and extraction share the same character sets but keep distinct matching rules', () => {
+  const literal = '/[q-z]+/';
+  const membership = parseRegex(literal);
+  const match = parseMatch(literal);
+  expect(parseRegex(literal)).toBe(membership);
+  expect(parseMatch(literal)).toBe(match);
+  const run = membership.kind === 'seq' && membership.items[1];
+  expect(run && run.kind === 'repeat' && run.body.kind === 'units' && run.body.units).toBe(match.pivot[0]);
+  expect(parseRegex('/z+?/')).toBeDefined();
+  expect(() => parseMatch('/z+?/')).toThrow('a lazy quantifier');
+  expect(() => parseMatch('/^z/m')).toThrow('the m flag');
+  expect(parseRegex('/^z/m')).toBeDefined();
+});
+
+test.each(['/\\08/', '/[\\09]/', '/\\q/', '/[\\q-z]/', '/[a-\\d]/', '/(?i:b)/', '/\\cA/', '/a/ii'])(
+  'refuses unsupported syntax even if the parser normalizes it in %s',
+  (literal) => expect(() => parseRegex(literal)).toThrow('Unsupported regular expression'),
+);
 
 // Each pattern exercises one construct whose JS meaning differs from a naive
 // reading: unanchored search, anchors per alternative, `.` and line
