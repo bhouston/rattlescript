@@ -38,6 +38,21 @@ const cut = 'return { rows: rows.slice(0, size), total: rows.length };';
 
 const made: Case[] = [
   {
+    name: 'rightDirect',
+    params: xs,
+    result: 'number',
+    ensures: 'r === xs.length',
+    body: 'return two(xs, xs).a.length;',
+  },
+  {
+    name: 'wrongDirect',
+    params: xs,
+    result: 'number',
+    ensures: 'r > 0',
+    body: 'return two(xs, xs).a.length;',
+    breaks: '[[]]',
+  },
+  {
     ...paged,
     name: 'right1',
     result: '{ readonly rows: readonly Item[]; readonly total: number }',
@@ -250,7 +265,12 @@ const refused: [params: string, result: string, body: string, message: string][]
     'return { total: half(xs.length), rows: first(xs) };',
     'JavaScript evaluates what is to the left of first(xs) first',
   ],
-  [xs, 'number', 'return two(xs, xs).a.length;', 'Bind a call that returns an object directly to a const'],
+  [
+    xs,
+    'number',
+    'return half(xs.length) + two(xs, xs).a.length;',
+    'JavaScript evaluates what is to the left of two(xs, xs) first',
+  ],
   [xs, 'Two', 'const p: Two = { a: xs, b: xs }; return p;', 'Give a parameter, the result of a function or an object'],
   [xs, 'Two | null', 'return { a: xs, b: xs };', 'An array in a field can be read only in'],
   [xs, 'Two | undefined', 'return { a: xs, b: xs };', 'The arrays in this result cannot be read'],
