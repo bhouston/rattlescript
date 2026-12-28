@@ -4474,15 +4474,15 @@ export class H {
 }
 class Other { v() { return -7; } }
 export const run = () => new H().f(new ${argument}());`;
-  const ordinary = await check({ source: source('Other') });
+  const ordinary = await check({ name: 'class argument', source: source('Other') });
   expect(ordinary.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('TS2345'));
   expect(ordinary.verified).toContain('H.f');
-  const bad = await check({ isolated: true, source: source('Other') });
+  const bad = await check({ name: 'class argument', isolated: true, source: source('Other') });
   expect(bad.diagnostics).toContainEqual(
     expect.objectContaining({ message: expect.stringContaining('a value of type Other') }),
   );
   expect(bad.verified).not.toContain('H.f');
-  const good = await check({ isolated: true, source: source('B') });
+  const good = await check({ name: 'class argument', isolated: true, source: source('B') });
   expect(good.diagnostics).toEqual([]);
   expect(good.verified).toContain('H.f');
 });
