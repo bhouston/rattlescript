@@ -1884,3 +1884,48 @@ test.each([
   const result = await check(typed('const me = this; ' + body + ' this.x = a;'), { ext: 'ts' });
   expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
 });
+
+test.each([
+  ['a Map without type arguments', "const m = new Map(); m.set('a', this); this.y = m.get('a').x;", '', ''],
+  ['a static field of type any', 'C.last = this; this.y = C.last.x;', '/** @type {any} */\n static last;', ''],
+  ['a static field without a declaration', 'C.last = this; this.y = C.last.x;', '', ''],
+  ['an untyped rest parameter', 'this.y = f(this);', '', 'function f(...cs){return cs[0].x;}'],
+  ['an untyped shorthand', 'const s = this; this.y=f({s});', '', 'function f(o){ return o.s.x; }'],
+  ['an untyped parameter', 'this.y=f({c:this});', '', 'function f(o){ return o.c.x; }'],
+])('checks an early read through %s even in isolated mode', async (_, body, members, before) => {
+  for (const isolated of [false, true]) {
+    const run = (first: string) => check(js(first + body + 'this.x = a;', members, before), { isolated });
+    const bad = await run('');
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+    const twin = await run('this.x = a; ');
+    expect(twin.verified, JSON.stringify(twin.diagnostics)).toContain('C.read');
+  }
+});
+
+test.each(['use.apply(null,args)', 'Reflect.apply(use,null,args)', 'use(...args)'])(
+  'checks a tuple passed by %s',
+  async (call) => {
+    const run = (first: string) =>
+      check(typed(first + `const use=(z:number,v:C)=>v.x; const args:[number,C]=[1,this]; this.y=${call}; this.x=a;`), {
+        ext: 'ts',
+      });
+    expect((await run('')).diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+    expect((await run('this.x = a;')).verified).toContain('C.read');
+  },
+);
+
+test.each([
+  [
+    'a new callback',
+    'this.y=0; const cb=(h:()=>void,n:number):void=>{if(n>0) cb(()=>{this.y=this.x;},n-1); else h();}; cb(()=>{},1);',
+  ],
+  [
+    'a changed variable',
+    'let f=()=>0; const g=(v:number):number=>{if(v)return f(); f=()=>this.x;return g(1);}; this.y=g(0);',
+  ],
+])('follows a recursive call with %s', async (_, body) => {
+  const run = (first: string) => check(typed(first + body + ' this.x=a;'), { ext: 'ts' });
+  expect((await run('')).diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  expect((await run('this.x=a;')).verified).toContain('C.read');
+});
