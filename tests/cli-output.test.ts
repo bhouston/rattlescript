@@ -320,6 +320,11 @@ test('moving an unverified function to a separate project file cannot bypass the
     });
   expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('1 skipped. Verified coverage 50%') });
   expect(run('main.ts')).toMatchObject({ status: 0, stdout: expect.stringContaining('Verified coverage 100%') });
+  writeFileSync(join(cwd, 'unrelated.ts'), 'export default (() => 1);');
+  writeFileSync(join(cwd, 'main.ts'), source('1n') + '\nexport default () => 2;');
+  expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('2 skipped. Verified coverage 33.33%') });
+  writeFileSync(join(cwd, 'unrelated.ts'), 'const f = () => 1; export default f;');
+  expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('2 skipped. Verified coverage 33.33%') });
   writeFileSync(join(cwd, 'main.ts'), "import { helper } from './helper.js';\n" + source('helper()'));
   writeFileSync(join(cwd, 'helper.ts'), 'export function helper() { return 1n; }');
   writeFileSync(

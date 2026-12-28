@@ -17,7 +17,7 @@ import {
   urlPaths,
   urlScripts,
 } from './extensions.js';
-import { contracted, lower, uncheckedUses } from './frontend.js';
+import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
 import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
@@ -65,13 +65,9 @@ function countFunctions(source: ts.SourceFile, includeMethods: boolean): number 
   for (const node of source.statements) {
     if (ts.isFunctionDeclaration(node) && node.body) count++;
     else if (ts.isVariableStatement(node)) {
-      for (const { initializer } of node.declarationList.declarations) {
-        if (!initializer) continue;
-        let value = initializer;
-        while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value))
-          value = value.expression;
-        if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) count++;
-      }
+      for (const { initializer } of node.declarationList.declarations) if (createsFunction(initializer)) count++;
+    } else if (ts.isExportAssignment(node) && createsFunction(node.expression)) {
+      count++;
     } else if (includeMethods && ts.isClassDeclaration(node)) {
       for (const member of node.members)
         if ((ts.isMethodDeclaration(member) || ts.isAccessor(member)) && member.body) count++;
