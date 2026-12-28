@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest';
 import { verifyWithEvidence } from '@rattlescript/core';
 import {
+  integerInRange,
+  validIntegerBounds,
+  validNormalizedValue,
+  validQueryLimit,
+  validSchemaLength,
   validArrayLength,
   validBounds,
   validBudget,
@@ -17,7 +22,7 @@ test('checks binary64 decisions against the ES intrinsics used in implementation
     numericMode: 'float64',
   });
   expect(report.diagnostics).toEqual([]);
-  expect(report.evidence).toHaveLength(8);
+  expect(report.evidence).toHaveLength(13);
   expect(new Set(report.evidence.flatMap((fn) => fn.trusted.map((decl) => decl.name)))).toEqual(
     new Set([
       'Math.abs',
@@ -60,4 +65,38 @@ test('distinguishes the largest array length from the largest index', () => {
   expect(validMatrixIndex(0.5, width)).toBe(false);
   expect(validLoopCount(64)).toBe(true);
   expect(validLoopCount(65)).toBe(false);
+});
+
+test('checks safe integer endpoints and inclusive integer membership', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  expect(validIntegerBounds(-max, max)).toBe(true);
+  expect(validIntegerBounds(-0, 0)).toBe(true);
+  expect(validIntegerBounds(2, 1)).toBe(false);
+  for (const outside of [NaN, Infinity, max + 1, 0.5]) {
+    expect(validIntegerBounds(-outside, max)).toBe(false);
+    expect(validIntegerBounds(-max, outside)).toBe(false);
+  }
+  for (const value of [-1, -0, 1]) expect(integerInRange(value, -1, 1)).toBe(true);
+  for (const value of [-2, 2, 0.5, NaN, Infinity]) expect(integerInRange(value, -1, 1)).toBe(false);
+});
+
+test('distinguishes length zero and 2^31 from positive signed query limits', () => {
+  for (const limit of [0, 2 ** 31]) {
+    expect(validSchemaLength(limit)).toBe(true);
+    expect(validQueryLimit(limit)).toBe(false);
+  }
+  for (const limit of [-1, 0.5, 1, 2 ** 31 - 1, 2 ** 31 + 1, Infinity, NaN]) {
+    const valid = limit === 1 || limit === 2 ** 31 - 1;
+    expect(validSchemaLength(limit)).toBe(valid);
+    expect(validQueryLimit(limit)).toBe(valid);
+  }
+});
+
+test('normalized stores admit negative fractions only for signed formats', () => {
+  for (const signed of [false, true]) {
+    for (const value of [-1, -Number.MIN_VALUE]) expect(validNormalizedValue(value, signed)).toBe(signed);
+    for (const value of [-0, 0.5, 1]) expect(validNormalizedValue(value, signed)).toBe(true);
+    for (const value of [-1 - Number.EPSILON, 1 + Number.EPSILON, NaN, -Infinity, Infinity])
+      expect(validNormalizedValue(value, signed)).toBe(false);
+  }
 });

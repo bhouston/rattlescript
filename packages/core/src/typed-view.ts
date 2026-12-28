@@ -1,3 +1,4 @@
+import { validNormalizedValue } from './verified-es.js';
 import { fitsWindow } from './verified-ranges.js';
 import { roundStoreValue } from './verified-rounding.js';
 // Executable reference semantics for aligned, homogeneous fixed-length
@@ -57,8 +58,7 @@ export class TypedStore {
       const modulus = 2 ** (8 * this.bytes);
       const limit = signed ? modulus / 2 : modulus;
       if (normalized) {
-        if (!Number.isFinite(stored) || stored < (signed ? -1 : 0) || stored > 1)
-          throw new RangeError('Invalid normalized value');
+        if (!validNormalizedValue(stored, signed)) throw new RangeError('Invalid normalized value');
         stored = Math.round(stored * (limit - 1));
       }
       stored = Number.isFinite(stored) ? ((Math.trunc(stored) % modulus) + modulus) % modulus : 0;

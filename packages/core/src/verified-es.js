@@ -109,3 +109,66 @@ export function validMatrixIndex(index, width) {
 export function validLoopCount(count) {
   return Number.isInteger(count) && count >= 1 && count <= 64;
 }
+
+/**
+ * Validate both endpoints before trusting an integer range in a library pack.
+ * @param {number} min
+ * @param {number} max
+ * @returns {boolean}
+ * @ensures safe: !result || (Number.isSafeInteger(min) && Number.isSafeInteger(max))
+ * @ensures ordered: !result || min <= max
+ * @ensures complete: !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max || result
+ */
+export function validIntegerBounds(min, max) {
+  return Number.isSafeInteger(min) && Number.isSafeInteger(max) && min <= max;
+}
+
+/**
+ * Check an integer literal against the inclusive domain of its declared type.
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {boolean}
+ * @ensures integral: !result || Number.isInteger(value)
+ * @ensures contained: !result || (min <= value && value <= max)
+ * @ensures complete: !(Number.isInteger(value) && min <= value && value <= max) || result
+ */
+export function integerInRange(value, min, max) {
+  return Number.isInteger(value) && min <= value && value <= max;
+}
+
+/**
+ * Normalized integer stores accept the closed unit interval, extended to -1 for signed formats.
+ * @param {number} value
+ * @param {boolean} signed
+ * @returns {boolean}
+ * @ensures finite: !result || Number.isFinite(value)
+ * @ensures magnitude: !result || Math.abs(value) <= 1
+ * @ensures unsigned: signed || !result || value >= 0
+ * @ensures complete: !(Math.abs(value) <= 1 && (signed || value >= 0)) || result
+ */
+export function validNormalizedValue(value, signed) {
+  return Number.isFinite(value) && value >= (signed ? -1 : 0) && value <= 1;
+}
+
+/**
+ * Length limits accepted by the Effect and Zod schema readers.
+ * @param {number} limit
+ * @returns {boolean}
+ * @ensures unsigned: !result || (Number.isSafeInteger(limit) && limit >= 0 && limit <= 2147483648)
+ * @ensures complete: !Number.isInteger(limit) || limit < 0 || limit > 2147483648 || result
+ */
+export function validSchemaLength(limit) {
+  return Number.isSafeInteger(limit) && limit >= 0 && limit <= 2 ** 31;
+}
+
+/**
+ * Time and resource limits must fit a positive signed 32-bit integer.
+ * @param {number} limit
+ * @returns {boolean}
+ * @ensures positive: !result || (Number.isSafeInteger(limit) && limit > 0 && limit < 2147483648)
+ * @ensures complete: !Number.isInteger(limit) || limit <= 0 || limit >= 2147483648 || result
+ */
+export function validQueryLimit(limit) {
+  return Number.isInteger(limit) && limit >= 1 && limit <= 2147483647;
+}

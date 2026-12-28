@@ -1,3 +1,4 @@
+import { validSchemaLength } from './verified-es.js';
 import ts from 'typescript';
 import { resolveSymbol } from './module-scope.js';
 import { fail } from './unsupported.js';
@@ -149,17 +150,16 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
     return bounds([op], fixed === undefined ? limits(1) : [...limits(0), fixed]);
   }
   const [limit] = limits(1);
-  const known = Number.isSafeInteger(limit) && limit! >= 0 && limit! <= 2 ** 31;
-  if (!known) return { ...inner, node: given };
+  if (limit === undefined || !validSchemaLength(limit)) return { ...inner, node: given };
   const least = name.startsWith('min');
-  if (kind === 'string') return add([measure(least ? '>=' : '<=', limit!)]);
+  if (kind === 'string') return add([measure(least ? '>=' : '<=', limit)]);
   const { size = {} } = inner;
   return {
     ...inner,
     node: given,
     size: least
-      ? { ...size, least: Math.max(limit!, size.least ?? 0) }
-      : { ...size, most: Math.min(limit!, size.most ?? Infinity) },
+      ? { ...size, least: Math.max(limit, size.least ?? 0) }
+      : { ...size, most: Math.min(limit, size.most ?? Infinity) },
   };
 }
 
