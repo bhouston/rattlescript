@@ -50,7 +50,7 @@ On some functions. RattleScript handles a subset of JavaScript and rejects the r
 
 As one data point, 881 of 3,909 eligible declarations in Three.js verify (22.5%), including 376 of 541 functions and methods in its math code (69.5%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
-In [five other open-source TypeScript projects](case-studies/open-source.md), 530 of 5,500 functions verify with a contract (10%), from 3% in PixiJS to 33% in date-fns. For 396 of them, the original code was not changed.
+In [five other open-source TypeScript projects](case-studies/open-source.md), 583 of 5,500 functions verify with a contract (10.6%), from 3.4% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
 
 ## How slow is it?
 
