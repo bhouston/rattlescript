@@ -104,7 +104,7 @@ import {
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
-import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
+import { collectionRead, collectionUpdate, mapEntry, mapRead, type Lookup } from './lower-collections.js';
 import {
   bindRecord,
   changedRecord,
@@ -578,9 +578,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
   ) {
     const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
-    const entry = mapEntry(lowering, call, scope, mode, ts.isNonNullExpression(inner) ? null : inner.right);
+    const intent: Lookup = ts.isNonNullExpression(inner)
+      ? { kind: 'assert' }
+      : { kind: 'coalesce', fallback: inner.right };
+    const entry = mapEntry(lowering, call, scope, mode, intent);
     if (entry) return entry;
-    const read = collectionRead(lowering, call, scope, mode, ts.isNonNullExpression(inner) ? null! : inner.right);
+    const read = collectionRead(lowering, call, scope, mode, intent);
     if (read) return read;
     const field = fieldPath(lowering, call);
     const test = field && presence(lowering, call);

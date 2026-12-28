@@ -3776,18 +3776,7 @@ class Execution {
       case 'get': {
         const coll = env.get(e.name) as Coll;
         const key = keyOf(this.ctx, evaluate(e.key));
-        const present = has(coll, key);
-        const value = this.stored(valueAt(this.ctx, coll, key), path.and(present));
-        if (e.optional) return unlessMissing(this.ctx, present.not(), value, collectionParts(coll.type).value!);
-        // `??` also replaces an entry that is null or undefined, so such a value needs the optional form.
-        if (value.sort === 'nullable' || value.sort === 'unknown')
-          throw new Unsupported(loc, 'Expected a value, not null or undefined');
-        if (!e.fallback) {
-          this.queries.push({ loc, message: 'Map key may be missing', formula: path.and(present.not()) });
-          return value;
-        }
-        // `??` evaluates the fallback only for a missing key.
-        return select<Term>(this.ctx, present, value, evaluate(e.fallback, path.and(present.not())), loc);
+        return this.stored(valueAt(this.ctx, coll, key), path);
       }
       // Local array and collection updates are statements, handled by `block`.
       default:

@@ -24,7 +24,6 @@ const unchecked = (e: Expr): boolean =>
 function uncertain(e: Expr): Expr[] {
   if (e.kind === 'conditional') return [e.yes, e.else];
   if (e.kind === 'binary') return ['&&', '||', '??'].includes(e.op) ? [e.right] : [];
-  if (e.kind === 'get') return e.fallback ? [e.fallback] : [];
   if (e.kind === 'reduce') return [e.body, ...e.invariants];
   return e.kind === 'iterate' || e.kind === 'quantifier' ? [e.body] : [];
 }
