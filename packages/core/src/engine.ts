@@ -10,6 +10,7 @@ import {
   type Query,
   type Simpler,
 } from './answer.js';
+import type { ClauseGoal } from './clause-coverage.js';
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
@@ -829,7 +830,7 @@ class Execution {
     for (const { class: owner, expr } of this.invariants) {
       if (owner !== type) continue;
       const test = predicate(this.clause(expr, env, path), expr.loc);
-      yield { test, path };
+      yield { test, path, loc: expr.loc };
       path = path.and(test);
     }
   }
@@ -868,9 +869,10 @@ class Execution {
       return path;
     const exists = this.exists(live, path);
     const there = nullable ? exists.and(this.heap!.isNull(object).not()) : exists;
-    for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
+    for (const { test, path: before, loc: clause } of this.invariantsOf(object, type, fields, there)) {
       this.queries.push({
         loc,
+        coverage: this.coverage('invariant', clause, before),
         message:
           at === 'created'
             ? `The constructor of ${type} does not establish the class invariant`
@@ -2063,7 +2065,12 @@ class Execution {
     const establish = (scope: Env, guard: Bool, message: string) => {
       for (const inv of e.invariants) {
         const check = predicate(this.clause(inv, scope, guard), inv.loc);
-        this.queries.push({ loc: inv.loc, message, formula: guard.and(check.not()) });
+        this.queries.push({
+          loc: inv.loc,
+          coverage: this.coverage('invariant', inv.loc, guard),
+          message,
+          formula: guard.and(check.not()),
+        });
         guard = guard.and(check);
       }
       return guard;
@@ -2831,7 +2838,9 @@ class Execution {
               hint: e.hint,
               formula: path.and(safe(z).not()),
             });
-            return { sort: 'number', original: value, z, negativeZero };
+            // Keep the exact sum for the sign test of a later remainder.
+            // Reconstructing it from binary64 can exhaust the solver budget.
+            return { sort: 'number', z, negativeZero };
           }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
@@ -3702,6 +3711,18 @@ class Execution {
         // Each invocation can make a different jump. Even inlining the helper
         // must not specialize it to the concrete function supplied by a caller.
         const z = this.ctx.Int.const('increase' + this.fresh++);
+        if (e.contract) {
+          const { name, input: formal, ensures } = e.contract;
+          const scope: Env = new Map([[formal, input]]);
+          const domain = this.preconditions(e.contract, scope, path, loc);
+          const result = { sort: 'bigint' as const, z };
+          scope.set('result', result);
+          const facts = ensures.map((condition) => predicate(this.clause(condition, scope, domain), loc));
+          this.satisfiable(e.contract, facts, domain, loc);
+          for (const holds of facts)
+            this.queries.push({ source: { kind: 'callback', name }, assume: domain.implies(holds) });
+          return result;
+        }
         this.queries.push({
           source: { kind: 'callback', name: 'IncreasingBigInt' },
           assume: path.implies(z.gt(input.z)),
@@ -3847,6 +3868,7 @@ class Execution {
         const check = predicate(this.clause(inv, scope, guard), inv.loc);
         this.queries.push({
           loc: loc ?? inv.loc,
+          coverage: this.coverage('invariant', inv.loc, guard),
           ...clause('invariant', message),
           formula: guard.and(check.not()),
         });
@@ -3917,6 +3939,7 @@ class Execution {
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
     this.queries.push({
       loc: decreases.loc,
+      coverage: this.coverage('decreases', decreases.loc, running),
       ...clause('decreases', 'Loop measure may be negative'),
       formula: running.and(before.z.lt(0)),
     });
@@ -3939,6 +3962,7 @@ class Execution {
       if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
       this.queries.push({
         loc: at ?? decreases.loc,
+        coverage: this.coverage('decreases', decreases.loc, guard),
         ...clause('decreases', 'Loop measure did not strictly decrease' + suffix),
         formula: guard.and(after.z.ge(before.z)),
       });
@@ -4217,6 +4241,7 @@ class Execution {
         const test = predicate(value, stmt.loc);
         this.queries.push({
           loc: stmt.loc,
+          coverage: stmt.refinement ? undefined : this.coverage('assert', stmt.loc, path),
           kind: stmt.refinement ? undefined : 'assertion',
           message: stmt.refinement ? 'Type invariant failed: ' + stmt.refinement : failed.assertion,
           formula: path.and(test.not()),
@@ -4441,7 +4466,7 @@ class Execution {
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
-  private satisfiable(fn: Fn, facts: Bool[], path: Bool, loc: Location) {
+  private satisfiable(fn: Pick<Fn, 'name'>, facts: Bool[], path: Bool, loc: Location) {
     if (!facts.length) return;
     this.queries.push({
       loc,
@@ -4499,6 +4524,29 @@ class Execution {
     }
     const reached = new Map<Expr, Bool>();
     path = this.preconditions(fn, env, path, call, reached);
+    // A candidate must admit the alias's entire domain, even when a particular caller uses only part of it.
+    const owed = call
+      ? undefined
+      : fn.callbackObligations?.map(({ contract, loc: at }) => {
+          const input = args[0];
+          if (input.sort !== 'bigint') throw new Unsupported(at, 'Expected bigint callback');
+          const scope: Env = new Map([[contract.input, input]]);
+          const domain = this.preconditions(contract, scope, entry);
+          if (contract.requires.length)
+            this.queries.push({
+              loc: at,
+              message: 'Unsatisfiable callback preconditions: ' + contract.name,
+              formula: domain,
+              expectSat: true,
+            });
+          if (fn.requires.length)
+            this.queries.push({
+              loc: at,
+              message: 'Callback obligation failed: ' + fn.name + ' requires more than ' + contract.name,
+              formula: domain.and(path.not()),
+            });
+          return { domain, scope, contract, at };
+        });
     const feasible = path;
     const assumed = this.live.length;
     const satisfiable = () =>
@@ -4532,12 +4580,14 @@ class Execution {
         throw new Unsupported(fn.decreases.loc, 'Expected integer recursion measure');
       this.queries.push({
         loc: fn.decreases.loc,
+        coverage: this.coverage('decreases', fn.decreases.loc, path),
         message: 'Function measure may be negative',
         formula: path.and(rank.z.lt(0)),
       });
       if (previous) {
         this.queries.push({
           loc,
+          coverage: this.coverage('decreases', fn.decreases.loc, path),
           message: 'Recursive call did not strictly decrease',
           formula: path.and(rank.z.ge(previous)),
         });
@@ -4749,6 +4799,7 @@ class Execution {
         const test = predicate(value, post.expr.loc);
         this.queries.push({
           loc: post.expr.loc,
+          coverage: post.refinement ? undefined : this.coverage('ensures', post.expr.loc, exit.path, cases.length),
           kind: post.refinement || post.message ? undefined : 'postcondition',
           message:
             post.message ??
@@ -4796,6 +4847,20 @@ class Execution {
     for (const live of passed) {
       path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
       if (live.object === made) this.live.push({ ...live, since: [{ holds: path }] });
+    }
+    for (const { domain, scope, contract, at } of owed ?? []) {
+      scope.set('result', result);
+      const permitted = path.and(domain);
+      for (const condition of contract.ensures) {
+        const holds = predicate(this.clause(condition, scope, permitted), at);
+        this.queries.push({
+          loc: at,
+          coverage: this.coverage('ensures', condition.loc, permitted),
+          message: 'Callback obligation failed: ' + fn.name + ' must satisfy ' + contract.name,
+          formula: permitted.and(holds.not()),
+          result,
+        });
+      }
     }
     if (!call && fn.growthObligation) {
       const input = args[0];
@@ -4879,13 +4944,20 @@ class Execution {
     }
   }
 
+  private coverage(kind: ClauseGoal['kind'], loc: Location, path: Bool, expected = 1): Query['coverage'] {
+    if (this.options.clauseGoals) return { goal: { ...loc, kind, expected, status: 'unchecked' }, path };
+  }
+
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
     this.evidence = evidence;
     this.words = this.usesWords(fn);
     this.imagined = !!(fn.lemma || fn.spec);
+    let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
+        remainder = true;
     });
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
@@ -4942,8 +5014,8 @@ class Execution {
         path = path.and(facts);
         return coll;
       }
-      // Time values are integers for the solver, which is slow to find the integer of a binary64 value.
-      if (sort === 'float64' && this.wholeTimes && this.integers.allowed && isWhole(fn.requires, name)) {
+      // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
+      if (sort === 'float64' && (this.wholeTimes || remainder) && this.integers.allowed && isWhole(fn.requires, name)) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         narrow(safe(integer.z));
@@ -5241,7 +5313,12 @@ async function solveAlone(
         houdini,
       );
       execution.integers.allowed = integers;
+      settings.clauseGoals?.delete(fn);
       const problem = execution.build(fn, !!items);
+      settings.clauseGoals?.set(
+        fn,
+        problem.queries.flatMap((q) => ('coverage' in q && q.coverage ? [q.coverage.goal] : [])),
+      );
       ({ used } = execution.integers);
       readsLength ||= execution.readsLength;
       // Such a goal can be false only for a string that is too long for Z3 to make one, and the proof that knows the
@@ -5250,6 +5327,8 @@ async function solveAlone(
         for (const q of problem.queries) if ('formula' in q && q.kind === 'overflow') q.brief = true;
       answering = new Answering(ctx, problem, settings, houdini);
       const diagnostic = await answering.check(items, proof);
+      if (diagnostic && answering.current?.coverage)
+        answering.current.coverage.goal.status = diagnostic.counterexample ? 'refuted' : 'inconclusive';
       simplify = answering.simplify;
       return { diagnostic, refuted: execution.refuted };
     } catch (error) {
@@ -5257,6 +5336,7 @@ async function solveAlone(
       if (!reason) throw error;
       await discardContext();
       const goal = answering?.current;
+      if (goal?.coverage) goal.coverage.goal.status = 'inconclusive';
       const message =
         inconclusive(goal) +
         `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
@@ -5411,7 +5491,7 @@ async function solveAlone(
       const each = async (widened: Proof['widened']): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
-          if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
+          if (fn.trusted || (fn.expanded && !fn.growthObligation && !fn.callbackObligations)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
           // An integer that can leave the safe range is a float64. Its callers use that version too. A linear

@@ -63,6 +63,7 @@ import {
 } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
+import type { ClauseGoal } from './clause-coverage.js';
 import type { QueryTiming } from './verify.js';
 
 /** One successful query recorded by {@link verifyWithEvidence}. */
@@ -85,6 +86,8 @@ export interface ProofGoal extends GoalEvidence {
 }
 
 export interface Query {
+  /** Only for clause coverage. Keep the source location when reporting an error at a continue or recursive call. */
+  coverage?: { goal: ClauseGoal; path: Bool };
   kind?: FailureKind;
   suggestion?: string;
   loc: Location;
@@ -397,7 +400,21 @@ export class Answering {
         this.options;
       limitSolver(solver, budget, timeoutMs);
       let goal = 0;
-      const record = async (q: Query) =>
+      const record = async (q: Query) => {
+        if (q.coverage) {
+          const { goal, path } = q.coverage;
+          goal.status = 'proved';
+          // The proof above already discharged the implication. Only call the branch unreachable if we can
+          // independently rule out its guard. Unknown leaves the proved implication intact.
+          const reach = new this.ctx.Solver();
+          try {
+            limitSolver(reach, budget, timeoutMs);
+            reach.add(path);
+            if ((await reach.check()) === 'unsat') goal.status = 'unreachable';
+          } finally {
+            reach.release();
+          }
+        }
         goals?.push({
           ...q.loc,
           ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
@@ -406,6 +423,7 @@ export class Answering {
           result: q.expectSat ? 'sat' : 'unsat',
           method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
         });
+      };
       for (const q of problem.queries) {
         if ('assume' in q) {
           solver.add(q.assume);
@@ -472,7 +490,7 @@ export class Answering {
             (await fp.booleanContradiction(q.formula, timeoutMs)) ? 'unsat' : 'fallback',
           )) === 'unsat'
         ) {
-          if (goals) await record(q);
+          if (goals || q.coverage) await record(q);
           continue;
         }
         const search = async (facts: Bool[], resources: number, seed = 0) => {
@@ -526,7 +544,7 @@ export class Answering {
             ? await relax(eager ? limits : [])
             : 'unknown';
         if (first === 'unsat') {
-          if (goals) await record(q);
+          if (goals || q.coverage) await record(q);
           continue;
         }
         solver.push();
@@ -621,7 +639,7 @@ export class Answering {
             }
           }
           if (found) {
-            if (goals) await record(q);
+            if (goals || q.coverage) await record(q);
             solver.pop();
             continue;
           }
@@ -1041,7 +1059,7 @@ export class Answering {
             q,
             `The solver rules out "${q.message}", but this proof has no certificate that the independent checker can check`,
           );
-        if (goals && !skipped) await record(q);
+        if ((goals || q.coverage) && !skipped) await record(q);
         solver.pop();
       }
     } finally {
