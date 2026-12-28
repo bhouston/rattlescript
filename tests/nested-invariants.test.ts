@@ -662,6 +662,40 @@ export class K { n = 1;
     };
 
     test.each([
+      'O.assign(h, { xs: VALUE })',
+      'Q.assign(h, { xs: VALUE })',
+      'const { Object: lib } = globalThis; lib.assign(h, { xs: VALUE })',
+      'put(h, { xs: VALUE })',
+      'const { Object: { assign } } = globalThis; assign(h, { xs: VALUE })',
+      'var copy = Object.assign; copy(h, { xs: VALUE })',
+      '(0, Object.assign)(h, { xs: VALUE })',
+      'for (const copy of [Object.assign]) copy(h, { xs: VALUE })',
+      'class A { static copy = Object.assign; } A.copy(h, { xs: VALUE })',
+      'Object.assign.call(null, h, { xs: VALUE })',
+      'Object.assign.apply(null, [h, { xs: VALUE }])',
+      "set(h, 'xs', VALUE)",
+    ])('tracks array sharing through %s', async (call) => {
+      const run = (value: string) => {
+        const files = {
+          'a.ts':
+            listTs +
+            holderTs() +
+            `
+import { O, Object as Q, put, set } from './b.js';
+export function share(h: Holder, l: List) { ${call.replace('VALUE', value)}; }
+`,
+          'b.ts':
+            'export const O = Object; export { O as Object }; export const put = Object.assign; export const set = Reflect.set;',
+        };
+        return checkFiles(files, Object.keys(files), false);
+      };
+      expect((await run('[...l.a]')).verified).toContain('Holder.m');
+      const bad = await run('l.a');
+      expect(bad.verified).not.toContain('Holder.m');
+      expect(bad.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('can store an array in xs'));
+    });
+
+    test.each([
       ['no other store', '', ''],
       ['a copy in the class', 'take(l: List) { this.xs = [...l.a]; }\n', ''],
       ['a new array elsewhere', '', 'export function f(h: Holder) { h.xs = [3]; }'],

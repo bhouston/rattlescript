@@ -1257,27 +1257,29 @@ export class Methods {
         (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
       );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
+    const stores = (call: string, args: readonly ts.Expression[]) => {
+      if (!['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) return false;
+      const [target, ...rest] = args;
+      // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
+      if ((call === 'set' ? args : [target]).some((a) => a && ts.isSpreadElement(a))) return true;
+      if (call === 'set' && rest[1] && isNew(rest[1])) return false;
+      const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
+      const other = objects
+        ? objects.every(
+            (object) =>
+              ts.isObjectLiteralExpression(object) &&
+              object.properties.every(
+                (p) =>
+                  (p.name && ![undefined, field].includes(memberKey(p.name))) ||
+                  (ts.isPropertyAssignment(p) && isNew(p.initializer)),
+              ),
+          )
+        : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
+      const receiver = (call === 'set' && rest[2]) || target;
+      return !other && (!receiver || this.mayBe(receiver, cls));
+    };
     const reflects = (node: ts.Node): ts.Node | undefined => {
-      const call = reflected(node) ?? '';
-      if (ts.isCallExpression(node) && ['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) {
-        const [target, ...rest] = node.arguments;
-        // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
-        if ((call === 'set' ? node.arguments : [target]).some((a) => a && ts.isSpreadElement(a))) return node;
-        const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
-        const other = objects
-          ? objects.every(
-              (object) =>
-                ts.isObjectLiteralExpression(object) &&
-                object.properties.every(
-                  (p) =>
-                    (p.name && ![undefined, field].includes(memberKey(p.name))) ||
-                    (ts.isPropertyAssignment(p) && isNew(p.initializer)),
-                ),
-            )
-          : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
-        const receiver = (call === 'set' && rest[2]) || target;
-        if (!other && (!receiver || this.mayBe(receiver, cls))) return node;
-      }
+      if (ts.isCallExpression(node) && stores(reflected(node) ?? '', node.arguments)) return node;
       return ts.forEachChild(node, reflects);
     };
     const changes = files
@@ -1293,6 +1295,9 @@ export class Methods {
       return !value || !isNew(value);
     });
     if (old) return old.node;
+    for (const file of files)
+      for (const { node, name, args } of this.checked?.indirectStores?.(file.fileName) ?? [])
+        if (!args || stores(name, args)) return node;
     for (const statement of files.flatMap((file) => [...file.statements])) {
       const found = counts(statement) && reflects(statement);
       if (found) return found;

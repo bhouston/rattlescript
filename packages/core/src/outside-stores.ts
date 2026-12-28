@@ -104,6 +104,49 @@ function declaredName(type: ts.Type, isOwner: (name: string) => boolean) {
 const builtinName = (type: ts.Type) =>
   declaredName(type, (owner) => owner === 'ObjectConstructor' || owner === 'Reflect');
 
+// The type of an alias can still name the built-in declaration, even across imports.
+function reflectedTarget(call: ts.CallExpression, typeOf: (node: ts.Expression) => ts.Type) {
+  const name = builtinName(typeOf(call.expression));
+  if (name) return { name, args: call.arguments, apply: false };
+  const callee = unwrap(call.expression);
+  if (!isAccess(callee)) return;
+  const how = keyOf(callee);
+  if (how !== 'call' && how !== 'apply') return;
+  const target = builtinName(typeOf(callee.expression));
+  if (target) return { name: target, args: call.arguments.slice(1), apply: how === 'apply' };
+}
+
+/** Stores through aliases whose types are available only in the ordinary program. */
+export function indirectStores(program: ts.Program) {
+  type Store = { node: ts.CallExpression; name: string; args: readonly ts.Expression[] | undefined };
+  const cache = new Map<ts.SourceFile, Store[]>();
+  const checker = program.getTypeChecker();
+  return (path: string): Store[] => {
+    const file = program.getSourceFile(path);
+    if (!file) return [];
+    const known = cache.get(file);
+    if (known) return known;
+    const stores: Store[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && !reflected(node)) {
+        const target = reflectedTarget(node, (value) => typeAt(value, checker));
+        if (target && storers.has(target.name)) {
+          const { name, args, apply } = target;
+          const list = args[0];
+          // A spread may include both the thisArg and the target of call or apply.
+          const spread = node.arguments[0] && ts.isSpreadElement(node.arguments[0]);
+          const given = apply ? (list && ts.isArrayLiteralExpression(list) ? list.elements : undefined) : args;
+          stores.push({ node, name, args: spread ? undefined : given });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    cache.set(file, stores);
+    return stores;
+  };
+}
+
 /** Whether an assignment replaces the value of an expression without reading it. */
 function replacedBy(node: ts.Node): boolean {
   const { parent } = node;
@@ -622,16 +665,12 @@ export function outsideStores(
     list.flatMap((node) => (ts.isSpreadElement(node) ? spread(node.expression) : [argument(node)]));
   /** The function of `Object` or `Reflect` that a call uses, also under another name, and what it gets. */
   function reflection(call: ts.CallExpression): Reflection | undefined {
-    const name = reflected(call) ?? builtinName(typeOf(call.expression));
-    if (name) return { node: call, name, given: argumentsOf(call.arguments) };
-    let callee: ts.Expression = call.expression;
-    while (wrapper(callee)) callee = callee.expression;
-    if (!isAccess(callee)) return;
-    const how = keyOf(callee);
-    if (how !== 'call' && how !== 'apply') return;
-    const target = builtinName(typeOf(callee.expression));
-    const [, ...rest] = call.arguments;
-    if (target) return { node: call, name: target, given: how === 'call' ? argumentsOf(rest) : rest.flatMap(spread) };
+    const direct = reflected(call);
+    if (direct) return { node: call, name: direct, given: argumentsOf(call.arguments) };
+    const target = reflectedTarget(call, typeOf);
+    if (!target) return;
+    const { name, args, apply } = target;
+    return { node: call, name, given: apply ? args.flatMap(spread) : argumentsOf(args) };
   }
 
   let stores: FieldChange[] | undefined;
