@@ -221,9 +221,19 @@ The repository also has an action that installs the CLI for you. Replace `<tag>`
   with:
     files: src/pages.js src/prices.js
     args: --isolated
+    minimum-coverage: 80
 ```
 
 The action needs Node.js 22.12 or later from `actions/setup-node`. `files` accepts globs, but paths cannot contain spaces and `**` needs bash 4 or later. It installs the latest CLI unless you set `version`.
+
+Omit `files` and `args` to check the current TypeScript project. Use a CLI release that supports coverage. The action writes a job summary and four outputs. Give the step `id: verify` to read them as `${{ steps.verify.outputs.coverage }}`, for example.
+
+- `checked` counts functions submitted for verification, including failures.
+- `verified` counts the subset that passed. A function can pass built-in checks without an explicit postcondition.
+- `trusted` counts functions whose contracts were assumed.
+- `coverage` is 100 × verified / (checked + trusted + skipped), or zero for an empty scope. Skipped includes the checker's unchecked functions and those left out without contracts. Only functions in the report count. For example, `--isolated` selects annotated code.
+
+`minimum-coverage` accepts a percentage from 0 (default) to 100. The action compares the full percentage before truncating the output to two decimal places. Verification errors always fail the step.
 
 ## Next
 

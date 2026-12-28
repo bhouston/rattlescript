@@ -81,6 +81,8 @@ export interface Options {
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
+  /** Receive the number of non-trusted source functions submitted for verification in each group. */
+  onChecked?: (count: number) => void;
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */

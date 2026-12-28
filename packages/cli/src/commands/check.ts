@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
 import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { watch } from '../watch.js';
 import {
+  type Report,
   verify,
   verifyWithAssumptions,
   verifyWithEvidence,
@@ -74,6 +75,15 @@ export const command = defineCommand({
     const { genTests, json } = args;
     const load = () => projectOf(args, args.isolated ? '.js' : undefined);
     const github = args.format === 'github';
+    let checked = 0;
+    const minimum = github ? process.env.RTS_MINIMUM_COVERAGE : undefined;
+    if (minimum !== undefined) {
+      if (!/^\d+(?:\.\d+)?$/.test(minimum) || Number(minimum) > 100)
+        throw new Error('minimum-coverage must be a percentage from 0 to 100');
+      options.onChecked = (count) => {
+        checked += count;
+      };
+    }
     if (args.watch) {
       // Ctrl-C reports the last run, so a watch that ends on a failure does not look like a pass.
       process.once('SIGINT', () => process.exit());
@@ -89,6 +99,7 @@ export const command = defineCommand({
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
       printReport({ ...report, ...rest }, json, github);
+      if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
       return;
     }
     const run = args.evidence
@@ -98,6 +109,30 @@ export const command = defineCommand({
         : args.review
           ? reviewContracts
           : verify;
-    printReport({ ...(await run(files, options)), ...rest }, args.evidence || args.assumptions || json, github);
+    const report = await run(files, options);
+    printReport({ ...report, ...rest }, args.evidence || args.assumptions || json, github);
+    if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
   },
 });
+
+function reportCoverage(report: Report, checked: number, minimum: number) {
+  const verified = report.verified.length;
+  const trusted = report.trusted?.length ?? 0;
+  const skipped = (report.unchecked ?? 0) + (report.withoutContract ?? 0);
+  const total = checked + trusted + skipped;
+  const percent = total ? (100 * verified) / total : 0;
+  const coverage = total ? Math.floor((10000 * verified) / total) / 100 : 0;
+  const summary = `${verified} verified, ${trusted} trusted, ${checked} checked, ${skipped} skipped. Verified coverage ${coverage}% (minimum ${minimum}%).`;
+  console.log(summary);
+  const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
+  if (GITHUB_OUTPUT)
+    appendFileSync(
+      GITHUB_OUTPUT,
+      `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n`,
+    );
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `## RattleScript\n\n${summary}\n`);
+  if (percent < minimum) {
+    console.error(`::error::Verified coverage ${coverage}% is below the required ${minimum}%`);
+    process.exitCode = 1;
+  }
+}
