@@ -309,7 +309,7 @@ function rewriteProgram(
     written ??= sourceProgram(inputs.files, options, sourceHost);
     const source = written.getSourceFile(path)!;
     const checker = written.getTypeChecker();
-    const standIns = classStandIns(source, checker);
+    const standIns = classStandIns(source, checker, true);
     if (!standIns.length) return;
     const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
     for (const node of source.statements) {
