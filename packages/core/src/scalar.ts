@@ -4,7 +4,7 @@ import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
 import type { MapType } from './lower-maps.js';
-import { declareInt } from './number-types.js';
+import { declareInt, wholeType } from './number-types.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -161,6 +161,7 @@ export function scalar(
   condition: (node: ts.Expression) => Expr,
   fail: (node: ts.Node, message: string) => never,
   exactDivision = false,
+  requires?: Expr[],
 ): Typed | undefined {
   if (ts.isParenthesizedExpression(node)) return expression(node.expression);
   if (ts.isBigIntLiteral(node)) {
@@ -230,6 +231,7 @@ export function scalar(
       mixed,
       fail,
       exactDivision,
+      requires,
     );
   }
   if (ts.isConditionalExpression(node)) {
@@ -408,6 +410,7 @@ export function binary(
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
   exactDivision = false,
+  requires?: Expr[],
 ): Typed {
   // Only null and undefined compare with == without a conversion.
   const loose = /^[!]?==?$/.test(operator) && operator.length === 2 && [a, b].some(({ sort }) => !sortParts(sort).base);
@@ -493,13 +496,16 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
-  // Prove that the rounded value is a safe integer before using integer
-  // remainder. Both conversions preserve the sign of zero.
+  // A refinement selects the checked conversion, never an assumption. Sums
+  // and differences (including a previous remainder plus a constant) must
+  // themselves be safe integers on every path that evaluates the operator.
   if (
     op === '%' &&
     a.sort === 'float64' &&
-    a.expr.kind === 'math' &&
-    ['round', 'trunc', 'floor', 'ceil'].includes(a.expr.method) &&
+    ((a.expr.kind === 'math' && ['round', 'trunc', 'floor', 'ceil'].includes(a.expr.method)) ||
+      (requires &&
+        ((a.expr.kind === 'var' && wholeType(a.expr.name, requires)) ||
+          (a.expr.kind === 'binary' && (a.expr.op === '+' || a.expr.op === '-'))))) &&
     b.expr.kind === 'literal' &&
     typeof b.expr.value === 'number' &&
     Number.isSafeInteger(b.expr.value) &&

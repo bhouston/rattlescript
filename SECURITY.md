@@ -4,7 +4,7 @@
 
 Please report vulnerabilities privately through [GitHub security advisories](https://github.com/bhouston/rattlescript/security/advisories/new). Do not open a public issue for them. Include the version, the smallest input that shows the problem, and what an attacker could do with it.
 
-Examples are code execution or file access caused by running `rts check` or `rts build` on an untrusted source file. The `rts explore-aliases` and `rts explore-numerics` commands execute the fixture you give them by design, so run them only on code you trust.
+Examples are code execution or file access caused by running `rts check` or `rts build` on an untrusted source file. Run `rts replay`, `rts explore-aliases` and `rts explore-numerics` only on trusted code. These commands execute project modules or fixtures and their dependencies with your permissions.
 
 Fixes go into the latest release. RattleScript is experimental and older versions are not maintained.
 
