@@ -191,13 +191,15 @@ export function recordFields(
             ? numeric
             : value.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
-              : (numericSort(numericType) ??
-                fail(
-                  prop,
-                  isObject(checker.getTypeFromTypeNode(value), checker)
-                    ? 'A field with an object needs a result type with a name, as in type Result = { readonly item: Item }'
-                    : 'Expected a scalar field type',
-                ));
+              : value.kind === ts.SyntaxKind.StringKeyword
+                ? 'string'
+                : (numericSort(numericType) ??
+                  fail(
+                    prop,
+                    isObject(checker.getTypeFromTypeNode(value), checker)
+                      ? 'A field with an object needs a result type with a name, as in type Result = { readonly item: Item }'
+                      : 'Expected a scalar field type',
+                  ));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
       fields.push({
         name,
@@ -285,8 +287,25 @@ const utilities = new Set(['Pick', 'Omit', 'Partial', 'Required', 'Readonly']);
  */
 function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.TypeChecker): Members | undefined {
   const record = members(type.typeArguments![0]!, checker);
-  if (!record) return;
   const whole = checker.getTypeFromTypeNode(type);
+  if (!record) {
+    // A finite Pick can leave all the index signatures of an intersection behind.
+    // Require an explicit, unambiguous origin for every selected property.
+    if (name !== 'Pick' || !checker.getTypeFromTypeNode(type.typeArguments![0]!).isIntersection()) return;
+    const fields = checker.getPropertiesOfType(whole);
+    if (
+      !fields.length ||
+      checker.getIndexInfosOfType(whole).length ||
+      !fields.every(
+        (field) =>
+          field.declarations?.length === 1 &&
+          ts.isPropertySignature(field.declarations[0]!) &&
+          asDeclared(field, checker),
+      )
+    )
+      return;
+    return foundMembers(type, whole, [type], checker);
+  }
   const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
     const key = keyName(member.node);

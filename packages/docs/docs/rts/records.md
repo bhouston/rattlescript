@@ -30,7 +30,7 @@ export function largerHalf(n: bigint): bigint
 }
 ```
 
-Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
+Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `string`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. A function that returns `null` beside an object follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing), and so do [one with a named type](collections.md#read-an-array-of-records) and [one that holds an array](#return-an-object-with-an-array). All of them allow nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
@@ -64,6 +64,8 @@ export function span(n: int): int
 ```
 
 Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string`, a [union](../supported/values.md#unions-of-scalar-types) of such scalars or another such record. In JavaScript and TypeScript, a type such as [`uint8`](../numbers.md) adds its range as a precondition. A field with a scalar can be [optional, `null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined).
+
+In TypeScript, `Pick<License, 'name'>` can select an explicit field even when `License` is an intersection with an index signature for extension keys. Each selected field must have a single declaration. The checker uses its original type, including numeric refinements.
 
 `Pick`, `Omit`, `Partial`, `Required` and `Readonly` of such a record type work as the type of a parameter or a field, also inside each other. The fields keep their numeric types and ranges:
 
