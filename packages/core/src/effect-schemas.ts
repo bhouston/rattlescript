@@ -1,0 +1,246 @@
+import ts from 'typescript';
+import { resolveSymbol } from './module-scope.js';
+import { fail } from './unsupported.js';
+import {
+  compare,
+  exactly,
+  literalOf,
+  math,
+  measure,
+  none,
+  notNaN,
+  numberOf,
+  objectOf,
+  packageOf,
+  union,
+  type Read,
+  type Schema,
+  type Test,
+} from './schema-parts.js';
+
+// The source of an Effect schema, read as the same `Schema` as one of Zod. A rule becomes a fact only if each compared
+// version of Effect 3 enforces it:
+//
+// - `Schema.Number` accepts NaN and the infinities, so it gives no fact. `nonNaN` and `finite` are rules of their own.
+// - `int` is a safe integer. `minLength` and `maxLength` count UTF-16 units, as `length` does.
+// - All rules of a `.pipe` hold together, also those for the length of an array.
+// - The annotation `decodingFallback` gives a value that no rule has seen, so only annotations of text are read.
+// - A decoder makes a new object and a new array each time, and reads each field of the input once.
+//
+// Every other name is rejected, because one such as `transform` or `brand` can give another value or type.
+// tests/effect-schemas.test.ts runs Effect against each fact, and scripts/compare-effect.ts all versions.
+
+const file = /[\\/]node_modules[\\/]effect[\\/](?:.*[\\/])?(?:Schema|ParseResult|Pipeable)\.d\.[cm]?ts$/;
+
+/** The symbol behind a name or a property, if the schema module of the package effect declares it. */
+function effectSymbol(node: ts.Node, checker: ts.TypeChecker): ts.Symbol | undefined {
+  const name = ts.isPropertyAccessExpression(node) ? node.name : node;
+  const symbol = ts.isIdentifier(name) ? resolveSymbol(name, checker) : undefined;
+  const from = symbol?.declarations;
+  return from?.length && from.every((d) => file.test(d.getSourceFile().fileName)) ? symbol : undefined;
+}
+
+/** The name of an export of the module, as in `Schema.Number`. The package declares it as `Number$`. */
+function exported(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  const symbol = effectSymbol(node, checker);
+  const member = symbol?.declarations!.some((d) => ts.isTypeElement(d) || ts.isClassElement(d));
+  return symbol && !member ? symbol.name.replace(/\$$/, '') : undefined;
+}
+
+/** What is read of the schema module. */
+export const effectParts =
+  'Struct, Array, Union, Literal, optional, String, Number and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems and maxItems';
+const unread = (name: string) => `Schema.${name} is unsupported in a schema. Only ${effectParts} are read`;
+
+const textual = /^(?:title|description|identifier|message)$/;
+/** Refuse annotations that can say more than a text, such as `decodingFallback`, which replaces a wrong value. */
+function onlyText(given: ts.Expression | undefined) {
+  if (!given) return;
+  const text = (value: ts.Expression) =>
+    ts.isStringLiteralLike(ts.isArrowFunction(value) ? (value.body as ts.Expression) : value);
+  const plain =
+    ts.isObjectLiteralExpression(given) &&
+    given.properties.every(
+      (p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && textual.test(p.name.text) && text(p.initializer),
+    );
+  if (!plain)
+    fail(
+      given,
+      'An annotation of a schema is read only as an object with title, description, identifier or message, each with a text. Others such as decodingFallback can give a value that no rule has checked',
+    );
+}
+
+const isInteger: Test = (value) => math('isInteger', value);
+const orders: { [rule: string]: [op: string, limit?: number] } = {
+  greaterThan: ['>'],
+  greaterThanOrEqualTo: ['>='],
+  lessThan: ['<'],
+  lessThanOrEqualTo: ['<='],
+  positive: ['>', 0],
+  nonNegative: ['>=', 0],
+  negative: ['<', 0],
+  nonPositive: ['<=', 0],
+};
+/** The facts of the rules without a limit. */
+const plains = new Map<string, Test[]>([
+  ['int', [isInteger, compare('>=', Number.MIN_SAFE_INTEGER), compare('<=', Number.MAX_SAFE_INTEGER)]],
+  ['nonNaN', [notNaN]],
+  ['finite', [(value) => math('isFinite', value)]],
+]);
+const lengths = new Map([
+  ['minLength', 'string'],
+  ['maxLength', 'string'],
+  ['minItems', 'array'],
+  ['maxItems', 'array'],
+]);
+
+/** The schema with one rule of a `.pipe(...)`, such as `Schema.greaterThan(0)`. */
+function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker): Schema {
+  const name = ts.isCallExpression(given) ? exported(given.expression, checker) : undefined;
+  if (!name || !ts.isCallExpression(given))
+    return fail(given, 'A rule in .pipe is read only where it is written there, as in .pipe(Schema.greaterThan(0))');
+  if (given.typeArguments || given.arguments.some(ts.isSpreadElement)) fail(given, unread(name));
+  const only = inner.open && inner.scalars![0]!;
+  /** The limits of a rule. NaN stands for one that cannot be read. A text can follow them. */
+  const limits = (count: number) => {
+    if (given.arguments.length < count || given.arguments.length > count + 1) fail(given, unread(name));
+    onlyText(given.arguments[count]);
+    return given.arguments.slice(0, count).map((one) => numberOf(one) ?? NaN);
+  };
+  const add = (tests: Test[]): Schema => ({
+    ...inner,
+    node: given,
+    scalars: [{ ...only!, tests: [...only!.tests, ...tests] }],
+  });
+  const plain = plains.get(name);
+  const number = Object.hasOwn(orders, name) || plain || name === 'between';
+  const kind = number ? 'float64' : lengths.get(name);
+  if (!kind) fail(given, unread(name));
+  if (kind === 'array' ? !inner.element || inner.nil.undefined : only?.kind !== kind)
+    fail(
+      given,
+      `Schema.${name} is read only after Schema.${kind === 'float64' ? 'Number' : kind === 'array' ? 'Array' : 'String'} and other rules`,
+    );
+  if (number) {
+    if (plain) {
+      limits(0);
+      return add(plain);
+    }
+    const bounds = (ops: string[], from: number[]) =>
+      add(ops.flatMap((op, i) => (Number.isNaN(from[i]) ? [] : [compare(op, from[i]!)])));
+    if (name === 'between') return bounds(['>=', '<='], limits(2));
+    const [op, fixed] = orders[name]!;
+    return bounds([op], fixed === undefined ? limits(1) : [...limits(0), fixed]);
+  }
+  const [limit] = limits(1);
+  const known = Number.isSafeInteger(limit) && limit! >= 0 && limit! <= 2 ** 31;
+  if (!known) return { ...inner, node: given };
+  const least = name.startsWith('min');
+  if (kind === 'string') return add([measure(least ? '>=' : '<=', limit!)]);
+  const { size = {} } = inner;
+  return {
+    ...inner,
+    node: given,
+    size: least
+      ? { ...size, least: Math.max(limit!, size.least ?? 0) }
+      : { ...size, most: Math.min(limit!, size.most ?? Infinity) },
+  };
+}
+
+const kinds = { Number: 'float64', String: 'string', Boolean: 'boolean' } as const;
+
+/** The schema that an expression makes with the package effect. Undefined for an expression of something else. */
+export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: Read): Schema | undefined {
+  const call = ts.isCallExpression(node) ? node : undefined;
+  const at = call ? call.expression : node;
+  const symbol = effectSymbol(at, checker);
+  if (!symbol) return;
+  packageOf(symbol, at);
+  const name = exported(at, checker);
+  const given = call?.arguments ?? [];
+  if (call && (call.typeArguments || call.questionDotToken || given.some(ts.isSpreadElement)))
+    fail(call, 'Expected a call without type arguments and spread arguments in a schema');
+  if (!name) {
+    if (!call || !ts.isPropertyAccessExpression(at) || at.questionDotToken)
+      return fail(node, `.${symbol.name} is unsupported in a schema. Only .pipe and .annotations are read`);
+    if (symbol.name === 'pipe') return given.reduce((own, one) => withRule(own, one, checker), inner(at.expression));
+    if (symbol.name !== 'annotations')
+      fail(at.name, `The schema method .${symbol.name}() is unsupported. Only .pipe and .annotations are read`);
+    onlyText(given[0]);
+    return { ...inner(at.expression), node };
+  }
+  const made = { node, nil: none };
+  if (!call) {
+    if (!Object.hasOwn(kinds, name)) fail(node, unread(name));
+    const type = name.toLowerCase();
+    return { ...made, open: true, scalars: [{ kind: kinds[name as keyof typeof kinds], type, tests: [] }] };
+  }
+  const [first] = given;
+  switch (name) {
+    case 'Struct':
+      if (given.length !== 1 || !ts.isObjectLiteralExpression(first!))
+        return fail(call, 'Schema.Struct is read only with one object literal of fields');
+      return objectOf(call, first, inner);
+    case 'Array':
+      if (given.length !== 1) fail(call, 'Schema.Array is read only with one schema');
+      return { ...made, element: inner(first!) };
+    case 'optional': {
+      if (given.length !== 1) fail(call, 'Schema.optional is read only with one schema');
+      const own = inner(first!);
+      return { ...own, node, open: undefined, nil: { ...own.nil, undefined: true } };
+    }
+    case 'Union':
+      if (!given.length) fail(call, 'Schema.Union is read only with a list of schemas');
+      return union(given.map(inner), call);
+    case 'Literal': {
+      const values = given.map((one) => (one.kind === ts.SyntaxKind.NullKeyword ? null : literalOf(one)));
+      if (!values.length || values.includes(undefined))
+        fail(call, 'Schema.Literal is read only with null and string, number, bigint and boolean literals');
+      // Effect accepts -0 for the literal 0, and TypeScript gives the field the type 0.
+      if (values.some((one) => typeof one === 'number' && (one === 0 || !Number.isFinite(one))))
+        fail(call, 'Schema.Literal of 0 also accepts -0, and one of an infinity is unsupported. Use Schema.Number');
+      return {
+        ...made,
+        nil: { ...none, null: values.includes(null) },
+        scalars: values.flatMap((one) => (one === null || one === undefined ? [] : [exactly(one)])),
+      };
+    }
+    default:
+      return fail(call, unread(name));
+  }
+}
+
+const decoder = 'decodeUnknownSync';
+const decoders = /^(?:decode|validate|encode|is$|asserts$)/;
+
+/** The call in `Schema.decodeUnknownSync(Order)(input)`, with the expression for the schema. */
+export function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isCallExpression(node) || !ts.isCallExpression(node.expression)) return;
+  const made = node.expression;
+  if (exported(made.expression, checker) !== decoder) return;
+  const [receiver] = made.arguments;
+  if (!receiver || made.arguments.length !== 1 || made.typeArguments || made.questionDotToken)
+    return fail(made, `Expected Schema.${decoder}(S)(value) without options`);
+  return { call: node, receiver, symbol: effectSymbol(made.expression, checker)!, method: decoder };
+}
+
+/**
+ * The function if a name is a part of `Schema.decodeUnknownSync`, or the schema that it gets. A use of another function
+ * for the values of a schema has a message.
+ */
+export function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
+  let at: ts.Node = id;
+  while (ts.isPropertyAccessExpression(at.parent) && at.parent.name === at) at = at.parent;
+  // `Schema` in `Schema.decodeUnknownSync`
+  if (ts.isPropertyAccessExpression(at.parent) && effectSymbol(at.parent, checker)) at = at.parent;
+  const made = at.parent;
+  if (!ts.isCallExpression(made) || (at !== made.expression && !made.arguments.includes(at as ts.Expression))) return;
+  const name = exported(made.expression, checker);
+  if (!name) return;
+  if (!decoders.test(name)) return fail(made, `Schema.${name} is read only in a schema that a top-level const names`);
+  if (name !== decoder)
+    fail(made, `Schema.${name} is unsupported. Only Schema.${decoder}(S)(value) gives the facts of a schema`);
+  if (!ts.isCallExpression(made.parent) || made.parent.expression !== made)
+    fail(made, `Call the decoder where it is made, as in Schema.${decoder}(S)(value)`);
+  return { from: 'effect', method: name, callee: at === made.expression };
+}

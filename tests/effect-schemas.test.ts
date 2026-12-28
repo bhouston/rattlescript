@@ -1,0 +1,339 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { Either, Schema } from 'effect';
+import { afterAll, expect, test } from 'vitest';
+import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
+import { differences, forms, outputs, rules, type Library } from './effect-rules.js';
+import { holds, type Value } from './zod-rules.js';
+
+// Effect schemas as contracts (#910). The fixtures stand in the repository, where `effect` resolves to Effect 3.
+const dir = resolve(mkdtempSync('effect-schemas-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function fixture(text: string, name = `case${count++}.ts`) {
+  const file = join(dir, name);
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+async function check(text: string, options: Options = {}, name?: string) {
+  const { verified, diagnostics } = await verify([fixture(text, name)], options);
+  return { verified: verified.toSorted(), diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+const library = Schema as unknown as Library;
+const start = `import { Schema } from 'effect';\n`;
+
+test('every value that Effect gives has the facts of its rule', () => {
+  expect(differences(library)).toEqual([]);
+  for (const { rule } of [...rules, ...forms]) expect(outputs(library, rule), rule).toBeDefined();
+}, 60_000);
+
+test('each rule gives its fact and no more', async () => {
+  const text = rules
+    .map(
+      ({ rule, type, fact, more }, i) => `
+const S${i} = Schema.Struct({ x: ${rule} });
+/** @ensures ${fact.replaceAll('$', 'result')} */
+export function fact${i}(o: typeof S${i}.Type): ${type} { return o.x; }
+/** @ensures ${more.replaceAll('$', 'result')} */
+export function more${i}(o: Schema.Schema.Type<typeof S${i}>): ${type} { return o.x; }`,
+    )
+    .join('\n');
+  const { verified, diagnostics } = await check(start + text);
+  expect(verified).toEqual(rules.map((_, i) => `fact${i}`).toSorted());
+  expect(diagnostics).toHaveLength(rules.length);
+  const lines = text.split('\n');
+  for (const [i, { rule, type, fact, more }] of rules.entries()) {
+    const line = lines.findIndex((one) => one.includes(`function more${i}(`)) + 1;
+    const failure = diagnostics.find((d) => d.line === line);
+    expect(failure?.message, rule).toBe('Postcondition failed');
+    const shown = failure!.counterexample!['o.x']!;
+    const value: Value =
+      type === 'number'
+        ? Number(shown)
+        : type === 'bigint'
+          ? BigInt(shown.replace(/n$/, ''))
+          : (JSON.parse(shown) as string | boolean);
+    // The model allows the value, it breaks the larger claim, and Effect accepts it too.
+    expect([holds(fact, value), holds(more, value)], `${rule} with ${shown}`).toEqual([true, false]);
+    expect(outputs(library, rule, [{ x: value }]), `${rule} accepts ${shown}`).toContainEqual(value);
+  }
+}, 240_000);
+
+test('each other form gives its fact and no more', async () => {
+  const text = forms
+    .map(
+      ({ rule, fact, more }, i) => `
+const S${i} = Schema.Struct({ x: ${rule} });
+/** @ensures result === true */
+export function fact${i}(o: typeof S${i}.Type): boolean { return ${fact.replaceAll('$', 'o.x')}; }
+/** @ensures result === true */
+export function given${i}(input: unknown): boolean { const o = Schema.decodeUnknownSync(S${i})(input); return ${fact.replaceAll('$', 'o.x')}; }
+/** @ensures result === true */
+export function more${i}(o: typeof S${i}.Type): boolean { return ${more.replaceAll('$', 'o.x')}; }`,
+    )
+    .join('\n');
+  const { verified, diagnostics } = await check(start + text);
+  const lines = text.split('\n');
+  const messages = diagnostics.map(
+    (d) =>
+      `${lines
+        .slice(d.line - 2)
+        .find((line) => line.startsWith('export'))
+        ?.replace(/\(.*/, '')}: ${d.message}`,
+  );
+  expect(messages.toSorted()).toEqual(forms.map((_, i) => `export function more${i}: Postcondition failed`).toSorted());
+  expect(verified).toEqual(forms.flatMap((_, i) => [`fact${i}`, `given${i}`]).toSorted());
+  // Effect gives a value that breaks the larger claim, so that claim would be wrong.
+  for (const { rule, more } of forms)
+    expect(
+      outputs(library, rule)!.some((x) => !holds(more, x)),
+      `${rule} without ${more}`,
+    ).toBe(true);
+}, 240_000);
+
+const order = `${start}const Order = Schema.Struct({
+  total: Schema.Number.pipe(Schema.positive()),
+  quantity: Schema.Number.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
+});
+type Order = typeof Order.Type;
+`;
+
+test('a caller and a result have to prove the rules of a schema', async () => {
+  const { verified, messages } = await check(`${order}
+/** @ensures result >= 1 */
+export function quantity(order: Order): number { return order.quantity; }
+/** @ensures result >= 1 */
+export function passes(): number { return quantity({ total: 0.5, quantity: 2 }); }
+/** @ensures result >= 1 */
+export function decoded(input: unknown): number { return quantity(Schema.decodeUnknownSync(Order)(input)); }
+export function made(): Order { return { total: 1, quantity: 1 }; }
+export function zero(): number { return quantity({ total: 0.5, quantity: 0 }); }
+export function half(): number { return quantity({ total: 0.5, quantity: 1.5 }); }
+export function unproved(order: { total: number; quantity: number }): number { return quantity(order); }
+export function wrong(): Order { return { total: 0, quantity: 1 }; }`);
+  expect(verified).toEqual(['decoded', 'made', 'passes', 'quantity']);
+  expect(messages.toSorted()).toEqual([
+    ...Array(3).fill('Precondition failed calling quantity'),
+    'The result does not meet a rule of its schema',
+  ]);
+});
+
+test('a decoder can throw, and each call gives values of its own', async () => {
+  const { verified, messages } = await check(`${order}
+/** @ensures result === 1 || result === 2 */
+export function caught(input: unknown): number {
+  let step = 0;
+  try { step = 1; const order = Schema.decodeUnknownSync(Order)(input); step = 2; } catch { return step; }
+  return step;
+}
+/** @ensures result === 2 */
+export function never(input: unknown): number {
+  let step = 0;
+  try { step = 1; const order = Schema.decodeUnknownSync(Order)(input); step = 2; } catch { return step; }
+  return step;
+}
+/** @ensures result === 0 */
+export function twice(input: unknown): number {
+  return Schema.decodeUnknownSync(Order)(input).total > Schema.decodeUnknownSync(Order)(input).total ? 1 : 0;
+}
+/** @ensures result >= 1 */
+export async function later(input: unknown): Promise<number> {
+  const order = Schema.decodeUnknownSync(Order)(input);
+  await null;
+  return order.quantity;
+}`);
+  expect(verified).toEqual(['caught', 'later']);
+  expect(messages).toHaveLength(2);
+  for (const message of messages) expect(message).toMatch(/Postcondition failed$/);
+});
+
+test('each way to import the module reads the schema', async () => {
+  const text = (imports: string, name: (own: string) => string, type: string) => `${imports}
+const S = ${name('Struct')}({ n: ${name('Number')}.pipe(${name('greaterThan')}(1)) });
+/** @ensures result > 1 */
+export function f(x: unknown): number { return ${name('decodeUnknownSync')}(S)(x).n; }
+/** @ensures result > 1 */
+export function g(x: ${type}<typeof S>): number { return x.n; }`;
+  for (const one of [
+    text(`import * as Q from 'effect/Schema';`, (own) => `Q.${own}`, 'Q.Schema.Type'),
+    text(`import { Schema as Q } from 'effect';`, (own) => `Q.${own}`, 'Q.Schema.Type'),
+    text(
+      `import { Struct, Number, greaterThan, decodeUnknownSync, type Schema } from 'effect/Schema';`,
+      (own) => own,
+      'Schema.Type',
+    ),
+  ])
+    expect(await check(one), one).toMatchObject({ verified: ['f', 'g'], messages: [] });
+  // An object of the project with the same names is no schema.
+  const own =
+    await check(`const Schema = { decodeUnknownSync: (s: object) => (x: unknown): { n: number } => ({ n: 0 }) };
+const S = {};
+/** @ensures result >= 1 */
+export function f(x: unknown): number { return Schema.decodeUnknownSync(S)(x).n; }`);
+  expect(own.verified).toEqual([]);
+});
+
+test('a field that can be missing says the same with and without exactOptionalPropertyTypes', async () => {
+  for (const exactOptionalPropertyTypes of [true, false]) {
+    const folder = `exact${exactOptionalPropertyTypes}`;
+    fixture(
+      JSON.stringify({ compilerOptions: { strict: true, exactOptionalPropertyTypes } }),
+      `${folder}/tsconfig.json`,
+    );
+    const text = `${start}const S = Schema.Struct({
+  n: Schema.optional(Schema.Number.pipe(Schema.greaterThan(1))),
+  o: Schema.optional(Schema.Struct({ l: Schema.optional(Schema.Array(Schema.Number.pipe(Schema.int()))) })),
+});
+/** @ensures result > 1 */
+export function n(x: unknown): number { return Schema.decodeUnknownSync(S)(x).n ?? 2; }
+/** @ensures result > 1 */
+export function given(s: typeof S.Type): number { return s.n === undefined ? 2 : s.n; }
+export function calls(): number { return given({}) + given({ n: undefined }) + given({ n: 2 }); }
+/** @ensures result === 1 */
+export function wrong(s: typeof S.Type): number { return s.n === undefined ? 0 : 1; }`;
+    const { verified, messages } = await check(text, {}, `${folder}/use.ts`);
+    expect(messages, folder).toEqual(['Postcondition failed']);
+    expect(verified, folder).toEqual(['calls', 'given', 'n']);
+  }
+  const S = Schema.Struct({ n: Schema.optional(Schema.Number) });
+  expect(Schema.decodeUnknownSync(S)({})).toEqual({});
+  expect(Schema.decodeUnknownSync(S)({ n: undefined })).toStrictEqual({ n: undefined });
+});
+
+const annotation = 'An annotation of a schema is read only as an object with title, description, identifier or message';
+const written = 'A rule in .pipe is read only where it is written there';
+const above = 'Schema.Number.pipe(Schema.greaterThan(1))';
+
+test.each([
+  [`${above}.annotations({ decodingFallback: () => Either.right(-5) })`, annotation],
+  ['Schema.Number.pipe(Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) }))', annotation],
+  ['Schema.Number.pipe(Schema.greaterThan(1, notes))', annotation],
+  ["Schema.Number.pipe(Schema.greaterThan(1, { title: 'a', ...notes }))", annotation],
+  ['Schema.Number.pipe((own) => own.pipe(Schema.greaterThan(1)))', written],
+  ['Schema.Number.pipe(Schema.filter((n) => n > 1))', 'Schema.filter is unsupported in a schema'],
+  ["Schema.Number.pipe(Schema.brand('B'))", 'Schema.brand is unsupported in a schema'],
+  ['Schema.Number.pipe(Schema.clamp(2, 3))', 'Schema.clamp is unsupported in a schema'],
+  [`${above}.pipe(Schema.optional)`, written],
+  [
+    `Schema.transform(Schema.Number, ${above}, { strict: true, decode: (n) => n, encode: (n) => n })`,
+    'Schema.transform is unsupported in a schema',
+  ],
+  ['Schema.NumberFromString', 'Schema.NumberFromString is unsupported in a schema'],
+  ['Schema.Positive', 'Schema.Positive is unsupported in a schema'],
+  [`Schema.optionalWith(${above}, { default: () => 0 })`, 'Schema.optionalWith is unsupported in a schema'],
+  ['Schema.Literal(0)', 'Schema.Literal of 0 also accepts -0'],
+  [`Schema.Union(${above}, Schema.Struct({ a: Schema.Number }))`, 'union'],
+  [`Schema.suspend(() => ${above})`, 'Schema.suspend is unsupported in a schema'],
+])('%s has a message and gives no fact', async (rule, message) => {
+  const { verified, messages } = await check(`import { Either, Schema } from 'effect';
+const notes = { decodingFallback: () => Either.right(-5) };
+const S = Schema.Struct({ x: ${rule}, y: ${above} });
+/** @ensures result > 1 */
+export function wrong(s: typeof S.Type): number { return s.x as number; }
+/** @ensures result > 1 */
+export function parsed(input: unknown): number { return Schema.decodeUnknownSync(S)(input).x as number; }
+/** @ensures result > 1 */
+export function other(s: typeof S.Type): number { return s.y; }`);
+  expect(verified).toEqual(['other']);
+  expect(messages.join('\n')).toContain(message);
+});
+
+test('Node shows why these parts would give false facts', () => {
+  const Least = Schema.Number.pipe(Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) }));
+  expect(Schema.decodeUnknownSync(Least)(0)).toBe(-5);
+  expect(Schema.decodeUnknownSync(Schema.Literal(0))(-0)).toBe(-0);
+  expect(Schema.decodeUnknownSync(Schema.Number)(NaN)).toBeNaN();
+});
+
+test.each([
+  ['Schema.decodeUnknownEither(Order)(input)', 'Schema.decodeUnknownEither is unsupported'],
+  ['Schema.decodeUnknownOption(Order)(input)', 'Schema.decodeUnknownOption is unsupported'],
+  ['Schema.decodeUnknown(Order)(input)', 'Schema.decodeUnknown is unsupported'],
+  ['Schema.is(Order)(input)', 'Schema.is is unsupported'],
+  ['Schema.decodeUnknownSync(Order)', 'Call the decoder where it is made'],
+  ['Schema.decodeUnknownSync(Order, { exact: false })(input)', 'without options'],
+  ["Schema.decodeUnknownSync(Order)(input, { errors: 'all' })", ''],
+  ['Schema.decodeUnknownSync(Schema.Struct({ quantity: Schema.Number }))(input)', 'that a top-level const names'],
+])('%s has a message', async (use, message) => {
+  const { verified, messages } = await check(`${order}
+/** @ensures result === 1 */
+export function f(input: unknown): number { const own = ${use}; return 1; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain(message);
+  expect(messages).not.toEqual([]);
+});
+
+test('another type of the package has a message', async () => {
+  const { verified, messages } = await check(`${order}
+/** @ensures result >= 1 */
+export function a(order: typeof Order.Encoded): number { return order.quantity; }
+/** @ensures result >= 1 */
+export function b(order: Schema.Schema.Encoded<typeof Order>): number { return order.quantity; }`);
+  expect(verified).toEqual([]);
+  const rest = 'of the package effect is unsupported as a type. Use typeof S.Type or Schema.Schema.Type<typeof S>';
+  expect(messages).toEqual([
+    expect.stringContaining(`typeof Order.Encoded ${rest}`),
+    expect.stringContaining(`Schema.Schema.Encoded<typeof Order> ${rest}`),
+  ]);
+});
+
+test('a decoder needs the approval of effect, and the assumptions name it', async () => {
+  const text = `${order}
+/** @ensures result >= 1 */
+export function parsed(input: unknown): number { return Schema.decodeUnknownSync(Order)(input).quantity; }
+/** @ensures result >= 1 */
+export function taken(order: Order): number { return order.quantity; }`;
+  const without = await check(text, { approvedContracts: ['es', 'zod'] });
+  expect(without.verified).toEqual(['taken']);
+  expect(without.messages).toEqual([
+    expect.stringMatching(/decodeUnknownSync: the contracts of effect are not approved$/),
+  ]);
+  expect((await check(text, { approvedContracts: ['es', 'effect'] })).messages).toEqual([]);
+  const { assumptions } = await verifyWithAssumptions([fixture(text)]);
+  const trusted = (name: string) => assumptions.find((a) => a.name === name)!.trusted.filter((one) => one.package);
+  expect(trusted('parsed')).toMatchObject([
+    {
+      name: expect.stringMatching(/^Schema\.decodeUnknownSync\(Order\) \(case\d+\.ts\)$/),
+      package: expect.stringMatching(/^effect@3\.\d+\.\d+$/),
+      declaration: expect.stringContaining('Schema.greaterThanOrEqualTo(1)'),
+    },
+  ]);
+  expect(trusted('taken')).toEqual([]);
+});
+
+test('only a compared version of the package effect is read', async () => {
+  const declarations = `export interface Schema<A> { readonly Type: A; pipe(rule: Rule): Schema<A> }
+export interface Rule { rule: true }
+export declare namespace Schema { type Type<S extends { Type: any }> = S['Type'] }
+declare const Number$: Schema<number>;
+export { Number$ as Number };
+export declare function greaterThan(n: number): Rule;
+export declare function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]: F[K]['Type'] }>;
+export declare function decodeUnknownSync<A>(s: Schema<A>): (u: unknown) => A;`;
+  const installed = async (own: string, name: string, version: string) => {
+    const folder = `${own.replace('/', '-')}-${name.replace('/', '-')}-${version}`;
+    fixture(JSON.stringify({ name, version, types: 'Schema.d.ts' }), `${folder}/node_modules/${own}/package.json`);
+    fixture(declarations, `${folder}/node_modules/${own}/Schema.d.ts`);
+    const text = `import * as Schema from '${own}';
+const S = Schema.Struct({ n: Schema.Number.pipe(Schema.greaterThan(1)) });
+/** @ensures result > 1 */
+export function parsed(input: unknown): number { return Schema.decodeUnknownSync(S)(input).n; }
+/** @ensures result > 1 */
+export function taken(v: typeof S.Type): number { return v.n; }`;
+    const { verified, messages } = await check(text, {}, `${folder}/use.ts`);
+    return { verified, message: messages[0] };
+  };
+  const rejected = (message: string) => ({ verified: [], message });
+  for (const version of ['3.9.2', '3.23.0', '4.0.0', '4.2.2', '3.22.6-canary.1'])
+    expect(await installed('effect', 'effect', version), version).toEqual(
+      rejected(`The rules of effect@${version} are untested. Only schemas of Effect 3.10 to 3.22 are read`),
+    );
+  expect(await installed('effect', 'other', '3.22.6')).toEqual(
+    rejected('Expected the package effect. The installed package is other@3.22.6'),
+  );
+  for (const version of ['3.10.0', '3.22.6', '3.22.99'])
+    expect(await installed('effect', 'effect', version), version).toEqual({ verified: ['parsed', 'taken'] });
+  const old = await installed('@effect/schema', '@effect/schema', '0.75.5');
+  expect(old.verified).toEqual([]);
+});

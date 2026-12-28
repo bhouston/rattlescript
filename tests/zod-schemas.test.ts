@@ -1016,32 +1016,6 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
   ]);
 });
 
-test('a schema of Effect is named', async () => {
-  const root = join(dir, 'other', 'node_modules', 'effect');
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'effect', version: '3.0.0', types: 'index.d.ts' }));
-  writeFileSync(
-    join(root, 'index.d.ts'),
-    `export declare namespace Schema {
-  interface Schema<A> { readonly Type: A }
-  const Number: Schema<number>;
-  function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]: F[K]['Type'] }>;
-}`,
-  );
-  const file = fixture(
-    `import { Schema } from 'effect';
-const Order = Schema.Struct({ total: Schema.Number });
-/** @ensures result >= 0 */
-export function total(order: typeof Order.Type): number { return order.total; }`,
-    'other/effect.ts',
-  );
-  const { verified, diagnostics } = await verify([file]);
-  expect(verified).toEqual([]);
-  expect(diagnostics.map((d) => d.message)).toEqual([
-    'The type of an Effect schema is unsupported. Only schemas of Zod are read',
-  ]);
-});
-
 test('JavaScript with JSDoc types reads a schema, and a class method does not', async () => {
   const script = fixture(
     `import { z } from 'zod';

@@ -38,6 +38,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "conventional-changelog-conventionalcommits": "^9.3.1",
     "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "oxlint-tsgolint": "^7.1.2000",

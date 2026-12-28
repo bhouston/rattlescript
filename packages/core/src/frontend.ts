@@ -1933,8 +1933,10 @@ export function lower(
     if (!ts.isIdentifier(node)) return;
     // A proof that uses the result of `Schema.parse` trusts the library.
     const parse = parsesWith(node, checker);
-    if (library && !library.approves('zod') && parse)
-      fail(node.parent, `Cannot use ${node.text}.${parse}: the contracts of zod are not approved`);
+    if (library && parse && !library.approves(parse.from))
+      fail(node.parent, `Cannot use ${node.text}.${parse.method}: the contracts of ${parse.from} are not approved`);
+    // The function of the package that makes a decoder. `readParse` reads its call.
+    if (parse?.callee) return;
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
