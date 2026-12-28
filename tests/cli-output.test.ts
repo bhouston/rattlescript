@@ -464,3 +464,22 @@ test('watch follows the declarations of an imported package', async () => {
     process.exitCode = exitCode;
   }
 }, 60000);
+
+test('lists each affected contract at its declaration under the shared diagnostic', () => {
+  const { out, err } = print(
+    {
+      affected: [
+        { file: 'a.ts', line: 3, column: 1, name: 'first' },
+        { file: 'b.ts', line: 5, column: 2, name: 'second' },
+      ],
+    },
+    true,
+  );
+  expect(err).toEqual([
+    'x.js:1:1  failed',
+    '  a.ts:3:1  Cannot check first because of the error at x.js:1',
+    '  b.ts:5:2  Cannot check second because of the error at x.js:1',
+  ]);
+  expect(out).toContain('0 verified, 1 diagnostics');
+  expect(out).toContainEqual(expect.stringContaining('line=5,col=2::Cannot check second'));
+});
