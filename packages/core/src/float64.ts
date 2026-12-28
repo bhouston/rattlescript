@@ -123,6 +123,26 @@ export function sqrt(input: FloatTerm): FloatTerm {
   };
 }
 
+export function sharedEquality(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  if (op !== '===' && op !== '!==') return;
+  const { ctx } = a.z;
+  // Repeating an IEEE operation is equal to itself exactly when it is not
+  // NaN. Lift a matching arm so the branch guard can eliminate the other
+  // comparison before the solver expands a rounded division.
+  for (const [choice, other] of [
+    [a, b],
+    [b, a],
+  ]) {
+    const z = choice.z;
+    if (!ctx.isApp(z) || z.decl().kind() !== Op.Z3_OP_ITE) continue;
+    const [test, yes, no] = z.children() as [Bool, FP, FP];
+    const match = yes.eqIdentity(other.z);
+    if (!match && !no.eqIdentity(other.z)) continue;
+    const nan = classify('isNaN', other);
+    return ctx.If(match ? test : test.not(), op === '===' ? nan.not() : nan, compare(op, match ? no : yes, other.z)!);
+  }
+}
+
 // IEEE comparison treats zeros as equal and NaN as unordered. SMT structural
 // equality instead matches Object.is, including NaN and the two distinct zeros.
 export function compare(op: string, a: FP, b: FP): Bool | undefined {

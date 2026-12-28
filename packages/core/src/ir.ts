@@ -41,6 +41,7 @@ export function nullable(base: Sort | undefined, nil: { null: boolean; undefined
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
 export type StringMethod =
+  | 'toFixed'
   | 'length'
   | 'index'
   | 'charAt'
