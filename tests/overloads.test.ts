@@ -177,7 +177,10 @@ test('an arrow function with `@overload` tags follows the same rules', async () 
   });
   expect(await check(js('x is 1', 'boolean', 'true') + caller('return g(n) ? n : 1;'), 'js')).toEqual({
     verified: [],
-    messages: ['The checker cannot prove that the value has this type. Return a boolean instead', callee],
+    messages: [
+      'The checker cannot prove that the value has this type. Return a boolean instead',
+      'Cannot check f because g has no checked signature',
+    ],
   });
   expect(await check(js('1', 'number', '5') + caller('const v = g(n); return v;'), 'js')).toEqual({
     verified: ['g'],

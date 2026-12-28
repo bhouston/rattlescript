@@ -159,11 +159,21 @@ describe('a value that the check does not know', () => {
     expect(report).toMatchObject({ verified: ['use', 'read'], messages: [] });
   });
 
+  test('an unsupported index signature identifies the function that uses it', async () => {
+    const { verified, messages } = await check(
+      `interface T { [key: string]: number }\n${good}/** @ensures true */\nexport function f(x: T[]): number { return 1; }`,
+    );
+    expect(verified).toEqual(['same']);
+    expect(messages).toEqual([
+      expect.stringContaining('Index signatures are unsupported here'),
+      expect.stringMatching(/^Cannot check f because of the error at .*a\.ts:1$/),
+    ]);
+  });
+
   test.each([
     ['enum E { A, B }', 'E', 'Numeric enums are unsupported'],
     ['enum E { A, B }\ntype T = E;', 'T', 'Numeric enums are unsupported'],
     ['type T = Set<number>;', 'T', 'Expected'],
-    ['interface T { [key: string]: number }', 'T[]', 'Index signatures are unsupported here'],
   ])('a signature cannot use %s', async (declaration, type, message) => {
     const { verified, messages } = await check(
       `${declaration}\n${good}/** @ensures true */\nexport function f(x: ${type}): number { return 1; }`,
