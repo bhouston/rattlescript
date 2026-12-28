@@ -1,3 +1,4 @@
+import { clauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { tagExpression } from './contract-expression.js';
 import { nilOf, type Policy } from './declared-sorts.js';
@@ -191,7 +192,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
 
     const lines: string[] = [];
     function add(tag: string, text: string, at: Location) {
-      if (!tagExpression(text.replace(/^[A-Za-z_]\w*: /, '')))
+      if (!tagExpression(clauseSyntax(text.replace(/^[A-Za-z_]\w*: /, ''))))
         throw new Inexpressible(at, `This ${tag} clause has no JSDoc form`);
       lines.push(`@${tag} ${text}`);
     }

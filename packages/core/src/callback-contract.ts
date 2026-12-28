@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { clauseSyntax } from './clause-syntax.js';
 import { tagExpression, trustedBody } from './contract-expression.js';
 import type { CallbackContract, Expr } from './ir.js';
 import { scalar, type Typed } from './scalar.js';
@@ -57,8 +58,9 @@ function readContract(node: ts.TypeAliasDeclaration, tags: ts.JSDocTag[]): Callb
     const post = tag.tagName.text === 'ensures';
     const raw = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
     const text = post ? raw.replace(/^[A-Za-z_]\w*[ \t]*:/, '') : raw;
-    if (!tagExpression(text)) fail(tag, 'Expected a callback contract expression');
-    const source = ts.createSourceFile('callback.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+    const clause = clauseSyntax(text, tag);
+    if (!tagExpression(clause)) fail(tag, 'Expected a callback contract expression');
+    const { source } = clause;
     const loc = location(tag);
     // Contract formals are lexical binders. No variable of the receiver or candidate is visible here.
     function expression(value: ts.Expression): Typed {

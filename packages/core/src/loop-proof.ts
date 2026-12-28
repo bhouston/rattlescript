@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
+import { clauseSyntax } from './clause-syntax.js';
 import { singleExpression, tagExpression } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic, Location, Report } from './ir.js';
@@ -143,7 +144,7 @@ function editsFor(plan: LoopProof, loops: Target[], proof: string, file: string)
     const sourceLine = target.line;
     function tag(kind: string, input: unknown) {
       // Do not let proof text close the JSDoc, add tags, introduce new lines or escape a generated call.
-      if (typeof input !== 'string' || !singleExpression(input) || !tagExpression(input))
+      if (typeof input !== 'string' || !singleExpression(input) || !tagExpression(clauseSyntax(input)))
         throw new Error(where + ':' + sourceLine + ': expected one ' + kind + ' expression');
       return '@' + kind + ' ' + input;
     }

@@ -1,3 +1,4 @@
+import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 
 // Contract syntax only. Never look up a property on a user-supplied object.
@@ -34,11 +35,11 @@ export function rangePair(text: string) {
 
 // Replace only complete property reads. Group negative values so subtraction
 // cannot become a decrement. Leave malformed expressions to the caller.
-export function limitEdits(text: string, base: number) {
+export function limitEdits(input: string | ClauseSyntax, base: number) {
   const edits: { start: number; end: number; text: string }[] = [];
-  if (!text.includes('_VALUE')) return edits;
-  const file = ts.createSourceFile('limits.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
-  if ((file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) return edits;
+  if (!(typeof input === 'string' ? input : input.text).includes('_VALUE')) return edits;
+  const { source: file, diagnostics } = typeof input === 'string' ? clauseSyntax(input) : input;
+  if (diagnostics.length) return edits;
   function visit(node: ts.Node) {
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
       const value = limits.get(node.expression.text + '.' + node.name.text);

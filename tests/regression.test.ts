@@ -260,3 +260,22 @@ test('replays a masked isolated method postcondition', () => {
   writeFileSync(files.source, source.replace('this.x = 5', 'this.x = 0'));
   expect(run().status).toBe(0);
 });
+
+test('a comma inside a string stays in one array cell during replay', async () => {
+  using files = fixture();
+  const source = `/**
+ * @param {readonly string[]} xs
+ * @requires xs.length === 1 && xs[0] === "a, b"
+ * @ensures result
+ */
+export function check(xs) { return false; }`;
+  writeFileSync(files.source, source);
+  const { tests, diagnostics } = await verifyWithTests([files.source], files.output);
+  expect(diagnostics[0]?.counterexample?.xs).toBe('["a, b"]');
+  expect(tests).toContain('subject0(["a, b"])');
+  writeFileSync(files.output, tests!);
+  const run = () => spawnSync(process.execPath, ['--test', files.output], { encoding: 'utf8' });
+  expect(run().stdout).toContain('AssertionError');
+  writeFileSync(files.source, source.replace('return false;', 'return xs.length === 1 && xs[0] === "a, b";'));
+  expect(run().status).toBe(0);
+});

@@ -1,3 +1,4 @@
+import { type CharSet, JS } from 'refa';
 import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
 import {
   anything,
@@ -97,9 +98,13 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
   const either = (regex: Regex): Regex => {
     if (regex.kind === 'repeat') return { ...regex, body: either(regex.body) };
     if (regex.kind !== 'units') return { ...regex, items: regex.items.map(either) };
-    const units = regex.units.slice();
+    const letters: number[] = [];
     for (let upper = 0x41; upper <= 0x5a; upper++)
-      units[upper] = units[upper + 32] = regex.units[to === 'Lower' ? upper + 32 : upper]!;
+      if (regex.units.has(to === 'Lower' ? upper + 32 : upper)) letters.push(upper, upper + 32);
+    const units = regex.units
+      .without({ min: 65, max: 90 })
+      .without({ min: 97, max: 122 })
+      .union(JS.createCharSet(letters, {}));
     return { kind: 'units', units };
   };
   const { ctx } = source;
@@ -160,8 +165,8 @@ export function replacedMatches(s: Seq, result: Seq, text: string, literal: stri
   if (text.length >= max) facts.push(result.length().ge(s.length().add(text.length - max)));
   if (coversSet(match)) {
     // Each unit of the set was in a match, so the others and those of the text are left.
-    const units = match.pivot[0]!.map((x) => 1 - x);
-    for (let i = 0; i < text.length; i++) units[text.charCodeAt(i)] = 1;
+    const codes = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
+    const units = match.pivot[0]!.negate().union(JS.createCharSet(codes, {}));
     facts.push(
       ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units }, min: 0, max: Infinity })),
     );
@@ -199,7 +204,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
   const join = (parts: Seq[]) => parts.reduce((all, next) => all.concat(next));
   const part = (name: string) => declare(ctx, `${name} ${literal}`)(s);
-  const one = (units: Uint8Array): Regex => ({ kind: 'units', units });
+  const one = (units: CharSet): Regex => ({ kind: 'units', units });
   // No length is -1.
   const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
   if (start && end) {

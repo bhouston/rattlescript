@@ -338,7 +338,8 @@ export function splitParts(
   const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
   const parts = ctx.Function.declare(`#string.part ${regex ?? JSON.stringify(separator)}`, string, int, string);
   const at = (index: Arith) => parts.call(s, index) as Seq;
-  const set = regex && coversSet(parseMatch(regex)) ? parseMatch(regex).pivot[0]! : undefined;
+  const match = regex && parseMatch(regex);
+  const set = match && coversSet(match) ? match.pivot[0]! : undefined;
   const exact = (index: number, place: Arith) => {
     const missing: Bool[] = [];
     const operand: Operand = { sort: 'number', z: ctx.Int.val(index) };
