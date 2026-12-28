@@ -325,12 +325,10 @@ export type Expr = { loc: Location } & (
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
   // last argument. Only the fact that it is a function is known.
   | { kind: 'sequence'; op: string; args: Expr[] }
-  // Map and Set reads. `get` without a fallback obliges the key to be present,
-  // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
+  // Lowering guards each raw Map value read with a presence check or a conditional.
   | { kind: 'size'; name: string }
   | { kind: 'has'; name: string; key: Expr }
-  // An `optional` one is `m.get(k)`, which is undefined for a missing key.
-  | { kind: 'get'; name: string; key: Expr; fallback?: Expr; optional?: true }
+  | { kind: 'get'; name: string; key: Expr }
   // A new empty local Map or Set and the values of the assignments that lower
   // its mutation statements.
   | { kind: 'collection'; sort: CollectionSort }
@@ -434,9 +432,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'store':
       return { ...e, index: f(e.index), value: f(e.value) };
     case 'has':
-      return { ...e, key: f(e.key) };
     case 'get':
-      return { ...e, key: f(e.key), ...(e.fallback && { fallback: f(e.fallback) }) };
+      return { ...e, key: f(e.key) };
     case 'update':
       return { ...e, ...(e.key && { key: f(e.key) }), ...(e.value && { value: f(e.value) }) };
     default: {

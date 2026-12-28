@@ -6,7 +6,7 @@ import type { Expr, Scalar, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { search } from './lower-arrays.js';
 import { firstField, inside, mapUses, read } from './lower-records.js';
-import { convert, executable, once, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, nothing, once, type Lowering, type Mode } from './lowering.js';
 import { leaves } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
@@ -45,16 +45,46 @@ function otherKind(lowering: Lowering, value: Sort, other: ts.Expression) {
   return lowering.nullable && (!kinds || kinds.some((kind) => kind !== base));
 }
 
-/**
- * `m.get(k)` of a Map parameter: the value at the position of the key, or undefined. `other` is the right side of `??`,
- * or null for `m.get(k)!`, where the key has to be there.
- */
+export type Lookup = { kind: 'plain' } | { kind: 'assert' } | { kind: 'coalesce'; fallback: ts.Expression };
+
+// Nullable entries need the ordinary ! or ?? lowering on the result of a plain read.
+// A different fallback type also needs the ordinary coalescing conversion.
+function lookup(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  intent: Lookup,
+  sort: Sort,
+  position: () => Typed,
+  entry: (key: Expr) => { present: Expr; value: Expr },
+): Typed | undefined {
+  if (intent.kind !== 'plain' && isNullable(sort)) return;
+  if (intent.kind === 'coalesce' && otherKind(lowering, sort, intent.fallback)) return;
+  const loc = location(node);
+  return once(lowering, position(), ({ expr }) => {
+    const { present, value } = entry(expr);
+    if (intent.kind === 'assert')
+      return { sort, expr: checked(lowering.freshCallbackBinding(), value, present, 'Map key may be missing', loc) };
+    const choose = (yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test: present, yes, else: no, loc });
+    if (intent.kind === 'coalesce')
+      return { sort, expr: choose(value, lowering.expected(intent.fallback, scope, mode, sort)) };
+    const parts = sortParts(sort);
+    const missing = nullable(parts.base, { ...parts, undefined: true });
+    return {
+      sort: missing,
+      expr: choose(convert({ sort, expr: value }, missing, node), convert(nothing(undefined, loc), missing, node)),
+    };
+  });
+}
+
+/** An ordered Map stores the key and value in parallel arrays at the same position. */
 export function mapEntry(
   lowering: Lowering,
   node: ts.Expression,
   scope: Scope,
   mode: Mode,
-  other?: ts.Expression | null,
+  intent: Lookup = { kind: 'plain' },
 ): Typed | undefined {
   const callee = ts.isCallExpression(node) ? node.expression : node;
   const map = ts.isPropertyAccessExpression(callee) && lowering.mapOf(callee.expression);
@@ -62,23 +92,19 @@ export function mapEntry(
   if (lowering.skips(node) || lowering.skips(callee)) fail(node, `Expected ${map.name}.get(key)`);
   const loc = location(node);
   const [key, value] = leaves(map.name + '[]', map.sort as Shape);
-  const sort = value!.sort as Sort;
-  if (other !== undefined && (isNullable(sort) || (other && otherKind(lowering, sort, other)))) return;
-  const position = search(lowering, node, scope, mode, key!.name, arrayOf(key!.sort as Scalar), 'position', true);
-  return once(lowering, position, ({ expr: index }) => {
-    const found = read(value!.name, index, loc);
-    const there = inside({ name: map.name + '[]', sort: map.sort, index }, loc);
-    if (other === null)
-      return { sort, expr: checked(lowering.freshCallbackBinding(), found, there, 'Map key may be missing', loc) };
-    const choose = (yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test: there, yes, else: no, loc });
-    if (other) return { sort, expr: choose(found, lowering.expected(other, scope, mode, sort)) };
-    const missing = nullable(sortParts(sort).base, { ...sortParts(sort), undefined: true });
-    const undef: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
-    return {
-      sort: missing,
-      expr: choose(convert({ sort, expr: found }, missing, node), convert(undef, missing, node)),
-    };
-  });
+  return lookup(
+    lowering,
+    node,
+    scope,
+    mode,
+    intent,
+    value!.sort as Sort,
+    () => search(lowering, node, scope, mode, key!.name, arrayOf(key!.sort as Scalar), 'position', true),
+    (index) => ({
+      present: inside({ name: map.name + '[]', sort: map.sort, index }, loc),
+      value: read(value!.name, index, loc),
+    }),
+  );
 }
 
 /** `m.size` or `m.has(k)` of a Map parameter. Any other use of its name has a message. */
@@ -129,15 +155,13 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   return [{ loc, kind: 'assign', name, expr }];
 }
 
-// A Map or Set read: `m.has(k)`, `m.get(k)`, `m.get(k)!` or `m.get(k) ?? fallback`. The last two pass null or the
-// fallback, and return undefined for a Map whose values can be null or undefined, or for a fallback of another
-// type. Such a read is one of `m.get(k)`.
+// A keyed Map or Set read.
 export function collectionRead(
   lowering: Lowering,
   node: ts.Expression,
   scope: Scope,
   mode: Mode,
-  fallback?: ts.Expression,
+  intent: Lookup = { kind: 'plain' },
 ): Typed | undefined {
   const callee = ts.isCallExpression(node) ? node.expression : node;
   const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
@@ -145,7 +169,7 @@ export function collectionRead(
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
   const name = lowering.irName(receiver as ts.Identifier);
   const method = callee.name.text;
-  const { key, value } = collectionParts(sort);
+  const { key: keySort, value } = collectionParts(sort);
   const loc = location(node);
   if (method !== 'has' && (method !== 'get' || !value))
     fail(
@@ -160,27 +184,16 @@ export function collectionRead(
     );
   if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
     fail(node, `Expected ${name}.${method}(key)`);
-  if (method === 'get' && fallback !== undefined) {
-    if (isNullable(value) || (fallback && otherKind(lowering, value!, fallback))) return;
-  }
-  const k = lowering.expected(node.arguments[0]!, scope, mode, key);
-  if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
-  if (fallback === undefined && lowering.nullable)
-    return {
-      sort: nullable(sortParts(value!).base, { null: sortParts(value!).null, undefined: true }),
-      expr: { kind: 'get', loc, name, key: k, optional: true },
-    };
-  if (fallback === undefined)
+  const argument = () => ({ sort: keySort, expr: lowering.expected(node.arguments[0]!, scope, mode, keySort) });
+  const has = (key: Expr): Expr => ({ kind: 'has', loc, name, key });
+  if (method === 'has') return { sort: 'boolean', expr: has(argument().expr) };
+  if (intent.kind === 'plain' && !lowering.nullable)
     fail(
       node,
       `${name}.get(key) can be undefined. Write ${name}.get(key)! where ${name}.has(key) holds, or ${name}.get(key) ?? fallback`,
     );
-  const expr: Expr = {
-    kind: 'get',
-    loc,
-    name,
-    key: k,
-    ...(fallback && { fallback: lowering.expected(fallback, scope, mode, value!) }),
-  };
-  return { sort: value!, expr };
+  return lookup(lowering, node, scope, mode, intent, value!, argument, (key) => ({
+    present: has(key),
+    value: { kind: 'get', loc, name, key },
+  }));
 }

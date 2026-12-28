@@ -366,3 +366,40 @@ export function wrong_${name}(${name}: ReadonlySet<string>): number {
     names.map(() => expect.stringContaining('Postcondition failed')),
   );
 }, 60_000);
+
+test.each(['mixed', 'float64'] as const)('Map reads share missing-key behavior in %s mode', async (numericMode) => {
+  const file = write(`/** @requires k !== ''
+ * @ensures result === k */
+export function key(k: string): string { return k; }
+/** @requires k !== ''
+ * @requires m.has(k)
+ * @ensures result === m.get(k)! */
+export function present(m: ReadonlyMap<string, bigint>, k: string): bigint {
+  return m.get(key(k)) ?? (1n / 0n);
+}
+/** @requires !m.has(k)
+ * @ensures result === 7n */
+export function absent(m: ReadonlyMap<string, bigint>, k: string): bigint {
+  return m.get(k) ?? 7n;
+}
+/** @ensures result */
+export function local(k: string): boolean {
+  const m = new Map<string, bigint | null>();
+  m.set(k, null);
+  return m.has(k) && m.get(k) === null && (m.get(k) ?? 7n) === 7n;
+}
+/** @requires !m.has(k) */
+export function missing(m: ReadonlyMap<string, bigint>, k: string): bigint {
+  return m.get(k)!;
+}`);
+  const goals = new Set<number>();
+  const report = await verify([file], {
+    numericMode,
+    onQuery: ({ functionName, message, goal }) => {
+      if (functionName === 'present' && message === 'Precondition failed calling key') goals.add(goal);
+    },
+  });
+  expect(goals.size).toBe(1);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Map key may be missing']);
+  expect(report.verified).toEqual(['key', 'present', 'absent', 'local']);
+});
