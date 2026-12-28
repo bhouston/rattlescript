@@ -83,3 +83,27 @@ export function f(n: number): number { let y!: number; ${first} return y; }`;
   writeFileSync(path, code('y = 1;'));
   expect(await verify([path])).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
+
+test.each(['let y: bigint;', 'let y: bigint | undefined = undefined;'])(
+  'increments and decrements after %s',
+  async (start) => {
+    const path = join(dir, `case${++index}.ts`);
+    for (const [op, answer] of [
+      ['y++', 2],
+      ['++y', 2],
+      ['--y', 0],
+      ['y--', 0],
+    ] as const) {
+      for (const n of [answer, 1]) {
+        writeFileSync(
+          path,
+          `/** @ensures result === ${n}n */
+export function step(): bigint { ${start} y = 1n; ${op}; return y; }`,
+        );
+        const report = await verify([path]);
+        expect(report.verified).toEqual(n === answer ? ['step'] : []);
+        expect(report.diagnostics.map((d) => d.message)).toEqual(n === answer ? [] : ['Postcondition failed']);
+      }
+    }
+  },
+);

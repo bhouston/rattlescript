@@ -39,6 +39,7 @@ import {
   castType,
   changed,
   fieldChanges,
+  heldField,
   foreignName,
   placesOf,
   replaces,
@@ -835,7 +836,8 @@ export class Methods {
       (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
       !!ts.forEachChild(n, shadows);
     if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
-    return this.exportedNumber(binding.path, binding.name, new Set([file.fileName]));
+    // importedScript resolves native paths. TypeScript uses forward slashes on Windows.
+    return this.exportedNumber(binding.path, binding.name, new Set([resolve(file.fileName)]));
   }
 
   // Follow an export through aliases and named re-exports. `modules` holds the
@@ -1257,34 +1259,41 @@ export class Methods {
         (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
       );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
+    const stores = (call: string, args: readonly ts.Expression[]) => {
+      if (!['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) return false;
+      const [target, ...rest] = args;
+      // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
+      if ((call === 'set' ? args : [target]).some((a) => a && ts.isSpreadElement(a))) return true;
+      if (call === 'set' && rest[1] && isNew(rest[1])) return false;
+      const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
+      const other = objects
+        ? objects.every(
+            (object) =>
+              ts.isObjectLiteralExpression(object) &&
+              object.properties.every(
+                (p) =>
+                  (p.name && ![undefined, field].includes(memberKey(p.name))) ||
+                  (ts.isPropertyAssignment(p) && isNew(p.initializer)),
+              ),
+          )
+        : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
+      const receiver = (call === 'set' && rest[2]) || target;
+      return !other && (!receiver || this.mayBe(receiver, cls));
+    };
     const reflects = (node: ts.Node): ts.Node | undefined => {
-      const call = reflected(node) ?? '';
-      if (ts.isCallExpression(node) && ['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) {
-        const [target, ...rest] = node.arguments;
-        // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
-        if ((call === 'set' ? node.arguments : [target]).some((a) => a && ts.isSpreadElement(a))) return node;
-        const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
-        const other = objects
-          ? objects.every(
-              (object) =>
-                ts.isObjectLiteralExpression(object) &&
-                object.properties.every(
-                  (p) =>
-                    (p.name && ![undefined, field].includes(memberKey(p.name))) ||
-                    (ts.isPropertyAssignment(p) && isNew(p.initializer)),
-                ),
-            )
-          : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
-        const receiver = (call === 'set' && rest[2]) || target;
-        if (!other && (!receiver || this.mayBe(receiver, cls))) return node;
-      }
+      if (ts.isCallExpression(node) && stores(reflected(node) ?? '', node.arguments)) return node;
       return ts.forEachChild(node, reflects);
     };
     const changes = files
       .flatMap(fieldChanges)
       .filter(({ node }) => counts(node))
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
-      .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
+      .filter(({ key, node }) => {
+        if (!replaces(node)) return false;
+        if (ts.isElementAccessExpression(node) && ts.isNumericLiteral(node.argumentExpression))
+          return node.argumentExpression.text === field;
+        return key === undefined || key === field;
+      })
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
       .filter(({ object, node }) => this.mayBe(object, cls, node));
     if (!changes.length) return cls;
@@ -1293,6 +1302,9 @@ export class Methods {
       return !value || !isNew(value);
     });
     if (old) return old.node;
+    for (const file of files)
+      for (const { node, name, args } of this.checked?.indirectStores?.(file.fileName) ?? [])
+        if (!args || stores(name, args)) return node;
     for (const statement of files.flatMap((file) => [...file.statements])) {
       const found = counts(statement) && reflects(statement);
       if (found) return found;
@@ -1547,7 +1559,13 @@ export class Methods {
     if (type?.field && (type.record || !this.classDeclaration(type)))
       for (const value of this.stored(type.field.owner, type.field.key))
         if (value !== 'unseen') this.plainValue(value, key, false);
-    if (type?.record) return;
+    if (type?.record) {
+      const field = type.field;
+      const owner = field && this.classDeclaration(field.owner);
+      const problem = owner && this.consult(() => this.misfit(owner, field.key, key));
+      if (problem) throw new Error(problem);
+      return;
+    }
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
     if (type && holdsSize(globalName(type) ?? '', key)) return;
     const cls = type && this.classDeclaration(type);
@@ -2048,15 +2066,19 @@ export class Methods {
   }
 
   // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
-  private misfit(cls: ts.ClassDeclaration, key: string) {
+  private misfit(cls: ts.ClassDeclaration, key: string, member?: string) {
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
       for (const { key: name, node, object } of fieldChanges(file)) {
-        if (name !== key) continue;
+        if (name !== (member ?? key)) continue;
+        // A store to this.p.x or to q.x after const q = this.p affects the member x of p.
+        const field = member && !ts.isClassLike(object) ? heldField(object) : undefined;
+        if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits);
-        if (!first || this.mayHold(object, cls) !== true) continue;
-        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
+        if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        const path = member ? key + '.' + member : key;
+        return `Field ${path} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
     return this.checked?.wrongStore?.(cls, key);
@@ -2259,7 +2281,7 @@ export class Methods {
       if (!target) return false;
       const ref = { file: target, name };
       if (typedef(ref)) return this.numericName(ref, 'every', seen);
-      if (this.known(() => this.exportedNumber(path, name, new Set([from.fileName])))) return true;
+      if (this.known(() => this.exportedNumber(path, name, new Set([resolve(from.fileName)])))) return true;
       return target.statements.some(
         (s) => ts.isExportDeclaration(s) && !s.exportClause && shows(target, s.moduleSpecifier, name, [...paths, path]),
       );
@@ -2278,7 +2300,7 @@ export class Methods {
       });
       const own = imports.find(({ item }) => item);
       if (own) return shows(file, own.module, (own.item!.propertyName ?? own.item!.name).text, []);
-      if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
+      if (this.known(() => this.moduleNumber(file, name, new Set([resolve(file.fileName)]), new Set()))) return true;
       return (
         !this.imported({ file, name }) &&
         !this.bound({ file, name }) &&

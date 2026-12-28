@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
-import { classesOf, classStandIns, misplaced, typeAt } from './class-types.js';
+import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
@@ -103,6 +103,49 @@ function declaredName(type: ts.Type, isOwner: (name: string) => boolean) {
 }
 const builtinName = (type: ts.Type) =>
   declaredName(type, (owner) => owner === 'ObjectConstructor' || owner === 'Reflect');
+
+// The type of an alias can still name the built-in declaration, even across imports.
+function reflectedTarget(call: ts.CallExpression, typeOf: (node: ts.Expression) => ts.Type) {
+  const name = builtinName(typeOf(call.expression));
+  if (name) return { name, args: call.arguments, apply: false };
+  const callee = unwrap(call.expression);
+  if (!isAccess(callee)) return;
+  const how = keyOf(callee);
+  if (how !== 'call' && how !== 'apply') return;
+  const target = builtinName(typeOf(callee.expression));
+  if (target) return { name: target, args: call.arguments.slice(1), apply: how === 'apply' };
+}
+
+/** Stores through aliases whose types are available only in the ordinary program. */
+export function indirectStores(program: ts.Program) {
+  type Store = { node: ts.CallExpression; name: string; args: readonly ts.Expression[] | undefined };
+  const cache = new Map<ts.SourceFile, Store[]>();
+  const checker = program.getTypeChecker();
+  return (path: string): Store[] => {
+    const file = program.getSourceFile(path);
+    if (!file) return [];
+    const known = cache.get(file);
+    if (known) return known;
+    const stores: Store[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && !reflected(node)) {
+        const target = reflectedTarget(node, (value) => typeAt(value, checker));
+        if (target && storers.has(target.name)) {
+          const { name, args, apply } = target;
+          const list = args[0];
+          // A spread may include both the thisArg and the target of call or apply.
+          const spread = node.arguments[0] && ts.isSpreadElement(node.arguments[0]);
+          const given = apply ? (list && ts.isArrayLiteralExpression(list) ? list.elements : undefined) : args;
+          stores.push({ node, name, args: spread ? undefined : given });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    cache.set(file, stores);
+    return stores;
+  };
+}
 
 /** Whether an assignment replaces the value of an expression without reading it. */
 function replacedBy(node: ts.Node): boolean {
@@ -289,17 +332,44 @@ export function outsideStores(
       else found.set(from, new Set([to]));
     };
     const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => convert(typeOf(value), to, found);
-    /** `list.forEach(low)` gives `low` objects of the type that the list has, whatever its own parameter says. */
+    // Match the fields of an argument or a holder of callbacks. An array passes its elements.
+    const members = (from: ts.Type, to: ts.Type, pair: (a: ts.Type, b: ts.Type) => void) => {
+      if (from === to || !(from.flags & ts.TypeFlags.Object) || !(to.flags & ts.TypeFlags.Object)) return;
+      const item = from.getNumberIndexType();
+      const other = item && to.getNumberIndexType();
+      if (item && other) pair(item, other);
+      for (const member of to.getProperties()) {
+        if (!member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)) continue;
+        const value = from.getProperty(member.name);
+        if (value && value !== member) pair(checker.getTypeOfSymbol(value), checker.getTypeOfSymbol(member));
+      }
+    };
+    const asDictionary = (from: ts.Type, to: ts.Type) => {
+      if (narrow(to) && shaped(constraint(from))) convert(constraint(from), to, shapes);
+    };
+    const pass = (from: ts.Type, to: ts.Type) => {
+      asDictionary(from, to);
+      members(from, to, asDictionary);
+    };
+    /** A callback takes the arguments of its declared signature and gives its result to the caller. */
+    const signatures = (own: ts.Type, expected: ts.Type) => {
+      if (own === expected) return;
+      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct])
+        for (const taken of checker.getSignaturesOfType(own, kind))
+          for (const type of partsOf(expected))
+            for (const given of checker.getSignaturesOfType(type, kind)) {
+              if (taken === given) continue;
+              for (let i = 0; i < Math.max(taken.parameters.length, given.parameters.length); i++) {
+                const from = parameterAt(given, i, checker);
+                const to = parameterAt(taken, i, checker);
+                if (from && to) pass(from, to);
+              }
+              pass(taken.getReturnType(), given.getReturnType());
+            }
+    };
     const callback = (own: ts.Type, expected: ts.Type) => {
-      const taken = own.getCallSignatures().flatMap(({ parameters }) => [parameters]);
-      if (!taken.length) return;
-      for (const { parameters } of partsOf(expected).flatMap((type) => type.getCallSignatures()))
-        for (const [i, parameter] of parameters.entries())
-          for (const { [i]: other } of taken) {
-            const to = other && checker.getTypeOfSymbol(other);
-            const from = to && narrow(to) && constraint(checker.getTypeOfSymbol(parameter));
-            if (from && shaped(from)) convert(from, to, shapes);
-          }
+      signatures(own, expected);
+      for (const type of partsOf(expected)) members(own, type, signatures);
     };
     /** A cast can also give the parts of a value another type. On the left of an assignment it runs backwards. */
     const cast = (from: ts.Type, to: ts.Type) => {
@@ -383,12 +453,17 @@ export function outsideStores(
               : expected,
           );
         }
-        const to = passes(node) && !literal(node) && checker.getContextualType(node);
+        const context = passes(node) && checker.getContextualType(node);
+        const to = context && !literal(node) && context;
         if (to && shaped(typeOf(node)) && (narrow(to) || (shaped(to) && !classOf(to) && !classOf(typeOf(node)))))
           add(node, to, shapes);
         // The object of `Object.assign(counter, { label })` can have a type that needs a label, which no class has.
         if (to && typeOf(node).isIntersection()) add(node, checker.getNonNullableType(to));
-        if (to) callback(typeOf(node), to);
+        // A literal is fresh, but a callback in it can still receive an existing object.
+        if (context) callback(typeOf(node), context);
+        if (ts.isClassLike(node))
+          for (const clause of node.heritageClauses ?? [])
+            for (const base of clause.types) callback(typeOf(node), typeOf(base));
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(file, visit);
@@ -622,16 +697,12 @@ export function outsideStores(
     list.flatMap((node) => (ts.isSpreadElement(node) ? spread(node.expression) : [argument(node)]));
   /** The function of `Object` or `Reflect` that a call uses, also under another name, and what it gets. */
   function reflection(call: ts.CallExpression): Reflection | undefined {
-    const name = reflected(call) ?? builtinName(typeOf(call.expression));
-    if (name) return { node: call, name, given: argumentsOf(call.arguments) };
-    let callee: ts.Expression = call.expression;
-    while (wrapper(callee)) callee = callee.expression;
-    if (!isAccess(callee)) return;
-    const how = keyOf(callee);
-    if (how !== 'call' && how !== 'apply') return;
-    const target = builtinName(typeOf(callee.expression));
-    const [, ...rest] = call.arguments;
-    if (target) return { node: call, name: target, given: how === 'call' ? argumentsOf(rest) : rest.flatMap(spread) };
+    const direct = reflected(call);
+    if (direct) return { node: call, name: direct, given: argumentsOf(call.arguments) };
+    const target = reflectedTarget(call, typeOf);
+    if (!target) return;
+    const { name, args, apply } = target;
+    return { node: call, name, given: apply ? args.flatMap(spread) : argumentsOf(args) };
   }
 
   let stores: FieldChange[] | undefined;

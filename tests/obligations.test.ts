@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { watchCLI } from './watch-cli.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,16 +100,13 @@ test('never drops a file whose name is reserved for a rewritten class', async ()
 });
 
 test('an interrupted watch exits with the status of the last run', async () => {
-  const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
   const file = fixture(`/**\n${types} * @ensures result > 0\n */\n${body}`);
-  const child = spawn(process.execPath, [...cli, 'check', '--watch', file]);
+  const { child, interrupt } = watchCLI(file);
   let output = '';
   child.stdout.on('data', (data) => (output += data));
   try {
     await vi.waitFor(() => expect(output).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
-    const exit = once(child, 'exit');
-    child.kill('SIGINT');
-    expect(await exit).toEqual([1, null]);
+    expect(await interrupt()).toEqual([1, null]);
   } finally {
     child.kill('SIGKILL');
   }

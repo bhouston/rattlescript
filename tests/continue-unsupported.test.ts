@@ -61,7 +61,7 @@ test('skips inert unsupported arrows without trusting their callers', async () =
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     expect.stringContaining('The checker cannot read the types of unsupported'),
-    'Only direct calls to verified functions are supported',
+    'Cannot check caller because unsupported has no checked signature',
   ]);
 });
 
@@ -90,7 +90,7 @@ test('an imported unsupported arrow cannot be trusted by its caller', async () =
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     expect.stringContaining('The checker cannot read the types of unchecked'),
-    'Only direct calls to verified functions are supported',
+    'Cannot check caller because unchecked has no checked signature',
   ]);
 });
 

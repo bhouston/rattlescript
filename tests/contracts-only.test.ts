@@ -25,6 +25,11 @@ async function check(files: Record<string, string>, contractsOnly = true) {
   const report = await verify(paths, { compilerOptions, contractsOnly });
   return {
     verified: report.verified.toSorted(),
+    ...(report.diagnostics.some((d) => d.affected) && {
+      affected: report.diagnostics.flatMap((d) =>
+        (d.affected ?? []).map((c) => `${c.file.slice(dir.length + 1)}:${c.line} ${c.name}`),
+      ),
+    }),
     problems: report.diagnostics.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.message}`),
     without: report.withoutContract,
     errors: report.typeErrors?.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.contracts}`),
@@ -528,6 +533,35 @@ test.each<[string, string[]]>([
   else expect(problems).toEqual([]);
 });
 
+test.each([
+  'function low(...xs: D[]) { set(xs[0]!, "n"); } const go: (q: Q) => void = low;',
+  'function low(xs: D[]) { set(xs[0]!, "n"); } const go: (xs: Q[]) => void = low;',
+  'function low(o: { a: D }) { set(o.a, "n"); } const go: (o: { a: Q }) => void = low;',
+  'function get(q: Q): Q { return q; } const go: (q: Q) => D = get;',
+  'const methods = { low(o: D) { set(o, "n"); } }; const go: { low(q: Q): void } = methods;',
+  'interface I { low(q: Q): void } class C implements I { low(o: D) { set(o, "n"); } }',
+  'class B { low(_q: Q) {} } class C extends B { override low(o: D) { set(o, "n"); } }',
+  'class C { constructor(o: D) { set(o, "n"); } } const make: new (q: Q) => C = C;',
+])('a callback can pass a field to a dictionary writer: %s', async (code) => {
+  const run = (key: string) =>
+    check({
+      'a.ts':
+        nested +
+        `
+type Q = { ${key}: number };
+type D = Record<string, number>;
+${set}
+${code}
+`,
+    });
+  const bad = await run('n');
+  expect(bad.verified).not.toContain('User.read');
+  expect(bad.problems).toContainEqual(contains('Cannot use the invariant of Outer'));
+  const good = await run('z');
+  expect(good.verified).toContain('User.read');
+  expect(good.problems).toEqual([]);
+});
+
 test('an invariant is not used if JavaScript that is not checked can break it through an object with any keys', async () => {
   const type = (at: string, code: string) => `/** @param {${at}} c */\nexport function g(c) { ${code} }\n`;
   const js = counter.replace('count: number', 'count').replace('get(): number', 'get()');
@@ -903,3 +937,79 @@ export class Pool {
     [],
   );
 }, 60000);
+
+test.each([
+  ['bad(): string { return null; }', 'this.bad()', 'TS2322'],
+  ['name: string;', 'this.name', 'TS2564'],
+])('an independent method does not depend on %s', async (member, use, code) => {
+  const source = (result: string) => `export class A {
+    n = 1;
+    /** @ensures result === 1 */
+    one(): number { return ${result}; }
+    ${member}
+  }`;
+  expect(await check({ 'a.ts': source('1') })).toMatchObject({ verified: ['A.one'], problems: [] });
+  const dependent = await check({ 'a.ts': source(use + '.length') });
+  expect(dependent.verified).toEqual([]);
+  expect(dependent.problems).toContainEqual(contains(code));
+  const wrong = await check({ 'a.ts': source('2') });
+  expect(wrong.problems).toContainEqual(contains('Postcondition failed'));
+});
+
+test('external readers still depend on the class type and its uninitialized fields', async () => {
+  const report = await check({
+    'a.ts': `export class A {
+    name: string;
+    /** @ensures result === 1 */
+    one(): number { return 1; }
+  }
+  /** @ensures result >= 0 */
+  export function size(a: A): number { return a.name.length; }`,
+  });
+  expect(report.verified).toEqual(['A.one']);
+  expect(report.problems).toContainEqual(contains('TS2564'));
+});
+
+test('names both contracts when a shared type cannot be checked', async () => {
+  const files = {
+    'types.ts': 'export interface Box { value: Missing }',
+    'a.ts':
+      `import type { Box } from './types';
+/** @ensures result > 0 */
+export function first(b: Box): number { return b.value; }
+/** @ensures result > 0 */
+export const second = (b: Box): number => b.value;
+export function withoutContract(b: Box): number { return b.value; }
+` + one,
+  };
+  for (const contractsOnly of [true, false])
+    expect(await check(files, contractsOnly)).toMatchObject({
+      verified: ['one'],
+      problems: [contains('types.ts:1 TS2304')],
+      affected: ['a.ts:3 first', 'a.ts:5 second'],
+    });
+  expect(await check({ ...files, 'types.ts': 'export interface Box { value: 1 }' })).toMatchObject({
+    verified: ['first', 'one', 'second'],
+    problems: [],
+  });
+});
+
+test('names a contract that uses the type of a rejected helper', async () => {
+  const files = {
+    'helper.ts': 'export function helper(n: Missing): number { return n; }',
+    'a.ts':
+      `import type { helper } from './helper';
+/** @ensures result === 1 */
+export function use(n: ReturnType<typeof helper>): number { return 1; }
+` + one,
+  };
+  expect(await check(files)).toMatchObject({
+    verified: ['one'],
+    problems: [contains('helper.ts:1 TS2304')],
+    affected: ['a.ts:3 use'],
+  });
+  expect(await check({ ...files, 'helper.ts': files['helper.ts'].replace('Missing', 'number') })).toMatchObject({
+    verified: ['one', 'use'],
+    problems: [],
+  });
+});

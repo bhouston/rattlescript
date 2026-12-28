@@ -15,7 +15,18 @@ import { convert, marker, parameterName, type Lowering, type Mode, type Signatur
 import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
-import { declared, declares, early, isFunctionValue, named, strip, type Inner } from './inner-functions.js';
+import {
+  active,
+  calledFunctions,
+  noteCall,
+  declared,
+  declares,
+  early,
+  isFunctionValue,
+  named,
+  strip,
+  type Inner,
+} from './inner-functions.js';
 
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
@@ -250,28 +261,28 @@ const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
 export const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
-const lowerings = new WeakMap<Lowering, Set<Inner>>();
-/** The functions inside the checked one whose calls are being lowered, also in a function that is lowered on its own. */
-function active(lowering: Lowering): Set<Inner> {
-  const root = lowering.outer ?? lowering;
-  const set = lowerings.get(root) ?? new Set();
-  lowerings.set(root, set);
-  return set;
-}
-
-const calls = new WeakMap<Lowering, Set<Inner>>();
 /**
  * A comment in a function with a name is checked where a call lowers the body. In a function that nothing calls,
  * nothing would read it, and a false assertion would look checked. So it is an error there.
  */
 export function unreadComments(lowering: Lowering) {
-  const called = calls.get(lowering);
+  const called = calledFunctions(lowering);
   const visit = (node: ts.Node, unread: boolean): void => {
     if (unread && ts.isCallExpression(node) && node.expression.getText().startsWith('__rattlescript_js_'))
       fail(
         node,
         'Nothing calls the function that this comment is in, so nothing checks it. Remove it or call the function',
       );
+    if (unread && ts.isCallExpression(node)) {
+      const name = marker(lowering.checker, node);
+      if (
+        name === 'assert' ||
+        name === 'lemma' ||
+        name === 'invariant' ||
+        lowering.signatureOf(node.expression)?.fn.lemma
+      )
+        fail(node, 'No reachable call of this function checks this assertion, lemma or invariant');
+    }
     const fn = node === lowering.declaration ? undefined : declares(node);
     ts.forEachChild(node, (child) => visit(child, unread || (!!fn && !called?.has(fn))));
   };
@@ -314,8 +325,7 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     node.arguments.some(ts.isSpreadElement)
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
-  const root = lowering.outer ?? lowering;
-  calls.set(root, (calls.get(root) ?? new Set()).add(fn));
+  noteCall(lowering, node, fn);
   const running = active(lowering);
   if (running.has(fn))
     fail(

@@ -145,12 +145,20 @@ const load = (javascript: string) =>
   import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
 
 // What `rts check` cannot prove about the emitted JavaScript, and why.
-const unproved: Record<string, RegExp> = {
+const unproved: Record<string, RegExp | string[]> = {
   // Loop and reduce invariants are proof steps and do not appear in the output.
   arrays: /^Inductive|^Reduce|invariant|Conversion/i,
   // A JSDoc comment in JavaScript cannot declare a callback parameter.
-  callbacks: /found IncreasingBigInt|^Only direct calls to verified/,
-  'growing-step': /found GrowingStep|^Only direct calls to verified/,
+  callbacks: [
+    'Expected bigint, number, boolean or string, found IncreasingBigInt',
+    'Cannot check small because twice has no checked signature',
+    'Cannot check large because twice has no checked signature',
+  ],
+  'growing-step': [
+    'Expected bigint, number, boolean or string, found GrowingStep',
+    'Cannot check scalarStep because twiceWith has no checked signature',
+    'Cannot check recordStep because twiceWith has no checked signature',
+  ],
   // Functions in JavaScript cannot return a record.
   halves: /^JSDoc functions cannot return a new object|^Unverified callee halves/,
   inventory: /^TS2322/,
@@ -209,10 +217,11 @@ describe('every native example', () => {
     const { report, read } = await readScript(output);
     for (const [name, contract] of Object.entries(read)) expect([name, contract]).toEqual([name, output.source[name]]);
     const problems = report.diagnostics.map((d) => d.message);
-    if (unproved[example]) {
+    const expected = unproved[example];
+    if (expected instanceof RegExp) {
       expect(problems).not.toEqual([]);
-      for (const message of problems) expect(message).toMatch(unproved[example]);
-    } else expect(problems).toEqual([]);
+      for (const message of problems) expect(message).toMatch(expected);
+    } else expect(problems).toEqual(expected ?? []);
     expect(calls[example]!(await load(output.javascript))).toEqual(results[example]);
   });
 });

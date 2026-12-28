@@ -83,7 +83,7 @@ import { checked as withCheck, elementsShape } from './tagged-unions.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
-import { listedValues, stringDefault } from './string-tokens.js';
+import { checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { validLoopCount, validMatrixIndex } from './verified-es.js';
@@ -862,6 +862,7 @@ function lowerWith(
     if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
       fail(node, `The default new ${cls.name}() has no field ${key}`);
     const annotation = methods.fieldTypeNode(cls, key);
+    if (annotation) checkStringField(key, annotation);
     if (annotation && ts.isTypeLiteralNode(annotation)) {
       const record = methods.field(cls, key);
       if (typeof record === 'object') return { sort: 'object', type: record };

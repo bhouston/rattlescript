@@ -109,3 +109,27 @@ test('honors renamed numeric imports in TypeScript', async () => {
   expect(report.diagnostics[0].message).toBe('Return type invariant failed: uint8');
   expect(report.diagnostics[0].counterexample).toEqual({ x: '255', $result: '256' });
 });
+
+test('reports unenforced local array and record ranges without storage checks', async () => {
+  const report = await check(
+    `
+import type { int, uint8 } from '@rattlescript/core';
+type Color = { readonly v: uint8 };
+export function alias(x: readonly int[]): boolean { const y: readonly uint8[] = x; return y.length > 0; }
+export function literal(): boolean { const y: readonly uint8[] = [300]; return y.length > 0; }
+export function push(x: int): boolean { const y: uint8[] = []; y.push(x); return y.length > 0; }
+export function write(x: int): boolean { const y: uint8[] = [1]; y[0] = x; return y.length > 0; }
+export function mapped(x: readonly int[]): boolean { const y: readonly uint8[] = x.map(v => v); return y.length > 0; }
+export function object(x: { readonly v: int }): boolean { const y: { readonly v: uint8 } = x; return y.v > 0; }
+export function optional(x: Color | null): boolean { const y: Color | null = x; return y !== null; }
+export function maybe(x: int[] | null): boolean { const y: uint8[] | null = x; return y !== null; }
+export function wide(x: readonly int[]): boolean { const y: readonly int[] = x; return y.length > 0; }
+export function scalar(): uint8 { const y: uint8 = 42; return y; }
+`,
+    'ts',
+  );
+  expect(report.diagnostics.map((d) => d.message)).toEqual(
+    Array(8).fill(expect.stringContaining('cannot enforce the range of uint8')),
+  );
+  expect(report.verified).toEqual(['wide', 'scalar']);
+});

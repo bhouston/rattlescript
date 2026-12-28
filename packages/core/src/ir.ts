@@ -125,6 +125,11 @@ export const byPlace = (a: Location, b: Location) => a.line - b.line || a.column
 export interface Diagnostic extends Location {
   /** Description of the problem or failed obligation. */
   message: string;
+  /** Contracts that this error in a separate declaration prevents the verifier from checking. */
+  affected?: (Location & {
+    /** The qualified name of the function or method with the contract. */
+    name: string;
+  })[];
   /** Label of the failing postcondition, when named in the source. */
   clause?: string;
   /** True when a model may describe an unreachable state, for example after a loop. */
@@ -480,7 +485,8 @@ export type ArrayMethod =
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = {
   loc: Location;
-  calls?: boolean;
+  /** A name identifies the call in an abstract counterexample if the model lets it throw. */
+  calls?: boolean | string;
   /**
    * The check of a default. No caller that leaves the argument out gives a value that a requirement could restrict, so
    * the check assumes only the requirements up to `after`, or none of them.

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { invariantFirst } from './contract-expression.js';
-import { callbackArgument } from './inner-functions.js';
+import { callbackArgument, noteCall } from './inner-functions.js';
 import {
   arraySort,
   declared,
@@ -642,6 +642,7 @@ export function reduce(
       invariants.push(lowering.expected(call.arguments[0]!, state, { ...callback, inContract: true }, 'boolean'));
       count++;
     }
+    if (count) noteCall(lowering, node, arrow);
     statements = arrow.body.statements.slice(count);
   }
   const value = callbackBody(lowering, arrow.body, enter().set(acc, typed.sort), callback, false, statements);

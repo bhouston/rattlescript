@@ -1,6 +1,6 @@
 import { loadProject } from '../packages/core/src/project.js';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { watchCLI } from './watch-cli.js';
 import {
   chmodSync,
   existsSync,
@@ -137,7 +137,7 @@ test('watch rechecks after a save, a replaced file and an edited import', async 
   const file = join(dir, 'watched.js');
   const leaf = join(dir, 'leaf.js');
   writeFileSync(file, source('1n'));
-  const child = spawn(process.execPath, [...cli, 'check', '--watch', file]);
+  const { child, interrupt } = watchCLI(file);
   let output = '';
   child.stdout.on('data', (data) => (output += data));
   child.stderr.on('data', (data) => (output += data));
@@ -160,9 +160,7 @@ test('watch rechecks after a save, a replaced file and an edited import', async 
     await next(/Cannot read input file/);
     writeFileSync(file, source('1n'));
     await next(/1 verified, 0 diagnostics/);
-    const exit = once(child, 'exit');
-    child.kill('SIGINT');
-    expect(await exit).toEqual([0, null]);
+    expect(await interrupt()).toEqual([0, null]);
   } finally {
     child.kill('SIGKILL');
   }
@@ -229,7 +227,7 @@ test('watch follows relative imports and skips one it cannot read', async () => 
 }, 60000);
 
 test('the action passes inputs as data and keeps the exit status', () => {
-  const action = readFileSync('action.yml', 'utf8');
+  const action = readFileSync('action.yml', 'utf8').replaceAll('\r\n', '\n');
   const script = action.split('run: |\n')[1]!.replace(/^ {8}/gm, '');
   expect(script).not.toContain('${{');
   const temp = join(dir, 'runner');
@@ -246,17 +244,21 @@ test('the action passes inputs as data and keeps the exit status', () => {
     chmodSync(path, 0o755);
   }
   for (const name of ['a.js', 'b.js', '--json.js']) writeFileSync(join(work, name), '');
-  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
-    cwd: work,
-    encoding: 'utf8',
-    env: {
-      PATH: temp + ':' + process.env.PATH,
-      RUNNER_TEMP: temp,
-      RTS_FILES: '*.js\n$(touch pwned)',
-      RTS_VERSION: '1.2.3; touch pwned',
-      RTS_ARGS: '--lib es2022,* `touch pwned`',
+  const result = spawnSync(
+    'bash',
+    ['--noprofile', '--norc', '-eo', 'pipefail', '-c', 'PATH="../runner:$PATH"\n' + script],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RUNNER_TEMP: '../runner',
+        RTS_FILES: '*.js\n$(touch pwned)',
+        RTS_VERSION: '1.2.3; touch pwned',
+        RTS_ARGS: '--lib es2022,* `touch pwned`',
+      },
     },
-  });
+  );
   expect(result.status, result.stderr).toBe(1);
   expect(existsSync(join(work, 'pwned'))).toBe(false);
   expect(result.stdout).toContain('npm:@rattlescript/cli@1.2.3; touch pwned\n');
@@ -462,3 +464,22 @@ test('watch follows the declarations of an imported package', async () => {
     process.exitCode = exitCode;
   }
 }, 60000);
+
+test('lists each affected contract at its declaration under the shared diagnostic', () => {
+  const { out, err } = print(
+    {
+      affected: [
+        { file: 'a.ts', line: 3, column: 1, name: 'first' },
+        { file: 'b.ts', line: 5, column: 2, name: 'second' },
+      ],
+    },
+    true,
+  );
+  expect(err).toEqual([
+    'x.js:1:1  failed',
+    '  a.ts:3:1  Cannot check first because of the error at x.js:1',
+    '  b.ts:5:2  Cannot check second because of the error at x.js:1',
+  ]);
+  expect(out).toContain('0 verified, 1 diagnostics');
+  expect(out).toContainEqual(expect.stringContaining('line=5,col=2::Cannot check second'));
+});

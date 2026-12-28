@@ -4,6 +4,7 @@ import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
+import { memberKey, returnsOnly } from './module-writes.js';
 import { packFile, platformFile } from './library.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { parameterType, resultType } from './signature-types.js';
@@ -702,6 +703,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
       const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
       // A constant or function can share the name of the alias.
       for (const binding of (type && resolveSymbol(type, checker)?.declarations) ?? []) {
+        if (ts.isImportTypeNode(node) && node.isTypeOf) checkDeclaration(binding);
         if (generatedType(binding))
           fail(node, 'The module does not export this type. Import numeric types from @rattlescript/core');
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
@@ -739,14 +741,73 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
     if (ts.isTypeQueryNode(node)) resolveSymbol(node.exprName, checker)?.declarations?.forEach(checkDeclaration);
     ts.forEachChild(node, checkNested);
   }
+  // Follow only expressions that supply the inferred value. A condition, another field
+  // of the same object or an argument to a call need not have the result's type.
+  const inferred = new Set<ts.Node>();
+  function checkMember(object: ts.Node, key: string | undefined) {
+    const type = checker.getTypeAtLocation(object);
+    const member = key === undefined ? undefined : type.getProperty(key);
+    if (member) member.declarations?.forEach(checkDeclaration);
+    else if (checker.isArrayType(type) && ts.isIdentifier(object)) {
+      for (const declaration of resolveSymbol(object, checker)?.declarations ?? []) {
+        const array = arrayType((declaration as ts.VariableDeclaration).type, checker);
+        if (array) checkNested(array.element);
+      }
+    } else {
+      checker.getIndexInfosOfType(type).forEach((i) => i.declaration && checkDeclaration(i.declaration));
+    }
+  }
+  function checkValue(value: ts.Expression): void {
+    if (inferred.has(value)) return;
+    inferred.add(value);
+    if (ts.isParenthesizedExpression(value) || ts.isNonNullExpression(value) || ts.isSatisfiesExpression(value))
+      return checkValue(value.expression);
+    if (ts.isAssertionExpression(value)) return checkNested(value.type);
+    if (ts.isConditionalExpression(value)) {
+      checkValue(value.whenTrue);
+      checkValue(value.whenFalse);
+    } else if (ts.isCallExpression(value)) {
+      const fn = checker.getResolvedSignature(value)?.declaration;
+      if (!fn || builtIn(fn) || !ts.isFunctionLike(fn)) return;
+      const result = fn.type ?? ts.getJSDocReturnType(fn);
+      if (result) checkNested(result);
+      else if ('body' in fn && fn.body) {
+        if (!ts.isBlock(fn.body)) return checkValue(fn.body);
+        returnsOnly(fn.body, (expression) => {
+          checkValue(expression);
+          return true;
+        });
+      }
+    } else if (ts.isElementAccessExpression(value)) {
+      const index = checker.getTypeAtLocation(value.argumentExpression);
+      for (const key of index.isUnion() ? index.types : [index])
+        checkMember(value.expression, key.isStringLiteral() || key.isNumberLiteral() ? String(key.value) : undefined);
+    } else if (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value)) {
+      resolveSymbol(ts.isIdentifier(value) ? value : value.name, checker)?.declarations?.forEach(checkDeclaration);
+    }
+  }
   function checkDeclaration(node: ts.Declaration) {
-    if (builtIn(node)) return;
+    if (builtIn(node) || inferred.has(node)) return;
+    inferred.add(node);
+    if (ts.isShorthandPropertyAssignment(node)) return checkValue(node.name);
+    if (ts.isBindingElement(node)) {
+      const key = node.propertyName ?? node.name;
+      if (ts.isArrayBindingPattern(node.parent)) {
+        const owner = node.parent.parent;
+        if (ts.isVariableDeclaration(owner) && owner.initializer)
+          checkMember(owner.initializer, String(node.parent.elements.indexOf(node)));
+      } else if (!ts.isArrayBindingPattern(key) && !ts.isObjectBindingPattern(key))
+        checkMember(node.parent, memberKey(key));
+    }
     if (ts.isJSDocPropertyLikeTag(node)) return node.typeExpression && checkNested(node.typeExpression);
     const { type, initializer } = node as ts.VariableDeclaration;
     for (const given of [type, ts.getJSDocType(node), ts.getJSDocReturnType(node)]) if (given) checkNested(given);
     if (ts.isFunctionLike(node)) node.parameters.forEach(checkDeclaration);
     // Without a type, the declaration has that of its value, such as `5 as uint8`.
-    else if (!type && initializer) checkNested(initializer);
+    else if (!type && initializer) {
+      checkNested(initializer);
+      checkValue(initializer);
+    }
   }
   checkNested(type);
   return policy.defaultSort;

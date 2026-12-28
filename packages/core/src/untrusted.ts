@@ -44,7 +44,10 @@ export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-
  * The type errors of a file that a run accepts because it checks only some functions. Each one counts like an error that
  * a comment on the line before it hides: no proof may depend on that code.
  */
-export const acceptedErrors = new WeakMap<ts.SourceFile, readonly { start: number; problem: Diagnostic }[]>();
+export const acceptedErrors = new WeakMap<
+  ts.SourceFile,
+  readonly { start: number; code: number; problem: Diagnostic }[]
+>();
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
@@ -263,6 +266,30 @@ function namesMember({ parent }: ts.Node) {
     ts.isQualifiedName(parent) ||
     (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent) && !!parent.parent.qualifier)
   );
+}
+
+// A reference to the global object as a whole can select any property. For a named member or
+// a literal index that TypeScript resolved, the member's own symbol tells us which declaration to follow.
+function usesGlobalObject(node: ts.Identifier, symbol: ts.Symbol | undefined, checker: ts.TypeChecker) {
+  if (namesMember(node)) return false;
+  if (
+    symbol?.name !== 'globalThis' &&
+    !(
+      ['window', 'self', 'global'].includes(node.text) &&
+      symbol?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)
+    )
+  )
+    return false;
+  let object: ts.Node = node;
+  while (ts.isTypeQueryNode(object.parent) || ts.isParenthesizedTypeNode(object.parent)) object = object.parent;
+  const access = object.parent;
+  const index =
+    ts.isIndexedAccessTypeNode(access) && ts.isLiteralTypeNode(access.indexType)
+      ? access.indexType.literal
+      : ts.isElementAccessExpression(access)
+        ? access.argumentExpression
+        : undefined;
+  return !index || !ts.isStringLiteralLike(index) || !checker.getSymbolAtLocation(index);
 }
 
 /** Every class and interface that a class or interface derives from, also through an alias, a call or another class. */
@@ -575,6 +602,72 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   return unused;
 }
 
+// In a standalone class an unread field without an initializer or a method
+// returning a wrong literal cannot affect another method. Keep the error on
+// the public type for callers, including callers reached through other files.
+function independentMembers(cls: ts.ClassDeclaration): boolean {
+  const source = cls.getSourceFile();
+  if (
+    !typescriptFile.test(source.fileName) ||
+    cls.heritageClauses ||
+    cls.typeParameters ||
+    ts.getDecorators(cls)?.length ||
+    directives(source).length ||
+    uncheckedFile(source) >= 0
+  )
+    return false;
+  const errors = acceptedErrors.get(source)?.filter(({ start }) => cls.getStart() <= start && start < cls.end);
+  if (!errors?.length) return false;
+  const excluded = new Set<ts.ClassElement>();
+  const names = new Set<string>();
+  for (const { start, code } of errors) {
+    const member = cls.members.find((m) => m.getStart() <= start && start < m.end);
+    if (!member || !member.name || !ts.isIdentifier(member.name) || hasContractTag(member)) return false;
+    if (ts.isPropertyDeclaration(member)) {
+      if (member.initializer || code !== 2564) return false;
+    } else if (ts.isMethodDeclaration(member)) {
+      const [only, ...more] = member.body?.statements ?? [];
+      if (
+        !member.type ||
+        !only ||
+        more.length ||
+        !ts.isReturnStatement(only) ||
+        !only.expression ||
+        start < only.getStart() ||
+        code !== 2322
+      )
+        return false;
+      const value = only.expression;
+      if (
+        !ts.isLiteralExpression(value) &&
+        ![ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(value.kind)
+      )
+        return false;
+    } else return false;
+    names.add(member.name.text);
+    excluded.add(member);
+  }
+  let independent = true;
+  visitAll(cls, (node) => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) independent = false;
+    if (ts.isElementAccessExpression(node) || ts.isComputedPropertyName(node) || ts.isDecorator(node))
+      independent = false;
+    if (ts.isIdentifier(node) && names.has(node.text) && !excluded.has(node.parent as ts.ClassElement))
+      independent = false;
+    if (ts.isJSDoc(node)) {
+      const text = node.getText();
+      if (
+        text.includes('\\') ||
+        text.includes('[') ||
+        /\bthis\b(?!\s*\.)/.test(text) ||
+        [...names].some((name) => text.includes(name))
+      )
+        independent = false;
+    }
+  });
+  return independent;
+}
+
 /** The given files with every file that they import, directly or not, also only for a type. */
 function withImports(program: ts.Program, paths: readonly string[]): Set<ts.SourceFile> {
   const checker = program.getTypeChecker();
@@ -636,8 +729,15 @@ export function untrustedStatements(
     );
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
   for (const source of files) {
-    for (const [node, pos] of suppressedStatements(source))
-      add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
+    for (const [node, pos] of suppressedStatements(source)) {
+      if (ts.isClassDeclaration(node) && hasContractTag(node) && independentMembers(node)) {
+        const { types, reach } = partsOf(node);
+        for (const part of [types, reach]) {
+          mark(part, within(source, pos), usedBy(source, pos));
+          causes.set(part, new Set(errorsIn(node)));
+        }
+      } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
+    }
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -757,6 +857,30 @@ export function untrustedStatements(
       .flatMap((s) => [s, ...innerTypes(s)]),
     ...(near.has(source) ? [source.endOfFileToken] : []),
   ]);
+  // A new global variable has its own users. Keep merged names in the augmentation, since they can
+  // change the type of existing code. A direct error in the block still invalidates the augmentation.
+  const globals = new Set<ts.Node>();
+  const separate = new Map<ts.Node, ts.VariableDeclaration[]>();
+  for (const block of queue) {
+    if (
+      !ts.isModuleDeclaration(block) ||
+      !(block.flags & ts.NodeFlags.GlobalAugmentation) ||
+      block.getSourceFile().isDeclarationFile ||
+      !block.body ||
+      !ts.isModuleBlock(block.body)
+    )
+      continue;
+    const variables = block.body.statements.flatMap((s) =>
+      ts.isVariableStatement(s)
+        ? s.declarationList.declarations.filter(
+            (d) => ts.isIdentifier(d.name) && !d.initializer && symbolOf(d.name)?.declarations?.length === 1,
+          )
+        : [],
+    );
+    separate.set(block, variables);
+    for (const d of variables) globals.add(d);
+  }
+  queue.push(...globals);
   // A package, an export of other names and a file apart from the inputs are followed only where a name leads to them.
   const queued = new Set<ts.Node>(queue);
   for (const user of queue) {
@@ -803,6 +927,8 @@ export function untrustedStatements(
         if (narrowed(node, user, checker))
           for (const statement of user.getSourceFile().statements) if (runs(statement)) use(statement, false);
         const symbol = symbolOf(node);
+        if (globals.size && ts.isIdentifier(node) && usesGlobalObject(node, symbol, checker))
+          for (const declaration of globals) use(declaration);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
         // A module that is not found gives no error where its names are used through another file.
         if (target && (checker as ts.TypeChecker & { isUnknownSymbol(s: ts.Symbol): boolean }).isUnknownSymbol(target))
@@ -812,11 +938,12 @@ export function untrustedStatements(
           );
         for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
           if (ts.isModuleDeclaration(d) && qualifiesType(node, checker)) continue;
-          if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
+          if (globals.has(d)) use(d);
+          else if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
           else if (!namesMember(node)) for (const s of d.statements) use(s, typeName || ts.isExportDeclaration(s));
         }
       },
-      unreadCode(user),
+      [...unreadCode(user), ...(separate.get(user) ?? [])],
     );
   }
   const spread = () => {

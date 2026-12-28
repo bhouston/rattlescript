@@ -52,6 +52,20 @@ export function declaredType(node: ts.Node) {
   throw new Error('Put the @type comment of ' + node.getText().split(/[=:;]/)[0]!.trim() + ' on its own line');
 }
 
+// Reject mixed strings when a method uses this field. The class-wide index
+// below must remain usable by methods that only read other fields.
+export function checkStringField(name: string, type: ts.TypeNode) {
+  let inner = type;
+  while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
+  if (
+    !isStringType(type) &&
+    (ts.isUnionTypeNode(inner) ? inner.types : [inner]).some(
+      (t) => t.kind === ts.SyntaxKind.StringKeyword || (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)),
+    )
+  )
+    throw new Error('Only plain string or string literal union fields are supported. Check the type of ' + name);
+}
+
 export function stringFields(cls: ts.ClassDeclaration) {
   const fields = new Set<string>();
   const other = new Set<string>();
@@ -59,15 +73,6 @@ export function stringFields(cls: ts.ClassDeclaration) {
   function declare(name: string, type: ts.TypeNode | undefined) {
     if (!type) return;
     const string = isStringType(type);
-    let inner = type;
-    while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
-    if (
-      !string &&
-      (ts.isUnionTypeNode(inner) ? inner.types : [inner]).some(
-        (t) => t.kind === ts.SyntaxKind.StringKeyword || (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)),
-      )
-    )
-      throw new Error('Only plain string or string literal union fields are supported');
     const domain = String(listedValues(type));
     if ((string ? other : fields).has(name) || (string && (domains.get(name) ?? domain) !== domain))
       throw new Error('Conflicting field types for ' + name);

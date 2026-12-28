@@ -96,9 +96,22 @@ jobs:
           path: coverage/three/
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: >-
+          pnpm exec vitest run --maxWorkers=2
+          tests/isolated-imports.test.ts tests/cli-output.test.ts tests/obligations.test.ts
+          tests/record-params.test.ts tests/dom-pack.test.ts
+
   ci:
     if: always()
-    needs: [static, test, sound, three]
+    needs: [static, test, sound, three, windows]
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to succeed

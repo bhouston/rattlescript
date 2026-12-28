@@ -165,3 +165,46 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);
 });
+
+const resultOf = (type: string) => `
+/** @ensures result === 500.5 */
+export function f(): ${type} { return 500.5; }`;
+const pixel = `import type { uint8, int, float32 } from '@rattlescript/core';
+const pixel: { r: uint8, g: number } = { r: 5, g: 6 };`;
+
+test.each([
+  ['field', 'const red = pixel.r;'],
+  ['shorthand', 'const r: int = 5; const other = { r }; const red = other.r;'],
+  ['indexed field', "const red = pixel['r'];"],
+  ['reference', 'const channel: int = 5; const red = channel;'],
+  ['conditional', 'const red = pixel.g ? pixel.r : 0;'],
+  ['call', 'function channel(): float32 { return 5; } const red = channel();'],
+  ['binding', 'const { r: red } = pixel;'],
+  ['array binding', 'const xs: uint8[] = [5]; const [red] = xs;'],
+  ['inferred return', 'const channel = () => pixel.r; const red = channel();'],
+  ['function body', 'function channel() { return pixel.r; } const red = channel();'],
+])('typeof cannot hide a numeric annotation inferred from %s', async (_, value) => {
+  const report = await check({ 'a.ts': pixel + value + resultOf('typeof red') });
+  expect(report.verified).not.toContain('f');
+  expect(report.messages).toContain('Use a numeric annotation directly, without aliases or unions');
+});
+
+test.each([
+  ["import type { red } from './b.js';", 'typeof red'],
+  ['', "typeof import('./b.js').red"],
+])('typeof follows the inferred type of an imported constant in %s %s', async (statement, type) => {
+  const b = pixel + 'export const red = pixel.r;';
+  const report = await check({ 'a.ts': statement + resultOf(type), 'b.ts': b });
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toContain('Use a numeric annotation directly, without aliases or unions');
+});
+
+test.each(['pixel.g', 'pixel.r + 1', 'pixel.r ? pixel.g : 0', 'Math.abs(pixel.r)'])(
+  'typeof keeps a plain number from %s',
+  async (value) => {
+    expect(await check({ 'a.ts': pixel + `const green = ${value};` + resultOf('typeof green') })).toEqual({
+      verified: ['f'],
+      messages: [],
+    });
+  },
+);
