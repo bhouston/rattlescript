@@ -1,9 +1,23 @@
+<p align="center">
+  <a href="https://bhouston.github.io/rattlescript/"><img src="packages/docs/static/img/logo.svg" alt="RattleScript logo" height="88"></a>
+</p>
+
 # RattleScript
 
-[![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
+[![npm downloads](https://img.shields.io/npm/dw/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
+[![CI](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-RattleScript-blue)](https://bhouston.github.io/rattlescript/)
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
 
-Write a contract in a comment on a JavaScript function, and get an input that breaks it. For example, `checkout.js`:
+Write a contract in a comment on a JavaScript or TypeScript function. RattleScript looks for inputs that break it without running your code.
+
+[Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [Case studies](https://bhouston.github.io/rattlescript/docs/case-studies) · [Documentation](https://bhouston.github.io/rattlescript/) · [FAQ](https://bhouston.github.io/rattlescript/docs/faq)
+
+## Check your first contract
+
+Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
 ```js
 /**
@@ -46,7 +60,7 @@ $ rts check checkout.js
 1 verified, 0 diagnostics
 ```
 
-RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally, and `rts check` does not execute your code. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
 
 You can also install it in a project and add it to the `package.json` scripts:
 
@@ -55,8 +69,6 @@ npm install --save-dev @rattlescript/cli
 npm pkg set scripts.verify="rts check"
 npm run verify -- checkout.js
 ```
-
-[Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](packages/docs/docs/tutorial.md) · [Case studies](packages/docs/docs/case-studies/index.md) · [Documentation](https://bhouston.github.io/rattlescript/) · [FAQ](packages/docs/docs/faq.md)
 
 ## How it differs from tests and types
 
@@ -132,9 +144,10 @@ RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 
 ## Packages and contributing
 
-- [`@rattlescript/cli`](packages/cli) provides the `rts` command ([reference](https://bhouston.github.io/rattlescript/docs/cli)).
-- [`@rattlescript/core`](packages/core) provides `verify` and `compile` for Node.js ([API guide](packages/docs/docs/api.md)).
+| Package                                                         | Use it to                                                | Guide                                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------- |
+| [`@rattlescript/cli`](packages/cli)                             | Check files and build `.rts` modules in a terminal or CI | [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)   |
+| [`@rattlescript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                 | [API guide](https://bhouston.github.io/rattlescript/docs/api)       |
+| [`@rattlescript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                         | [Editor setup](https://bhouston.github.io/rattlescript/docs/editor) |
 
 Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](ARCHITECTURE.md) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/rattlescript/issues/new/choose) you need are useful too.
-
-[MIT license](LICENSE)

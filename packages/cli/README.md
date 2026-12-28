@@ -1,6 +1,19 @@
 # @rattlescript/cli
 
-Write a contract in a comment on a JavaScript function, and get an input that breaks it. This package provides the `rts` command. For example, `checkout.js`:
+[![npm version](https://img.shields.io/npm/v/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
+[![npm downloads](https://img.shields.io/npm/dw/%40rattlescript%2Fcli)](https://www.npmjs.com/package/@rattlescript/cli)
+[![CI](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/rattlescript/blob/main/LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-CLI-blue)](https://bhouston.github.io/rattlescript/docs/cli)
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
+
+Use `rts` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, RattleScript shows you an input that breaks it.
+
+[Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli) · [GitHub](https://github.com/bhouston/rattlescript)
+
+## Check your first contract
+
+Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
 ```js
 /**
@@ -43,8 +56,6 @@ $ rts check checkout.js
 1 verified, 0 diagnostics
 ```
 
-[Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli) · [GitHub](https://github.com/bhouston/rattlescript)
-
 RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the Z3 solver locally. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
 
 ## Commands
@@ -79,5 +90,3 @@ To call the verifier from Node.js, use [`@rattlescript/core`](https://www.npmjs.
 The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://bhouston.github.io/rattlescript/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/security/policy).
 
 RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
-
-[MIT license](https://github.com/bhouston/rattlescript/blob/main/LICENSE)

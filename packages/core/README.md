@@ -1,6 +1,17 @@
 # @rattlescript/core
 
+[![npm version](https://img.shields.io/npm/v/%40rattlescript%2Fcore)](https://www.npmjs.com/package/@rattlescript/core)
+[![npm downloads](https://img.shields.io/npm/dw/%40rattlescript%2Fcore)](https://www.npmjs.com/package/@rattlescript/core)
+[![CI](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/rattlescript/blob/main/LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-API-blue)](https://bhouston.github.io/rattlescript/docs/api)
+[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
+
 Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [RattleScript](https://github.com/bhouston/rattlescript). To check files from a terminal or CI, install [`@rattlescript/cli`](https://www.npmjs.com/package/@rattlescript/cli) instead.
+
+[API guide](https://bhouston.github.io/rattlescript/docs/api) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [Playground](https://bhouston.github.io/rattlescript/playground) · [GitHub](https://github.com/bhouston/rattlescript)
+
+## Check a file from Node.js
 
 ```sh
 npm install --save-dev @rattlescript/core
@@ -40,7 +51,7 @@ for (const { line, message, counterexample } of report.diagnostics) {
 8 Postcondition failed { price: '1', coupon: '1', credit: '1', '$result': '-1' }
 ```
 
-The coupon and the credit are each valid alone, but together they exceed the price. Replace the function with this and `report.verified` becomes `['amountDue']`:
+The coupon and the credit are each valid alone, but together they exceed the price. Keep the contract and replace the function with this and `report.verified` becomes `['amountDue']`:
 
 ```js
 export function amountDue(price, coupon, credit) {
@@ -59,8 +70,6 @@ export function amountDue(price, coupon, credit) {
 - `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.
 - Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@rattlescript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
 
-See the [API guide](https://bhouston.github.io/rattlescript/docs/api), the [tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) and the [playground](https://bhouston.github.io/rattlescript/playground).
-
 RattleScript is **experimental** and covers a [subset of JavaScript and TypeScript](https://bhouston.github.io/rattlescript/docs/supported). It runs the Z3 solver locally and needs Node.js 22.12 or later.
 
 ## What "verified" means
@@ -68,5 +77,3 @@ RattleScript is **experimental** and covers a [subset of JavaScript and TypeScri
 The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://bhouston.github.io/rattlescript/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/security/policy).
 
 RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
-
-[MIT license](https://github.com/bhouston/rattlescript/blob/main/LICENSE)
