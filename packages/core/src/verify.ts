@@ -1,5 +1,5 @@
 import { ClauseInventory, type ClauseCoverage } from './clause-coverage.js';
-export type { ClauseCoverage } from './clause-coverage.js';
+export type { ClauseCoverage, ClauseVerdict } from './clause-coverage.js';
 import { readFileSync } from 'node:fs';
 import { inspectProperties, type PropertySuggester } from './properties.js';
 export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, PropertySuggestion } from './properties.js';
@@ -154,6 +154,7 @@ export async function verify(paths: string[], config: Options = {}): Promise<Rep
 
 /** A source inventory with independent outcomes for every explicit clause, including failed checks. */
 export interface ClauseCoverageReport extends Report {
+  /** Explicit source clauses in file and source order, including unverified declarations. */
   clauses: ClauseCoverage[];
 }
 

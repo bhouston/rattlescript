@@ -5,27 +5,39 @@ import { byPlace, type Location, type ProofDiagnostic } from './ir.js';
 import { parse } from './syntax.js';
 
 const kinds = ['requires', 'ensures', 'invariant', 'decreases', 'assert'] as const;
+/** Annotation kinds inventoried from implementation sources. */
 type Kind = (typeof kinds)[number];
-type Verdict = 'proved' | 'refuted' | 'inconclusive' | 'unsupported' | 'unchecked' | 'unreachable';
+/** Outcome of a generated proof obligation or an absent check. */
+export type ClauseVerdict = 'proved' | 'refuted' | 'inconclusive' | 'unsupported' | 'unchecked' | 'unreachable';
 
 /** One check of a source clause, including repeated checks at distinct exits or loop back edges. */
 export interface ClauseGoal extends Location {
+  /** Source annotation keyword. */
   kind: Kind;
   /** Count reserved before a postcondition splits into checks for separate returns. */
   expected: number;
-  status: Verdict;
+  /** The outcome of this check. */
+  status: ClauseVerdict;
 }
 
 /** One source annotation. The exclusive end and the start use one-based coordinates. */
 export interface ClauseCoverage extends Location {
+  /** One-based line of the first position past the annotation. */
   endLine: number;
+  /** One-based column of that exclusive end position. */
   endColumn: number;
+  /** Declaration name, qualified by the containing class for a method. */
   name: string;
+  /** Source annotation keyword. */
   kind: Kind;
+  /** Label from a named postcondition. */
   clause?: string;
-  status: Verdict | 'trusted' | 'assumed';
+  /** Combined outcome of all checks, or the role of a precondition or trusted contract. */
+  status: ClauseVerdict | 'trusted' | 'assumed';
+  /** Reason the clause could not be proved, when available. */
   reason?: string;
-  branches: Verdict[];
+  /** Individual check outcomes in execution order. A single check can cover merged paths. */
+  branches: ClauseVerdict[];
 }
 
 interface Entry {
