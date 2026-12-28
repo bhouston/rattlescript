@@ -1062,7 +1062,7 @@ class Sampler {
     async (type) => {
       const source = sampler(type, '@ensures this.mode === value', 'this.mode = value;');
       await expect(check(source, 'Sampler.setMode')).rejects.toThrow(
-        /^Field mode |the field mode$|Expected object, got number|the nullable object field/,
+        /^Field mode |the field mode$|Expected object, got number|only tracks whether/,
       );
     },
   );

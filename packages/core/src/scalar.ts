@@ -479,11 +479,15 @@ export function binary(
   }
   let sort = common(a.sort, b.sort, node, fail);
   if (sort === 'object' && op !== '===' && op !== '!==') fail(node, references);
-  if (a.object?.unsure || b.object?.unsure)
+  if (a.object?.unsure || b.object?.unsure) {
+    const ref = a.object?.unsure ? a.object : b.object!;
+    const name = ref.type?.name ?? ref.union?.map((type) => type.name).join(' | ') ?? 'this type';
     fail(
       node,
-      'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
+      'Cannot compare a value whose type may name a number, null or undefined by identity. ' +
+        `The verifier cannot establish that ${name} is an object type`,
     );
+  }
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
