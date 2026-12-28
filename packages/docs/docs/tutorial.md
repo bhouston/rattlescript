@@ -231,7 +231,7 @@ Omit `files` and `args` to check the current TypeScript project. Use a CLI relea
 - `checked` counts functions submitted for verification, including failures.
 - `verified` counts the subset that passed. A function can pass built-in checks without an explicit postcondition.
 - `trusted` counts functions whose contracts were assumed.
-- `coverage` is 100 × verified / (checked + trusted + skipped), or zero for an empty scope. Skipped includes the checker's unchecked functions and those left out without contracts. Only functions in the report count. For example, `--isolated` selects annotated code.
+- `coverage` is 100 × verified / (checked + trusted + skipped), or zero for an empty scope. Skipped includes the checker's unchecked functions and those left out without contracts. Project checks include top-level functions, arrow functions, function expressions assigned to variables, and class methods and accessors in unannotated source files. They exclude test files without contracts. Explicit file lists limit the scope. For example, `--isolated` selects annotated code.
 
 `minimum-coverage` accepts a percentage from 0 (default) to 100. The action compares the full percentage before truncating the output to two decimal places. Verification errors always fail the step.
 
