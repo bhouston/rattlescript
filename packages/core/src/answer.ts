@@ -1,3 +1,4 @@
+import { replayArrays } from './replay-arrays.js';
 import {
   Z3_decl_kind as Op,
   type Arith,
@@ -785,13 +786,15 @@ export class Answering {
           // A method can have other names with a number, such as `this.elements.1`.
           const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
           const written = (name: string) => (pairs ? withIndexes(name) : name);
-          const inSource = <T extends { counterexample: Record<string, string> }>(given: T): T => ({
-            ...given,
-            counterexample: Object.fromEntries(
-              Object.entries(given.counterexample).map(([name, value]) => [written(name), value]),
-            ),
-          });
+          const inSource = ({ cells, counterexample, ...rest }: ReturnType<typeof describe>) => {
+            const model = Object.fromEntries(
+              Object.entries(counterexample).map(([name, value]) => [written(name), value]),
+            );
+            if (cells.size) replayArrays.set(model, cells);
+            return { ...rest, counterexample: model };
+          };
           const describe = (model: Model) => {
+            const complete = new Map<string, readonly string[]>();
             // Objects are different unless a line says otherwise.
             const distinct = (name: string, i: number) =>
               !!problem.heap &&
@@ -905,6 +908,7 @@ export class Answering {
                   records.get(root)!.forEach((fields, k) => {
                     if (has(input?.when, k) && !there(values[k]!)) setField(fields, path.split('.'), values[k]!);
                   });
+                if (!path) complete.set(written(root), values);
                 counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
               }
@@ -953,7 +957,7 @@ export class Answering {
                 !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
-            return { counterexample, ...(abstract ? { abstract: true } : {}) };
+            return { cells: complete, counterexample, ...(abstract ? { abstract: true } : {}) };
           };
           let shown: ReturnType<typeof describe>;
           try {

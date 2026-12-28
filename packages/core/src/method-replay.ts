@@ -1,3 +1,4 @@
+import { replayArrays } from './replay-arrays.js';
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
 import { isAsync } from './lower-await.js';
@@ -76,7 +77,11 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
         const type = ts.getJSDocType(param)?.getText();
         if (type === cls.name.text) roots.push(key);
         else {
-          const value = literal(type ?? '', model[key]);
+          const value = literal(
+            type ?? '',
+            model[key],
+            d.counterexample && replayArrays.get(d.counterexample)?.get(key),
+          );
           if (!value) return;
           bindings.set(key, value);
         }
