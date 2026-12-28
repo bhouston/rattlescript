@@ -44,7 +44,7 @@ import { dateHint, fail as unsupported, location, Unsupported } from './unsuppor
 import { valueSymbol } from './module-scope.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
-import { readKeys, type Keys } from './read-keys.js';
+import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
@@ -479,6 +479,8 @@ export interface Reading {
   arrays?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
+  /** The fields of a field whose type is a tagged union. See `taggedShape`. */
+  unions?: (type: ts.TypeNode, reading: Reading) => Shape | undefined;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -507,7 +509,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -543,6 +545,7 @@ function shapeOf(
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
             ...(lengths && { lengths }),
+            ...(unions && { unions }),
           },
           all,
           key,
@@ -696,13 +699,14 @@ function recordField(
   const nested =
     array && reading?.lengths?.().has(name)
       ? length
-      : shapeOf(
+      : ((written && !names ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }) : undefined) ??
+        shapeOf(
           written ? members(written, checker) : membersIn(member, checker),
           value,
           checker,
           policy,
           reading && names ? { ...reading, arrays: false } : reading,
-        );
+        ));
   if (nested && names) {
     const nil = admit('boolean');
     if (!isNullable(nil) || defaulted)
@@ -1124,12 +1128,10 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
       return sort.length || field.nil ? [{ ...field, sort }] : [];
     });
   const left = known(shape);
-  return left.length
+  // An object with only arrays has no field that an element shows.
+  return left.length || !shape.length || inputsOf('', shape).some(({ sort }) => isArray(sort))
     ? left
-    : unsupported(
-        element,
-        shape.some((field) => field.array) ? 'An array cannot hold objects whose fields are all arrays' : mixedElement,
-      );
+    : unsupported(element, mixedElement);
 }
 
 /** Whether each value of a type is an object other than an array. */
@@ -1138,12 +1140,24 @@ export const isObject = (type: ts.Type, checker: ts.TypeChecker): boolean =>
     ? type.types.every((t) => isObject(t, checker))
     : !!(type.flags & ts.TypeFlags.Object) && !checker.isArrayType(type) && !checker.isTupleType(type);
 
+/** The fields of an object that keeps its identity. One with only arrays has none, unless the code reads a length. */
+export function objectShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  also: Pick<Reading, 'lengths' | 'unions'> = {},
+): Shape | undefined {
+  const arrays = type && onlyArrays(checker.getTypeFromTypeNode(type), checker);
+  if (arrays && ![...arrays].some((name) => also.lengths?.().has(name))) return [];
+  return recordShape(type, checker, policy, { ...reading(), ...also });
+}
+
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-  lengths?: () => Set<string>,
+  also: Pick<Reading, 'lengths' | 'unions'> = {},
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
@@ -1152,7 +1166,7 @@ export function elementShape(
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
-  const shape = recordShape(present, checker, policy, { ...reading(), ...(lengths && { lengths }) });
+  const shape = objectShape(present, checker, policy, also);
   if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
   if (shape) return elementFields(shape, element);
   if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;

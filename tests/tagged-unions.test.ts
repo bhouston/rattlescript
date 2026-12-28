@@ -348,7 +348,7 @@ test.each([
     'An alias with type arguments, such as Readonly<Shape>, is unsupported',
   ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
-  ['(p: { s: Shape }): boolean { return p.s === p.s; }', whole],
+  ['(p: { s: Shape }): boolean { return p.s === p.s; }', 'Pass a record directly to a verified function'],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
   [
     "(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b'; v: { y: bigint } }): bigint { return s.kind === 'a' ? s.v.x : 0n; }",
@@ -624,4 +624,117 @@ export function f(s: S | null): number { return s?.kind === 'circle' ? s.r : s?.
   ])
     expect(() => f(s)).toThrow('invalid argument s');
   expect(() => f({ kind: 'circle', c, r: 300 })).toThrow('precondition failed');
+});
+
+const fields = `type State = { readonly kind: 'open'; readonly level: uint8 } | { readonly kind: 'done'; readonly by: number };
+interface Order { readonly id: number; readonly state: State }
+/** @ensures state.kind === 'open' ? result === state.level : Object.is(result, state.by) */
+export function value(state: State): number { return state.kind === 'open' ? state.level : state.by; }
+/** @ensures result.state.kind === 'open' && result.state.level === 3 */
+export function made(id: number): Order { return { id, state: { kind: 'open', level: 3 } }; }
+`;
+const names = ['value', 'made'];
+// Each false claim breaks for an order with the state { kind: 'done', by: 7 }.
+test.each([
+  ['o: Order', 'boolean', "return o.state.kind === 'open';", "result === (o.state.kind === 'open')", 'result'],
+  [
+    'o: Order',
+    'number',
+    'const { state } = o; return value(state);',
+    "o.state.kind !== 'open' || result <= 255",
+    "o.state.kind === 'open'",
+  ],
+  [
+    'o: { readonly at: Order } | null',
+    'boolean',
+    "return o !== null && o.at.state.kind === 'open';",
+    "o === null || result === (o.at.state.kind === 'open')",
+    'o === null || result',
+  ],
+  [
+    'os: readonly Order[]',
+    'number',
+    "return os.filter((o) => o.state.kind === 'open' && o.state.level > 1).length;",
+    'result <= os.length',
+    'result === os.length',
+  ],
+  [
+    'os: readonly Order[]',
+    'Order | undefined',
+    "return os.find((o) => o.state.kind === 'done');",
+    "result === undefined || result.state.kind === 'done'",
+    'result === undefined',
+  ],
+  [
+    'os: readonly Order[]',
+    'readonly Order[]',
+    'const o = made(1); return [...os, o];',
+    "result.length === os.length + 1 && result[os.length].state.kind === 'open'",
+    "result.every((o) => o.state.kind === 'open')",
+  ],
+  [
+    'os: readonly Order[]',
+    'Order[]',
+    'return os.map((o) => ({ id: 1, state: o.state }));',
+    'result.length === os.length && (os.length === 0 || result[0].state.kind === os[0].state.kind)',
+    "result.length === 0 || result[0].state.kind === 'open'",
+  ],
+])('a field with a tagged union: f(%s): %s { %s }', async (params, result, body, ensures, wrong) => {
+  const text = (claim: string) =>
+    `${fields}/** @ensures ${claim} */\nexport function f(${params}): ${result} { ${body} }`;
+  expect(await check(text(ensures))).toEqual({ verified: [...names, 'f'], messages: [] });
+  expect(await check(text(wrong))).toEqual({ verified: names, messages: ['Postcondition failed'] });
+});
+
+test('the fields of a tagged union in a field are proved and guarded', async () => {
+  const level = (value: string) =>
+    `${fields}export function f(o: Order): number { return value(o.state); }\nexport function g(n: number): number { return f({ id: 1, state: { kind: 'open', level: ${value} } }); }`;
+  expect(await check(level('4'))).toEqual({ verified: [...names, 'f', 'g'], messages: [] });
+  expect((await check(level('n'))).verified).toEqual([...names, 'f']);
+  const { outputs } = await compile([fixture(types + level('4'))], { checkedExports: true });
+  const code = await import(`data:text/javascript,${encodeURIComponent(outputs[0]!.javascript)}`);
+  expect(code.f({ id: 1, state: { kind: 'open', level: 9 } })).toBe(9);
+  expect(code.f({ id: 1, state: { kind: 'done', by: 0.5 } })).toBe(0.5);
+  expect(() => code.f({ id: 1, state: { kind: 'open', level: 300 } })).toThrow();
+  expect(() => code.f({ id: 1, state: { kind: 'other' } })).toThrow();
+});
+
+test.each([
+  ['(o: Order): number { return (o.state as { level: uint8 }).level; }', 'Unsupported expression'],
+  ['(o: { s: State | null }): boolean { return o.s === null; }', whole],
+  ["(o: { s: { t: 'a'; s: State } | { t: 'b' } }): boolean { return o.s.t === 'a' && o.s.s.kind === 'open'; }", whole],
+])('a field with a tagged union rejects f%s', async (text, message) => {
+  const { verified, messages } = await check(`${fields}export function f${text}`);
+  expect(verified).toEqual(names);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test.each([
+  ['', 'Order', 'return { id: 1, state: { kind: "open", level: LEVEL } };'],
+  ['', 'Order | null', 'return { id: 1, state: { kind: "open", level: LEVEL } };'],
+  ['', 'Listed', 'return { id: 1, items: [], state: { kind: "open", level: LEVEL } };'],
+  ['os: readonly Order[]', 'readonly Order[]', 'return [...os, { id: 1, state: { kind: "open", level: LEVEL } }];'],
+])('a result f(%s): %s holds a tagged union: %s', async (params, result, body) => {
+  const text = (level: string, claim: string) =>
+    `${fields}interface Listed extends Order { readonly items: readonly number[] }
+/** @ensures ${claim} */
+export function f(${params}): ${result} { ${body.replace('LEVEL', level)} }`;
+  const [value, first] = result.startsWith('readonly')
+    ? ['result[os.length]', 'result.length === os.length + 1 && ']
+    : [
+        'result',
+        result === 'Listed' ? 'result.items.length === 0 && ' : result === 'Order' ? '' : 'result !== null && ',
+      ];
+  const claim = `${first}${value}.state.kind === 'open'`;
+  expect(await check(text('9', claim))).toEqual({ verified: [...names, 'f'], messages: [] });
+  expect((await check(text('9', `${first}${value}.state.kind === 'done'`))).messages).toEqual(['Postcondition failed']);
+  // The declared type of the field in that member counts.
+  expect((await check(text('300', claim))).verified).toEqual(names);
+});
+
+test('a result beside null can have an object in a field', async () => {
+  const text = (claim: string) =>
+    `/** @ensures result === null || ${claim} */\nexport function f(x: number): { readonly in: { readonly x: number } } | null { return { in: { x } }; }`;
+  expect(await check(text('Object.is(result.in.x, x)'))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(text('result.in.x === x'))).verified).toEqual([]);
 });

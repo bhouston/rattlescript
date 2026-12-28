@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { commentText as type } from './contract-docs.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag } from './contract-expression.js';
@@ -14,7 +15,6 @@ import { enumValue } from './refused-features.js';
 // are kept so that their accessors are known. The rest of the module is omitted
 // except for the facts in `context`. `origin` maps an offset in the generated
 // text back to the TypeScript source.
-const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
 
 /** Whether a type means the same in every file. */
 const universal = (node: ts.TypeNode): boolean =>

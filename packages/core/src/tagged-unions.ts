@@ -50,6 +50,7 @@ export function taggedShape(
   checker: ts.TypeChecker,
   policy: Policy,
   nil = false,
+  around?: Reading,
 ): Shape | undefined {
   const { Null, Undefined } = ts.TypeFlags;
   const types = (type ? membersOf(type, checker) : []).filter(
@@ -57,7 +58,7 @@ export function taggedShape(
   );
   if (types.length < 2) return;
   if (!types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)) return;
-  const shapes = types.map((member) => recordShape(member, checker, policy)!);
+  const shapes = types.map((member) => recordShape(member, checker, policy, around)!);
   if (shapes.includes(undefined!)) return;
   const named = (name: string) => shapes.map((shape) => shape.find((field) => field.name === name));
   const names = [...new Set(shapes.flat().map(({ name }) => name))];
@@ -111,6 +112,11 @@ export function taggedShape(
   ];
 }
 
+/** Lets a field of an object have a tagged union as its type. No member of that union can have one in turn. */
+export const withUnions = (checker: ts.TypeChecker, policy: Policy): Pick<Reading, 'unions'> => ({
+  unions: (type, around) => taggedShape(type, checker, policy, false, around),
+});
+
 /**
  * The fields of the elements of an array, as `elementShape` gives them, where the elements can also have a tagged
  * union as their type. Each element then has its own tag.
@@ -120,11 +126,16 @@ export function elementsShape(
   checker: ts.TypeChecker,
   policy: Policy,
   lengths?: () => Set<string>,
+  unions = true,
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const union = element && taggedShape(element, checker, policy, true);
-  if (!union) return elementShape(type, checker, policy, lengths);
+  if (!union)
+    return elementShape(type, checker, policy, {
+      ...(lengths && { lengths }),
+      ...(unions && withUnions(checker, policy)),
+    });
   const fields = elementFields(union, element!);
   const nil = nilOf(checker.getTypeFromTypeNode(element!));
   return nil.null || nil.undefined ? maybeElement(fields, nullable('boolean', nil) as Nullable) : fields;
