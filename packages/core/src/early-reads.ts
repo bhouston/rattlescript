@@ -244,13 +244,21 @@ function canBeFunction(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (base !== type) return canBeFunction(base, checker);
   return isOpen(type, checker);
 }
+/**
+ * Whether a value of a type is certainly no object and no function, as null and a number.
+ * A callback typed as returning void can still return an object.
+ */
+const isPlain = (type: ts.Type): boolean =>
+  type.isUnion()
+    ? type.types.every(isPlain)
+    : !!(type.flags & (plainValue | ts.TypeFlags.Null | ts.TypeFlags.Undefined));
 /** Whether a value of a type can be an object that is no function. */
 function canBeObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (type.isUnion()) return type.types.some((one) => canBeObject(one, checker));
   const base = type.flags & ts.TypeFlags.Instantiable ? checker.getBaseConstraintOfType(type) : type;
   if (base && base !== type) return canBeObject(base, checker);
-  const { Null, Undefined, Void, Never, ESSymbolLike } = ts.TypeFlags;
-  return !(type.flags & (plainValue | Null | Undefined | Void | Never | ESSymbolLike)) && !isCallable(type, checker);
+  const { Never, ESSymbolLike } = ts.TypeFlags;
+  return !isPlain(type) && !(type.flags & (Never | ESSymbolLike)) && !isCallable(type, checker);
 }
 /** Whether a type names no member, as `object` and `Partial<T>`, so that an object of it can have any. No class is one. */
 const isOpen = (type: ts.Type, checker: ts.TypeChecker) =>
@@ -287,18 +295,37 @@ function definedKeys(node: ts.CallExpression, checker: ts.TypeChecker): string[]
     const any = !literal && types.some((one) => one.flags & ts.TypeFlags.Any);
     return any || types.some((one) => canBeFunction(one, checker)) ? ['*', '()'] : ['*'];
   }
-  return node.arguments.slice(1).flatMap((arg) => {
-    const given = checker.getTypeAtLocation(ts.isSpreadElement(arg) ? arg.expression : arg);
-    const type = (ts.isSpreadElement(arg) && given.getNumberIndexType()) || given;
-    const literal = ts.isObjectLiteralExpression(unwrap(arg));
-    // An object does not have the methods of its class as fields.
-    const own = checker
-      .getPropertiesOfType(type)
-      .filter(({ valueDeclaration: d }) => !d || !ts.isMethodDeclaration(d) || ts.isObjectLiteralExpression(d.parent));
-    const index = type.getStringIndexType();
-    const open = isGeneric(type) || (!literal && isOpen(type, checker)) || (index && canBeFunction(index, checker));
-    return [...own.map(({ name }) => name), ...(literal && !open ? [] : ['*']), ...(open ? ['()'] : [])];
-  });
+  // The type of `{ size: 1, ...more }` does not show that `more` can have any field, so each spread counts of its own.
+  const seen = new Set<ts.Node>();
+  const parts = (arg: ts.Expression): ts.Expression[] => {
+    const source = unwrap(arg);
+    if (seen.has(source)) return [arg];
+    seen.add(source);
+    if (ts.isConditionalExpression(source)) return [source.whenTrue, source.whenFalse].flatMap(parts);
+    if (ts.isBinaryExpression(source)) return [source.left, source.right].flatMap(parts);
+    const d = ts.isIdentifier(source) && resolveSymbol(source, checker)?.valueDeclaration;
+    if (d && ts.isVariableDeclaration(d) && d.initializer) return [arg, ...parts(d.initializer)];
+    if (!ts.isObjectLiteralExpression(source)) return [arg];
+    const spreads = source.properties.filter(ts.isSpreadAssignment);
+    return [arg, ...spreads.flatMap(({ expression }) => parts(expression))];
+  };
+  return node.arguments
+    .slice(1)
+    .flatMap(parts)
+    .flatMap((arg) => {
+      const given = checker.getTypeAtLocation(ts.isSpreadElement(arg) ? arg.expression : arg);
+      const type = (ts.isSpreadElement(arg) && given.getNumberIndexType()) || given;
+      const literal = ts.isObjectLiteralExpression(unwrap(arg));
+      // An object does not have the methods of its class as fields.
+      const own = checker
+        .getPropertiesOfType(type)
+        .filter(
+          ({ valueDeclaration: d }) => !d || !ts.isMethodDeclaration(d) || ts.isObjectLiteralExpression(d.parent),
+        );
+      const index = type.getStringIndexType();
+      const open = isGeneric(type) || (!literal && isOpen(type, checker)) || (index && canBeFunction(index, checker));
+      return [...own.map(({ name }) => name), ...(literal && !open ? [] : ['*']), ...(open ? ['()'] : [])];
+    });
 }
 
 /** A place that code stores something in: the value, if it is written there, and the object that gets the field. */
@@ -326,8 +353,10 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
   /** Note that a field gets a value. `at` has the type of one that is not written out. */
   const put = (name: string | undefined, value: ts.Expression | undefined, at?: ts.Node) => {
     if (value && isFresh(value)) return;
-    if (name !== undefined) mixed.add(name);
-    else if (!value && !at) mixed.add('{}');
+    if (name !== undefined) {
+      const type = value && checker.getTypeAtLocation(unwrap(value));
+      if (!type || !isPlain(type)) mixed.add(name);
+    } else if (!value && !at) mixed.add('{}');
     else if (canBeObject(checker.getTypeAtLocation(value ?? at!), checker)) mixed.add('{}');
   };
   const visit = (node: ts.Node): void => {
@@ -355,8 +384,12 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       ts.isIdentifier(node) &&
       /^(?:setPrototypeOf|__proto__)$/.test(node.text) &&
       !ts.isPropertyAssignment(node.parent)
-    )
-      add('()');
+    ) {
+      const { parent: callee } = node;
+      const call = ts.isPropertyAccessExpression(callee) && ts.isCallExpression(callee.parent) && callee.parent;
+      const to = call && call.expression === callee ? call.arguments[0] : undefined;
+      add('()', undefined, to && !ts.isSpreadElement(to) ? to : undefined);
+    }
     // `const { assign: set } = Object`
     if (ts.isBindingElement(node) && node.propertyName && namesSetter(node.propertyName)) add('()');
     if (ts.isCallExpression(node)) {
@@ -454,7 +487,8 @@ function isDictionary(to: ts.Expression, files: Iterable<ts.SourceFile>, checker
     const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
     if (!d || d.getSourceFile().isDeclarationFile) return false;
     if (ts.isClassDeclaration(d)) return makes === isMade;
-    if (!ts.isVariableDeclaration(d) || !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return false;
+    if (!ts.isVariableDeclaration(d) || !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.BlockScoped)) return false;
+    if (writesOf(d.getSourceFile(), checker).get(resolveSymbol(node, checker)!)) return false;
     return !!d.initializer && makes(unwrap(d.initializer));
   };
   const isMade = (value: ts.Expression) => isFresh(value) || ts.isNewExpression(value);
