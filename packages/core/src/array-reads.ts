@@ -6,7 +6,7 @@ import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice, join or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, flatMap, filter, slice, join or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -23,6 +23,7 @@ const reads = new Set([
   'findLast',
   'findLastIndex',
   'map',
+  'flatMap',
   'filter',
   'reduce',
   'includes',

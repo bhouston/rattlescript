@@ -517,7 +517,7 @@ test.each([
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
   ['x: readonly (number | null)[]', 'const y: readonly number[] = x as number[]; return y.length;', ''],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
-  ['x: string', 'const y: (string | null)[] = [x]; y.push(null); return 0;', 'numeric or bigint type'],
+  ['x: boolean', 'const y: (boolean | null)[] = [x]; y.push(null); return 0;', 'numeric, bigint or string type'],
 ])('rejects %s in %s', async (params, body, message) => {
   const { verified, messages } = await check(`export function f(${params}): number { ${body} }`);
   expect(verified).toEqual([]);

@@ -4,6 +4,7 @@ import type { StringMethod } from './ir.js';
 import { coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
 import {
   cased,
+  encodedComponent,
   firstMatch,
   lastPart,
   matchCount,
@@ -127,6 +128,8 @@ export function stringOperation(
   const n = s.length();
   const clamp = (x: Arith) => ctx.If(x.lt(0), ctx.Int.val(0), ctx.If(x.gt(n), n, x));
   switch (method) {
+    case 'encodeURIComponent':
+      return str(encodedComponent(ctx, s, define));
     case 'length':
       return num(n);
     case 'index': {

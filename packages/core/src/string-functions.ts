@@ -50,6 +50,19 @@ export function trimmed(ctx: Context, s: Seq, method: keyof typeof isTrimmed, as
   return rest;
 }
 
+/**
+ * ECMA-262 encodeURIComponent. A normal return has only the unescaped characters and percent escapes.
+ * The model allows extra results, including malformed escapes, but fixes unescaped inputs.
+ */
+export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq {
+  const result = declare(ctx, 'encodeURIComponent')(source);
+  const safe = "/^[A-Za-z0-9_.!~*'()-]*$/";
+  assume(matches(result, "/^[A-Za-z0-9_.!~*'()%-]*$/"));
+  assume(matches(source, safe).implies(result.eq(source)));
+  assume(result.length().ge(source.length()));
+  return result;
+}
+
 /** A string whose case changed. */
 export type Cased = { source: Seq; to: 'Lower' | 'Upper' };
 

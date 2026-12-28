@@ -204,6 +204,10 @@ This works without a `slice`, and for `slice(from, to)` with literal positions: 
 
 `s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. See [guard a part that can be missing](#guard-a-part-that-can-be-missing).
 
+### Encode a URI component
+
+In executable code, `encodeURIComponent(value)` accepts one string. The verifier knows that the result contains no raw query delimiters such as `&`, `=` or `#`, has at least the input length, and equals the input if every character can be left unescaped. It does not compute the exact percent escapes. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
+
 ### Upper and lower case
 
 The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. RattleScript therefore uses only these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
@@ -211,6 +215,7 @@ The Unicode tables of the engine decide the case of non-ASCII letters, and chang
 - Equal strings give equal results, and `r.toLowerCase() === r`.
 - `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
 - If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
+- If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal. This works even when the input may have non-ASCII characters. It does not extend to uppercase conversion, where `'ß'` can become `'SS'`.
 - If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
 
 ```ts

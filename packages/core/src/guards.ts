@@ -150,6 +150,7 @@ function predicate(e: Expr): string | undefined {
       // A replacement with a callback, whose text is not here.
       if (args.length > 2) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
+      if (e.method === 'encodeURIComponent') return;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
@@ -160,7 +161,8 @@ function predicate(e: Expr): string | undefined {
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);
-      if (!body || e.method === 'map' || hidesRecords(e.body, [e.element, e.position])) return;
+      if (!body || e.method === 'map' || e.method === 'flatMap' || hidesRecords(e.body, [e.element, e.position]))
+        return;
       // Each field of an array of objects is an array of its own.
       const field = /\[\]\.(\w+)$/.exec(e.name)?.[1];
       const element = field ? `{ ${field}: ${e.element} }` : e.element;

@@ -279,7 +279,7 @@ export class Reader {
   );
   expect(report.verified).toEqual(['b', 'Reader.size']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice, join or reduce',
+    'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, flatMap, filter, slice, join or reduce',
     'Expected the name of a float64[] array',
   ]);
 });

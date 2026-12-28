@@ -379,7 +379,7 @@ export function iterate(
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-  if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'filter'].includes(method))
+  if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
     fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[0], scope);
   if (
@@ -409,6 +409,44 @@ export function iterate(
     !!records || !!make,
   );
   const inside = enter();
+  if (method === 'flatMap') {
+    const message =
+      'flatMap needs an expression returning a nonempty array literal or a split with a nonempty string separator';
+    if (
+      mode.inContract ||
+      mode.inCallback ||
+      mode.quantified ||
+      mode.inAssertion ||
+      records ||
+      make ||
+      ts.isBlock(body) ||
+      arrow.type ||
+      ts.getJSDocReturnType(arrow)
+    )
+      return fail(node, message);
+    const innerMode = { ...mode, quantified: true, inCallback: true };
+    const part = plainName(body);
+    let chunk: Expr;
+    let result: ArraySort;
+    if (ts.isArrayLiteralExpression(part)) {
+      if (!part.elements.length || part.elements.some(ts.isSpreadElement) || target === 'object')
+        return fail(node, message);
+      const literal = arrayValue(lowering, part, inside, innerMode, target && arrayOf(target));
+      if (literal?.expr.kind !== 'elements') return fail(part, message);
+      result = literal.sort;
+      chunk = {
+        ...literal.expr,
+        values: literal.expr.values.map((expr) => check({ sort: elementSort(result), expr }).expr),
+      };
+    } else {
+      const parts = splitArray(lowering, part, inside, innerMode);
+      if (parts?.expr.kind !== 'parts' || !parts.expr.separator || parts.expr.regex) return fail(part, message);
+      result = parts.sort;
+      chunk = { ...parts.expr, operand: check({ sort: 'string', expr: parts.expr.operand }).expr };
+    }
+    const expr: Expr = { kind: 'iterate', loc, method, name, element, position, body: chunk, sort: result };
+    return { sort: result, expr };
+  }
   const wanted = method === 'map' ? target : 'boolean';
   const type = arrow.type ?? ts.getJSDocReturnType(arrow);
   if (make && type)
@@ -773,7 +811,9 @@ export function skippedArray(lowering: Lowering, given: ts.Expression) {
   const node = plainName(given);
   const callee = ts.isCallExpression(node) && node.expression;
   if (!callee || !ts.isPropertyAccessExpression(callee)) return;
-  return ['map', 'filter', 'slice', 'toSorted'].includes(callee.name.text) ? lowering.skipping(node) : undefined;
+  return ['map', 'flatMap', 'filter', 'slice', 'toSorted'].includes(callee.name.text)
+    ? lowering.skipping(node)
+    : undefined;
 }
 
 export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
@@ -841,11 +881,11 @@ export function arrayValue(
     ts.isCallExpression(node) &&
     !lowering.chains(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    ['map', 'filter', 'slice'].includes(node.expression.name.text)
+    ['map', 'flatMap', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
     // The elements of filter and slice are those of the array before it.
-    const from = method === 'map' ? undefined : target;
+    const from = method === 'map' || method === 'flatMap' ? undefined : target;
     const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
     if (!source) return;
     const { name, records } = source;
@@ -903,7 +943,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'call':
       return !!lowering.signatures.get(expr.name)?.fn.newArray;
     case 'iterate':
-      return expr.method === 'map' || expr.method === 'filter';
+      return expr.method === 'map' || expr.method === 'flatMap' || expr.method === 'filter';
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
@@ -949,7 +989,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
     return fail(
       d,
       annotation
-        ? 'A local array that changes needs elements of a numeric or bigint type'
+        ? 'A local array that changes needs elements of a numeric, bigint or string type'
         : 'Annotate the element type of a mutable array local, for example number[]',
     );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));

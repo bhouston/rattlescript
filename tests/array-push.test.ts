@@ -287,3 +287,51 @@ test('mutation that could be observed through another reference is rejected', as
     expect(found.join('\n'), source).toContain(message);
   }
 }, 120_000);
+
+test('a local string array can collect nonempty names', async () => {
+  const program = `
+/** @ensures result.every(name => name.length > 0) */
+export function params(param: string): string[] {
+  const names: string[] = [];
+  if (param.length > 0) names.push(param);
+  return names;
+}`;
+  expect(await check(program, 'ts')).toEqual({ verified: ['params'], diagnostics: [] });
+  expect((await messages(program.replace('if (param.length > 0) ', ''), 'ts'))[0]).toContain('Postcondition failed');
+});
+
+test('flatMap keeps literal positions in order and checks every column', async () => {
+  const source = `
+/** @requires xs.length < 1000
+ * @ensures result.length === 2 * xs.length
+ * @ensures xs.length === 0 || (Object.is(result[0], xs[0]) && result[1] === 0) */
+export function pairs(xs: number[]): number[] {
+  return xs.flatMap((x, i) => [x, i]);
+}`;
+  expect(await check(source, 'ts')).toMatchObject({ verified: ['pairs'], diagnostics: [] });
+  expect((await messages(source.replace('[x, i]', '[i, x]'), 'ts'))[0]).toContain('Postcondition failed');
+});
+
+test('flatMap exposes separator-free parts and permits empty parts before filtering', async () => {
+  const source = `
+/** @ensures result.every(s => s.length > 0 && !s.includes('.')) */
+export function parts(names: string[]): string[] {
+  return names.flatMap(name => name.split('.')).filter(s => s !== '');
+}`;
+  expect(await check(source, 'ts')).toMatchObject({ verified: ['parts'], diagnostics: [] });
+  expect((await messages(source.replace(".filter(s => s !== '')", ''), 'ts'))[0]).toContain('Postcondition failed');
+  expect((await messages(source.replace("split('.')", "split('')"), 'ts'))[0]).toContain('flatMap needs');
+});
+
+test('a mutable string array tracks nulls and indexed writes', async () => {
+  const source = `
+/** @ensures result.length === 3 && result[0] === null && result[1] === x && result[2] === undefined */
+export function write(x: string): (string | null | undefined)[] {
+  const y: (string | null | undefined)[] = [x];
+  y.push(y[0], undefined);
+  y[0] = null;
+  return y;
+}`;
+  expect(await check(source, 'ts')).toMatchObject({ verified: ['write'], diagnostics: [] });
+  expect((await messages(source.replace('y[0] = null', 'y[0] = x'), 'ts'))[0]).toContain('Postcondition failed');
+});

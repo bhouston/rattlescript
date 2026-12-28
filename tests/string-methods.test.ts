@@ -156,13 +156,14 @@ test('the facts about a change of case hold for every code point', () => {
   const edges = (s: string) => [/^\s/.test(s), /\s$/.test(s), s === ''];
   const broken: string[] = [];
   const holds = (s: string) => {
-    for (const [change, letters] of [
-      [(x: string) => x.toLowerCase(), /[A-Z]/],
-      [(x: string) => x.toUpperCase(), /[a-z]/],
+    for (const [change, letters, lower] of [
+      [(x: string) => x.toLowerCase(), /[A-Z]/, true],
+      [(x: string) => x.toUpperCase(), /[a-z]/, false],
     ] as const) {
       const r = change(s);
       const ascii = Array.from(s).every((c) => c <= '\x7f');
       if (
+        (lower && Array.from(r).every((c) => c <= '\x7f') && s.length < r.length) ||
         letters.test(r) ||
         change(r) !== r ||
         String(edges(r)) !== String(edges(s)) ||
@@ -416,4 +417,51 @@ export function part(s: string): boolean { return s.toUpperCase().includes('${te
 export function wrong(s: string): boolean { return s.toLowerCase() === '${text}'; }`);
   expect(report.verified).toEqual(expect.arrayContaining(['equal', 'part']));
   expect(report.verified).not.toContain('wrong');
+});
+
+test('an exact ASCII lowercase match bounds the untrimmed input', async () => {
+  expect(
+    await check(`
+/** @ensures !result || ct.length >= 'text/event-stream'.length */
+export function mime(ct: string): boolean {
+  const base = ct.split(';')[0]?.trim().toLowerCase() ?? '';
+  return base === 'text/event-stream';
+}`),
+  ).toMatchObject({ verified: ['mime'], messages: [] });
+});
+
+test.each([
+  ['s.toLowerCase()', "result !== 'i\u0307' || s.length >= 2"],
+  ['s.toUpperCase()', "result !== 'SS' || s.length >= 2"],
+  ['s.toLowerCase()', "result !== 'abc' || s.length > 3"],
+])('keeps possible shorter inputs to %s', async (body, ensures) => {
+  expect((await one(body, ensures)).messages[0]).toContain('Postcondition failed');
+});
+
+test('an encoded query value cannot add a parameter or fragment', async () => {
+  const source = `
+/** @param {string} id
+ * @returns {string}
+ * @ensures result.startsWith("https://example.org/?id=") && !result.includes('&') && !result.includes('#') */
+export function url(id) {
+  return "https://example.org/?id=" + encodeURIComponent(id);
+}`;
+  expect(await verify([file(source)])).toMatchObject({ verified: ['url'], diagnostics: [], mayThrow: ['url'] });
+  expect(await one('encodeURIComponent(s)', 'result === s', "s === 'G-123'")).toMatchObject({
+    verified: ['f'],
+    messages: [],
+  });
+  expect((await one('encodeURIComponent(s)', 'result === s', "s === '&'")).messages[0]).toContain(
+    'Postcondition failed',
+  );
+});
+
+test('an encoder can throw and a catch path needs to meet the postcondition too', async () => {
+  const report = await check(`
+/** @ensures !result.includes('#') */
+export function component(id: string): string {
+  try { return encodeURIComponent(id); } catch { return '#'; }
+}`);
+  expect(report.messages[0]).toContain('Postcondition failed');
+  expect((await one('s', 'encodeURIComponent(s) === result')).messages[0]).toContain('can throw');
 });
