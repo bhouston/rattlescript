@@ -251,9 +251,9 @@ const refused: [params: string, result: string, body: string, message: string][]
     'JavaScript evaluates what is to the left of first(xs) first',
   ],
   [xs, 'number', 'return two(xs, xs).a.length;', 'Bind a call that returns an object directly to a const'],
-  [xs, 'Two', 'const p: Two = { a: xs, b: xs }; return p;', 'An array in a field can be read only in'],
+  [xs, 'Two', 'const p: Two = { a: xs, b: xs }; return p;', 'Give a parameter, the result of a function or an object'],
   [xs, 'Two | null', 'return { a: xs, b: xs };', 'An array in a field can be read only in'],
-  [xs, 'Two | undefined', 'return { a: xs, b: xs };', 'An array in a field can be read only in'],
+  [xs, 'Two | undefined', 'return { a: xs, b: xs };', 'The arrays in this result cannot be read'],
   [
     xs,
     '{ readonly a: readonly (readonly number[])[] }',
@@ -509,10 +509,6 @@ export function count(orders: readonly Pg[], rows: readonly number[]): number { 
   const mixed = await functions(code(read, 'orders.length === 0 || result === rows.length'));
   expect(mixed.verified).toEqual(['mk']);
   expect(mixed.messages).toContain('Postcondition failed');
-  // This array has an element without a length, so the read is refused.
-  const none = await functions(code('const all = [...orders, q]; return all[0].rows.length;', 'result >= 0'));
-  expect(none.verified).toEqual(['mk']);
-  expect(none.messages).toContain('needs a field length');
 }, 60_000);
 
 test.each([
@@ -553,3 +549,103 @@ export function f(xs: readonly number[]): number { const { a, b } = split(xs); r
   expect(wrong.verified).toEqual(['split']);
   expect(wrong.messages).toContain('Postcondition failed');
 });
+
+test('an object with only arrays needs no claim, also inside another object', async () => {
+  const code = (post: string) => `
+interface Nested { readonly in: { readonly xs: readonly number[] } }
+/** @ensures true */
+export function nest(xs: readonly number[]): Nested { return { in: { xs } }; }
+/** @ensures ${post} */
+export function f(xs: readonly number[]): number { const n = nest(xs); return n.in.xs.length; }`;
+  expect(await functions(code('result >= 0'))).toEqual({ verified: ['nest', 'f'], messages: '' });
+  const wrong = await functions(code('result === 0'));
+  expect(wrong.verified).toEqual(['nest']);
+  expect(wrong.messages).toContain('Postcondition failed');
+});
+
+const pages = `
+interface Pg { readonly id: number; readonly rows: readonly number[] }
+/** @ensures result.rows.length === rows.length */
+export function mk(id: number, rows: readonly number[]): Pg { return { id, rows }; }
+/** @ensures Object.is(result.id, id) */
+export function old(id: number, rows: readonly number[]): Pg { return { id, rows }; }
+`;
+test.each([
+  ['const q = mk(1, rows);', 'q', 'rows.length'],
+  ['', '{ id: 1, rows }', 'rows.length'],
+  ['', '{ id: 1, rows: [] }', '0'],
+  ['const q = mk(1, rows);', '{ id: 1, rows: q.rows }', 'rows.length'],
+])(
+  'a new element has the length of its array: %s [...ps, %s]',
+  async (made, element, length) => {
+    const code = (at: string, post: string) => `${pages}/** @requires ps.length > 0
+ * @ensures ${post} */
+export function f(ps: readonly Pg[], rows: readonly number[]): number { ${made} const all = [...ps, ${element}]; return all[${at}].rows.length; }`;
+    const own = `result === ${length}`;
+    expect(await functions(code('ps.length', own))).toEqual({ verified: ['mk', 'old', 'f'], messages: '' });
+    expect(await functions(code('0', 'result === ps[0].rows.length'))).toEqual({
+      verified: ['mk', 'old', 'f'],
+      messages: '',
+    });
+    for (const [at, post] of [
+      ['0', own],
+      ['ps.length', 'result === ps[0].rows.length'],
+    ]) {
+      const { verified, messages } = await functions(code(at!, post!));
+      expect(verified).toEqual(['mk', 'old']);
+      expect(messages).toContain('Postcondition failed');
+    }
+  },
+  60_000,
+);
+
+test.each([
+  ['const q = old(1, rows); const all = [...ps, q];', 'Add a claim to it, such as @ensures result.rows.length >= 0'],
+  ['const all = [...ps, p];', 'Read it first, as in const size = p.rows.length'],
+  ['const m = [1]; const all = [...ps, { id: 1, rows: m }]; m.push(2);', 'cannot hold a mutable local array'],
+])('a new element without a known length: %s', async (body, message) => {
+  const { verified, messages } = await functions(
+    `${pages}/** @ensures result === 1 */\nexport function f(ps: readonly Pg[], rows: readonly number[], p: Pg): number { ${body} return all[ps.length].rows.length; }`,
+  );
+  expect(verified).toEqual(['mk', 'old']);
+  expect(messages).toContain(message);
+});
+
+test('float64 mode refuses an array in a result before it asks for a claim', async () => {
+  const code = `
+/**
+ * @param {number} a
+ * @returns {{ id: number, xs: number[] }}
+ * @ensures Object.is(result.id, a)
+ */
+export function ob(a) { return { id: a, xs: [a] }; }`;
+  for (const isolated of [true, false]) {
+    const { messages } = await functions(code, 'js', { isolated, numericMode: 'float64' });
+    expect(messages).toBe('Array results are unsupported in float64 mode');
+  }
+  const { messages } = await functions(code, 'js', { isolated: true });
+  expect(messages).toContain('unless the contract reads an array in it');
+});
+
+test('the elements of a parameter can have only arrays', async () => {
+  const code = (post: string, body: string, result = 'number') => `
+interface O { readonly rows: readonly number[] }
+/** @ensures result === ps.length */
+export function count(ps: readonly O[]): number { return ps.length; }
+/** @requires ps.length === 2
+ * @ensures ${post} */
+export function f(ps: readonly O[], o: O): ${result} { ${body} }`;
+  for (const [body, right, wrong, result] of [
+    ['const all = [...ps, o]; return count(all);', 'result === 3', 'result === 2'],
+    ['return ps[1];', 'result === ps[1]', 'result === ps[0]', 'O'],
+    ['return [ps[1], ...ps];', 'result.length === 3 && result[0] === ps[1]', 'result[0] === ps[0]', 'readonly O[]'],
+    ['return ps[0] === ps[1];', 'result === (ps[0] === ps[1])', 'result', 'boolean'],
+  ] as const) {
+    expect(await functions(code(right, body, result))).toEqual({ verified: ['count', 'f'], messages: '' });
+    const { verified, messages } = await functions(code(wrong, body, result));
+    expect(verified).toEqual(['count']);
+    expect(messages).toContain('Postcondition failed');
+  }
+  const { messages } = await functions(code('result >= 0', 'const all = [o, ...ps]; return all[0].rows.length;'));
+  expect(messages).toContain('a new array that starts with a spread of one');
+}, 60_000);

@@ -232,6 +232,23 @@ export function arrayKeys(type: ts.Type, checker: ts.TypeChecker): Keys {
   return ofType(type, 0);
 }
 
+/** The names of the arrays in an object that has nothing else, also in the objects in it. */
+export function onlyArrays(type: ts.Type, checker: ts.TypeChecker, depth = 0): Set<string> | undefined {
+  const plain =
+    type.flags & ts.TypeFlags.Object && !checker.isArrayLikeType(type) && !checker.getIndexInfosOfType(type).length;
+  const fields = plain && depth < 5 ? checker.getPropertiesOfType(type) : [];
+  const names = new Set<string>();
+  for (const field of fields) {
+    const own = checker.getTypeOfSymbol(field);
+    const inner = checker.isArrayType(checker.getNonNullableType(own))
+      ? [field.name]
+      : onlyArrays(own, checker, depth + 1);
+    if (!inner) return;
+    for (const name of inner) names.add(name);
+  }
+  return names.size ? names : undefined;
+}
+
 const given = new WeakMap<ts.Node, boolean>();
 /**
  * Whether callers can read the arrays in the object that a function returns, because its contract reads one or the
@@ -247,7 +264,7 @@ export function givesArrays(fn: ts.SignatureDeclaration, checker: ts.TypeChecker
   const reads = (all: Keys, read: Keys): boolean =>
     [...all].some(([key, inner]) => read.has(key) && (!inner.size || reads(inner, read.get(key)!)));
   // An object with only arrays has no other model.
-  const only = checker.getPropertiesOfType(type).every(({ name }) => arrays.get(name)?.size === 0);
+  const only = !!onlyArrays(type, checker);
   const read = (clause: ts.Statement) => {
     const result = resultOf(clause, checker);
     return !!result && reads(arrays, readKeys(result.name, checker, false));

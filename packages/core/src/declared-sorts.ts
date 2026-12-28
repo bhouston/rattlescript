@@ -147,7 +147,7 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
   if (type.isUnion() && type.types.every(object))
     fail(
       node,
-      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, or of the elements of an array, as in xs: readonly Shape[]. An alias with type arguments, such as Readonly<Shape>, is unsupported',
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, of the elements of an array, as in xs: readonly Shape[], or of a field that is always there in one of these objects, as in { id: int; shape: Circle | Square }. An alias with type arguments, such as Readonly<Shape>, is unsupported',
     );
 }
 

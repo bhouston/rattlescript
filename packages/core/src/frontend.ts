@@ -174,6 +174,7 @@ import {
   onlyBranch,
   recordDeclaration,
   taggedShape,
+  withUnions,
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
@@ -2363,7 +2364,11 @@ export function lower(
                 : (ofSchema ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
-                  recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
+                  recordShape(type, checker, numericPolicy, {
+                    ...reading(keys),
+                    arrays: true,
+                    ...withUnions(checker, numericPolicy),
+                  }));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2388,7 +2393,7 @@ export function lower(
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
               pairShape(array, checker, numericPolicy) ??
-              recordShape(array, checker, numericPolicy, reading(keys)) ??
+              recordShape(array, checker, numericPolicy, { ...reading(keys), ...withUnions(checker, numericPolicy) }) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;
           if (omitted && trusted && shape)
@@ -2477,7 +2482,10 @@ export function lower(
         const plain = !(uncallable || trusted || callback || proofOnly(node) || (float64 && !numericPolicy.mixed));
         const object = plain && !hasDate(result) ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
-        if (float64 && !numericPolicy.mixed && givesArrays(node, checker))
+        // With 'results', a claim about the array changes the mode.
+        const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
+        const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
+        if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
           fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
         const inline = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);

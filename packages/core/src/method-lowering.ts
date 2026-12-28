@@ -639,7 +639,7 @@ function lowerWith(
     const element = arrayType(type, checker)?.element;
     const named = namedType(element);
     if (!element || (named && realClass(named, file))) return;
-    const shape = elementsShape(type, checker, policy);
+    const shape = elementsShape(type, checker, policy, undefined, false);
     if (shape && maybeOf(shape))
       fail(element, 'Elements that can be null or undefined are unsupported in a class method');
     if (shape) plainFields(element, shape, checker, file);
