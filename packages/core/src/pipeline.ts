@@ -17,7 +17,7 @@ import {
   urlPaths,
   urlScripts,
 } from './extensions.js';
-import { contracted, lower } from './frontend.js';
+import { contracted, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
 import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
@@ -412,6 +412,7 @@ interface GroupResult {
   unchecked: number;
   withoutContract: number;
   uncheckedCalls: (Location & { name: string })[];
+  preconditionTargets?: ReadonlySet<ts.Node>;
   /** Lowered functions, empty if the group was rejected before solving. */
   functions: Fn[];
   signatures: Map<string, CheckedSignature>;
@@ -649,6 +650,7 @@ async function checkGroup(
     unchecked: lowered.skipped,
     withoutContract: lowered.withoutContract,
     uncheckedCalls: lowered.uncheckedCalls,
+    preconditionTargets: lowered.preconditionTargets,
     functions,
     signatures,
     verified,
@@ -886,6 +888,13 @@ async function checkProgram(
       result.assumptions.push(...assumptions);
       result.evidence.push(...evidence);
     }
+  }
+  // A file that imports several independent groups should be visited just once.
+  const targets = new Set(groups.flatMap((group) => [...(group.preconditionTargets ?? [])]));
+  if (targets.size) {
+    const provedFiles = new Set(sourcesOf(checked));
+    const skipped = [...new Set(sourcesOf(config.otherFiles ?? []))].filter((source) => !provedFiles.has(source));
+    for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
   }
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
   // These have positions in the original source already.
