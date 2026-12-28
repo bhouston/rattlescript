@@ -1543,6 +1543,16 @@ test.each<[name: string, body: string, members?: string, before?: string, heir?:
     `const l: [C, object] = [this, { put: ${nothing} }]; Object.assign(...l); this.put();`,
     `${putX}`,
   ],
+  [
+    'a dictionary from a void callback that returns this',
+    `const get: () => void = () => this; this.all = get(); (this.all as unknown as ${dict})['pu' + 't'] = ${nothing}; this.put();`,
+    `all: void; ${putX}`,
+  ],
+  [
+    'a spread in the conditional initializer of a variable',
+    `const p: ${dict} = { put: ${nothing} }; const all = a > 100 ? { size: 2 } : { size: 1, ...p }; Object.assign(this, all); this.put();`,
+    putX,
+  ],
   ['another prototype', `Object.setPrototypeOf(this, { put: ${nothing} }); this.put();`, `${putX}`],
   [
     'a spread of any functions in an object literal',

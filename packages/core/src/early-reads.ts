@@ -244,11 +244,14 @@ function canBeFunction(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (base !== type) return canBeFunction(base, checker);
   return isOpen(type, checker);
 }
-/** Whether a value of a type is certainly no object and no function, as null and a number. */
+/**
+ * Whether a value of a type is certainly no object and no function, as null and a number.
+ * A callback typed as returning void can still return an object.
+ */
 const isPlain = (type: ts.Type): boolean =>
   type.isUnion()
     ? type.types.every(isPlain)
-    : !!(type.flags & (plainValue | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
+    : !!(type.flags & (plainValue | ts.TypeFlags.Null | ts.TypeFlags.Undefined));
 /** Whether a value of a type can be an object that is no function. */
 function canBeObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (type.isUnion()) return type.types.some((one) => canBeObject(one, checker));
@@ -295,14 +298,15 @@ function definedKeys(node: ts.CallExpression, checker: ts.TypeChecker): string[]
   // The type of `{ size: 1, ...more }` does not show that `more` can have any field, so each spread counts of its own.
   const seen = new Set<ts.Node>();
   const parts = (arg: ts.Expression): ts.Expression[] => {
-    const node = unwrap(arg);
-    if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(parts);
-    if (ts.isBinaryExpression(node)) return [node.left, node.right].flatMap(parts);
-    const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
-    const made = d && ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : node;
-    if (!ts.isObjectLiteralExpression(made) || seen.has(made)) return [arg];
-    seen.add(made);
-    const spreads = made.properties.filter(ts.isSpreadAssignment);
+    const source = unwrap(arg);
+    if (seen.has(source)) return [arg];
+    seen.add(source);
+    if (ts.isConditionalExpression(source)) return [source.whenTrue, source.whenFalse].flatMap(parts);
+    if (ts.isBinaryExpression(source)) return [source.left, source.right].flatMap(parts);
+    const d = ts.isIdentifier(source) && resolveSymbol(source, checker)?.valueDeclaration;
+    if (d && ts.isVariableDeclaration(d) && d.initializer) return [arg, ...parts(d.initializer)];
+    if (!ts.isObjectLiteralExpression(source)) return [arg];
+    const spreads = source.properties.filter(ts.isSpreadAssignment);
     return [arg, ...spreads.flatMap(({ expression }) => parts(expression))];
   };
   return node.arguments
