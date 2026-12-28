@@ -30,7 +30,7 @@ import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
 import { methodReplay } from './method-replay.js';
-import { regressionCase, replayPath } from './regression.js';
+import { regressionCase, replayPath, replayPlan } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
@@ -55,6 +55,7 @@ interface Collectors {
   review?: ReviewCase[];
   assumptions?: Assumptions[];
   evidence?: Evidence[];
+  replay?: Map<Diagnostic, ReturnType<typeof replayPlan>>;
   tests?: { file: string; cases: string[]; reasons: SkipReason[] };
 }
 type SkipReason = { diagnostic: number; reason: string };
@@ -913,6 +914,19 @@ async function checkProgram(
     return atLoops(d, (at) => parsedSource(file)?.original({ ...at, file }) ?? { ...at, file });
   });
   original.push(...suppressed);
+  // Keep the mapped diagnostic as the key, but use the checked location to find the failing clause.
+  if (collectors.replay && !config.projected) {
+    const failures = new Map(groups.flatMap((g) => g.failures.map((d) => [d, g.functions] as const)));
+    for (const [index, d] of found.entries()) {
+      const mapped = original[index]!;
+      const functions = failures.get(d);
+      if (!functions || mapped.kind !== 'postcondition') continue;
+      const plan = loaded.native.has(resolve(d.file))
+        ? { reason: 'native-module' }
+        : replayPlan(program.getSourceFile(d.file)!, functions, d);
+      collectors.replay.set(mapped, plan);
+    }
+  }
   if (tests)
     Object.assign(
       result,

@@ -1,12 +1,13 @@
 # CLI guide
 
-The `rts` program has five commands. Three of them read your code and never run it. The other two run a fixture that you write.
+Three `rts` commands read your code without running it. The others run a counterexample or a fixture that you write.
 
 | Command                                               | What it does                                                               | Runs your code |
 | ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
 | [`rts check`](cli/rts-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
 | [`rts build`](cli/rts-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
 | [`rts suggest`](cli/rts-suggest.md)                   | Suggests a `@requires` for functions that have no contract.                | No             |
+| [`rts replay`](cli/rts-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
 | [`rts explore-aliases`](cli/rts-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 | [`rts explore-numerics`](cli/rts-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
 
@@ -71,11 +72,31 @@ average.ts:2:10  average: Division by zero
 
 ### Exit codes
 
-| Code | Meaning                                             |
-| ---- | --------------------------------------------------- |
-| 0    | Success.                                            |
-| 1    | `check` or `build` printed at least one diagnostic. |
-| 2    | The command line or the configuration is wrong.     |
+| Code | Meaning                                                       |
+| ---- | ------------------------------------------------------------- |
+| 0    | Success.                                                      |
+| 1    | `check`, `replay` or `build` printed at least one diagnostic. |
+| 2    | The command line or the configuration is wrong.               |
+
+## Replay a counterexample
+
+**Use `rts replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `rts check` never runs it.
+
+```ts title="next.ts"
+/** @ensures grows: result > x */
+export function next(x: bigint): bigint {
+  return x === 0n ? x : x + 1n;
+}
+```
+
+Run `rts replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
+
+- `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
+- `confirmed` means the same clause failed at runtime. `not-reproduced` means the result met that clause. An abstract model can supply concrete input values even if its intermediate state is unreachable.
+- `precondition-failed` skips the call. `skipped` gives a reason for an unsupported case, such as an incomplete model. Replay supports synchronous named JavaScript or TypeScript function exports with scalar arguments and predicates the checker can reconstruct. TypeScript must run under Node's built-in type stripping.
+- `threw` means the function threw. `error` covers loading errors, missing names and failures evaluating the contract. `timeout` means the child exceeded `--timeout` (default 5000 milliseconds).
+
+A verifier diagnostic still gives exit code 1 for every replay outcome. A successful verification runs no counterexamples.
 
 ## Commands that run a fixture
 

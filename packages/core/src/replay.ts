@@ -1,0 +1,81 @@
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import type { Diagnostic, Report } from './ir.js';
+import { analyze } from './pipeline.js';
+import type { replayPlan } from './regression.js';
+import type { Options } from './verify.js';
+
+/** The original diagnostic remains authoritative, including when the run cannot reproduce it. */
+export type ReplayObservation =
+  | { status: 'confirmed' | 'not-reproduced'; actual: string }
+  | { status: 'precondition-failed' | 'timeout' }
+  | { status: 'skipped' | 'error' | 'threw'; reason: string };
+
+export interface ReplayReport extends Report {
+  /** One observation per diagnostic, in the same order. */
+  replays: (ReplayObservation & { diagnostic: number })[];
+}
+
+type Plan = ReturnType<typeof replayPlan>;
+
+/** The child runs with the user's permissions. File descriptor 3 keeps the report separate from project output. */
+export function replayCounterexample(file: string, plan: Plan, timeout: number): ReplayObservation {
+  if (plan.reason !== undefined) return { status: 'skipped', reason: plan.reason };
+  const input = `
+import { writeFileSync } from 'node:fs';
+import { inspect } from 'node:util';
+function observe(subject) {
+  if (!(${plan.guard})) return { status: 'precondition-failed' };
+  let result;
+  try {
+    result = subject(${plan.args});
+  } catch (error) {
+    return { status: error instanceof ReferenceError ? 'error' : 'threw', reason: String(error) };
+  }
+  return {
+    status: (${plan.check}) ? 'not-reproduced' : 'confirmed',
+    actual: inspect(result, { customInspect: false, colors: false })
+  };
+}
+try {
+  const module = await import(${JSON.stringify(pathToFileURL(file).href)});
+  const subject = module[${JSON.stringify(plan.name)}];
+  if (typeof subject !== 'function') throw new Error('Missing function export');
+  writeFileSync(3, JSON.stringify(observe(subject)));
+} catch (error) {
+  writeFileSync(3, JSON.stringify({ status: 'error', reason: String(error) }));
+}
+`;
+  const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module'], {
+    input,
+    timeout,
+    killSignal: 'SIGKILL',
+    stdio: ['pipe', 'ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+  });
+  if (child.error && 'code' in child.error && child.error.code === 'ETIMEDOUT') return { status: 'timeout' };
+  if (child.error) return { status: 'error', reason: child.error.message };
+  const data = child.output[3];
+  if (child.status !== 0 || !data) return { status: 'error', reason: child.stderr || 'No replay result' };
+  try {
+    return JSON.parse(data) as ReplayObservation;
+  } catch {
+    return { status: 'error', reason: 'Invalid replay result' };
+  }
+}
+
+/**
+ * Verify, then execute each reproducible scalar postcondition failure in a separate Node process.
+ * Only use on trusted source and dependencies. The timeout is in milliseconds per diagnostic.
+ */
+export async function verifyWithReplay(paths: string[], config: Options = {}, timeout = 5000): Promise<ReplayReport> {
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2147483647)
+    throw new Error('Expected a replay timeout between 1 and 2147483647 milliseconds');
+  const replay = new Map<Diagnostic, Plan>();
+  const { outputs: _, ...report } = await analyze(paths, false, config, { replay });
+  const replays = report.diagnostics.map((d, diagnostic) => ({
+    diagnostic,
+    ...replayCounterexample(d.file, replay.get(d) ?? { reason: 'unsupported-diagnostic' }, timeout),
+  }));
+  return { ...report, replays };
+}
