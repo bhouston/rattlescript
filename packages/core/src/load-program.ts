@@ -266,7 +266,30 @@ function rewriteProgram(
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
       const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early.has(c));
-      return used ? [{ node, problem: early.get(used)! }] : [];
+      if (used) return [{ node, problem: early.get(used)! }];
+      // A constructor can call a function such as `make = a => new B(a).y` in another file.
+      // The isolated method checker has no body for it, so look before making the projection.
+      const seen = new Set<ts.Node>();
+      const behind = (at: ts.Node): Diagnostic | undefined => {
+        if (seen.has(at)) return;
+        seen.add(at);
+        if (ts.isNewExpression(at)) {
+          const cls = checker.getTypeAtLocation(at).symbol?.valueDeclaration;
+          if (cls && ts.isClassLike(cls) && early.has(cls)) return early.get(cls);
+        }
+        if (ts.isCallExpression(at)) {
+          const d = checker.getResolvedSignature(at)?.declaration;
+          if (d && ts.isFunctionLike(d) && 'body' in d && d.body && !platformFile(d.getSourceFile())) {
+            const result = behind(d.body);
+            if (result) return result;
+          }
+        }
+        return ts.forEachChild(at, behind);
+      };
+      const problem = node.members
+        .map((m) => (ts.isConstructorDeclaration(m) || ts.isPropertyDeclaration(m) ? behind(m) : undefined))
+        .find(Boolean);
+      return problem ? [{ node, problem }] : [];
     });
   };
   // The class of a sibling file that only a comment names is not in the program of the inputs.

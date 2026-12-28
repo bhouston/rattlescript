@@ -490,8 +490,8 @@ describe.each([false, true])('with a twin that sets the field first, isolated: %
       'const some = (/** @type {number} */ x) => ({ x });',
     ],
     [
-      'Object.assign with options of any type',
-      'Object.assign(this, some); this.y = this.x;',
+      'Object.assign with explicit initialization and untyped options',
+      'this.x = a; Object.assign(this, some); this.y = this.x;',
       'this.y = this.x; Object.assign(this, some);',
       '',
       '/** @type {any} */\nconst some = JSON.parse(\'{"x":1}\');',
@@ -1314,12 +1314,12 @@ const putX = 'put(): void { this.x = 1; }';
 const dict = 'Record<string, () => void>';
 const inOneCall = (made: string, before = '') =>
   `let f: (() => void) | undefined; const g = (h: () => void, n: number): void => { ${before} if (n === 1) f = ${made}; }; g(${nothing}, 1); g(${setX}, 0); f!();`;
-const typed = (body: string, members = '', before = '', heir = '') => `${before}
+const typed = (body: string, members = '', before = '', heir = '', params = '') => `${before}
 export class C${heir && ' extends B'} {
   x: number;
   y: number;
   ${members}
-  constructor(a: number) { ${heir && 'super();'} ${body} }
+  constructor(a: number${params}) { ${heir && 'super();'} ${body} }
   /** @ensures result !== result || result <= 0 || result > 0 */
   read(): number { return this.y; }
 }`;
@@ -1662,4 +1662,225 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   const all = `/** @type {number} */\nx;\n/** @type {number} */\ny;\n${members}`;
   const { verified, diagnostics } = await check(js(`${body} const q = this; this.y = q.x;`, all, before));
   expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+});
+
+const takeX = 'function take(c: C): number { return c.x; }';
+const getterX = 'get(): number { return this.x; }';
+const asString = 'toString(): string { this.y = this.x; return ""; }';
+const iteratorX = '*[Symbol.iterator]() { this.y = this.x; yield 1; }';
+const setterX = 'set v(n: number) { this.y = this.x; }';
+const event = 'class E { f: () => void = () => {}; on(f: () => void) { this.f = f; } fire() { this.f(); } }';
+test.each<[name: string, body: string, members?: string, before?: string]>([
+  [
+    'another call after a variable changes',
+    'let t = { x: 1 }, u = { x: 1 }; const f = () => { t = u; }; f(); u = this; f(); this.y = t.x;',
+  ],
+  [
+    'another call after a field changes',
+    'this.s = { x: 1 }; const f = () => this.s.x; f(); this.s = this; this.y = f();',
+    's: { x: number };',
+  ],
+  [
+    'recursive method',
+    'this.y = 0; this.fill({ x: 1 }, 1);',
+    'fill(o: { x: number }, n: number) { if (n > 0) this.fill(this, n - 1); else this.y = o.x; }',
+  ],
+  [
+    'recursive function',
+    'this.y = 0; const g = (o: { x: number }, n: number): void => { if (n > 0) g(this, n - 1); else this.y = o.x; }; g({ x: 1 }, 1);',
+  ],
+  [
+    'recursive function taking two arguments',
+    'function rec(c: C | undefined, d: C) { if (c) c.y = c.x; else rec(d, d); } this.y = 1; rec(undefined, this);',
+  ],
+  [
+    'a parameter of two calls in a closure',
+    'this.go(this); this.y = this.go(() => this.x);',
+    "go(o: any): number { const f = () => typeof o === 'function' ? o() : 0; return f(); }",
+  ],
+  [
+    'a field with two possible values',
+    "this.s = () => this.x; if (a > 5) this.s = this; this.y = typeof this.s === 'function' ? this.s() : 0;",
+    's: any;',
+  ],
+  [
+    'a conjunction in a method',
+    'this.a = 0; this.h(); this.y = this.g();',
+    'a: number; h() { if ((this.a && this.x) === undefined) this.x = 1; } g() { return this.x; }',
+  ],
+  [
+    'a conjunction through a local',
+    'const me = this; this.a = 0; if ((me.a && me.x) === undefined) me.x = 1; this.y = me.x;',
+    'a: number;',
+  ],
+  ['a nested comparison', 'const me = this; if ((me.x !== undefined) === undefined) me.x = 1; this.y = me.x;'],
+  ['a pattern inside a pattern', 'this.me = this; const { me: { x } } = this; this.y = x;', 'me: C;'],
+  ['an instance or the class', 'const me = this; const l = [me, C]; const c = l[0]!; this.y = c.x;', 'static x = 1;'],
+  ['a cast on a key', "const { ['x' as 'z']: v } = this; this.y = v;", 'z = 1;'],
+  [
+    'a function default on a field',
+    'let f: () => number; ({ f = () => this.x } = this); this.y = f(); this.f = f;',
+    'f: () => number;',
+  ],
+  ['an object default on a field', 'let r: C; ({ r = this } = this); this.y = r.x; this.r = r;', 'r: C;'],
+  ['a bound argument', 'const g = take.bind(null, this); this.y = g();', '', takeX],
+  ['apply', 'this.y = take.apply(null, [this]);', '', takeX],
+  ['Reflect.apply', 'this.y = Reflect.apply(this.get, this, []);', getterX],
+  ['arguments', 'this.y = take(this);', '', 'const take = function(c: C): number { return arguments[0].x; };'],
+  ['thisArg', 'this.y = 1; [1].forEach(function (this: C) { this.y = this.x; }, this);'],
+  ['the initial value of a reduction', 'this.y = 1; [1].reduce((c) => { c.y = c.x; return c; }, this);'],
+  ['an added function', 'const o: any = {}; o.g = () => this.x; this.y = o.g();'],
+  ['a stored callback', 'this.y = 1; const e = new E(); e.on(() => { this.y = this.x; }); e.fire();', '', event],
+  ['a method hidden by a function', 'this.get = () => this.x; this.y = this.get();', 'get(): number { return 1; }'],
+  [
+    'an object iterator',
+    'const s = this; this.y = 1; for (const q of { *[Symbol.iterator]() { yield s.x; } }) this.y = q;',
+  ],
+  ['a method from a pattern', 'const { get } = this; this.y = get.call(this);', getterX],
+  [
+    'an optional index',
+    'const s = this; const b: {m:number[]} | undefined = a > 5 ? {m:[]} : undefined; b?.m[(this.x = 1)]; this.y = s.x;',
+  ],
+  ['a shorthand value', 'const s = this; const y = s.x; this.y = 1; Object.assign(this, { y });'],
+  ['++ on a setter', 'this.y = 1; this.v++;', 'get v() { return 0; } ' + setterX],
+  ['Object.assign invoking a setter', 'this.y = 1; Object.assign(this, { v: 1 });', setterX],
+  [
+    'a getter in a descriptor',
+    "const s = this; Object.defineProperty(this, 'v', { get: () => s.x }); this.y = this.v;",
+    'v!: number;',
+  ],
+  ['string conversion', "this.y = 1; '' + this;", asString],
+  ['relational conversion', 'this.y = 1; (this as any) > 1;', 'valueOf(): number { this.y = this.x; return 1; }'],
+  ['array join', 'this.y = 1; [this].join();', asString],
+])('checks reads through %s', async (_, body, members, before) => {
+  const run = (first: string) => check(typed(first + body + ' this.x = a;', members, before), { ext: 'ts' });
+  const bad = await run('');
+  expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  expect(bad.verified).not.toContain('C.read');
+  const good = await run('this.x = a; ');
+  expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+});
+
+// A class with a computed member cannot carry a checked method, so check its caller.
+test.each(['const [q] = this;', 'new Set(this);'])('checks the iterator that %s runs', async (body) => {
+  const run = (first: string) =>
+    check(
+      `class C { x:number; y:number;
+    constructor(a:number) { this.y = 1; ${first} ${body} this.x = a; }
+    ${iteratorX} }
+    /** ${number} */
+    export function read(c:C):number { return c.y; }`,
+      { ext: 'ts' },
+    );
+  expect((await run('')).diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  expect((await run('this.x = a;')).verified).toContain('read');
+});
+
+test.each([
+  [
+    'a null initializer',
+    'x: number = null!; y: number; constructor() { if (this.x === undefined) this.x = 2; this.y = this.x; this.x = 1; }',
+  ],
+  [
+    'an assertion in a constant',
+    'x: number; y: number; constructor() { const x: number = undefined!; this.y = x; this.x = 1; }',
+  ],
+  ['a numeric key', '0: number; y: number; constructor() { const me = this; this.y = me[0]; this[0] = 1; }'],
+  ['another instance', 'x: number; y: number; constructor(c?: C) { this.y = c ? c.x : new C(this).y; this.x = 1; }'],
+])('rejects %s in a constructor', async (_, body) => {
+  const source = `export class C { ${body}\n /** ${number} */ read(): number {return this.y;} }`;
+  const result = await check(source, { ext: 'ts' });
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(/read before|hides that/);
+});
+
+test.each<[name: string, body: string, members?: string, before?: string]>([
+  ['assign from any', "Object.assign(this, JSON.parse('{}'));"],
+  ['assign from options', 'Object.assign(this, opts); this.put();', putX, 'interface Opts { size?: number }'],
+  [
+    'a class initializer',
+    'new K(this); this.put();',
+    putX,
+    'class R { constructor(o: object) { return o; } } class K extends R { put: () => void = () => {}; constructor(o: object) { super(o); } }',
+  ],
+  ...['{ length: number }', '{ name?: string }', 'any', 'Object'].map((type): [string, string, string, string] => [
+    type,
+    `set(this, 'put', ${type.includes('name') ? '(() => {}) as { name?: string }' : nothing}); this.put();`,
+    putX,
+    `const set = (o: object, k: string, v: ${type}): void => { (o as Record<string, ${type}>)[k] = v; };`,
+  ]),
+  [
+    'Object.create',
+    `const self = this; const r = Object.create(B.prototype, { all: { value: self } }) as B; r.on('put', ${nothing}); this.put();`,
+    putX,
+    `class B { all: ${dict} = {}; on(k: string, f: () => void): void { this.all[k] = f; } }`,
+  ],
+  [
+    'a spread of a changed object',
+    `const d = {}; (d as ${dict})[k] = ${nothing}; Object.assign(this, { ...d }); this.put();`,
+    putX,
+  ],
+  [
+    'descriptor record',
+    `const d: Record<string, PropertyDescriptor> = {}; d[k] = {value: ${nothing}}; Object.defineProperties(this, d); this.put();`,
+    putX,
+  ],
+  ['descriptor of any', `const f: any = ${nothing}; Object.defineProperty(this, k, { value: f }); this.put();`, putX],
+  ['element access to setPrototypeOf', `Object['setPrototypeOf'](this, { put: ${nothing} }); this.put();`, putX],
+])('does not trust a method after %s', async (_, body, members, before) => {
+  const run = (first: string) =>
+    check(
+      typed(
+        first + "const k: string = 'put'; " + body + ' const q = this; this.y = q.x; this.x = a;',
+        members,
+        before,
+        '',
+        before?.includes('Opts') ? ', opts: Opts = {}' : '',
+      ),
+      { ext: 'ts' },
+    );
+  const report = await run('');
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  const twin = await run('this.x = a; ');
+  expect(twin.verified, JSON.stringify(twin.diagnostics)).toContain('C.read');
+});
+
+test('reaches a helper in another file', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'a.ts');
+  writeFileSync(
+    join(folder, 'h.ts'),
+    'export function extend<T extends object>(o: T, p: Partial<T>): void { Object.assign(o, p); }',
+  );
+  writeFileSync(
+    file,
+    typed(
+      `extend(this as C, { put: ${nothing} }); this.put(); const q = this; this.y = q.x; this.x = a;`,
+      putX,
+      "import { extend } from './h.js';",
+    ),
+  );
+  expect((await verify([file])).verified).toEqual([]);
+});
+test.each([true, false])('reaches a class through an imported function, isolated: %s', async (isolated) => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'a.js');
+  writeFileSync(
+    join(folder, 'h.js'),
+    'class B { constructor(/** @type {number} */ a){ const s = this; this.y = s.x; this.x = a; } } export const mk = (/** @type {number} */ a) => new B(a).y;',
+  );
+  writeFileSync(file, js('this.y = mk(a); this.x = a;', '', "import { mk } from './h.js';"));
+  expect((await verify([file], { isolated })).verified).toEqual([]);
+});
+
+test.each([
+  ['a literal fallback', 'const { x = 5 } = me; this.y = x;'],
+  ['a typeof guard', "if (typeof me.x !== 'number') this.x = 1; this.y = me.x;"],
+  ['an unconditional while loop', 'while (true) { this.x = a; break; } this.y = me.x;'],
+  ['an unconditional for loop', 'for (;;) { this.x = a; break; } this.y = me.x;'],
+])('accepts %s that ensures the value is present', async (_, body) => {
+  const result = await check(typed('const me = this; ' + body + ' this.x = a;'), { ext: 'ts' });
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
 });
