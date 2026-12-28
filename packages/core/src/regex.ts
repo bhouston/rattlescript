@@ -252,6 +252,8 @@ export type Match = {
   end: boolean;
   /** All of the pattern. */
   runs: Run[];
+  /** The pattern can match at most one prefix, so no greedy choices are needed. */
+  uniquePrefix?: boolean;
   /** Units before the pivot. None of them can start the pivot. */
   lead?: Run;
   /** One set for each unit of the part that every match has. */
@@ -284,6 +286,19 @@ export function parseMatch(literal: string): Match {
     const once = first?.min === 1 && first.max === 1 && !rest.some(({ units: later }) => meet(first.units, later));
     if (!start && !one && !fixed && !once) unsupported('a match at the end that can start in several places');
     return whole;
+  }
+  if (start) {
+    // With one variable-length run, a mandatory delimiter outside its set
+    // fixes its end. Everything before and after it has a fixed length.
+    const variable = runs.findIndex(({ min, max }) => min !== max);
+    const delimiter = runs.at(variable + 1);
+    if (
+      variable >= 0 &&
+      delimiter?.min &&
+      !meet(runs[variable]!.units, delimiter.units) &&
+      runs.slice(variable + 1).every(({ min, max }) => min === max)
+    )
+      return { ...whole, uniquePrefix: true };
   }
   const at = runs.findIndex(({ min }) => min > 0);
   if (at < 0) {
