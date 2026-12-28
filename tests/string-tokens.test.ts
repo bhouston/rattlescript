@@ -409,3 +409,30 @@ class Mixer {
   expect(other.verified).toEqual([]);
   expect(other.diagnostics).toHaveLength(1);
 });
+
+test('read-only scalar fields of unrelated classes can have the same name', async () => {
+  const source = `export class Curve {
+    constructor() {
+      /** @type {number} */
+      this.points = 1;
+    }
+  }
+  export class Path {
+    constructor() {
+      /** @type {boolean} */
+      this.points = false;
+      /** @type {Curve} */
+      this.curve = new Curve();
+    }
+    /** @ensures Object.is(result, this.points ? 0 : this.curve.points)
+     * @returns {number} */
+    count() { return this.points ? 0 : this.curve.points; }
+  }`;
+  const good = await check(source);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['Path.count']);
+  const wrong = await check(source.replace('return this.points ? 0', 'return this.points ? 1'));
+  expect(wrong.diagnostics[0]?.message).toBe('Postcondition failed');
+  const write = await check(source.replace('return this.points', 'this.points = true; return this.points'));
+  expect(write.diagnostics[0]?.message).toContain('Conflicting declared types');
+});

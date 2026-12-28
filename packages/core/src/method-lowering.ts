@@ -778,13 +778,26 @@ function lowerWith(
     return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker);
   }
 
-  function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node) {
+  // Two unrelated classes may declare the same scalar field with different
+  // types. Only split read-only slots with explicit, disjoint owners.
+  const owners = new Map<string, Map<Sort, Set<ClassRef | undefined>>>();
+  function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node, owner?: ClassRef) {
+    const byType = owners.get(name) ?? new Map<Sort, Set<ClassRef | undefined>>();
+    owners.set(name, byType);
+    const classes = byType.get(declared.sort) ?? new Set<ClassRef | undefined>();
+    byType.set(declared.sort, classes.add(owner));
+    if (byType.size > 1) {
+      for (const [other, refs] of byType)
+        if (other !== declared.sort && [...refs].some((ref) => methods.mayBeSame(ref, owner)))
+          fail(node, 'Conflicting declared types for the field ' + name);
+    }
+    const slot = byType.keys().next().value === declared.sort ? name : '#' + declared.sort + '.' + name;
     const { sort, refinement, nullable, class: type } = declared;
     const keys = 'keys' in declared && declared.keys;
-    const known = heap.find((other) => other.name === name);
+    const known = heap.find((other) => other.name === slot);
     if (!known)
       heap.push({
-        name,
+        name: slot,
         sort,
         ...(refinement && { refinement }),
         ...(nullable && { nullable }),
@@ -798,6 +811,7 @@ function lowerWith(
       known.class !== type
     )
       fail(node, 'Conflicting declared types for the field ' + name);
+    return slot;
   }
 
   function needsValue(cls: ClassRef, key: string, node: ts.Node) {
@@ -1582,11 +1596,21 @@ function lowerWith(
                 : undefined));
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
-        const declared = use(object, key, node, stated);
+        const declared = data(object, key, node, stated);
+        const owner =
+          kind === 'read' &&
+          type &&
+          !object.object?.union &&
+          !stated &&
+          (declared.sort === 'boolean' || isPlain(declared)) &&
+          methods.fieldTypeNode(type, key)
+            ? type
+            : undefined;
+        const slot = field(key, declared, node, owner);
         // Code that is not checked can change the map of another object that holds it, at any time, but not the field.
         if (declared.map && code && through) fail(node, `A ${declared.map.name} is unsupported in an invariant`);
         access(object, key, kind, node, mode);
-        return { object, key, declared };
+        return { object, key: slot, declared };
       }
       if (object.object?.sequence) fail(node, 'The elements of an array of records are unsupported');
       if (object.object?.view) {
