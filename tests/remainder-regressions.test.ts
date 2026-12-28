@@ -200,7 +200,8 @@ test.each(['x % 2', 'x % 0', 'x % -1', 'x % 1.5', 'x % x', '1 % x', '(x + 0.5) %
     // An int helps unless the other operand is a fraction.
     const hint = /^(?:x|1) % (?:-?\d|x)$/.test(returned) ? '. Declare x as int if it is always whole' : '';
     expect(report.diagnostics[0]?.message).toBe(
-      'Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1' + hint,
+      'Unsupported float64 remainder. Use x % 1 for a fraction or a positive integer literal after rounding to a safe integer' +
+        hint,
     );
   },
 );
@@ -259,3 +260,41 @@ export function big(n) { return n % 1n; }
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['Counter.next', 'Counter.once', 'big', 'int']);
 }, 60000);
+
+test('rounded seconds give a bounded remainder', async () => {
+  const code = remainder(
+    'Math.round(x) % 60',
+    'result >= 0 && result < 60',
+    'Number.isFinite(x) && x > 0 && x <= 2147483.647',
+  );
+  const report = await verify([source(code)]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+test.each([
+  [-120, -0],
+  [-0.5, -0],
+  [-61.4, -1],
+  [59.5, 0],
+  [61.4, 1],
+])('rounded remainder at %s preserves its sign', async (x, expected) => {
+  const code = remainder(
+    'Math.round(x) % 60',
+    'Object.is(result, ' + literal(expected) + ')',
+    'Object.is(x, ' + literal(x) + ')',
+  );
+  expect((await verify([source(code)])).verified).toEqual(['f']);
+});
+test('an unsafe rounded dividend is rejected', async () => {
+  const code = remainder('Math.round(x) % 60', 'result < 60', 'x === Infinity');
+  const report = await verify([source(code)]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('safe integer');
+});
+
+test.each(['round', 'floor', 'ceil', 'trunc'])('Math.%s remainder rejects the wrong sign', async (method) => {
+  const code = remainder(`Math.${method}(x) % 60`, 'result >= 0', 'x === -61');
+  const report = await verify([source(code)]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});

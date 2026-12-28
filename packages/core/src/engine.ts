@@ -3271,7 +3271,10 @@ class Execution {
               e.right.value > 0
             ) {
               const divisor = e.right.value;
-              const z = this.ctx.If(a.z.lt(0), a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
+              // The checked conversion preserves ordering. Ask the original
+              // float for its sign without expanding its projection to Int.
+              const negative = a.original ? a.original.lt(0) : a.z.lt(0);
+              const z = this.ctx.If(negative, a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
               return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {

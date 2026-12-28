@@ -486,6 +486,25 @@ export function binary(
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
     fail(node, `Invalid operands for ${op}`);
   }
+  // Prove that the rounded value is a safe integer before using integer
+  // remainder. Both conversions preserve the sign of zero.
+  if (
+    op === '%' &&
+    a.sort === 'float64' &&
+    a.expr.kind === 'math' &&
+    ['round', 'trunc', 'floor', 'ceil'].includes(a.expr.method) &&
+    b.expr.kind === 'literal' &&
+    typeof b.expr.value === 'number' &&
+    Number.isSafeInteger(b.expr.value) &&
+    b.expr.value > 1
+  ) {
+    const left: Expr = { kind: 'convert', target: 'number', operand: a.expr, loc: a.expr.loc };
+    const right: Expr = { kind: 'literal', value: b.expr.value, loc: b.expr.loc };
+    return {
+      sort: 'float64',
+      expr: { kind: 'convert', target: 'float64', operand: { kind: 'binary', op, left, right, loc }, loc },
+    };
+  }
   const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
   if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
     const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
@@ -493,7 +512,7 @@ export function binary(
     const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
     fail(
       node,
-      `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1` +
+      `Unsupported ${type} remainder. Use x % 1 for a fraction or a positive integer literal after rounding to a safe integer` +
         (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
     );
   }
