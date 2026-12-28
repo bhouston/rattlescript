@@ -147,7 +147,7 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 - a function that gets `this` through an argument list built at run time, or through `call` if the function comes from a list
 - a function or an object whose type is `any` that code accesses through several aliases
 - a callback that another object keeps under a dynamic key and calls before the constructor ends
-- a recursive call that changes only a callback or a value inside another object
+- recursion that changes a value inside another object or passes callbacks through several nested calls
 - a key that is only known at run time
 - code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
 

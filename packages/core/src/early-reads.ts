@@ -952,11 +952,16 @@ function walk(
       for (const one of type.types) readNear(node, one, key);
       return;
     }
-    const d = key === undefined ? undefined : type.getProperty(key)?.valueDeclaration;
-    if (!d || (wide && ts.isPropertyDeclaration(d) && isStaticMember(d))) return;
-    if (!(inChain(d) || undeclared.has(key!) || fits(type))) return;
+    if (key === undefined) return;
+    // A Map without type arguments and an untyped rest parameter give any. There is no
+    // declaration for the read, but this value is already known to lead to the object.
+    if (!(wide && type.flags & ts.TypeFlags.Any)) {
+      const d = type.getProperty(key)?.valueDeclaration;
+      if (!d || (wide && ts.isPropertyDeclaration(d) && isStaticMember(d))) return;
+      if (!(inChain(d) || undeclared.has(key) || fits(type))) return;
+    }
     const before = copy(set);
-    get(node, key!);
+    get(node, key);
     set = before;
   }
 
@@ -1270,10 +1275,17 @@ function walk(
       ({ value }) => !!value && isPresent(value, self, [...seen, symbol]),
     );
   }
+  // A tuple may supply several arguments. Its elements are possible aliases only,
+  // since even a list in a constant can be changed before the call.
+  const spreadValues = (list: ts.Expression, self: boolean) => {
+    const type = checker.getTypeAtLocation(list);
+    const size = checker.isTupleType(type) ? checker.getTypeArguments(type as ts.TypeReference).length : 1;
+    return Array<Known | undefined>(size).fill(leads([list], self));
+  };
   /** The arguments of a call. A default, or a list of other arguments before it, can take the place of one. */
   const passed = (args: ts.Expression[], self: boolean, runs: Run[] = []) =>
-    args.map((arg, i): Known | undefined => {
-      if (wide && ts.isSpreadElement(arg)) return leads([arg.expression], self);
+    args.flatMap((arg, i): Known | undefined | (Known | undefined)[] => {
+      if (wide && ts.isSpreadElement(arg)) return spreadValues(arg.expression, self);
       const value = valueOf(arg, self);
       const moved = args.slice(0, i).some(ts.isSpreadElement);
       const other = moved || (runs.some(({ code }) => code.parameters[i]?.initializer) && !isPresent(arg, self));
@@ -1331,10 +1343,10 @@ function walk(
       guess,
       checked,
     ].join();
-    // Follow recursive calls when another argument can lead to the object. A recursive
+    // A recursive call may see different arguments or captured values. A
     // call that is already being checked cannot establish that a field is set.
     const active = running.has(code);
-    if (active && (!wide || !args.some((arg) => isObject(arg) || arg === 'near'))) return;
+    if (active && !wide) return;
     const before = done.get(code)?.get(id);
     if (before) {
       set = active ? both(set, before.fields) : copy(before.fields);
@@ -1552,6 +1564,7 @@ function walk(
     const symbol = ts.isIdentifier(node) && resolveSymbol(node, checker);
     const d = symbol && symbol.valueDeclaration;
     if (!d || !(ts.isVariableDeclaration(d) || ts.isClassLike(d)) || names.has(symbol)) return;
+    remember(symbol, 'near');
     names.set(symbol, 'near');
     if (isShared(d)) escaped = true;
   }
@@ -1643,7 +1656,10 @@ function walk(
       const symbol = ts.isIdentifier(node.expression) && resolveSymbol(node.expression, checker);
       const local = symbol && symbol.valueDeclaration && ts.isVariableDeclaration(symbol.valueDeclaration);
       const leads = isObject(value) || value === 'near';
-      if (local && leads) names.set(symbol, 'near');
+      if (local && leads) {
+        remember(symbol, 'near');
+        names.set(symbol, 'near');
+      }
       if (wide && leads) keep(node.expression);
       visit(node.expression, self);
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
@@ -1697,7 +1713,7 @@ function walk(
   function applied(given: ts.Expression | undefined, self: boolean) {
     const list = given && unwrap(given);
     if (!wide || !list) return [];
-    return ts.isArrayLiteralExpression(list) ? passed([...list.elements], self) : [leads([list], self)];
+    return ts.isArrayLiteralExpression(list) ? passed([...list.elements], self) : spreadValues(list, self);
   }
 
   /** Implicit calls made by primitive conversion and iteration. Their stores are not certain. */
