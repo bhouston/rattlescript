@@ -1,0 +1,55 @@
+name: Self-verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.inventory.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check the certificate-backed helpers with the local action
+        uses: ./
+        with:
+          version: workspace
+          minimum-coverage: 100
+          args: --safe-integer --approved-contracts none --require-certificates
+          files: |
+            packages/core/src/verified-arithmetic.js
+            packages/core/src/verified-certificates.js
+            packages/core/src/verified-ranges.js
+      # The badge includes the entire core and CLI inventory, beyond the selected helpers.
+      - name: Verify all self-check contracts and measure declaration coverage
+        id: inventory
+        run: pnpm exec tsx scripts/check-core.ts
+
+  badge:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: badge
+      - uses: ./badge
+        with:
+          coverage: ${{ needs.verify.outputs.coverage }}
