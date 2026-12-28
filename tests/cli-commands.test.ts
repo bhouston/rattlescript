@@ -360,3 +360,41 @@ test('strict builds reject uncovered private helpers before emission', async () 
   writeFileSync(file, 'function helper(): bigint ensures result === 1n; {return 1n;}');
   expect(await run()).toSucceed();
 });
+
+test('suggest can print checked postconditions and loop clauses as JSDoc or JSON', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'bounds.ts');
+  writeFileSync(
+    file,
+    `export function limit(x: bigint, y: bigint): bigint {
+  if (x < y) return y;
+  return x;
+}
+/** @requires n >= 0n */
+export function scan(n: bigint): bigint {
+  let i = 0n;
+  while (i < n) i += 1n;
+  return i;
+}`,
+  );
+  const text = await cli.run(['suggest', '--ensures', file]);
+  expect(text).toSucceed();
+  expect(text.stdout).toContain(':1:1  limit: proved');
+  expect(text.stdout).toContain('/** @ensures result >= y */');
+  expect(text.stdout).not.toContain('@decreases');
+  const json = await cli.run(['suggest', '--ensures', '--loops', '--json', file]);
+  expect(json.json()).toMatchObject({
+    suggestions: [
+      { clauses: ['@ensures result >= y'] },
+      { clauses: ['@ensures x < y || result === x'] },
+      {
+        name: 'scan',
+        line: 8,
+        column: 3,
+        clauses: ['@invariant 0n <= i && i <= n', '@decreases n - i'],
+        status: 'proved',
+      },
+    ],
+  });
+});

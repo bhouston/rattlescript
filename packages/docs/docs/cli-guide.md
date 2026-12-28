@@ -6,7 +6,7 @@ The `rts` program has five commands. Three of them read your code and never run 
 | ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
 | [`rts check`](cli/rts-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
 | [`rts build`](cli/rts-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
-| [`rts suggest`](cli/rts-suggest.md)                   | Suggests a `@requires` for functions that have no contract.                | No             |
+| [`rts suggest`](cli/rts-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`rts explore-aliases`](cli/rts-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 | [`rts explore-numerics`](cli/rts-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
 
@@ -66,6 +66,8 @@ average.ts:2:10  average: Division by zero
   Suggestion  @requires count !== 0n
 1 suggestions, 0 not checked
 ```
+
+Use `rts suggest --ensures bounds.ts` for independently checked postconditions or `rts suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
 
 `suggest` needs at least one file. It writes nothing to disk, and no suggestion is used in a proof. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
 

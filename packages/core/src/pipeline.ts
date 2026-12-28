@@ -43,13 +43,23 @@ import { outsideStores } from './outside-stores.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
-import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
+import {
+  declaredName,
+  displayName,
+  statements as allStatements,
+  type Diagnostic,
+  type Fn,
+  type Location,
+  type ProofDiagnostic,
+} from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
 interface Collectors {
+  /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
+  loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
   tape?: ProofTape;
   pass?: ProofPass;
   review?: ReviewCase[];
@@ -877,6 +887,15 @@ async function checkProgram(
       config,
       collectors,
     );
+    if (collectors.loops)
+      for (const fn of group.functions) {
+        if (fn.expanded || fn.trusted) continue;
+        for (const s of allStatements(fn.body)) {
+          if (s.kind !== 'while' || !(s.inferred.invariant || s.inferred.decreases)) continue;
+          const at = parsedSource(s.loc.file)?.original({ ...s.loc, message: '' }) ?? s.loc;
+          collectors.loops(at, declaredName(fn.name), s.inferred.invariant, s.inferred.decreases);
+        }
+      }
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
