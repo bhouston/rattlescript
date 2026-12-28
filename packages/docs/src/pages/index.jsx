@@ -265,16 +265,9 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="comparison">
-          <h2 id="comparison">Which verifier can I use on my existing JavaScript?</h2>
-          <p>
-            Other tools check contracts in JavaScript and TypeScript too. The first rows show which of them read the
-            files you have. Each tool accepts a subset of its input language. For example, RattleScript can{' '}
-            <Link to="/docs/cli-guide#replay-a-counterexample">replay scalar counterexamples</Link> and read{' '}
-            <Link to="/docs/loop-invariants#keep-loop-annotations-in-a-separate-file">loop annotations in JSON</Link>{' '}
-            for TypeScript functions.
-          </p>
+          <h2 id="comparison">Compare JavaScript and TypeScript verifiers</h2>
           <p className={styles.scrollHint}>
-            Scroll sideways to compare all six tools <span aria-hidden="true">→</span>
+            Scroll for more tools <span aria-hidden="true">→</span>
           </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
             <table className={styles.comparison}>
