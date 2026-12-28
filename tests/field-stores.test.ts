@@ -837,6 +837,39 @@ test.each([
 });
 
 test.each([
+  'const o = { n: v(1) }; this.f = o.n;',
+  'const { n } = { n: v(1) }; this.f = n;',
+  'this.f = w().n;',
+  'this.f = typed().n;',
+])('checks a function result read from an object: %s', async (store) => {
+  const code = (result: string) => `${overloads}
+function v(a: any): any { return ${result}; }
+function w() { return { n: v(1) }; }
+function typed(): { n: number } { return { n: v(1) }; }
+export class Lamp {
+  f = 1;
+  fill(): void { ${store} }
+  /** @ensures result <= 0 || result >= 0 || result !== result */
+  read(): number { return this.f; }
+}`;
+  expect((await run({ 'main.ts': code("'a'") })).verified).not.toContain('Lamp.read');
+  expect((await run({ 'main.ts': code('1') })).verified).toContain('Lamp.read');
+});
+
+const lampWith = (declaration: string) => `class Q { ${declaration} }
+interface Box { readonly n: number }
+export class Lamp {
+  box: Box = { n: 1 };
+  fill(): void { this.box = { n: new Q().size }; }
+  /** @ensures result <= 0 || result >= 0 || result !== result */
+  read(): number { return this.box.n; }
+}`;
+test('checks an unset field inside an object that a field gets', async () => {
+  expect((await run({ 'main.ts': lampWith('size!: number') })).verified).not.toContain('Lamp.read');
+  expect((await run({ 'main.ts': lampWith('size = 1') })).verified).toContain('Lamp.read');
+});
+
+test.each([
   'const n = v(1); this.box = { n: n };',
   'const n = v(1); this.box = { n };',
   'const n = v(1); const b: Box = { n }; this.box = b;',
