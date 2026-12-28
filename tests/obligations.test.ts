@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-obligations-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -53,6 +53,19 @@ test('reports a contract tag with one wrong letter', async () => {
     expect(await messages(fixture(`/**\n${types} * @${tag} result > 0\n */\n${body}`))).toEqual([
       `4:4 Unknown contract tag @${tag}. Did you mean @ensures?`,
     ]);
+});
+
+test('reports a misspelled method tag once in either mode', async () => {
+  const path = fixture(`export class C {
+  /** @ensurs result === 1
+   * @returns {number}
+   * @ensures result === 1 */
+  m() { return 1; }
+}`);
+  const report = await verifyWithTests([path], join(dir, 'generated.js'));
+  expect(report.generation.reasons).toEqual([{ diagnostic: 0, reason: 'not-postcondition' }]);
+  for (const isolated of [false, true])
+    expect(await messages(path, isolated)).toEqual(['2:7 Unknown contract tag @ensurs. Did you mean @ensures?']);
 });
 
 test('reports a misspelled field permission', async () => {

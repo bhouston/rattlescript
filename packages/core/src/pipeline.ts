@@ -1078,6 +1078,8 @@ function atLoops(d: ProofDiagnostic, place: (at: ProofDiagnostic) => ProofDiagno
   return { ...mapped, loops, message: mapped.message.replace(/[\d, ]+$/, ' ' + lines) };
 }
 
+const diagnosticKey = ({ file, line, column, message }: Diagnostic) => JSON.stringify([file, line, column, message]);
+
 // Check classes with the isolated method checker and report positions in the
 // TypeScript source, not the generated JavaScript.
 async function checkClasses(
@@ -1354,11 +1356,18 @@ export async function analyze(
     assumptions?.push(...methods.assumptions);
     evidence?.push(...methods.evidence);
     tests?.cases.push(...methods.cases);
-    for (const { diagnostic: index, reason } of methods.reasons)
-      tests!.reasons.push({ diagnostic: index + diagnostics.length, reason });
+    // Both passes read the original JSDoc. Keep the first report of an annotation
+    // error, and index replay explanations against the reports we actually keep.
+    const reported = new Set(diagnostics.filter((d) => loaded.annotationErrors.has(d.file)).map(diagnosticKey));
+    const reasons = new Map(methods.reasons.map((item) => [item.diagnostic, item.reason]));
+    for (const [index, issue] of methods.diagnostics.entries()) {
+      if (reported.size && reported.has(diagnosticKey(issue))) continue;
+      const reason = reasons.get(index);
+      if (reason) tests!.reasons.push({ diagnostic: diagnostics.length, reason });
+      diagnostics.push(issue);
+    }
     verified.push(...methods.verified);
     throws.push(...methods.mayThrow);
-    diagnostics.push(...methods.diagnostics);
     total += methods.unchecked;
     for (const type of methods.unmodeled) unmodeled.add(type);
     for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
