@@ -110,7 +110,7 @@ test('honors renamed numeric imports in TypeScript', async () => {
   expect(report.diagnostics[0].counterexample).toEqual({ x: '255', $result: '256' });
 });
 
-test('reports unenforced local array and record ranges before lowering their initializers', async () => {
+test('reports unenforced local array and record ranges without storage checks', async () => {
   const report = await check(
     `
 import type { int, uint8 } from '@rattlescript/core';
