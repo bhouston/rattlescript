@@ -495,6 +495,39 @@ function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node
   return found;
 }
 
+// A standalone getter can depend on the types of the fields it reads, without
+// needing the type of every uninitialized field. Keep the whole dependency
+// when the receiver escapes, a key is computed or another class participates.
+function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
+  const unused = new Set<ts.Node>();
+  if (cls.heritageClauses || cls.typeParameters || ts.getDecorators(cls)?.length) return unused;
+  const fields = new Map<string, ts.TypeNode>();
+  for (const member of cls.members) {
+    if (
+      !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
+      !ts.isIdentifier(member.name) ||
+      ts.getDecorators(member)?.length
+    )
+      return unused;
+    if (ts.isPropertyDeclaration(member) && !member.initializer && member.type && !hasContractTag(member))
+      fields.set(member.name.text, member.type);
+  }
+  if (!fields.size) return unused;
+  visitAll(cls, (node) => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) fields.clear();
+    if (ts.isIdentifier(node) && !(ts.isPropertyDeclaration(node.parent) && node.parent.name === node))
+      fields.delete(node.text);
+    // The contract is still text here. A spelling with escapes may name any field.
+    if (ts.isJSDoc(node)) {
+      const text = node.getText();
+      if (text.includes('\\') || text.includes('[') || /\bthis\b(?!\s*\.)/.test(text)) fields.clear();
+      for (const name of fields.keys()) if (text.includes(name)) fields.delete(name);
+    }
+  });
+  for (const type of fields.values()) visitAll(type, (node) => unused.add(node));
+  return unused;
+}
+
 /** The given files with every file that they import, directly or not, also only for a type. */
 function withImports(program: ts.Program, paths: readonly string[]): Set<ts.SourceFile> {
   const checker = program.getTypeChecker();
@@ -687,6 +720,7 @@ export function untrustedStatements(
     const own = partsOf(user);
     // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
     const follows = ts.isClassDeclaration(user) && hasContractTag(user);
+    const unused = follows ? unusedFieldTypes(user) : undefined;
     visitAll(
       user,
       (node) => {
@@ -707,7 +741,11 @@ export function untrustedStatements(
           const { types, reach } = partsOf(statement);
           const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
           edge(reach, own.reach);
-          if (!exports) edge(follows ? reach : onlyType ? types : statement, user);
+          // Keep the public type and reach edges even for a field irrelevant to this getter.
+          if (!exports && !unused?.has(node)) {
+            edge(follows ? reach : onlyType ? types : statement, user);
+            if (!onlyType && ts.isClassDeclaration(statement)) edge(types, user);
+          }
           if (!inTypes) return;
           edge(types, own.types);
           if (!onlyType) edge(statement, own.types);

@@ -1206,3 +1206,29 @@ if (q) q.get = () => -1;`,
   expect((await run('null')).verified).toEqual(methods);
   expect((await run('n')).verified).not.toContain('B.other');
 });
+
+test('a getter can ignore a declaration conflict only on an unused field', async () => {
+  const run = (value: string, post = 'result === this.width') =>
+    check(
+      {
+        'tsconfig.json': config({ strict: true, skipLibCheck: true }),
+        'a.d.ts': 'interface Config { max: number }',
+        'b.d.ts': 'interface Config { max: number | undefined }',
+        'model.ts': `export class Surface {
+        width = 300;
+        config: Config | undefined;
+        /** @ensures ${post} */
+        get clientWidth(): number { return ${value}; }
+      }`,
+      },
+      {},
+      { numericMode: 'safe-integer' },
+    );
+  const ok = await run('this.width');
+  expect(ok.messages).toEqual([]);
+  expect(ok.verified).toHaveLength(1);
+  expect((await run('this.config?.max ?? 0')).messages.join()).toContain('TS2717');
+  expect(
+    (await run('this.width', 'this.config === undefined || result === this.config.max')).messages.join(),
+  ).toContain('TS2717');
+});
