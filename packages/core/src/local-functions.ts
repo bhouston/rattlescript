@@ -261,6 +261,15 @@ function active(lowering: Lowering): Set<Inner> {
 }
 
 const calls = new WeakMap<Lowering, Set<Inner>>();
+export function noteCall(lowering: Lowering, node: ts.CallExpression, fn: Inner) {
+  const root = lowering.outer ?? lowering;
+  const running = active(lowering);
+  // Even dead calls are lowered. A nested call counts only if its caller
+  // also has a path from the checked function.
+  const called = calls.get(root) ?? new Set<Inner>();
+  if (!unreached(node) && [...running].every((outer) => called.has(outer))) calls.set(root, called.add(fn));
+}
+
 /**
  * A comment in a function with a name is checked where a call lowers the body. In a function that nothing calls,
  * nothing would read it, and a false assertion would look checked. So it is an error there.
@@ -325,12 +334,8 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     node.arguments.some(ts.isSpreadElement)
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
-  const root = lowering.outer ?? lowering;
+  noteCall(lowering, node, fn);
   const running = active(lowering);
-  // Even dead calls are lowered. A nested call counts only if its caller
-  // also has a path from the checked function.
-  const called = calls.get(root) ?? new Set<Inner>();
-  if (!unreached(node) && [...running].every((outer) => called.has(outer))) calls.set(root, called.add(fn));
   if (running.has(fn))
     fail(
       node,
