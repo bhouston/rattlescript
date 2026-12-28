@@ -709,7 +709,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         [],
         (...field) => unsetField?.(...field),
       );
-      return found(cls, key, true);
+      return found(cls, key);
     });
   }
   if (!classes) diagnostics.push(...unlistedContracts(program, packs));

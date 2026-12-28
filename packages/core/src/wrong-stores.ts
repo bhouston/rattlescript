@@ -21,10 +21,8 @@ import type { Location } from './ir.js';
  * interface. Without a field, that of the invariants of the class.
  */
 export type WrongStore = (
-  type: ts.ClassDeclaration | ClassRef,
+  type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
   key?: string,
-  /** Leave out the stores that only the range of a numeric type forbids. */
-  anyNumber?: boolean,
 ) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
@@ -81,13 +79,13 @@ function reflections(source: ts.SourceFile) {
 }
 
 /** Whether an object is the prototype of a class. Each object has the fields itself, so a value there does not change them. */
-const isPrototype = (object: ts.Expression, checker: ts.TypeChecker) => {
+const prototypeClass = (object: ts.Expression, checker: ts.TypeChecker) => {
   const node = unwrap(object);
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'prototype') return false;
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'prototype') return;
   const symbol = checker.getSymbolAtLocation(node.expression);
   const cls = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   // A parameter of the type `typeof C` can have any object in its `prototype`.
-  return !!cls && !!(cls.flags & ts.SymbolFlags.Class);
+  return cls && cls.flags & ts.SymbolFlags.Class ? cls : undefined;
 };
 
 /** Whether an object is a constant that starts as an object literal and is not declared as an object of a class. */
@@ -169,6 +167,26 @@ export function wrongStores(
     if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
     return mismatch(checker.getTypeAtLocation(value), target);
   };
+  // A write to a prototype leaves an instance's own field alone. But in S.prototype.read()
+  // the method reads the prototype itself.
+  let receivers: Set<ts.Symbol> | undefined;
+  const unusedPrototype = (object: ts.Expression) => {
+    const cls = prototypeClass(object, checker);
+    if (!cls) return false;
+    if (!receivers) {
+      const used = new Set<ts.Symbol>();
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && isAccess(node.expression)) {
+          const receiver = prototypeClass(node.expression.expression, checker);
+          if (receiver) used.add(receiver);
+        }
+        ts.forEachChild(node, visit);
+      };
+      [...files, ...apart].forEach(visit);
+      receivers = used;
+    }
+    return !receivers.has(cls);
+  };
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type) => {
     const found: { node: ts.Node; object: ts.Expression; message: string }[] = [];
@@ -185,7 +203,7 @@ export function wrongStores(
       const value = placeValue(place);
       const call = ts.isCallExpression(place.node) || (ts.isObjectLiteralElementLike(place.node) && place.node.parent);
       const object = place.object as ts.Expression;
-      if (!call || (reflected(place.node.parent.parent) === 'assign' && isPrototype(object, checker))) continue;
+      if (!call || (reflected(place.node.parent.parent) === 'assign' && unusedPrototype(object))) continue;
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
@@ -196,7 +214,7 @@ export function wrongStores(
       const name = reflected(call);
       const [object, at, value, receiver] = call.arguments;
       if (!object || !at) continue;
-      if (name === 'assign' && !isPrototype(object, checker))
+      if (name === 'assign' && !unusedPrototype(object))
         for (const given of call.arguments.slice(1)) {
           // The names in a literal are found above, but a spread after such a name replaces its value.
           const entries = ts.isObjectLiteralExpression(given) ? [...given.properties] : [];
@@ -206,7 +224,7 @@ export function wrongStores(
           for (const from of copied) {
             const type = checker.getTypeAtLocation(from);
             for (const part of type.isUnion() ? type.types : [type]) {
-              const given = typeOf(part, key, from);
+              const given = typeOf(part, key, from) ?? part.getStringIndexType();
               if (given) add(call, object, given);
               const symbol = checker.getPropertyOfType(part, key);
               const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
@@ -264,7 +282,7 @@ export function wrongStores(
           (word) => word !== 'float64' && knownNumericType(word),
         ),
       );
-  return (given, key, anyNumber) => {
+  return (given, key) => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
@@ -284,12 +302,29 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const mayBe = (object: FieldChange['object']) =>
-      cls ? mayHold(object, cls, subclasses, checker) : shape!.fits(object);
+    const mayBe = (object: FieldChange['object']) => {
+      // A function reading an interface relies on stores through that same declaration.
+      if (!('file' in given) && ts.isInterfaceDeclaration(given))
+        return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
+      if (!cls) return shape!.fits(object);
+      if (mayHold(object, cls, subclasses, checker)) return true;
+      return !ts.isClassLike(object) && wrapper(object) && mayHold(unwrap(object), cls, subclasses, checker);
+    };
     for (const found of all)
       for (const store of found.stores) {
         const { source } = found;
-        if (!changes(store, key, checker) || !mayBe(store.object)) continue;
+        const dynamic =
+          store.key === undefined &&
+          ts.isElementAccessExpression(store.node) &&
+          !!(checker.getTypeAtLocation(store.node.argumentExpression).flags & ts.TypeFlags.String) &&
+          !checker.getTypeAtLocation(store.object).getStringIndexType();
+        if (!dynamic && !changes(store, key, checker)) continue;
+        if (!mayBe(store.object)) {
+          // A caller can pass a wider interface on to another one that no longer fits the class.
+          if (!target || !cls || !widerStore(store, key, target)) continue;
+          const through = checker.getTypeAtLocation(store.object);
+          if (through.isClass() || !outside.maySame(through, checker.getTypeAtLocation(cls))) continue;
+        }
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
         const misfits = (found.misfits ??= find(source));
         // The declared type of the base constructor can hide the actual base from TypeScript.
@@ -310,9 +345,18 @@ export function wrongStores(
               placeValue(store),
             )
           : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
+        const value = placeValue(store);
+        const hidden =
+          target &&
+          value &&
+          !ts.isClassLike(store.object) &&
+          (ts.isAssertionExpression(value) || wrapper(store.object) || dynamic)
+            ? mismatch(checker.getTypeAtLocation(unwrap(value)), target)
+            : undefined;
         const misfit =
           wrong ??
           override ??
+          hidden ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());
@@ -324,7 +368,6 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
-    if (anyNumber) return;
     const store =
       cls && numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
     if (store)
