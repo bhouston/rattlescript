@@ -92,6 +92,7 @@ test('a JavaScript file states and uses a lemma', async () => {
 test.each([
   ['with an assertion in the same comment', `/** @assert xs.length > 0\n   * @lemma ordered(xs, 0, xs.length - 1) */`],
   ['over several lines', `/**\n   * @lemma ordered(\n   *   xs, 0,\n   *   xs.length - 1);\n   */`],
+  ['twice in separate comments', `/** @lemma ordered(xs, 0, 0) */\n  /** @lemma ordered(xs, 0, xs.length - 1) */`],
   ['twice', `/** @lemma ordered(xs, 0, 0)\n   * @lemma ordered(xs, 0, xs.length - 1) */`],
 ])(
   'a use %s verifies',
@@ -378,7 +379,7 @@ test('an isolated function cannot use a lemma of a class or of another file', as
 }
 `;
   const inMethod = await isolated(javascript.replace('USE', good) + method);
-  expect(inMethod.verified).not.toContain('Box.one');
+  expect(inMethod.verified).toEqual(['ordered', 'spread']);
   expect(inMethod.problems.join()).toMatch(/@lemma is unsupported in a class/);
 }, 120_000);
 
@@ -485,3 +486,36 @@ export function gap(a: bigint, b: bigint): bigint {
   expect(built.gap(1n, 3n)).toBe(10n);
   expect(() => built.monotone(3n, 1n)).toThrow('precondition failed');
 }, 120_000);
+
+test.each([true, false])(
+  'successive lemma comments and loop clauses are all checked (isolated %s)',
+  async (isolated) => {
+    const checkUses = (x: string) =>
+      check(
+        `/**
+ * @lemma
+ * @param {bigint} n
+ * @requires n > 0n
+ * @ensures n >= 1n
+ */
+function positive(n) {}
+/** @returns {bigint}
+ * @ensures result === 1n */
+export function one() {
+  let i = 0n;
+  /** @lemma positive(${x}) */
+  /** @lemma positive(1n) */
+  /** @invariant 0n <= i && i <= 1n
+   * @decreases 1n - i */
+  while (i < 1n) { i++; }
+  return i;
+}`,
+        'js',
+        { isolated },
+      );
+    expect(await checkUses('1n')).toMatchObject({ verified: ['positive', 'one'], problems: [] });
+    const bad = await checkUses('0n');
+    expect(bad.verified).toEqual(['positive']);
+    expect(bad.problems.join()).toContain('Precondition failed');
+  },
+);

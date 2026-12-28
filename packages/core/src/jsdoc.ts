@@ -516,9 +516,11 @@ export function annotate(
       : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
-      // A method is lowered on its own, where no lemma is known.
-      if (project && match[1] === 'lemma' && inClass(at)) reject(at, '@lemma is unsupported in a class');
-      else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
+      // Report a lemma call in a method when lowering that method, so unrelated functions can still be checked.
+      if (project && match[1] === 'lemma' && inClass(at)) {
+        if (inBody(source, at)) unbound.add(at);
+        else reject(at, '@lemma is unsupported in a class');
+      } else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
     }
   }
   // Every problem by its position, so that one run lists them all.

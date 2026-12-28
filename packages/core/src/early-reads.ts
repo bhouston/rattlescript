@@ -161,11 +161,72 @@ function tested(node: ts.Node): boolean {
   if (!ts.isBinaryExpression(parent)) return false;
   const { kind } = parent.operatorToken;
   if (equal.includes(kind) || unequal.includes(kind)) return true;
+  if (
+    [
+      ts.SyntaxKind.LessThanToken,
+      ts.SyntaxKind.LessThanEqualsToken,
+      ts.SyntaxKind.GreaterThanToken,
+      ts.SyntaxKind.GreaterThanEqualsToken,
+    ].includes(kind)
+  )
+    return true;
   if (kind === AmpersandAmpersandToken) return tested(parent);
   // `this.x ??= 1`
   if (kind === ts.SyntaxKind.BarBarEqualsToken || kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
     return parent.left === node;
   return (kind === BarBarToken || kind === QuestionQuestionToken) && (parent.left === node || tested(parent));
+}
+
+/** A literal initial value and bound can settle the first test without simulating the loop. */
+function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
+  const { initializer, condition } = node;
+  if (!condition || condition.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (
+    !initializer ||
+    !ts.isVariableDeclarationList(initializer) ||
+    initializer.declarations.length !== 1 ||
+    !ts.isBinaryExpression(condition)
+  )
+    return false;
+  const { name, initializer: first } = initializer.declarations[0]!;
+  const { left, operatorToken, right } = condition;
+  if (
+    !ts.isIdentifier(name) ||
+    !first ||
+    !ts.isNumericLiteral(first) ||
+    !ts.isNumericLiteral(right) ||
+    !ts.isIdentifier(left) ||
+    !checker.getSymbolAtLocation(name) ||
+    checker.getSymbolAtLocation(name) !== checker.getSymbolAtLocation(left)
+  )
+    return false;
+  const start = Number(first.text);
+  const bound = Number(right.text);
+  return (
+    (operatorToken.kind === ts.SyntaxKind.LessThanToken && start < bound) ||
+    (operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken && start <= bound) ||
+    (operatorToken.kind === ts.SyntaxKind.GreaterThanToken && start > bound) ||
+    (operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken && start >= bound)
+  );
+}
+
+/** Use the declared parameter union. Flow narrowing can depend on an unset field. */
+function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean {
+  const { clauses } = node.caseBlock;
+  if (clauses.some(ts.isDefaultClause)) return true;
+  if (!ts.isIdentifier(node.expression)) return false;
+  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (!d || !ts.isParameter(d) || !ts.isConstructorDeclaration(d.parent) || d.questionToken || d.initializer || !d.type)
+    return false;
+  const type = checker.getTypeFromTypeNode(d.type);
+  if (!type.isUnion()) return false;
+  const keys = new Set<string | number>();
+  for (const c of clauses) {
+    if (!ts.isCaseClause(c)) continue;
+    if (ts.isStringLiteral(c.expression)) keys.add(c.expression.text);
+    if (ts.isNumericLiteral(c.expression)) keys.add(Number(c.expression.text));
+  }
+  return type.types.every((t) => (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value));
 }
 
 /** Whether the statements around an expression always calculate it, in code that `within` is the body of. */
@@ -914,7 +975,14 @@ function walk(
     }
     const key = typeof place === 'string' ? place : held.get(place)!;
     // A proof takes the field as set, so that the code behind the test seems to be unreachable.
-    const code = tested(node) && ts.findAncestor(node, ts.isClassElement);
+    const code =
+      tested(node) &&
+      ts.findAncestor(
+        node,
+        (n) =>
+          ts.isClassElement(n) ||
+          ((ts.isFunctionDeclaration(n) || ts.isVariableStatement(n)) && ts.isSourceFile(n.parent)),
+      );
     if (!code || checked || isChecked(code)) found ??= { node, key };
   };
   const readAll = (node: ts.Node) => fields.forEach((key) => read(node, key));
@@ -1736,6 +1804,7 @@ function walk(
   }
 
   function call(node: ts.CallExpression | ts.NewExpression, self: boolean) {
+    const sharedBeforeCall = escaped;
     const callee = unwrap(node.expression);
     // `f(...[a, b])` is `f(a, b)`.
     const args = [...(node.arguments ?? [])].flatMap((arg) =>
@@ -1838,7 +1907,23 @@ function walk(
     const d = checker.getResolvedSignature(node)?.declaration;
     // `Object.values(this)`
     const object = args[values.findIndex(isObject)];
-    if (object && d && platformFile(d.getSourceFile()) && readsArgument.test(callee.getText())) readAll(object);
+    if (object && d && platformFile(d.getSourceFile()) && readsArgument.test(callee.getText())) {
+      // JSON omits absent fields. Keep checking calls that can invoke user code through a hook or a nested object.
+      const plainJSON =
+        callee.getText() === 'JSON.stringify' &&
+        args.length === 1 &&
+        isThis(object) &&
+        ts.isExpressionStatement(node.parent) &&
+        !checked &&
+        !patched &&
+        !sharedBeforeCall &&
+        !replaced.has('toJSON') &&
+        !getters.size &&
+        instance &&
+        !instance.getProperty('toJSON') &&
+        instance.getProperties().every((p) => p.flags & ts.SymbolFlags.Method || isPlain(checker.getTypeOfSymbol(p)));
+      if (!plainJSON) readAll(object);
+    }
     const of = isAccess(callee) ? leads([callee.expression], self) : undefined;
     const place = d && ts.findAncestor(d, ts.isInterfaceDeclaration);
     if (
@@ -1848,19 +1933,34 @@ function walk(
       !place.name.text.startsWith('Weak')
     )
       for (const [i, value] of values.entries())
-        if (typeof value === 'object')
-          maybe(() => {
-            const name = isAccess(callee) && keyOf(callee);
-            const reduce = name === 'reduce' || name === 'reduceRight';
-            const callback =
-              wide && i === 0 && !reduce && isObject(values[1]) && !ts.isArrowFunction(value.code)
-                ? { ...value, self: true }
-                : value;
+        if (typeof value === 'object') {
+          const name = isAccess(callee) && keyOf(callee);
+          // A dense element of a fresh array guarantees at least one synchronous invocation.
+          const list = isAccess(callee) && callee.expression;
+          const definite =
+            i === 0 &&
+            name === 'forEach' &&
+            place.name.text === 'Array' &&
+            list &&
+            ts.isArrayLiteralExpression(list) &&
+            list.elements.some((e) => !ts.isOmittedExpression(e) && !ts.isSpreadElement(e)) &&
+            args.length === 1 &&
+            ts.isArrowFunction(value.code) &&
+            value.code === args[0] &&
+            !of;
+          const reduce = name === 'reduce' || name === 'reduceRight';
+          const callback =
+            wide && i === 0 && !reduce && isObject(values[1]) && !ts.isArrowFunction(value.code)
+              ? { ...value, self: true }
+              : value;
+          const invoke = () =>
             run(
               callback,
               value.code.parameters.map((_, j) => (wide && reduce && !j ? (values[1] ?? of) : of)),
             );
-          });
+          if (definite) invoke();
+          else maybe(invoke);
+        }
   }
 
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
@@ -2070,10 +2170,7 @@ function walk(
       else if (ts.isForStatement(node)) {
         next(node.initializer);
         next(node.condition);
-        loop(
-          () => [node.statement, node.incrementor].forEach(next),
-          !node.condition || node.condition.kind === ts.SyntaxKind.TrueKeyword,
-        );
+        loop(() => [node.statement, node.incrementor].forEach(next), enters(node, checker));
       } else {
         next((node as ts.WhileStatement).expression);
         if (wide && ts.isForOfStatement(node)) iterate(node.expression, self);
@@ -2109,7 +2206,7 @@ function walk(
         end = set;
       }
       breaks.pop();
-      if (clauses.some(ts.isDefaultClause)) set = states.reduce(both, end);
+      if (exhaustive(node, checker)) set = states.reduce(both, end);
       else set = both(before, states.reduce(both, end));
     } else if (ts.isTryStatement(node)) {
       const before = copy(set);

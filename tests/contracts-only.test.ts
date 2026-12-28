@@ -1013,3 +1013,102 @@ export function use(n: ReturnType<typeof helper>): number { return 1; }
     problems: [],
   });
 });
+
+test.each([
+  [
+    'a prototype used as receiver',
+    'Object.assign(Box.prototype, { n: VALUE });\nexport const f = () => Box.prototype.read();',
+  ],
+  [
+    'a callback',
+    'function v(): number { return VALUE; }\nfunction put(s: Box, f: () => number) { s.n = f(); }\nexport function fill(s: Box) { put(s, v); }',
+  ],
+  [
+    'an override',
+    'class A { get(): number { return 1; } }\nclass B extends A { override get(): number { return VALUE; } }\nfunction put(s: Box, a: A) { s.n = a.get(); }\nexport function fill(s: Box) { put(s, new B()); }',
+  ],
+  [
+    'a field initializer',
+    'class K { x = v(); }\nfunction v(): number { return VALUE; }\nexport function set(s: Box) { s.n = (new K() ?? null).x; }',
+  ],
+  ['a cast of the receiver', 'export function set(s: Box) { (s as any).n = VALUE; }'],
+  ['a cast of the value', 'export function set(s: Box) { s.n = VALUE as unknown as number; }'],
+  ['a dictionary', 'export function set(s: Box, patch: Record<string, TYPE>) { Object.assign(s, patch); }'],
+  ['entries', 'export function set(s: Box) { Object.assign(s, Object.fromEntries([["n", VALUE]])); }'],
+  [
+    'an object argument',
+    'function put(s: Box, o: { n: number }) { s.n = o.n; }\nexport function set(s: Box) { const o = { n: VALUE }; put(s, o); }',
+  ],
+  [
+    'two interfaces',
+    'function put(p: { n: number | null; e?: string }) { p.n = VALUE; }\nexport function set(s: Box) { const p: { n: number | null } = s; put(p); }',
+  ],
+])('checks a field changed through %s', async (_, code) => {
+  const source = (valid: boolean) => `export class Box {
+  n = 1;
+  e = 1;
+  /** @ensures result <= 0 || result > 0 || result !== result */
+  read(): number { return this.n; }
+}
+${code.replace('VALUE', valid ? '1' : 'null').replace('TYPE', valid ? 'number' : 'string')}
+`;
+  const wrong = await check({ 'a.ts': source(false) });
+  expect(wrong.verified).not.toContain('Box.read');
+  expect(wrong.problems).toContainEqual(contains('Field n is given a value of another type'));
+  expect((await check({ 'a.ts': source(true) })).verified).toEqual(['Box.read']);
+});
+
+test('a function reading an interface sees a wrong store through the same interface', async () => {
+  const source = (value: string) => `interface P { n: number }
+export function put(p: P) { p.n = ${value}; }
+/** @ensures result <= 0 || result > 0 || result !== result */
+export function read(p: P): number { return p.n; }`;
+  expect((await check({ 'a.ts': source('null') })).problems).toContainEqual(contains('Field n is given a value'));
+  expect((await check({ 'a.ts': source('2') })).verified).toEqual(['read']);
+});
+
+test('a function reading a class field needs the range to hold at stores', async () => {
+  const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+export class Byte { n: uint8 = 1; }
+export function put(p: Byte) { p.n = ${value}; }
+/** @ensures result <= 255 */
+export function read(p: Byte): number { return p.n; }`;
+  expect((await check({ 'a.ts': source(300) })).problems).toContainEqual(contains('can break the range'));
+  expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
+});
+
+test.each([
+  ["for (const k of ['e']) s[k] = null;", true],
+  ["for (const k of ['e','n']) s[k] = null;", false],
+  ["for (let k of ['e']) { k = 'n'; s[k] = null; }", false],
+  ['const p: Record<string, null> = { e: null }; Object.assign(s, p);', true],
+  ['const p: Record<string, null> = { n: null }; Object.assign(s, p);', false],
+  ['const p: Record<string, null> = { e: null }; p.n = null; Object.assign(s, p);', false],
+  ['const p: Record<string, null> = { ...{ n: null } }; Object.assign(s, p);', false],
+])('checks the possible keys of a dictionary write in %s', async (body, valid) => {
+  const text = `export class Box {
+  n = 1;
+  /** @ensures result <= 0 || result > 0 || result !== result */
+  read(): number { return this.n; }
+}
+export function change(s: Box) { ${body} }`;
+  const result = await check({ 'a.ts': text });
+  expect(result.verified, JSON.stringify(result.problems)).toEqual(valid ? ['Box.read'] : []);
+  if (!valid) expect(result.problems).toContainEqual(contains('Field n is given a value'));
+});
+
+test.each([true, false])(
+  'a numeric field is independent of the same name on the other side of the class (static %s)',
+  async (isStatic) => {
+    const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+export class Byte {
+  ${isStatic ? 'static ' : ''}n: uint8 = ${value};
+  ${isStatic ? '' : 'static '}n: number = 300;
+}
+type Same<T> = { [K in keyof T]: T[K] };
+/** @ensures result <= 255 */
+export function read(p: Same<${isStatic ? 'typeof ' : ''}Byte>): number { return p.n; }`;
+    expect((await check({ 'a.ts': source(300) })).problems).toContainEqual(contains('can break the range'));
+    expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
+  },
+);

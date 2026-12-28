@@ -328,7 +328,8 @@ function anyText(operand: Expr, kinds: Kind[]): Expr {
   const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
   const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
   const as = (sort: Scalar): Expr => {
-    const expr: Expr = { kind: 'convert', target: sort, operand: value, message: textOnly, loc };
+    const message = `Conversion to string requires a value of type ${kinds.map(kindOf).join(' | ')}`;
+    const expr: Expr = { kind: 'convert', target: sort, operand: value, message, loc };
     return toText({ sort, expr }, undefined!, () => {
       throw new Error('Expected a scalar');
     });
@@ -352,7 +353,7 @@ function anyText(operand: Expr, kinds: Kind[]): Expr {
 }
 
 /** `Number(x)` or `String(x)` of a value that can be anything. Only the engine knows whether it can be an object here. */
-export function convertAny(operand: Expr, to: 'float64' | 'string'): Expr {
+export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = false): Expr {
   const { loc } = operand;
   const value = operand.kind === 'var' ? operand : ({ kind: 'var', name: '__rattlescript_any', loc } as const);
   const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand: value, loc });
@@ -365,7 +366,7 @@ export function convertAny(operand: Expr, to: 'float64' | 'string'): Expr {
     toText(as(sort), undefined!, () => {
       throw new Error('Expected a scalar');
     });
-  const last: Expr = { kind: 'coerce', to, operand: value, loc };
+  const last: Expr = { kind: 'coerce', to, operand: value, loc, ...(primitive && { primitive: true }) };
   const results: [is: Expr, result: Expr][] =
     to === 'string'
       ? [
@@ -482,11 +483,15 @@ export function binary(
   }
   let sort = common(a.sort, b.sort, node, fail);
   if (sort === 'object' && op !== '===' && op !== '!==') fail(node, references);
-  if (a.object?.unsure || b.object?.unsure)
+  if (a.object?.unsure || b.object?.unsure) {
+    const ref = a.object?.unsure ? a.object : b.object!;
+    const name = ref.type?.name ?? ref.union?.map((type) => type.name).join(' | ') ?? 'this type';
     fail(
       node,
-      'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
+      'Cannot compare a value whose type may name a number, null or undefined by identity. ' +
+        `The verifier cannot establish that ${name} is an object type`,
     );
+  }
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {

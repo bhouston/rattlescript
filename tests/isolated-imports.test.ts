@@ -367,5 +367,8 @@ export class User {
 }`;
   const { verified, diagnostics } = await check({ 'top.js': top, 'base.js': middle, ...others, 'main.js': main });
   expect(verified).toEqual(valid ? ['User.m'] : []);
-  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|Other|a class expression)$/);
+  if (!valid)
+    expect(diagnostics[0]!.message).toMatch(
+      /^Top\.kind is overridden in (?:Sub|Other\. Other is a sibling of Base below Top|a class expression)$/,
+    );
 });

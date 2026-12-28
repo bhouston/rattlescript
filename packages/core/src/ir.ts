@@ -220,8 +220,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
   // runs code of that object, and a symbol has no number. `text` marks an operand that is a string: no code runs and
-  // nothing throws.
-  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true }
+  // nothing throws. For a primitive union the engine must prove object, function and symbol impossible.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true; primitive?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -266,6 +266,8 @@ export type Expr = { loc: Location } & (
       types?: TypeArguments;
       bind?: string;
       args: Expr[];
+      /** Evaluate an element index once at the first argument that reads the element. */
+      indices?: { name: string; value: Expr; at: number }[];
       callback?: { name: string; loc: Location };
       /** What the call passes to each parameter that is a function. */
       functions?: { [parameter: string]: FunctionArgument };
@@ -378,13 +380,15 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'apply':
       return { ...e, args: e.args.map((x) => f(x)) };
     case 'call': {
+      const indices = e.indices?.map((index) => ({ ...index, value: f(index.value) }));
       const args = e.args.map((x) => f(x));
-      if (!e.functions) return { ...e, args };
+      const call = { ...e, args, ...(indices && { indices }) };
+      if (!e.functions) return call;
       const functions = Object.entries(e.functions).map(([name, given]) => [
         name,
         'body' in given ? { ...given, body: f(given.body) } : given,
       ]);
-      return { ...e, args, functions: Object.fromEntries(functions) };
+      return { ...call, functions: Object.fromEntries(functions) };
     }
     case 'elements':
     case 'fresh':

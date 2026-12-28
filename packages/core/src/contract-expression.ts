@@ -236,6 +236,21 @@ export interface BodyComment {
   end?: true;
 }
 
+// A proof can invoke several lemmas before the same statement, including before a loop's invariants.
+// TypeScript supplies only the final comment. Read the preceding lemma calls in source order too.
+function statementClauses(node: ts.Node) {
+  const tags = ts.getJSDocTags(node);
+  if (!tags.some(({ tagName }) => statementTags.includes(tagName.text) || loopMarkers.includes(tagName.text)))
+    return tags;
+  const { jsDoc = [] } = node as ts.Node & { jsDoc?: ts.JSDoc[] };
+  const calls: ts.JSDocTag[] = [];
+  for (const doc of jsDoc.slice(0, -1)) {
+    if (!doc.tags?.length || !doc.tags.every((t) => t.tagName.text === 'lemma')) calls.length = 0;
+    else calls.push(...doc.tags);
+  }
+  return [...calls, ...tags];
+}
+
 /**
  * The comments that state something in the body of a function, method or variable with an arrow function, in the order
  * of the places where their calls go. Those in a function inside that body are read too: each becomes the call that
@@ -254,7 +269,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     if (ts.isClassLike(node)) return;
     const loop = ts.isIterationStatement(node, false) && node;
     if (loop || placed(node)) {
-      const tags = ts.getJSDocTags(node);
+      const tags = statementClauses(node);
       const assertions = placed(node) ? tags.filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
       if (assertions.length) found.push({ node, tags: assertions });
       const clauses = tags.filter(({ tagName }) => loopMarkers.includes(tagName.text));
@@ -312,7 +327,7 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   const loop = ts.isIterationStatement(node, false);
   const callback = reduceCallback(node);
   let measured = false;
-  const before = loop || callback || placed(node) ? ts.getJSDocTags(node) : [];
+  const before = callback ? ts.getJSDocTags(node) : loop || placed(node) ? statementClauses(node) : [];
   for (const tag of [...before, ...endAssertions(node)]) {
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))

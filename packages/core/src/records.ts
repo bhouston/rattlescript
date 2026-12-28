@@ -2,6 +2,7 @@ import ts from 'typescript';
 import {
   classProblem,
   fieldProblem,
+  interfaceStore,
   isClassField,
   memberName,
   missingMember,
@@ -690,6 +691,10 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
+  if (ts.isPropertySignature(prop) && ts.isInterfaceDeclaration(prop.parent)) {
+    const wrong = interfaceStore(prop.parent, name, checker);
+    if (wrong) unsupported(prop, wrong);
+  }
   const missing = missingMember(prop, checker);
   if (missing) unsupported(prop, `The object can be one of a class that leaves ${name} without a value. ${missing}`);
   const propType = indexed?.type ?? typeOf(prop as Data);

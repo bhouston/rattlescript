@@ -164,3 +164,21 @@ export function wrong(x: float32): float32 { return x; }
   expect(verified).toEqual(['whole', 'single', 'sum', 'now']);
   expect(message.split('\n')).toEqual(['Calls inside contracts are unsupported', 'Postcondition failed']);
 });
+
+test('constructing a Date preserves a reading of the clock', async () => {
+  const run = (body: string) =>
+    check(
+      `/** @ensures result === true */
+    export function f(): boolean { ${body} }`,
+      { isolated: false, name: 'clock.ts' },
+    );
+  expect(await run('const t = Date.now(); return new Date(t).getTime() === t;')).toEqual({
+    verified: ['f'],
+    message: '',
+  });
+  expect(await run('const d = new Date(Date.now()); return !isNaN(d.getTime());')).toEqual({
+    verified: ['f'],
+    message: '',
+  });
+  expect(await run('const t = Date.now(); return new Date(t).getTime() === Date.now();')).toEqual(failed);
+});

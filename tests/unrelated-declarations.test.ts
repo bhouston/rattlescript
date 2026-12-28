@@ -1253,6 +1253,60 @@ export class User {
       expect((await run({ 'a.ts': based, 'b.ts': loud(code, 'Base') })).verified).toEqual(['Counter.get', 'User.use']);
   });
 
+  const invariant = based
+    .replace('export class Counter', '/** @invariant this.x >= 0 */\nexport class Counter')
+    .replace('extends Base {', 'extends Base {\n  x = 0;\n  constructor() { super(); }');
+  test.each([
+    'const registry = { P };\nclass O extends registry.P',
+    'const registry = { Z: P };\nclass O extends registry.Z',
+    'class K { static readonly Z = P };\nclass O extends K.Z',
+    'const mix = function (X: typeof Base) { return class extends X {}; };\nclass O extends mix(P)',
+    'const m1 = (X: typeof Base) => class extends X {};\nconst m2 = (X: typeof Base) => class extends m1(X) {};\nclass O extends m2(P)',
+  ])('follows the argument of an indirect base in %s', async (code) => {
+    const files = (value: string) => ({
+      'a.ts': based,
+      'b.ts': wide(`const P = ${value};\n${code} { ${get} }`),
+    });
+    expect((await run(files('Base'))).verified).toEqual(['Counter.get', 'User.use']);
+    expect((await run(files('Counter'))).verified).toEqual(['Counter.get']);
+    const changes = (value: string) =>
+      run({ 'a.ts': invariant, 'b.ts': wide(`const P = ${value};\n${code} { x = -1; }`) });
+    expect((await changes('Base')).verified).toContain('Counter.get');
+    expect((await changes('Counter')).verified).not.toContain('Counter.get');
+  });
+
+  test.each([
+    ['let Q = Base;', 'Q'],
+    ['class Q { constructor() { return new Counter(); } }', 'Q'],
+    ['const swap = (): any => Counter; @swap class Q {}', 'Q'],
+    ['const o = { P: Base }; o.P = Counter;', 'o.P'],
+    ['const o = { P: Base }; const alias = o; alias.P = Counter;', 'o.P'],
+    ['class K { static readonly Z = Base } Object.assign(K, {Z: Counter});', 'K.Z'],
+  ])('explains an unknown base after %s', async (code, base) => {
+    const files = {
+      'a.ts': invariant,
+      'b.ts': wide(`${code}\nclass O extends ${base} { x = -1; ${get} }`),
+    };
+    const { messages } = await run(files);
+    expect(messages.join('\n')).toContain(`The code does not show which class ${base} is, the base of O`);
+    expect(messages.some((m) => m.includes('Cannot use the invariant of Counter') && m.includes('the base of O'))).toBe(
+      true,
+    );
+  });
+
+  test('explains why a sibling override matters', async () => {
+    const receiver = 'export class M extends Counter { private brand = 1; }\n';
+    const files = {
+      'a.ts': counter
+        .replace('export class User', receiver + 'export class User')
+        .replaceAll('c: Counter', 'c: M')
+        .replace('{Counter}', '{M}'),
+      'b.ts': `${load}export class D extends Counter { ${get} }`,
+    };
+    const { messages } = await run(files);
+    expect(messages.join('\n')).toContain('D is a sibling of M below Counter');
+  });
+
   test('that comes from a constant of another module', async () => {
     const other = (cls: string) => wide(`export const B: typeof Base = ${cls};\nexport default ${cls} as typeof Base;`);
     for (const from of ["import { B } from './b.js';", "import B from './b.js';"]) {

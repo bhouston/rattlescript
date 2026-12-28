@@ -674,6 +674,8 @@ class Execution {
     return this.ctx.If(x.ge(min).and(x.le(max)), x, this.ctx.Int.val(min));
   }
   // Optimization hint only. We still guard each rewrite with the predicate.
+  // Use executable isInteger guards for later comparisons. Preconditions on loop limits use the loop encoding.
+  private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
   /** The array parameters that something reads. */
@@ -1372,7 +1374,10 @@ class Execution {
     const id = this.fresh++;
     if (!this.wholeTimes) return fp.dateTime(this.ctx.Float.const('parsed' + id, this.ctx.Float.sort64()));
     const z = this.ctx.Int.const('#time' + id);
-    return fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime });
+    return {
+      ...fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime }),
+      time: true,
+    };
   }
 
   /** The time value of a Date that the function makes, after a setter. */
@@ -1461,6 +1466,8 @@ class Execution {
     if (value.views.string) time = choose('string', this.someTime());
     const number = value.views.number as fp.FloatTerm | undefined;
     if (!number) return time;
+    // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
+    if (number.time) return this.ctx.isIntVal(value.tag) ? number : choose('number', number);
     const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
@@ -1843,7 +1850,8 @@ class Execution {
       else refuse(numberOnly, 'string', 'bigint');
       return this.unread(e.to, e.loc, env, path);
     }
-    if (!this.runs(e.operand)) refuse(code, 'object', 'function');
+    if (e.primitive) refuse(numberOnly, 'object', 'function', 'symbol');
+    else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
     return result;
@@ -2386,6 +2394,7 @@ class Execution {
     const arrays: typeof caller = new Map();
     const { params } = fn;
     const argument = (x: Expr, i: number): AnyTerm | Coll => {
+      for (const index of e.indices ?? []) if (index.at === i) env.set(index.name, evaluate(index.value));
       const param = params[i];
       if (param && isCollection(param.sort)) {
         // The callee cannot keep the collection, so it reads the current state.
@@ -2409,6 +2418,7 @@ class Execution {
     // Only these and the fields of a record can be written in another order than the parameters.
     const more = e.args.length > params.length;
     const args = fn.records || more ? this.inOrder(e.args, argument).slice(0, params.length) : e.args.map(argument);
+    for (const index of e.indices ?? []) env.delete(index.name);
     // JavaScript finds the method through the object, so null throws also if the body reads no field of it.
     const [receiver] = e.args;
     if (params[0]?.name === 'this' && !(receiver!.kind === 'var' && receiver!.name === 'this'))
@@ -2522,7 +2532,7 @@ class Execution {
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
     if (intrinsicCanThrow(e)) return true;
-    if (e.kind === 'coerce' && !e.text) return true;
+    if (e.kind === 'coerce' && !e.text && !e.primitive) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {
@@ -3182,7 +3192,7 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checked(x.z)) return bool(test);
+              if (!this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
               const left = a.integer?.z ?? this.project(a.z);
               const right = b.integer?.z ?? this.project(b.z);
               const exact = compareIntegers(e.op, left, right);
@@ -3194,7 +3204,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (result) this.loopLimits.from(e.op, result.z, [a, b]);
+          if (result && this.loopLimits.from(e.op, result.z, [a, b])) this.eager = true;
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
             a.integer &&
@@ -3382,6 +3392,8 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
+            if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
+              this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
@@ -5083,7 +5095,7 @@ class Execution {
       free,
       parsed,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
-      hasGuardedIntegers: this.checkedIntegers.size > 0,
+      hasGuardedIntegers: this.checkedIntegers.size > 0 || this.integerTests.size > 0,
       guardedCalls: this.guardedCalls,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
@@ -5237,6 +5249,18 @@ function escaping(body: Stmt[]): Stmt[] {
 const intrinsicCanThrow = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'encodeURIComponent') ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+
+// Projecting a float into integer arithmetic helps an upcoming conversion but can make
+// unrelated floating-point proofs (for instance, division by a schema field) much harder.
+const narrowing = new WeakMap<Fn, boolean>();
+function narrowsNumbers(fn: Fn) {
+  const known = narrowing.get(fn);
+  if (known !== undefined) return known;
+  const narrows = (e: Expr): boolean => (e.kind === 'convert' && e.target === 'number') || children(e).some(narrows);
+  const found = [...statements(fn.body)].some((s) => expressions(s).some(narrows));
+  narrowing.set(fn, found);
+  return found;
+}
 
 const intrinsicRaises = (e: Expr): boolean => intrinsicCanThrow(e) || children(e).some(intrinsicRaises);
 

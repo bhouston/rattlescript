@@ -1442,19 +1442,36 @@ export class Methods {
           if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
   }
 
+  private sibling(
+    owner: ts.ClassDeclaration,
+    receiver: ts.ClassDeclaration,
+    other: ts.ClassLikeDeclaration,
+    direct = false,
+  ) {
+    if (!other.name || !receiver.name || !owner.name || includesClass([owner, receiver], other)) return '';
+    const base = this.lineage(receiver)[1];
+    if (!base || !includesClass([owner], base)) return '';
+    const parent = !direct && this.lineage(other)[1];
+    if (!direct && (!parent || !includesClass([owner], parent))) return '';
+    return `. ${other.name.text} is a sibling of ${receiver.name.text} below ${owner.name.text}`;
+  }
+
   /**
    * The subclasses of `owner` in the other files of the check that declare one of its members again. Throws if the
    * contracts of one cannot be compared.
    */
-  private overriders(owner: ts.ClassDeclaration, key: string) {
-    return (this.checked?.overridden?.(owner, key) ?? []).flatMap(({ file, name, problem }) => {
+  private overriders(owner: ts.ClassDeclaration, key: string, receiver = owner) {
+    return (this.checked?.overridden?.(owner, key) ?? []).flatMap(({ file, name, problem, direct }) => {
       const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
       const other = this.read(form).statements.find(
         (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
       );
       const bases = other ? this.lineage(other) : [];
       if (!other || problem || !includesClass(bases, owner))
-        throw new Error(problem ?? `${owner.name?.text}.${key} is overridden in ${name}`);
+        throw new Error(
+          (problem ?? `${owner.name?.text}.${key} is overridden in ${name}`) +
+            (other ? this.sibling(owner, receiver, other, direct) : ''),
+        );
       return other;
     });
   }
@@ -1472,11 +1489,13 @@ export class Methods {
     const label = `${cls.name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
     const all = [...this.subclasses(cls, ({ members }) => members.some(declares), receiver)];
-    for (const other of this.overriders(cls, key)) if (!includesClass(all, other)) all.push(other);
+    for (const other of this.overriders(cls, key, receiver)) if (!includesClass(all, other)) all.push(other);
     return all.map((other) => {
       const reject = (reason = ''): never => {
         const name = other.name?.text.replace(/\$$/, '') ?? 'a class expression';
-        throw new Error(`${label} is overridden in ${name}${reason && ', ' + reason}`);
+        throw new Error(
+          `${label} is overridden in ${name}${reason && ', ' + reason}${this.sibling(cls, receiver, other)}`,
+        );
       };
       if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
       const own = other.members.filter(declares);

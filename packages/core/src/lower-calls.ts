@@ -55,6 +55,7 @@ import {
   hasCall,
   isUndefined,
   marker,
+  narrowTo,
   once,
   parameterName,
   type Lowering,
@@ -703,6 +704,25 @@ export function functionCall(
     return wide || { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
   };
   const names = (e: Expr): string[] => [...('name' in e ? [e.name] : []), ...children(e).flatMap(names)];
+  // A supplied argument can still be undefined. A later default reads the same
+  // substituted value as the callee, and a null argument never takes the default.
+  const supplied = (i: number, arg: ts.Expression, given: Typed, sort: Sort): Expr => {
+    const { base, null: nil } = sortParts(sort);
+    if (!defaults[i] || (given.sort !== 'unknown' && !sortParts(given.sort).undefined))
+      return convert(given, sort, arg);
+    const maybe = nullable(base, { null: nil, undefined: true });
+    const value = { sort: maybe, expr: convert(given, maybe, arg) };
+    return once(lowering, value, (read) => ({
+      sort,
+      expr: {
+        kind: 'conditional',
+        loc,
+        test: { kind: 'binary', op: '===', left: read.expr, right: { kind: 'literal', value: undefined, loc }, loc },
+        yes: defaultOf(i),
+        else: narrowTo(read, sort).expr,
+      },
+    })).expr;
+  };
   // The default of a parameter that the call leaves out. It can read the parameters before it. Each of them gets a
   // name or a literal of the caller, or its own default, so that nothing is evaluated twice.
   const defaultOf = (i: number): Expr => {
@@ -733,7 +753,7 @@ export function functionCall(
         };
       const given = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
       if (given.expr.kind !== 'literal' && (given.expr.kind !== 'var' || given.expr.guard)) return refuse();
-      return { sort: own, expr: convert(given, own, arg) };
+      return { sort: own, expr: supplied(j, arg, given, own) };
     };
     const visit = (part: ts.Node): void => {
       const id = ts.isPropertyAccessExpression(part) ? part.expression : part;
@@ -757,6 +777,9 @@ export function functionCall(
       for (const [part] of reads) lowering.updates.delete(part);
     }
   };
+  // The call must stay outermost for an array or object result. A previous field of a literal can
+  // also have a check of its own. Evaluate these indices with the arguments, in source order.
+  const indices = new Map<ts.Expression, { name: string; value: Expr }>();
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
     if (functionTypes[input]) return [];
@@ -812,6 +835,18 @@ export function functionCall(
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
+    if (lowering.nullable && arg && shape) {
+      for (const part of objectsIn(lowering, arg, shape.sort as Shape)) {
+        const object = armOf(lowering, part);
+        if (!ts.isElementAccessExpression(object) || object.questionDotToken || !ts.isIdentifier(object.expression))
+          continue;
+        const index = indexCall(lowering, object);
+        if (!index || !checker.isArrayType(checker.getTypeAtLocation(object.expression))) continue;
+        const name = lowering.freshCallbackBinding();
+        indices.set(index, { name, value: lowering.expected(index, scope, mode, 'number') });
+        lowering.updates.set(index, { sort: 'number', expr: { kind: 'var', name, loc: location(index) } });
+      }
+    }
     if (shape?.nil) {
       const given = arg ?? defaults[i];
       if (given) checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
@@ -848,8 +883,19 @@ export function functionCall(
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) return [arrayValues(arg, sort, input)];
-    const value = lowered.get(arg);
-    return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
+    const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
+    return [supplied(i, arg, value, sort)];
+  });
+  const passed = [...args, ...unread];
+  const bindings = [...indices].map(([index, { name, value }]) => {
+    lowering.updates.delete(index);
+    const at = passed.reduce(
+      (first, arg, i) =>
+        names(arg).includes(name) && (first < 0 || byPlace(arg.loc, passed[first]!.loc) < 0) ? i : first,
+      -1,
+    );
+    if (at < 0) fail(index, 'Store this index in a const before the call');
+    return { name, value, at };
   });
   if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
   if (target.fn.recordResult && !use.bind) fail(node, unbound);
@@ -860,7 +906,8 @@ export function functionCall(
       kind: 'call',
       name: target.fn.name,
       ...(types && { types }),
-      args: [...args, ...unread],
+      args: passed,
+      ...(bindings.length && { indices: bindings }),
       ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
       ...(callback && { callback }),
       ...(functions.length && { functions: Object.fromEntries(functions) }),

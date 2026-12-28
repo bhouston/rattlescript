@@ -1929,3 +1929,51 @@ test.each([
   expect((await run('')).diagnostics.map((d) => d.message).join('\n')).toMatch(early);
   expect((await run('this.x=a;')).verified).toContain('C.read');
 });
+
+test.each([
+  ['a counted loop', 'for (let i = 0; i < 3; i++) this.x = i;'],
+  ['a nonempty list', '[1, 2].forEach(i => { s.x = i; });'],
+  ['an exhaustive switch', "switch (k) { case 'a': this.x = 1; break; case 'b': this.x = 2; break; }"],
+])('accepts a store guaranteed by %s', async (_, body) => {
+  const result = await check(
+    typed('const s = this; ' + body + ' this.y = this.x; this.x = a;', '', '', '', ", k: 'a' | 'b'"),
+    { ext: 'ts' },
+  );
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+});
+
+test.each([
+  'for (let i = 3; i < 3; i++) this.x = i;',
+  'for (let i = 0; a < 3; i++) this.x = i;',
+  '[, ,].forEach(() => { this.x = 1; });',
+  '[...[]].forEach(() => { this.x = 1; });',
+  '[1].forEach(i => { if (i > 1) this.x = i; });',
+  "switch (k) { case 'a': this.x = 1; break; }",
+  "switch (k) { case 'a': this.x = 1; break; case 'b': break; }",
+])('still rejects a store that may be skipped in %s', async (body) => {
+  const result = await check(typed(body + ' this.y = this.x; this.x = a;', '', '', '', ", k: 'a' | 'b'"), {
+    ext: 'ts',
+  });
+  expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
+
+test.each(['if (this.x > a) this.x = 1;', 'has(this);'])('accepts an unchecked comparison in %s', async (body) => {
+  const result = await check(typed(body + ' this.y = a; this.x = a;', '', 'const has = (c: C) => c.x !== undefined;'), {
+    ext: 'ts',
+  });
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+});
+
+test('an optional switch parameter can skip every case', async () => {
+  const body = "switch (k) { case 'a': this.x = 1; break; case 'b': this.x = 2; break; } this.y = this.x; this.x = a;";
+  const result = await check(typed(body, '', '', '', ", k?: 'a' | 'b'"), { ext: 'ts' });
+  expect(result.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
+
+test('JSON omits unset fields but can invoke a serialization hook', async () => {
+  const run = (members: string) =>
+    check(typed('this.y = 1; JSON.stringify(this); this.x = a;', members), { ext: 'ts' });
+  expect((await run('')).verified).toContain('C.read');
+  const bad = await run('toJSON() { this.y = this.x; return {}; }');
+  expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
