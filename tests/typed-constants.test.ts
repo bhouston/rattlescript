@@ -184,8 +184,13 @@ test.each([
     `${names}/** @ensures ${post} */\nexport const f: (${param}) => number = ${own};\n${more}`;
   const inside = 'result >= 0 && result <= 255 && Number.isInteger(result)';
   const type = param.slice(param.indexOf(':') + 2);
-  const call = (arg: string) =>
-    code(inside, undefined, `export function g(n: int): number { const k: ${type} = ${arg}; return f(k); }`);
+  // The range belongs to f's parameter. Keep the local wide to exercise the check at the call.
+  const call = (arg: string, local = type.replace('uint8', 'int')) =>
+    code(inside, undefined, `export function g(n: int): number { const k: ${local} = ${arg}; return f(k); }`);
+  expect(await check(call('[n]', type))).toEqual({
+    verified: ['f'],
+    messages: [expect.stringContaining('cannot enforce the range of uint8')],
+  });
   expect(await check(call(none === '[null]' ? none : '[7]'))).toEqual(ok('f', 'g'));
   expect(await check(call('[n]'))).toMatchObject({ verified: ['f'], messages: ['Precondition failed calling f'] });
   if (none !== '[null]') expect(await check(call('[7]').replace('f(k)', `f(${none})`))).toEqual(ok('f', 'g'));
