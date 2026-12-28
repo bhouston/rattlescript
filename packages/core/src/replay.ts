@@ -7,13 +7,29 @@ import type { Options } from './verify.js';
 
 /** The original diagnostic remains authoritative, including when the run cannot reproduce it. */
 export type ReplayObservation =
-  | { status: 'confirmed' | 'not-reproduced'; actual: string }
-  | { status: 'precondition-failed' | 'timeout' }
-  | { status: 'skipped' | 'error' | 'threw'; reason: string };
+  | {
+      /** Whether the actual return value violated the failed clause. */
+      status: 'confirmed' | 'not-reproduced';
+      /** Node's display of the returned value, preserving bigint and negative zero. */
+      actual: string;
+    }
+  | {
+      /** The input was outside the contract or the child exceeded its time limit. */
+      status: 'precondition-failed' | 'timeout';
+    }
+  | {
+      /** Unsupported replay, harness failure or an exception from the function. */
+      status: 'skipped' | 'error' | 'threw';
+      /** Skip code or the error observed during execution. */
+      reason: string;
+    };
 
 export interface ReplayReport extends Report {
   /** One observation per diagnostic, in the same order. */
-  replays: (ReplayObservation & { diagnostic: number })[];
+  replays: (ReplayObservation & {
+    /** Zero-based index in the report's diagnostics. */
+    diagnostic: number;
+  })[];
 }
 
 type Plan = ReturnType<typeof replayPlan>;
