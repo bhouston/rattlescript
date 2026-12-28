@@ -2,10 +2,10 @@ import ts from 'typescript';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { builtIn } from './extensions.js';
+import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
-import { memberKey, storing, wrapper } from './module-writes.js';
-import { mayDerive } from './patches.js';
+import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
+import { derivedClasses, mayDerive } from './patches.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -23,7 +23,7 @@ interface Context {
   /** Why `new` can leave a field without a value. */
   unset: UnsetField;
   /** The parameters and variables that the code gives such a field, each with the reason. */
-  passed: ReadonlyMap<ts.Symbol, string>;
+  passed: ReturnType<typeof unsetNames>;
 }
 
 /** The variable of a name, also in `{ n }`. */
@@ -125,6 +125,9 @@ function results(
   if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
   const property = literalProperty(value, checker);
   if (property) return inner(property);
+  const field = fieldRead(value, checker)?.symbol?.valueDeclaration;
+  if (field && ts.isPropertyDeclaration(field) && field.initializer)
+    return [{ value, defined, awaited }, ...inner(field.initializer)];
   // A declared result type hides the initializer of a property in `make().n`.
   const object = fieldRead(value, checker)?.object;
   if (object && ts.isCallExpression(object)) return [{ value, defined, awaited }, ...within(object)];
@@ -293,6 +296,15 @@ export function unsetField(
   return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name);
 }
 
+// Elements of a fixed argument list, including a tuple written as `[x] as const`.
+function items(value: ts.Expression, checker: ts.TypeChecker) {
+  const node = unwrap(value);
+  if (ts.isArrayLiteralExpression(node)) return node.elements;
+  const variable = ts.isIdentifier(node) && nameSymbol(node, checker)?.valueDeclaration;
+  const list = variable && ts.isVariableDeclaration(variable) && variable.initializer && unwrap(variable.initializer);
+  return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
+}
+
 /** Why a value can be undefined because it comes from a field without a value. */
 function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
   const { checker, passed } = context;
@@ -302,9 +314,22 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
         const nested = unsetSource(item, context, seen);
         if (nested) return nested;
       }
+    const access = ts.isNonNullExpression(read) ? read.expression : read;
+    if (ts.isElementAccessExpression(access) && ts.isNumericLiteral(access.argumentExpression)) {
+      const index = Number(access.argumentExpression.text);
+      const item = items(access.expression, checker)?.[index];
+      const rest = ts.isIdentifier(access.expression) && nameSymbol(access.expression, checker);
+      const message = item ? unsetSource(item, context, seen) : rest && passed.members.get(rest)?.get(String(index));
+      if (message) return message;
+    }
     const name = ts.isIdentifier(read) && nameSymbol(read, checker);
     const field = fieldRead(read, checker);
-    const found = (name && passed.get(name)) || (field && unsetField(field, read, context));
+    if (field?.object && field.symbol) {
+      const object = ts.isIdentifier(field.object) ? nameSymbol(field.object, checker) : field.object;
+      const member = object && passed.members.get(object)?.get(field.symbol.name);
+      if (member) return member;
+    }
+    const found = (name && passed.values.get(name)) || (field && unsetField(field, read, context));
     if (found) return found;
   }
 }
@@ -312,7 +337,24 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
 /** The variables and the parameters that the code of the files gives a field without a value, as in `this.set(q.n)`. */
 export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChecker, unset: UnsetField) {
   const passed = new Map<ts.Symbol, string>();
-  const context: Context = { checker, unset, passed };
+  const members = new Map<ts.Symbol | ts.Node, Map<string, string>>();
+  const callbacks = new Map<ts.Symbol, Set<ts.FunctionLikeDeclaration>>();
+  const overrides = new Map<string, ts.MethodDeclaration[]>();
+  for (const cls of files.flatMap(derivedClasses))
+    for (const method of cls.members) {
+      if (!ts.isMethodDeclaration(method) || !method.body) continue;
+      const name = memberKey(method.name);
+      if (name) overrides.set(name, [...(overrides.get(name) ?? []), method]);
+    }
+  const known = { values: passed, members, callbacks, overrides };
+  const context: Context = { checker, unset, passed: known };
+  let memberCount = 0;
+  const remember = (object: ts.Symbol | ts.Node, key: string, message: string) => {
+    const fields = members.get(object) ?? new Map<string, string>();
+    if (fields.has(key)) return;
+    members.set(object, fields.set(key, message));
+    memberCount++;
+  };
   let before: number;
   const add = (symbol: ts.Symbol | undefined, message: string | undefined) => {
     if (!symbol || !message || passed.has(symbol)) return;
@@ -327,20 +369,100 @@ export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChec
     for (const { target, message } of unsetStores(node, context))
       if (ts.isIdentifier(target)) add(nameSymbol(target, checker), message);
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
-    for (const [i, arg] of (node.arguments ?? []).entries()) {
+    const call = node.expression;
+    if (ts.isPropertyAccessExpression(call) && call.name.text === 'forEach') {
+      const fn = node.arguments?.[0];
+      const first = fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters[0];
+      if (first && !first.initializer && ts.isIdentifier(first.name))
+        for (const item of items(call.expression, checker) ?? [])
+          add(checker.getSymbolAtLocation(first.name), unsetSource(item, context));
+    }
+    const args = node.arguments?.flatMap((arg) =>
+      ts.isSpreadElement(arg) ? (items(arg.expression, checker) ?? [arg]) : [arg],
+    );
+    for (const [i, arg] of (args ?? []).entries()) {
+      const at = ts.isIdentifier(arg) ? nameSymbol(arg, checker)?.valueDeclaration : arg;
+      const fn = at && ts.isVariableDeclaration(at) ? at.initializer : at;
+      if (fn && (ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) {
+        const param = checker.getResolvedSignature(node)?.parameters[i];
+        if (param) callbacks.set(param, (callbacks.get(param) ?? new Set()).add(fn));
+      }
       const message = unsetSource(arg, context);
-      const parameter = message ? checker.getResolvedSignature(node)?.parameters[i] : undefined;
+      // Passing a class instance to a structural parameter can hide a field declared with !.
+      if (
+        !message &&
+        (ts.isIdentifier(arg) || ts.isObjectLiteralExpression(arg)) &&
+        typescriptFile.test(arg.getSourceFile().fileName)
+      ) {
+        const type = checker.getTypeAtLocation(arg);
+        const cls = type.symbol?.valueDeclaration;
+        // A diagnostic on put(box, { n: 'a' }) can be outside the code that stores o.n.
+        if (cls && ts.isObjectLiteralExpression(cls)) {
+          const parameter = checker.getResolvedSignature(node)?.parameters[i];
+          const declaration = parameter?.valueDeclaration;
+          if (parameter && declaration && ts.isParameter(declaration) && !declaration.dotDotDotToken) {
+            const expected = checker.getTypeOfSymbol(parameter);
+            if (!checker.isTypeAssignableTo(type, expected)) {
+              for (const property of expected.getProperties()) {
+                const source = type.getProperty(property.name);
+                if (!source) continue;
+                const actual = checker.getTypeOfSymbol(source);
+                const wanted = checker.getTypeOfSymbol(property);
+                if (!checker.isTypeAssignableTo(actual, wanted))
+                  remember(
+                    parameter,
+                    property.name,
+                    `Argument field ${property.name} has type ${checker.typeToString(actual)}, expected ${checker.typeToString(wanted)}`,
+                  );
+              }
+            }
+          }
+        }
+        if (cls && ts.isClassDeclaration(cls))
+          for (const member of cls.members) {
+            if (!ts.isPropertyDeclaration(member) || !member.exclamationToken || !ts.isIdentifier(member.name))
+              continue;
+            const symbol = type.getProperty(member.name.text);
+            const problem = unsetField({ symbol, object: arg }, arg, context);
+            const param = problem && checker.getResolvedSignature(node)?.parameters[i];
+            if (problem && param) remember(param, member.name.text, problem);
+          }
+      }
+      if (!message) continue;
+      const params = checker.getResolvedSignature(node)?.parameters;
+      const parameter = params?.[i] ?? params?.at(-1);
       const d = parameter?.valueDeclaration;
       // A default replaces undefined.
-      if (d && ts.isParameter(d) && !d.initializer && !d.dotDotDotToken) add(parameter, message);
+      if (!parameter || !d || !ts.isParameter(d) || d.initializer) continue;
+      if (!d.dotDotDotToken) {
+        if (!params?.[i]) continue;
+        add(parameter, message);
+        // Only this instance gets the argument, as in new Y(q.n).y.
+        if (ts.isNewExpression(node) && ts.isConstructorDeclaration(d.parent))
+          for (const statement of d.parent.body?.statements ?? []) {
+            const store = ts.isExpressionStatement(statement) && statement.expression;
+            if (!store || !ts.isBinaryExpression(store) || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+              continue;
+            const target = store.left;
+            if (
+              ts.isPropertyAccessExpression(target) &&
+              target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+              ts.isIdentifier(store.right) &&
+              checker.getSymbolAtLocation(store.right) === parameter
+            )
+              remember(node, target.name.text, message);
+          }
+        continue;
+      }
+      remember(parameter, String(i - params!.indexOf(parameter)), message);
     }
   };
   // A function can pass its parameter to another one.
   do {
-    before = passed.size;
+    before = passed.size + memberCount;
     files.forEach(visit);
-  } while (passed.size > before);
-  return passed;
+  } while (passed.size + memberCount > before);
+  return known;
 }
 
 /** The stores of a field without a value by an assignment or a loop, each with the reason. */
@@ -363,56 +485,96 @@ function unsetStores(node: ts.Node, context: Context) {
 
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(
-  { value, defined: replaced, awaited }: Result,
+  result: Result,
   context: Context,
   /** The functions on the way here, each with the overload of the call. */
   seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined })[] = [],
 ): string | undefined {
-  const { checker } = context;
-  const { fn, declared } = called(value, checker) ?? {};
-  if (!fn?.body || ('asteriskToken' in fn && fn.asteriskToken)) return;
-  const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
-  if (!signature) return;
-  const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
-  // `??` replaces no promise of an async function, whatever is in it.
-  const defined = replaced && (!awaits || awaited);
-  if (seen.some((s) => s.fn === fn && s.declared === declared && s.defined === defined && s.awaited === awaited))
-    return;
-  seen.push({ fn, declared, defined, awaited });
-  const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
-  const target = typeOf(checker.getReturnTypeOfSignature(signature));
-  if (target.flags & ts.TypeFlags.Void) return;
-  const fits = (type: ts.Type) => checker.isTypeAssignableTo(type, target);
-  const wrong = (result: ts.Expression | undefined): string | undefined => {
-    if (!result && defined) return;
-    const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
-    const type = defined ? checker.getNonNullableType(given) : given;
-    if (!fits(type) || standsForObject(type, target, checker)) return checker.typeToString(type);
-    const plain = result && plainValue(result, target, checker);
-    if (plain) return checker.typeToString(plain);
-    if (result && !defined && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
-      if (unsetSource(result, context)) return 'undefined';
-    for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
-      const found = wrongResult(inner, context, seen);
-      if (found) return found;
+  const { value, defined: replaced, awaited } = result;
+  const { checker, passed } = context;
+  const direct = called(value, checker);
+  if (ts.isCallExpression(value)) {
+    const call = value.expression;
+    if (ts.isIdentifier(call)) {
+      const symbol = checker.getSymbolAtLocation(call);
+      const callbacks = symbol && passed.callbacks.get(symbol);
+      const declared = callbacks && checker.getResolvedSignature(value)?.declaration;
+      if (declared && !ts.isJSDocSignature(declared))
+        for (const fn of callbacks) {
+          const problem = wrongBody({ fn, declared });
+          if (problem) return problem;
+        }
     }
-  };
-  const visit = (node: ts.Node): string | undefined =>
-    ts.isReturnStatement(node)
-      ? wrong(node.expression)
-      : ts.isFunctionLike(node)
-        ? undefined
-        : ts.forEachChild(node, visit);
-  if (!ts.isBlock(fn.body)) return wrong(fn.body);
-  // TypeScript also asks for a `return` if the declared result includes undefined.
-  const allows = (type: ts.Type) => !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
-  // It does not ask if only the function itself allows undefined, and not its overload or the type of its variable.
-  const own = declared !== fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration);
-  const empty = (type: ts.Type) => checker.isTypeAssignableTo(checker.getUndefinedType(), typeOf(type));
-  const silent =
-    own && fn.flags & ts.NodeFlags.HasImplicitReturn && empty(checker.getReturnTypeOfSignature(own)) && !empty(target);
-  const ends = !defined && (silent || (!allows(target) && endsWithout(fn, checker)));
-  return visit(fn.body) ?? (ends ? 'undefined' : undefined);
+    if (
+      ts.isPropertyAccessExpression(call) &&
+      !ts.isNewExpression(call.expression) &&
+      direct &&
+      ts.isMethodDeclaration(direct.fn) &&
+      ts.isClassLike(direct.fn.parent)
+    ) {
+      for (const fn of passed.overrides.get(call.name.text) ?? []) {
+        if (!ts.isClassLike(fn.parent) || !mayDerive(fn.parent, direct.fn.parent, checker)) continue;
+        const problem = wrongBody({ fn, declared: direct.declared });
+        if (problem) return problem;
+      }
+    }
+  }
+  return direct && wrongBody(direct);
+
+  function wrongBody({
+    fn,
+    declared,
+  }: {
+    fn: ts.FunctionLikeDeclaration;
+    declared: ts.SignatureDeclaration;
+  }): string | undefined {
+    if (!fn?.body || ('asteriskToken' in fn && fn.asteriskToken)) return;
+    const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
+    if (!signature) return;
+    const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
+    // `??` replaces no promise of an async function, whatever is in it.
+    const defined = replaced && (!awaits || awaited);
+    if (seen.some((s) => s.fn === fn && s.declared === declared && s.defined === defined && s.awaited === awaited))
+      return;
+    seen.push({ fn, declared, defined, awaited });
+    const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
+    const target = typeOf(checker.getReturnTypeOfSignature(signature));
+    if (target.flags & ts.TypeFlags.Void) return;
+    const fits = (type: ts.Type) => checker.isTypeAssignableTo(type, target);
+    const wrong = (result: ts.Expression | undefined): string | undefined => {
+      if (!result && defined) return;
+      const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
+      const type = defined ? checker.getNonNullableType(given) : given;
+      if (!fits(type) || standsForObject(type, target, checker)) return checker.typeToString(type);
+      const plain = result && plainValue(result, target, checker);
+      if (plain) return checker.typeToString(plain);
+      if (result && !defined && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+        if (unsetSource(result, context)) return 'undefined';
+      for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
+        const found = wrongResult(inner, context, seen);
+        if (found) return found;
+      }
+    };
+    const visit = (node: ts.Node): string | undefined =>
+      ts.isReturnStatement(node)
+        ? wrong(node.expression)
+        : ts.isFunctionLike(node)
+          ? undefined
+          : ts.forEachChild(node, visit);
+    if (!ts.isBlock(fn.body)) return wrong(fn.body);
+    // TypeScript also asks for a `return` if the declared result includes undefined.
+    const allows = (type: ts.Type) => !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
+    // It does not ask if only the function itself allows undefined, and not its overload or the type of its variable.
+    const own = declared !== fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration);
+    const empty = (type: ts.Type) => checker.isTypeAssignableTo(checker.getUndefinedType(), typeOf(type));
+    const silent =
+      own &&
+      fn.flags & ts.NodeFlags.HasImplicitReturn &&
+      empty(checker.getReturnTypeOfSignature(own)) &&
+      !empty(target);
+    const ends = !defined && (silent || (!allows(target) && endsWithout(fn, checker)));
+    return visit(fn.body) ?? (ends ? 'undefined' : undefined);
+  }
 }
 
 /** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
