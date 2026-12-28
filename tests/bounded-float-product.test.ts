@@ -400,3 +400,39 @@ export function f(a: int, b: int, x: number, c: boolean): number { const A: numb
   expect(await verified(power(20), 'Number.isFinite(result)')).toEqual([]);
   expect((-max) ** 20).toBe(Infinity);
 }, 120_000);
+
+test.each([
+  ['array: readonly number[]', 'array.length'],
+  ['n: uint32', 'n'],
+])(
+  'an integer size bounded by %s can be subtracted exactly',
+  async (arg, length) => {
+    const run = (claim: string) =>
+      check(`import type { uint32 } from '@rattlescript/core';
+/** @requires Number.isInteger(size) && 0 <= size && size <= ${length}
+ * @ensures ${claim} */
+export function rest(${arg}, size: number): number { return ${length} - size; }`);
+    const result = await run(`result <= ${length} && 0 <= result && Number.isInteger(result)`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.verified).toEqual(['rest']);
+    const bad = await run(`result < ${length}`);
+    expect(bad.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', counterexample: { size: '0' } });
+  },
+  60_000,
+);
+
+test.each([
+  ['0 < size && size < 1 && size <= array.length', 'Number.isInteger(result)'],
+  ['Number.isInteger(size) && 0 <= size', '0 <= result'],
+  ['Number.isInteger(size) && size <= array.length', 'result <= array.length'],
+])(
+  'a difference can violate its bound with only %s',
+  async (requires, claim) => {
+    const bad = await check(`/** @requires ${requires}
+ * @ensures ${claim} */
+export function rest(array: readonly number[], size: number): number { return array.length - size; }`);
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
+  },
+  60_000,
+);
