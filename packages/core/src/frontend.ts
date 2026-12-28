@@ -45,6 +45,8 @@ import {
 import {
   assignments,
   builtinUse,
+  baseOf,
+  classesIn,
   derivedClasses,
   mayDerive,
   unseenBase,
@@ -2923,7 +2925,10 @@ export function lower(
               const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}${unseenBase(c, checker)}`;
               // Another class at the top level can have the name of a class inside a function.
               const top = ts.isClassDeclaration(c) && ts.isSourceFile(c.parent);
-              return { file: resolve(fileName), name: top ? name : '', ...(!compared(c) && { problem }) };
+              const base = baseOf(c);
+              const choices = base && classesIn(base.expression, checker);
+              const direct = choices?.length === 1 && choices[0] === member.cls;
+              return { file: resolve(fileName), name: top ? name : '', direct, ...(!compared(c) && { problem }) };
             }),
           );
       }
