@@ -364,6 +364,20 @@
     }
   },
   {
+    "key": "core/src/verified-resources.js",
+    "name": "resourceDelta",
+    "clauses": ["forward", "range", "wrapped"],
+    "requires": ["before >= 0 && before <= 4294967295 && after >= 0 && after <= 4294967295"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 9
+    }
+  },
+  {
     "key": "core/src/verified-rounding.js",
     "name": "roundStoreValue",
     "clauses": ["overflow", "subnormal", "tie", "tiny", "zero"],

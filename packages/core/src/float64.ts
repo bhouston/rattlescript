@@ -1,4 +1,5 @@
 import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
+import { resourceDelta } from './verified-resources.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
@@ -666,7 +667,7 @@ export async function booleanContradiction(
   const solver = new ctx.Solver();
   try {
     const from = start ?? resourceCount(solver);
-    const left = () => resourceLimits.boolean - ((resourceCount(solver) - from) >>> 0);
+    const left = () => resourceLimits.boolean - resourceDelta(from, resourceCount(solver));
     const simple = (await ctx.simplify(formula)) as Bool;
     const test = relax(simple);
     if (ctx.isFalse(test)) return true;
