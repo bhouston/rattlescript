@@ -12,6 +12,7 @@ import {
   type Options,
   type QueryTiming,
 } from '../packages/core/src/verify.js';
+import { resourceDelta } from '../packages/core/src/verified-resources.js';
 import { sharedContext } from './shared-context.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
@@ -340,4 +341,13 @@ export function thrower(x: number): number { if (Math.floor(x) >= 1) throw new E
   ]);
   const steps = events.filter((event) => event.strategy === 'solver' && event.outcome === 'unsat');
   expect(Math.max(...steps.map((event) => event.resources))).toBeGreaterThan(1_000_000);
+});
+
+test('the resource budget counts steps across the 32-bit boundary', () => {
+  for (const before of [0, 1, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff]) {
+    for (const used of [0, 1, 2, 8000000, 0xffffffff]) {
+      const after = (before + used) % 2 ** 32;
+      expect(resourceDelta(before, after)).toBe(used);
+    }
+  }
 });

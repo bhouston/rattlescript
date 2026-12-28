@@ -16,6 +16,7 @@ const modules: Record<string, Options> = {
   'core/src/verified-certificates.js': certificatePolicy,
   'core/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'] },
   'core/src/verified-rounding.js': { numericMode: 'mixed', approvedContracts: ['es'] },
+  'core/src/verified-resources.js': { numericMode: 'safe-integer', approvedContracts: [] },
   'core/src/verified-ranges.js': certificatePolicy,
 };
 

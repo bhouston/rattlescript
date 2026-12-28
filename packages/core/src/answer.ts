@@ -46,6 +46,7 @@ import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
+import { resourceDelta } from './verified-resources.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
 import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type ObjectTerm, type Term } from './terms.js';
@@ -429,7 +430,7 @@ export class Answering {
           const before = resourceCount(active);
           const start = sampleClock(performance);
           const outcome = await run();
-          const resources = (resourceCount(active) - before) >>> 0;
+          const resources = resourceDelta(before, resourceCount(active));
           if (outcome === 'unknown') {
             // Z3 gives the same reason for both limits.
             if (resources >= resourceLimit) limit ??= 'resources';
@@ -966,7 +967,7 @@ export class Answering {
                   simpler.add(simplified, ...preferences);
                   const before = resourceCount(simpler);
                   const outcome = await attempt('simplify', resources, () => simpler.check(), simpler);
-                  left -= (resourceCount(simpler) - before) >>> 0;
+                  left -= resourceDelta(before, resourceCount(simpler));
                   const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
                   // An array too long to print would make a concrete violation abstract.
                   if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };

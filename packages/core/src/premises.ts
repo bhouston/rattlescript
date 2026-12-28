@@ -1,5 +1,6 @@
 import { sampleClock, supportDeadline } from './verified-clock.js';
 import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
+import { resourceDelta } from './verified-resources.js';
 import type { Bool } from 'z3-solver';
 
 /** A group of related facts considered together during evidence collection. */
@@ -50,7 +51,7 @@ export async function support(formula: Bool, assumptions: Assumption[]): Promise
     const start = resourceCount(solver);
     const deadline = supportDeadline(performance);
     for (const key of grouped.keys()) {
-      const left = resourceLimits.support - ((resourceCount(solver) - start) >>> 0);
+      const left = resourceLimits.support - resourceDelta(start, resourceCount(solver));
       if (left <= 0 || sampleClock(performance) > deadline) {
         minimal = false;
         break;
