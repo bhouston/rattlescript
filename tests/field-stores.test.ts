@@ -933,3 +933,29 @@ export function set(s: ${type}) { ${(store || 's.other = VALUE;').replace('VALUE
   expect((await run({ 'main.ts': code(store ? "'a'" : 'null') })).verified).not.toContain('Shape.read');
   expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
 });
+
+test.each(['Math.foo = 1;', "eval('1');", '/** @trusted */\nexport function change() { Math.foo = 1; }'])(
+  'isolated follows the declared receiver of a store through a file containing %s',
+  async (extra) => {
+    const source = `import './c.js';
+export class B {
+  constructor() { this.n = 0; }
+  /** @ensures result === true */
+  r() { return this.n <= 5 || this.n > 5 || this.n !== this.n; }
+}
+`;
+    for (const subclass of [true, false]) {
+      const store = (n: string) => `/** @param {${subclass ? 'K' : 'B'}} b */
+export function go(b) { b.n = ${n}; }`;
+      const files = (n: string): Record<string, string> =>
+        subclass
+          ? { 'c.js': `import { B } from './main.js';\n${extra}\nclass K extends B {}\n${store(n)}` }
+          : {
+              'idx.js': `import { B } from './main.js';\n${extra}\nexport { B };`,
+              'c.js': `import { B } from './idx.js';\n${store(n)}`,
+            };
+      expect(await check(source, files('1'))).toEqual({ verified: ['B.r'], messages: [] });
+      expect((await check(source, files("'abc'"))).messages.join()).toMatch(/Field n holds 'abc'/);
+    }
+  },
+);
