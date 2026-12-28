@@ -20,6 +20,9 @@ import {
 } from './records.js';
 import { ifPresent } from './tagged-unions.js';
 import {
+  type Condition,
+  conditionForm,
+  conditionOf,
   type Test,
   type Alternative,
   type Schema,
@@ -114,8 +117,11 @@ function values({ arguments: given }: ts.CallExpression, count: number): readonl
       message.properties.every(
         (p) =>
           ts.isPropertyAssignment(p) &&
-          /^(?:message|error)$/.test(p.name.getText()) &&
-          ts.isStringLiteralLike(p.initializer),
+          ((/^(?:message|error)$/.test(p.name.getText()) && ts.isStringLiteralLike(p.initializer)) ||
+            // Where `.refine` reports the error.
+            (p.name.getText() === 'path' &&
+              ts.isArrayLiteralExpression(p.initializer) &&
+              p.initializer.elements.every(ts.isStringLiteralLike))),
       ));
   if (given.length > count + 1 || !worded) return;
   return given.length < count ? undefined : given.slice(0, count);
@@ -239,6 +245,14 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
         },
       };
     }
+  }
+  if (inner.fields && method === 'refine' && !nil.null && !nil.undefined) {
+    const condition = conditionOf(values(call, 1)?.[0], checker);
+    if (condition) return { ...own, conditions: [...(inner.conditions ?? []), condition] };
+    fail(
+      name(call),
+      `.refine on an object is read only with ${conditionForm}, and a message or a path. Another one can change the fields after their rules were checked`,
+    );
   }
   const why =
     method === 'superRefine'
@@ -536,11 +550,27 @@ function sizeFacts({ least, most, empty }: Size = {}, size: Expr): Expr[] {
   return empty && facts.length ? [some([every(facts), than('<=', 0)])] : facts;
 }
 
+/** Gives what a condition says of the object `name` in an input, or in the element of one at `index`. */
+type Conditions = (condition: Condition, name: string, sort: Shape, index?: Expr) => Expr;
+/** The same for a value whose inputs are not known yet. */
+export type ReadCondition = (inputs: Param[], ...given: Parameters<Conditions>) => Expr;
+const inputsAt =
+  (read: ReadCondition, name: string, part: Part): Conditions =>
+  (...given) =>
+    read(inputsIn(name, part), ...given);
+
 /** What the schema says of the value `name`, or of its element at `index`. */
-function factsOf(schema: Schema, { sort, array, nil }: Part, name: string, loc: Location, index?: Expr): Expr[] {
+function factsOf(
+  schema: Schema,
+  { sort, array, nil }: Part,
+  name: string,
+  loc: Location,
+  read: Conditions,
+  index?: Expr,
+): Expr[] {
   if (nil) {
     const there = whenThere(array ? presenceOf(name) : name, nil);
-    return factsOf(schema, { sort, ...(array && { array }) }, name, loc).map((fact) => ifPresent(there, fact));
+    return factsOf(schema, { sort, ...(array && { array }) }, name, loc, read).map((fact) => ifPresent(there, fact));
   }
   if (array) {
     const upper: Expr = { kind: 'length', name: arraysOf(name, sort)[0]!.name, loc };
@@ -548,15 +578,19 @@ function factsOf(schema: Schema, { sort, array, nil }: Part, name: string, loc: 
     const lower: Expr = { kind: 'literal', value: 0, loc };
     return [
       ...sizeFacts(schema.size, upper),
-      ...factsOf(schema.element!, { sort }, typeof sort === 'string' ? name : name + '[]', loc, at).map(
+      ...factsOf(schema.element!, { sort }, typeof sort === 'string' ? name : name + '[]', loc, read, at).map(
         (body): Expr => ({ kind: 'quantifier', op: 'forall', name: at.name, lower, upper, body, loc }),
       ),
     ];
   }
   if (typeof sort !== 'string')
-    return sort.flatMap((part) =>
-      factsOf(schema.fields!.get(part.name) as Schema, part, name + '.' + part.name, loc, index),
-    );
+    return [
+      ...sort.flatMap((part) =>
+        factsOf(schema.fields!.get(part.name) as Schema, part, name + '.' + part.name, loc, read, index),
+      ),
+      // Like the other rules, a condition has the place where the schema is used, which can be another file.
+      ...(schema.conditions ?? []).map((one) => ({ ...read(one, name, sort, index), loc })),
+    ];
   return scalarFacts(schema, sort, index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc });
 }
 
@@ -747,6 +781,7 @@ export function schemaFacts(
   name: string,
   checker: ts.TypeChecker,
   policy: Policy,
+  read: ReadCondition,
   single?: 'always' | 'optional',
   nil?: Nullable,
 ): Expr[] {
@@ -754,12 +789,14 @@ export function schemaFacts(
   const schema = schemaOfType(object ?? type, checker);
   if (!schema) return [];
   const loc = location(type!);
-  if (nil)
-    return factsOf(schema, { ...partOf(schema, policy, schema.element ? undefined : 'nullable'), nil }, name, loc);
-  if (!single) return factsOf(schema, partOf(schema, policy), name, loc);
-  const { sort } = partOf(schema, policy, 'array');
-  if (single === 'always') return factsOf(schema, { sort }, name + '[]', loc, { kind: 'literal', value: 0, loc });
-  return factsOf({ node: schema.node, nil: none, element: schema }, { sort, array: true }, name, loc);
+  const facts = (part: Part) => factsOf(schema, part, name, loc, inputsAt(read, name, part));
+  if (nil) return facts({ ...partOf(schema, policy, schema.element ? undefined : 'nullable'), nil });
+  if (!single) return facts(partOf(schema, policy));
+  const list = { sort: partOf(schema, policy, 'array').sort, array: true as const };
+  const reads = inputsAt(read, name, list);
+  if (single === 'always')
+    return factsOf(schema, { sort: list.sort }, name + '[]', loc, reads, { kind: 'literal', value: 0, loc });
+  return factsOf({ node: schema.node, nil: none, element: schema }, list, name, loc, reads);
 }
 
 /** The names in a node that stand for a schema, or for a type that one gives. */
@@ -849,7 +886,7 @@ export function parsesWith(
 }
 
 /** The schema of a parse, see {@link parseCall}, what the report says of it, and the facts of its value. */
-export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy) {
+export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy, read: ReadCondition) {
   const { call, receiver, symbol, method } = parseCall(node, checker)!;
   const effect = schemaPackage(symbol) === 'effect';
   const member = effect ? 'Type' : 'parse';
@@ -880,5 +917,9 @@ export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy
       .map((statement) => statement.getText())
       .join('\n'),
   };
-  return { part, trusted, facts: (value: string) => factsOf(schema, part, value, location(call)) };
+  return {
+    part,
+    trusted,
+    facts: (value: string) => factsOf(schema, part, value, location(call), inputsAt(read, value, part)),
+  };
 }

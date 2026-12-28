@@ -21,6 +21,8 @@ export interface Schema {
   scalars?: Alternative[];
   /** The fields of an object, or why one cannot be read. */
   fields?: Map<string, Schema | Unsupported>;
+  /** What holds between the fields of an object, as in `(o) => o.min <= o.max`. */
+  conditions?: Condition[];
   /** The elements of an array. */
   element?: Schema;
   size?: Size;
@@ -159,6 +161,20 @@ export const exactly = (value: string | number | bigint | boolean): Alternative 
   type: typeof value === 'bigint' ? value + 'n' : JSON.stringify(value),
   tests: [compare('===', value)],
 });
+
+/** A function that tests a value and does nothing else, if a contract can contain its expression. */
+export type Condition = ts.ArrowFunction & { body: ts.Expression };
+
+/** A condition, if the function certainly gives true or false. What it calls is checked where its expression is read. */
+export function conditionOf(given: ts.Expression | undefined, checker: ts.TypeChecker): Condition | undefined {
+  if (!given || !ts.isArrowFunction(given) || ts.isBlock(given.body)) return;
+  const [param] = given.parameters;
+  if (given.modifiers?.length || given.typeParameters || given.parameters.length !== 1) return;
+  if (param!.initializer || param!.questionToken || param!.dotDotDotToken) return;
+  return checker.getTypeAtLocation(given.body).flags & ts.TypeFlags.BooleanLike ? (given as Condition) : undefined;
+}
+export const conditionForm =
+  'an arrow function with one parameter and one expression of type boolean, as in (o) => o.min <= o.max';
 
 /** Reads the schema of a part. */
 export type Read = (part: ts.Expression) => Schema;

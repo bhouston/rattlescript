@@ -210,6 +210,7 @@ A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where the
 | `z.array(s)` and `s.array()`                                                             | Each element meets the rules of `s`, a scalar or an object.                                                                                                                                                          |
 | An array with `.min(n)`, `.nonempty()`, `.max(n)`, `.length(n)`                          | The comparison of `x.length` with `n`. Only the last rule for the least length and the last for the greatest count, because a later one replaces an earlier one in Zod 3. With `.default([])`, `x` can be empty too. |
 | `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                                                                                                                                  |
+| `.refine((o) => o.min <= o.max)` on an object                                            | The condition, see [below](#conditions-between-fields).                                                                                                                                                              |
 
 `z.coerce.number().min(1)`, and `coerce.number().min(1)` with an imported `coerce`, are read like `z.number().min(1)`. The rules hold for the value after the conversion.
 
@@ -223,6 +224,24 @@ These rules are accepted and give no fact. The value keeps its type:
 - `.describe(...)`, `.meta(...)` and `.readonly()`.
 - A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
 
+### Conditions between fields
+
+The function of `.refine` on an object gives a fact, if it is an arrow function with one parameter and one expression of type `boolean`:
+
+```ts
+const Range = z
+  .object({ min: z.number(), max: z.number() })
+  .refine((o) => o.min <= o.max, { message: 'min is above max', path: ['max'] });
+
+/** @ensures !(result < 0) */
+export function width(input: unknown): number {
+  const { min, max } = Range.parse(input);
+  return max - min;
+}
+```
+
+The expression can contain what an [array callback](rts/collections.md#check-array-callbacks) in a checked function can: the fields, constants of the module, comparisons, arithmetic and methods such as `every`. The parameter can be a pattern, as in `({ min, max }) => min <= max`. Each other function is an error, because it could change the object after the rules of its fields were checked. So are other options than a message and a path, such as `when`, which can skip the function.
+
 ### What is rejected
 
 Everything else in a schema is an error where a function uses that field, and the message names the part. Other fields keep their facts:
@@ -233,7 +252,7 @@ The schema method .transform() is unsupported. It can change the value or its ty
 
 This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
 
-- `.refine(...)` on an object, an array or a `Date` is rejected, because its function gets the object and can change it after the rules were checked.
+- `.refine(...)` on an array, a `Date` or an object that can be null or undefined is rejected, because its function gets the object and can change it after the rules were checked. Write it before `.optional()` or `.nullable()`.
 - `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
 - A `Date` in an array is rejected, and so is `parseAsync` of a schema with `z.date`. Zod 4 gives the `Date` of the input, not a copy, so other code can change it during an `await`. After `parse` in an async function, read the time into a constant before the next `await`, as in `const time = Order.parse(input).at.getTime();`.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
@@ -309,11 +328,13 @@ The module can also come from `effect/Schema`, as in `import * as Schema from 'e
 | `Schema.Union(A, B)` with scalars                                                         | `x` meets the rules of a member. Test `typeof x` to use the rules of one kind.                     |
 | `Schema.Struct({ ... })` inside an object                                                 | The facts of its fields.                                                                           |
 
+`Schema.filter` after a `Struct` gives a [condition between its fields](#conditions-between-fields), as in `.pipe(Schema.filter((o) => o.min <= o.max))`. After a scalar it is accepted and gives no fact.
+
 The rules stand in `.pipe(...)`, and all of them hold together. A rule whose limit is not a literal gives no fact. A rule and `.annotations(...)` can have a `title`, a `description`, an `identifier` and a `message`, each with a text.
 
 Everything else is an error where a function uses that field, and the message names the part:
 
-- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.filter`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
+- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
 - **Other annotations.** With `decodingFallback`, `Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) })` accepts 0 and gives -5.
 - **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, and one in a constant, as in `const decode = Schema.decodeUnknownSync(Order)`.
 - **`Schema.Literal(0)`,** because Effect accepts `-0` for it.

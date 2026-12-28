@@ -264,7 +264,7 @@ import {
   schemaTypeName,
   unnamedParse,
 } from './zod-schemas.js';
-import { parsed } from './zod-parses.js';
+import { parsed, readCondition } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
@@ -1433,7 +1433,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const nil =
           fn.records?.find(({ name }) => name === text)?.nil ??
           (fn.params.find(({ name }) => name === presenceOf(text))?.sort as Nullable | undefined);
-        const rules = schemaFacts(type, text, checker, lowering.policy, undefined, nil);
+        const rules = schemaFacts(type, text, checker, lowering.policy, readCondition(lowering), undefined, nil);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
       }
@@ -1481,6 +1481,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       resultName,
       checker,
       lowering.policy,
+      readCondition(lowering),
       single,
     ))
       fn.ensures.push({ result: resultName, expr, message: 'The result does not meet a rule of its schema' });
