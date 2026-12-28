@@ -82,7 +82,7 @@ export function misfitsOf(
   /** Why `new` can leave a field without a value. */
   unset: UnsetField,
   /** What {@link unsetNames} finds in the files of the program. */
-  passed: ReadonlyMap<ts.Symbol, string>,
+  passed: ReturnType<typeof unsetNames>,
   /** The line of an offset, as the user wrote it. */
   lineOf: (offset: number) => number,
 ): Misfit[] {

@@ -712,6 +712,12 @@ test.each([
   ['constructor(q: From) { for (const { size } of [q]) this.other = size; }', false],
   ['constructor({ size }: From) { this.other = size; }', false],
   ['constructor({ size = 2 }: From) { this.other = size; }', true],
+  ['constructor(q: From) { const a = [q.size, q.set]; this.other = a[1]!; }', true],
+  ['constructor(q: From) { const a = [q.size]; this.other = a[0] ?? 2; }', true],
+  ['constructor(q: From) { [q.size].forEach((x = 2) => { this.other = x; }); }', true],
+  ['constructor(q: From) { this.put(q.size, q.set); } put(...a: number[]) { this.other = a[1]!; }', true],
+  ['constructor(q: From) { this.put(q.set, q.size); } put(...a: number[]) { this.other = a[1]!; }', false],
+  ['constructor(q: From) { this.put(q); } put(o: { size: number, set: number }) { this.other = o.set; }', true],
   ['constructor(q: From) { const o = { ...q }; this.other = o.size; }', false],
   ['constructor(q: From) { const o = { ...q, size: 2 }; this.other = o.size; }', true],
   ['constructor(q: From) { const o = { n: q.size }; this.other = o.n; }', false],
@@ -738,6 +744,24 @@ test.each([
   expect(messages).toEqual(
     valid ? [] : [expect.stringMatching(/^Field other is given a value of another type in .*From\. Give it/)],
   );
+});
+
+test.each([
+  'const a = [q.size]; this.other = a[0]!;',
+  '[q.size].forEach((x) => { this.other = x; });',
+  'this.put(q.size); } put(...a: number[]) { this.other = a[0]!;',
+  'this.put(...([q.size] as const)); } put(a: number) { this.other = a;',
+  'this.other = new Y(q.size).y;',
+  'this.put(q); } put(o: { size: number }) { this.other = o.size;',
+])('follows a missing value into a field through %s', async (body) => {
+  const code = (init: string) => `class From { size${init}; }
+class Y { y: number; constructor(value: number) { this.y = value; } }
+${shape('', 'constructor(q: From) { ' + body + ' }')}`;
+  expect(await run({ 'main.ts': code(' = 3') })).toEqual({ verified: ['Shape.read'], messages: [] });
+  expect(await run({ 'main.ts': code('!: number') })).toEqual({
+    verified: [],
+    messages: [expect.stringMatching(/^Field other is given a value of another type in .*From\. Give it/)],
+  });
 });
 
 // A function that reads a field of a class relies on the same stores as a method.
