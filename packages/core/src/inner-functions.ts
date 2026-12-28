@@ -1,10 +1,32 @@
 import ts from 'typescript';
+import { unreached } from './contract-expression.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering } from './lowering.js';
 import { fail } from './unsupported.js';
 
 /** A function inside a checked one, or one that a call passes. */
 export type Inner = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
+
+const lowerings = new WeakMap<Lowering, Set<Inner>>();
+/** The functions inside the checked one whose calls are being lowered, also in a function that is lowered on its own. */
+export function active(lowering: Lowering): Set<Inner> {
+  const root = lowering.outer ?? lowering;
+  const set = lowerings.get(root) ?? new Set();
+  lowerings.set(root, set);
+  return set;
+}
+
+const calls = new WeakMap<Lowering, Set<Inner>>();
+export const calledFunctions = (lowering: Lowering) => calls.get(lowering);
+
+export function noteCall(lowering: Lowering, node: ts.CallExpression, fn: Inner) {
+  const root = lowering.outer ?? lowering;
+  const running = active(lowering);
+  // Even dead calls are lowered. A nested call counts only if its caller
+  // also has a path from the checked function.
+  const called = calls.get(root) ?? new Set<Inner>();
+  if (!unreached(node) && [...running].every((outer) => called.has(outer))) calls.set(root, called.add(fn));
+}
 
 export function strip(node: ts.Expression): ts.Expression {
   let inner = node;
