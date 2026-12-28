@@ -1,6 +1,8 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
-import type { ProofReport } from './ir.js';
+import type { Location, ProofReport } from './ir.js';
+import { typescriptFile } from './extensions.js';
+import { location } from './unsupported.js';
 
 /** Result of checking one proposed JavaScript contract. */
 export interface PropertySuggestion {
@@ -126,7 +128,7 @@ export async function inspectProperties(
   suggesters: readonly PropertySuggester[] = [writeSpanSuggester],
 ) {
   const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
-  const results: PropertySuggestion[] = [];
+  const results: (PropertySuggestion & Location)[] = [];
   for (const stmt of source.statements) {
     const owner = ts.isClassDeclaration(stmt) ? stmt.name?.text : '';
     for (const node of ts.isClassDeclaration(stmt) ? stmt.members : [stmt]) {
@@ -134,8 +136,8 @@ export async function inspectProperties(
       const name = (owner ? owner + '.' : '') + node.name?.getText();
       const tag = ts.getJSDocTags(node).at(-1);
       for (const { property, domain, relational, probe } of proposals(node, owner, suggesters)) {
-        const base = { file, name, property, domain };
-        if (relational || !tag) {
+        const base = { ...location(node), file, name, property, domain };
+        if (relational || (!tag && !typescriptFile.test(file))) {
           results.push({
             ...base,
             status: 'unsupported',
@@ -143,14 +145,16 @@ export async function inspectProperties(
           });
           continue;
         }
-        const offset = tag.parent.end - 2;
+        const offset = tag ? tag.parent.end - 2 : node.getStart();
         let label = 'suggestedProperty';
         while (input.includes(label)) label += '_';
-        const candidate =
-          input.slice(0, offset) + '\n * @ensures ' + label + ': ' + property + '\n ' + input.slice(offset);
+        const clause = '@ensures ' + label + ': ' + property;
+        const insert = (tags: string) =>
+          input.slice(0, offset) + (tag ? '\n * ' + tags + '\n ' : '/** ' + tags + ' */\n') + input.slice(offset);
+        const candidate = insert(clause);
         // A bounded probe can only refute. A proof always uses the original domain.
         if (probe) {
-          const witness = await check(candidate.slice(0, offset) + '\n * @requires ' + probe + candidate.slice(offset));
+          const witness = await check(insert('@requires ' + probe + '\n * ' + clause));
           const counterexample = refutation(witness, label);
           if (counterexample) {
             results.push({ ...base, status: 'refuted', counterexample });

@@ -16,3 +16,4 @@ export type { Location } from './ir.js';
 export type { TrustedDeclaration } from './assumptions.js';
 export { hasContract, loadProject, type Project, type ProjectSettings } from './project.js';
 export { verifyWithReplay, type ReplayObservation, type ReplayReport } from './replay.js';
+export { suggestAnnotations, type AnnotationSuggestion } from './suggest-annotations.js';
