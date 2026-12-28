@@ -4808,24 +4808,6 @@ class Execution {
     return { result, output, arrays, path };
   }
 
-  // A literal mask or shift alone is integer arithmetic.
-  private usesWords(fn: Fn, seen = new Set<Fn>()): boolean {
-    seen.add(fn);
-    let found = false;
-    const visit = (e: Expr) => {
-      if (e.kind === 'external') [...e.spec.requires, ...e.spec.ensures].forEach(walk);
-      if (e.kind === 'unary') found ||= e.op === '~';
-      if (e.kind === 'binary')
-        found ||= ['|', '^', '<<'].includes(e.op) || (['&', '>>', '>>>'].includes(e.op) && e.right.kind !== 'literal');
-    };
-    const walk = (e: Expr) => {
-      visit(e);
-      children(e).forEach(walk);
-    };
-    const calls = dependencies(fn, visit);
-    return found || this.functions.some((f) => calls.has(f.name) && !seen.has(f) && this.usesWords(f, seen));
-  }
-
   /**
    * Leave out what the type says about a float32 input where a query uses the input in no other way. Every input is
    * equal to its own rounding, so the query means the same, but Z3 can take millions of steps to find such a value.
@@ -4868,9 +4850,9 @@ class Execution {
   }
 
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
-  build(fn: Fn, evidence: boolean): Problem {
+  build(fn: Fn, evidence: boolean, words: boolean): Problem {
     this.evidence = evidence;
-    this.words = this.usesWords(fn);
+    this.words = words;
     this.imagined = !!(fn.lemma || fn.spec);
     dependencies(fn, (e) => {
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
@@ -5087,6 +5069,72 @@ export function dependencies(
   return calls;
 }
 
+// A literal mask or right shift alone is integer arithmetic. External specifications
+// are part of the expression for this decision, but do not add dependency edges.
+function wordInputs(fn: Fn) {
+  let found = false;
+  const visit = (e: Expr) => {
+    if (e.kind === 'external') [...e.spec.requires, ...e.spec.ensures].forEach(walk);
+    if (e.kind === 'unary') found ||= e.op === '~';
+    if (e.kind === 'binary')
+      found ||= ['|', '^', '<<'].includes(e.op) || (['&', '>>', '>>>'].includes(e.op) && e.right.kind !== 'literal');
+  };
+  const walk = (e: Expr) => {
+    visit(e);
+    children(e).forEach(walk);
+  };
+  const calls = dependencies(fn, visit);
+  return { calls, found };
+}
+
+/** Propagate the choice of integer encoding to callers, including recursive groups. */
+export function wordRequirements(functions: Fn[]) {
+  const inputs = new Map(functions.map((fn) => [fn, wordInputs(fn)]));
+  const propagate = () => {
+    const callers = new Map<string, string[]>();
+    const words = new Set<string>();
+    for (const [fn, { calls, found }] of inputs) {
+      if (found) words.add(fn.name);
+      for (const name of calls.keys()) {
+        if (!callers.has(name)) callers.set(name, []);
+        callers.get(name)!.push(fn.name);
+      }
+    }
+    // Set iteration includes names added during the walk, each once.
+    for (const name of words) for (const caller of callers.get(name) ?? []) words.add(caller);
+    return words;
+  };
+  let words = propagate();
+  // Proof ordering also depends on passed functions. Keep those edges out of the encoding decision.
+  const calls = new Map<Fn, Map<string, Location>>();
+  for (const [fn, input] of inputs) {
+    const names = fn.passes ? new Map(input.calls) : input.calls;
+    for (const { name, loc, called } of fn.passes ?? []) if (called) names.set(name, loc);
+    calls.set(fn, names);
+  }
+  const usesWords = (fn: Fn) => {
+    if (inputs.has(fn)) return words.has(fn.name);
+    // A review replacement calls the original functions but can have a different body or contract.
+    const variant = wordInputs(fn);
+    return variant.found || [...variant.calls.keys()].some((name) => words.has(name));
+  };
+  const widen = (versions: Wider) => {
+    let changed = false;
+    for (const [fn, version] of versions) {
+      Object.assign(fn, version);
+      const before = inputs.get(fn)!;
+      const after = wordInputs(fn);
+      inputs.set(fn, after);
+      changed ||=
+        before.found !== after.found ||
+        before.calls.size !== after.calls.size ||
+        [...after.calls.keys()].some((name) => !before.calls.has(name));
+    }
+    if (changed) words = propagate();
+  };
+  return { calls, usesWords, widen };
+}
+
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
 
 /** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
@@ -5183,9 +5231,7 @@ async function solveAlone(
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
-  const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
-  for (const [fn, names] of calls)
-    for (const { name, loc, called } of fn.passes ?? []) if (called) names.set(name, loc);
+  const { calls, usesWords, widen } = wordRequirements(functions);
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
@@ -5229,7 +5275,7 @@ async function solveAlone(
         houdini,
       );
       execution.integers.allowed = integers;
-      const problem = execution.build(fn, !!items);
+      const problem = execution.build(fn, !!items, usesWords(fn));
       ({ used } = execution.integers);
       readsLength ||= execution.readsLength;
       // Such a goal can be false only for a string that is too long for Z3 to make one, and the proof that knows the
@@ -5417,7 +5463,7 @@ async function solveAlone(
               fn.name,
               wide.map(([, version]) => version),
             );
-            for (const [old, version] of wide) Object.assign(old, version);
+            widen(wide);
             goals.clear();
             return each(widened);
           }
@@ -5479,9 +5525,7 @@ async function solveAlone(
         : { diagnostic: await check(), proof: undefined };
       const needed = proof ? (proof.limited ??= !!limits) : !!limits;
       // A reused proof can be one of another version.
-      for (const fn of members)
-        if (proof?.widened.has(fn.name))
-          for (const [old, version] of wider?.get(fn)?.() ?? []) Object.assign(old, version);
+      for (const fn of members) if (proof?.widened.has(fn.name)) widen(wider?.get(fn)?.() ?? []);
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;
