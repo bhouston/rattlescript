@@ -12,31 +12,31 @@ The nine cases below came from projects where adding contracts led us to a bug. 
 
 We added JSDoc contracts to production functions and a `pnpm verify` command to each repository. A GitHub Action runs the check on pull requests. The default branch also publishes a verified coverage badge.
 
-We checked the same eleven revisions with [RattleScript 0.0.18](https://github.com/bhouston/rattlescript/releases/tag/v0.0.18). The checker verified **89 of 1,067 functions** with no diagnostics, matching 0.0.17. Adding nine contracts in local copies raised the count to **98 of 1,067**. The first column links to the measured revisions. The second count includes the extra contracts shown below. The last two projects let us compare coverage where the work found no runtime bug.
+RattleScript verifies **98 of 1,067 functions** across eleven projects. The counts include the [study contracts](#contracts-for-the-study) applied locally to HDRify, zstdify and ies-tools. The last two projects serve as controls where we found no runtime bug.
 
-| Project revision                                                                                                                | Project directory                         |                                                         In the repository | With extra contracts |
-| ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------: | -------------------: |
-| [HDRify `3e6a9e06`](https://github.com/bhouston/hdrify/tree/3e6a9e0636c817dff667b5763d15f854a4ddb8b7)                           | `packages/hdrify`                         |            [28 of 580](https://github.com/bhouston/hdrify/pull/297/files) |            32 of 580 |
-| [zstdify `8bf6142a`](https://github.com/bhouston/zstdify/tree/8bf6142aa0b25bcff0a458f2210420a0cc698dbe)                         | `packages/zstdify`                        |             [6 of 172](https://github.com/bhouston/zstdify/pull/16/files) |             7 of 172 |
-| [ies-tools `33b84555`](https://github.com/bhouston/ies-tools/tree/33b84555e4a6935a7c67ee5e8dc6741d99f88a68)                     | `packages/core`                           |         [10 of 102](https://github.com/bhouston/ies-tools/pull/204/files) |            14 of 102 |
-| [node-prewarm `a0639342`](https://github.com/bhouston/node-prewarm/tree/a063934242e0fbd7f0c267218291170073d836e9)               | `.`                                       |         [6 of 17](https://github.com/bhouston/node-prewarm/pull/86/files) |              6 of 17 |
-| [axios-eventsource `71cc4b42`](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752)     | `packages/axios-eventsource`              |   [6 of 30](https://github.com/bhouston/axios-eventsource/pull/108/files) |              6 of 30 |
-| [yargs-file-commands `d9f5ee39`](https://github.com/bhouston/yargs-file-commands/tree/d9f5ee393e151e470822bce26fc2b45724662b2a) | `packages/yargs-file-commands`            | [5 of 25](https://github.com/bhouston/yargs-file-commands/pull/114/files) |              5 of 25 |
-| [fastify-file-router `007669f5`](https://github.com/bhouston/fastify-file-router/tree/007669f5f227f071b4be8dc647d287601effffcf) | `packages/fastify-file-router`            | [8 of 30](https://github.com/bhouston/fastify-file-router/pull/114/files) |              8 of 30 |
-| [jest-gpu `f2f8c8be`](https://github.com/bhouston/jest-gpu/tree/f2f8c8be38ccc7821cc98c841767f11b6847ce01)                       | `packages/jest-environment-webgpu-node`   |             [3 of 26](https://github.com/bhouston/jest-gpu/pull/83/files) |              3 of 26 |
-| [tanstack-router-ga4 `6919469f`](https://github.com/bhouston/tanstack-router-ga4/tree/6919469fe638180f95e19f236d8ad8bf8432a3e0) | `packages/tanstack-router-ga4`            | [4 of 11](https://github.com/bhouston/tanstack-router-ga4/pull/100/files) |              4 of 11 |
-| [clidoc `398cee83`](https://github.com/bhouston/clidoc/tree/398cee83977ed22833a96639c72662d7cc365f96)                           | `packages/core`                           |             [10 of 49](https://github.com/bhouston/clidoc/pull/246/files) |             10 of 49 |
-| [vitest-gpu `5c8e7e61`](https://github.com/bhouston/vitest-gpu/tree/5c8e7e61c9bdc077e076c566d9628a9700a1ab4f)                   | `packages/vitest-environment-webgpu-node` |          [3 of 25](https://github.com/bhouston/vitest-gpu/pull/124/files) |              3 of 25 |
+| Project revision                                                                                                                | Project directory                         |                                                      Project changes |  Verified |
+| ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------: | --------: |
+| [HDRify `3e6a9e06`](https://github.com/bhouston/hdrify/tree/3e6a9e0636c817dff667b5763d15f854a4ddb8b7)                           | `packages/hdrify`                         |              [PR](https://github.com/bhouston/hdrify/pull/297/files) | 32 of 580 |
+| [zstdify `8bf6142a`](https://github.com/bhouston/zstdify/tree/8bf6142aa0b25bcff0a458f2210420a0cc698dbe)                         | `packages/zstdify`                        |              [PR](https://github.com/bhouston/zstdify/pull/16/files) |  7 of 172 |
+| [ies-tools `33b84555`](https://github.com/bhouston/ies-tools/tree/33b84555e4a6935a7c67ee5e8dc6741d99f88a68)                     | `packages/core`                           |           [PR](https://github.com/bhouston/ies-tools/pull/204/files) | 14 of 102 |
+| [node-prewarm `a0639342`](https://github.com/bhouston/node-prewarm/tree/a063934242e0fbd7f0c267218291170073d836e9)               | `.`                                       |         [PR](https://github.com/bhouston/node-prewarm/pull/86/files) |   6 of 17 |
+| [axios-eventsource `71cc4b42`](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752)     | `packages/axios-eventsource`              |   [PR](https://github.com/bhouston/axios-eventsource/pull/108/files) |   6 of 30 |
+| [yargs-file-commands `d9f5ee39`](https://github.com/bhouston/yargs-file-commands/tree/d9f5ee393e151e470822bce26fc2b45724662b2a) | `packages/yargs-file-commands`            | [PR](https://github.com/bhouston/yargs-file-commands/pull/114/files) |   5 of 25 |
+| [fastify-file-router `007669f5`](https://github.com/bhouston/fastify-file-router/tree/007669f5f227f071b4be8dc647d287601effffcf) | `packages/fastify-file-router`            | [PR](https://github.com/bhouston/fastify-file-router/pull/114/files) |   8 of 30 |
+| [jest-gpu `f2f8c8be`](https://github.com/bhouston/jest-gpu/tree/f2f8c8be38ccc7821cc98c841767f11b6847ce01)                       | `packages/jest-environment-webgpu-node`   |             [PR](https://github.com/bhouston/jest-gpu/pull/83/files) |   3 of 26 |
+| [tanstack-router-ga4 `6919469f`](https://github.com/bhouston/tanstack-router-ga4/tree/6919469fe638180f95e19f236d8ad8bf8432a3e0) | `packages/tanstack-router-ga4`            | [PR](https://github.com/bhouston/tanstack-router-ga4/pull/100/files) |   4 of 11 |
+| [clidoc `398cee83`](https://github.com/bhouston/clidoc/tree/398cee83977ed22833a96639c72662d7cc365f96)                           | `packages/core`                           |              [PR](https://github.com/bhouston/clidoc/pull/246/files) |  10 of 49 |
+| [vitest-gpu `5c8e7e61`](https://github.com/bhouston/vitest-gpu/tree/5c8e7e61c9bdc077e076c566d9628a9700a1ab4f)                   | `packages/vitest-environment-webgpu-node` |          [PR](https://github.com/bhouston/vitest-gpu/pull/124/files) |   3 of 25 |
 
 The count covers the TypeScript project named in each row, excluding tests left out by the checker. A function with several postconditions counts once. A proof with preconditions still leaves a question for each unchecked caller. Does it supply values that meet those preconditions?
 
-## Nine additional proofs
+## Contracts for the study
 
-We changed only JSDoc comments in the three projects below. We checked the same additions with both versions. Eight also verified with 0.0.17. The ninth, [wrapping a chart angle](#ies-tools-from-10-to-14), needs the new support for integer remainders.
+These annotations cover nine functions in three projects. They leave the executable code unchanged.
 
 To reproduce these counts, add each comment immediately above the named function, add the loop invariant where indicated and repeat the project check. The [commands](#where-the-contracts-and-fixes-are) below use the same numeric modes as CI.
 
-### HDRify, from 28 to 32
+### HDRify annotations
 
 In `packages/hdrify/src`, the first two checks cover OpenEXR channel names and the number of compressed blocks. The other two check a JPEG XL signature comparison and the context index for decoding a permutation. The prefix test succeeds exactly when the input is long enough and all the corresponding bytes match.
 
@@ -61,7 +61,7 @@ In `packages/hdrify/src`, the first two checks cover OpenEXR channel names and t
  */
 ```
 
-### zstdify, from 6 to 7
+### zstdify annotations
 
 In `packages/zstdify/src/entropy/huffman.ts`, `weightsToNumBits` produces one bit count per symbol. A zero weight gives a zero count. The loop invariant states the same conversion for the prefix already written.
 
@@ -79,9 +79,9 @@ In `packages/zstdify/src/entropy/huffman.ts`, `weightsToNumBits` produces one bi
  */
 ```
 
-### ies-tools, from 10 to 14
+### ies-tools annotations
 
-In `packages/core/src/charts.ts`, `wrapped` computes `((angle % 360) + 360) % 360`. For example, −90° becomes 270°. Version 0.0.17 rejected the remainder because `angle` has type `number`. Version 0.0.18 uses the [precondition](../numbers.md#integer-division) to prove that the dividend is a safe integer at each step. The result is in range and differs from the input by a whole number of turns. This proof covers integer degrees from −720 to 720. Callers that pass fractional degrees remain unchecked.
+In `packages/core/src/charts.ts`, `wrapped` computes `((angle % 360) + 360) % 360`. For example, −90° becomes 270°. RattleScript uses the [precondition](../numbers.md#integer-division) to prove that the dividend is a safe integer at each step. The result is in range and differs from the input by a whole number of turns. This proof covers integer degrees from −720 to 720. Callers that pass fractional degrees remain unchecked.
 
 The validator returns one of its options, the text formatter removes carriage returns and line feeds, and any nonzero spacing comes from the first two angles. The spacing check leaves open whether later angles are equally spaced.
 
@@ -107,13 +107,13 @@ We also tried a deliberately wrong postcondition for each of the nine functions.
 
 ## What still stops a proof
 
-A simple getter can now read a [numeric constructor parameter property](../unsupported.md#parameter-properties). In jest-gpu and vitest-gpu, the canvas passes `this` to its context during initialization. The [type check](../tsconfig.md) therefore keeps the full dependency. Asking the checker to prove `result === this.width` on `clientWidth` in either project still reports TS2717. The DOM and `@webgpu/types` disagree on whether `maxStorageBuffersInVertexStage` can be `undefined`.
+A simple getter can read a [numeric constructor parameter property](../unsupported.md#parameter-properties). In jest-gpu and vitest-gpu, the canvas passes `this` to its context during initialization. The [type check](../tsconfig.md) therefore keeps the full dependency. Asking the checker to prove `result === this.width` on `clientWidth` in either project still reports TS2717. The DOM and `@webgpu/types` disagree on whether `maxStorageBuffersInVertexStage` can be `undefined`.
 
 The zstdify little-endian readers still reach [a solver limit](https://github.com/bhouston/rattlescript/issues/1295) in the default numeric mode when checking a byte at `offset + 1` with a `number` offset.
 
-## What changed with 0.0.17
+## What the contracts prove
 
-A higher count and a stronger contract measure different things. In yargs-file-commands we replaced a proof about filtering one name with a proof about the entire `segmentPath` result. In jest-gpu and vitest-gpu we kept the same three functions. The canvas contract now proves that adding two required flags preserves every other bit across the nonnegative 31-bit range.
+In yargs-file-commands the contract covers the entire `segmentPath` result. In jest-gpu and vitest-gpu the canvas contract proves that adding two required flags preserves every other bit across the nonnegative 31-bit range.
 
 - **HDRify** verifies the EXR block height for each compression mode and the inverse of signed integer packing.
 - **zstdify** checks byte arrays and histograms for element-by-element equality.
@@ -182,7 +182,7 @@ generateDictionary([new Uint8Array([1])], { maxDictSize: 64, shrink: true }).len
 
 **Error.** An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader.
 
-**Correction.** [Construct the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and release the reader in a `finally` block. A regression test checks that `stream.locked` is false after the error. The [reconnect study](axios-eventsource.md) shows why an ordered pair of delays could still violate the caller’s maximum. It also reports a new case where the client loses an event ID sent in a separate block.
+**Correction.** [Construct the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and release the reader in a `finally` block. A regression test checks that `stream.locked` is false after the error. The [reconnect study](axios-eventsource.md) shows why an ordered pair of delays could still violate the caller’s maximum. It also reports a case where the client loses an event ID sent in a separate block.
 
 A [separate authentication test](https://github.com/bhouston/axios-eventsource/pull/105/files) exposed a difference between runtimes. Passing `demo:⚡` directly to `btoa` threw, and `démo:secret` produced different bytes depending on which encoder ran. The client now encodes credentials as UTF-8 before Base64 conversion.
 
@@ -194,7 +194,7 @@ A [separate authentication test](https://github.com/bhouston/axios-eventsource/p
 
 **Correction.** Check the entry name before recursion, test each ignore rule independently and normalize the root. Preserve each command's aliases and handler. The [proofs and regression tests](https://github.com/bhouston/yargs-file-commands/pull/111/files) distinguish classifying a name from discovering commands on disk.
 
-The [second pass](https://github.com/bhouston/yargs-file-commands/pull/114/files) found another command that should never have been registered. At the root, `command.js` became a command called `js`. The parser now removes the extension before filtering markers. With no name left, the loader rejects the entry. The contract excludes empty segments, dots and the literal marker `command` from every returned segment.
+The [root command test](https://github.com/bhouston/yargs-file-commands/pull/114/files) found another command that should never have been registered. At the root, `command.js` became a command called `js`. The parser now removes the extension before filtering markers. With no name left, the loader rejects the entry. The contract excludes empty segments, dots and the literal marker `command` from every returned segment.
 
 ### fastify-file-router
 
@@ -222,18 +222,18 @@ The [second pass](https://github.com/bhouston/yargs-file-commands/pull/114/files
 
 ## Where the contracts and fixes are
 
-Each correction above links to the changed files and regression tests. To reproduce a count, check out the linked revision and run the following from its repository root. Replace `packages/hdrify` with the directory in the table. Keep `--safe-integer` for HDRify, jest-gpu and vitest-gpu only.
+Each correction above links to the changed files and regression tests. To reproduce a count, check out the linked revision and apply the [study contracts](#contracts-for-the-study) where listed. Run the following from its repository root. Replace `packages/hdrify` with the directory in the table. Keep `--safe-integer` for HDRify, jest-gpu and vitest-gpu only.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli@0.0.18 rts check --project packages/hdrify --safe-integer --json
+npx --yes --package=@rattlescript/cli rts check --project packages/hdrify --safe-integer --json
 ```
 
-Running the CLI explicitly selects 0.0.18 even where the repository pins an earlier release. For a successful check, the `verified` array names the verified functions. Add its length, the number of trusted functions, `unchecked` and `withoutContract` for the denominator. Missing counts are zero. The [GitHub Action](../tutorial.md#8-run-it-in-ci) reports the percentage directly.
+For a successful check, the `verified` array names the verified functions. Add its length, the number of trusted functions, `unchecked` and `withoutContract` for the denominator. Missing counts are zero. The [GitHub Action](../tutorial.md#8-run-it-in-ci) reports the percentage directly.
 
 ## RattleScript's own coverage check {#rattlescripts-own-coverage-check}
 
-RattleScript uses a separate inventory of core and CLI declarations. Version 0.0.17 verified 32 of 1,753. The [0.0.18 self-check](inventories.md#checking-its-own-helpers) verified 33 of 1,799. The [additional proof](https://github.com/bhouston/rattlescript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
+RattleScript [verifies 33 of 1,799 declarations](inventories.md#checking-its-own-helpers) in its core and CLI packages. One [proof](https://github.com/bhouston/rattlescript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
 
 **Contract.** Moving a function between source files without changing it should leave project coverage unchanged.
 

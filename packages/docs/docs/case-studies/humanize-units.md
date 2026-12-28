@@ -6,16 +6,16 @@ title: 'humanize-units: 1 of 3 functions'
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table. With thresholds of 1,000 for kilometres and 1 for metres, it formats 1,500 as `1.5km`. What happens if a custom table gives metres a threshold of −1?
 
-- **Verified** 1 of 3 functions (33%) across the project. The earlier study counted only the two functions in `humanizeUnit.ts`.
+- **Verified** 1 of 3 functions (33%) across the project.
 - **Found** two bugs. A bad scale could turn a positive distance into a negative distance or zero. The area and volume helpers apply a length conversion to square and cubic metres.
 
 ## How it was integrated
 
-We added JSDoc contracts to `selectUnit` in [humanizeUnit.ts](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61dba0284963d3872554a35487530/src/humanizeUnit.ts). The root `verify` script pins RattleScript 0.0.16. We ran 0.0.18 explicitly with the same TypeScript configuration. Run these commands from the root of [revision e321f6de](https://github.com/bhouston/humanize-units/tree/e321f6de9dc61dba0284963d3872554a35487530) with Node.js 26 and pnpm.
+We added JSDoc contracts to `selectUnit` in [humanizeUnit.ts](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61dba0284963d3872554a35487530/src/humanizeUnit.ts). Run these commands from the root of [revision e321f6de](https://github.com/bhouston/humanize-units/tree/e321f6de9dc61dba0284963d3872554a35487530) with Node.js 26 and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli@0.0.18 rts check -p .
+npx --yes --package=@rattlescript/cli rts check -p .
 pnpm test
 ```
 
@@ -23,7 +23,7 @@ The check reported `1 verified, 0 diagnostics` and marked `selectUnit` as a func
 
 ## Checking the selection rule
 
-The original contract covers the first entry and the fallback. We added three more clauses locally to check **every possible match**, including intermediate entries. To repeat the stronger check, insert these after `@requires units.length > 0` in the comment on `selectUnit` and repeat the project command.
+To check **every possible match**, including intermediate entries, insert these clauses after `@requires units.length > 0` in the comment on `selectUnit` and run the project command.
 
 ```text
  * @ensures units.every(unit => Number.isFinite(unit.value) && unit.value >= 0)
@@ -75,7 +75,7 @@ The formatter divided by the selected threshold. A negative divisor reversed the
 
 **The contract.** A unit conversion should preserve the quantity before rounding. A kilometre contains 1,000 metres, so a square kilometre contains 1,000,000 square metres and a cubic kilometre contains 1,000,000,000 cubic metres.
 
-**The error.** We reproduced this second bug by running the public helpers during the 0.0.18 review. From the measured revision, run `pnpm build` and then try these calls in a JavaScript module.
+**The error.** We reproduced this second bug by running the public helpers. From the measured revision, run `pnpm build` and then try these calls in a JavaScript module.
 
 ```js
 import { humanizeArea, humanizeVolume } from './dist/index.js';
