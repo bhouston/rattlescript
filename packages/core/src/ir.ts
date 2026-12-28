@@ -161,6 +161,13 @@ export interface When {
   sort: Sort;
   values: string;
 }
+export interface CallbackContract {
+  name: string;
+  input: string;
+  requires: Expr[];
+  ensures: Expr[];
+}
+
 export interface Param {
   refinement?: string;
   /** The value means something, and has the refinement, only then. */
@@ -247,7 +254,7 @@ export type Expr = { loc: Location } & (
   // `Number` of a bigint and `BigInt` of a number are methods here too.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
-  | { kind: 'increase'; operand: Expr }
+  | { kind: 'increase'; operand: Expr; contract?: CallbackContract }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
   // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace`, `split` and `search` it
   // stands for args[1], which has its text.
@@ -686,6 +693,8 @@ export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
+  callbackContract?: CallbackContract;
+  callbackObligations?: { contract: CallbackContract; loc: Location }[];
   // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.

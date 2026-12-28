@@ -1,3 +1,5 @@
+import type { ClauseGoal } from './clause-coverage.js';
+import type { Fn } from './ir.js';
 import { resourceLimits } from './solver-limits.js';
 import type { Options } from './verify.js';
 
@@ -5,6 +7,8 @@ import type { Options } from './verify.js';
 export interface Settings extends Omit<Options, 'isolated' | 'numericMode'> {
   /** Read a projection of each file, which holds only its declarations with contracts, in place of the whole file. */
   projected: boolean;
+  /** Latest attempt per function. Never merge goals from retries or discarded inference rounds. */
+  clauseGoals?: Map<Fn, ClauseGoal[]>;
   /** Leave top-level functions out of the projection, because the ordinary run checks them. */
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */

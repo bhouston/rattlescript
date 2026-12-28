@@ -36,6 +36,7 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'rts check',
     'rts explore-aliases',
     'rts explore-numerics',
+    'rts replay',
     'rts suggest',
   ]);
   for (const name of ['check', 'build']) {

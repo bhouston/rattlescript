@@ -137,6 +137,33 @@ export function total(cents) {
 
 Without the invariant, `notNegative` cannot be proved. See [Fold an array with reduce](rts/collections.md#fold-an-array-with-reduce) for what it must say.
 
+## Keep loop annotations in a separate file
+
+For a TypeScript function, you can store invariants and a decreasing measure in JSON while leaving the program untouched. Save this example as `search.ts`.
+
+```ts
+import type { int } from '@rattlescript/core';
+/** @requires n >= 0
+ * @ensures result === n */
+export function advance(n: int): int {
+  let i: int = 0;
+  while (i < n) {
+    i++;
+  }
+  return i;
+}
+```
+
+Run `rts check search.ts --init-proof search.proof.json`. This writes a new template and exits without checking. It refuses to overwrite a file.
+
+In the entry for `advance`, set `invariants` to `["0 <= i && i <= n"]` and `decreases` to `"n - i"`. Keep the generated function name and fingerprint. Now run `rts check search.ts --proof search.proof.json`. The checker reads the clauses in the scope of the loop and applies the same obligations as for inline JSDoc. Try changing the measure to `"n"`. The measure stays constant through an iteration, so the checker points to the loop and the proof entry.
+
+- Each template names its source relative to the JSON file. It covers `while` and ordinary `for` loops in named top-level TypeScript function declarations. Each hint must be a single expression on one line. Comments, strings and additional tags are rejected.
+- You can remove entries you do not need. Supply at least one invariant or measure. The source is checked in full, including functions without a proof entry. Plain `rts check` ignores proof files unless you pass `--proof`.
+- Formatting changes preserve the loop fingerprint. If you rename a variable in the loop or change its body, generate a fresh template at a new path and review the hints. Two structurally identical loops in the same function are ambiguous. Use inline annotations for those loops.
+
+The Node API provides `createLoopProof(sourcePath, proofPath)` to return a template and `verifyWithLoopProof(sourcePath, proofPath)` to read the saved proof and return a verification report.
+
 ## Look up a rule
 
 | Question                                                | Where                                                                                         |
