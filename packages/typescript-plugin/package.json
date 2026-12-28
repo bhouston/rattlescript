@@ -31,8 +31,15 @@
   "files": [
     "dist"
   ],
-  "type": "commonjs",
+  "type": "module",
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -43,6 +50,9 @@
   },
   "dependencies": {
     "@rattlescript/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "typescript": ">=5"
   },
   "engines": {
     "node": ">=22.12"

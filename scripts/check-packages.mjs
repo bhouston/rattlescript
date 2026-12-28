@@ -9,7 +9,8 @@ const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
 const run = (command, args) => {
   const result = spawn.sync(command, args, { cwd, encoding: 'utf8' });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal}):\n${result.stderr}`);
+  if (result.status !== 0)
+    throw new Error(`${command} failed (${result.status ?? result.signal}):\n${result.stdout}${result.stderr}`);
   return result.stdout;
 };
 const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
@@ -69,6 +70,25 @@ try {
   const plugin = manifest('typescript-plugin');
   assert.equal(plugin.version, core.version);
   assert.equal(plugin.dependencies['@rattlescript/core'], core.version);
+  for (const pkg of [core, cli, plugin]) assert.equal(pkg.type, 'module');
+
+  // Check public declarations from a strict ESM consumer, with no workspace paths or skipLibCheck.
+  writeFileSync(
+    join(cwd, 'consumer.ts'),
+    `
+    import ts from 'typescript';
+    import { verify, type Report } from '@rattlescript/core';
+    import { runCli } from '@rattlescript/cli';
+    import init from '@rattlescript/typescript-plugin';
+    const report: Report = await verify(['discount.js']);
+    const plugin: ts.server.PluginModule = init({ typescript: ts });
+    await runCli(['--version']);
+  `,
+  );
+  run(process.execPath, ['node_modules/typescript/bin/tsc', '--strict', '--module', 'nodenext', 'consumer.ts']);
+  const version = run(process.execPath, ['consumer.js']);
+  assert.equal(version.trim(), core.version);
+
   // The tsserver of the project must find the plugin by its name in tsconfig.json alone.
   writeFileSync(
     join(cwd, 'tsconfig.json'),
