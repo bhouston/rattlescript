@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { fieldChanges, placesOf, placeValue, type FieldChange } from './field-types.js';
+import { fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
@@ -304,6 +304,49 @@ export function wrongStores(
   let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
+  // Readonly alone is insufficient: a constructor, a subclass or an unchecked cast can replace the field.
+  const dictionaries = new Map<ts.PropertyDeclaration, boolean>();
+  const freshDictionary = (object: FieldChange['object']) => {
+    if (ts.isClassLike(object)) return false;
+    const access = unwrap(object);
+    if (!ts.isPropertyAccessExpression(access) || access.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+    const field = checker.getSymbolAtLocation(access.name)?.valueDeclaration;
+    if (!field || !ts.isPropertyDeclaration(field) || !field.initializer || !ts.isClassDeclaration(field.parent))
+      return false;
+    const cached = dictionaries.get(field);
+    if (cached !== undefined) return cached;
+    const flags = ts.getCombinedModifierFlags(field);
+    const init = unwrap(field.initializer);
+    if (
+      !(flags & ts.ModifierFlags.Readonly) ||
+      flags & ts.ModifierFlags.Static ||
+      !ts.isCallExpression(init) ||
+      init.arguments.length !== 1 ||
+      init.arguments[0]!.kind !== ts.SyntaxKind.NullKeyword ||
+      !ts.isPropertyAccessExpression(init.expression) ||
+      init.expression.name.text !== 'create' ||
+      !ts.isIdentifier(init.expression.expression) ||
+      init.expression.expression.text !== 'Object' ||
+      !builtIn(checker.getSymbolAtLocation(init.expression.expression)?.valueDeclaration)
+    )
+      return false;
+
+    const owner = field.parent;
+    const key = access.name.text;
+    const read = { owner: checker.getTypeAtLocation(owner), key };
+    const ignored = (change: FieldChange) => {
+      let { node } = change;
+      if (node === field || !replaces(node)) return true;
+      // Clearing a dictionary on disposal cannot make it an alias of another instance.
+      while (wrapper(node.parent)) node = node.parent;
+      const value = placeValue({ node, object: change.object });
+      return !!value && unwrap(value).kind === ts.SyntaxKind.NullKeyword;
+    };
+    const replaced = outside.replacementOf(read, owner, ignored) ?? elsewhere?.replacementOf(read, owner, ignored);
+    dictionaries.set(field, !replaced);
+    return !replaced;
+  };
   const isApart = new Set(apart);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
@@ -372,6 +415,7 @@ export function wrongStores(
           !checker.getTypeAtLocation(store.object).getStringIndexType() &&
           !otherLoopKeys(store.node.argumentExpression, key, checker);
         if (!dynamic && !changes(store, key, checker)) continue;
+        if (dynamic && cls && freshDictionary(store.object)) continue;
         if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;

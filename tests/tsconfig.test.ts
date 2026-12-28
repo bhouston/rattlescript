@@ -1314,3 +1314,47 @@ export function alias(b: NonNullable<(typeof globalThis)[Key]>['name']): string 
     messages: [expect.stringContaining('global uses code with a type error. TS2322')],
   });
 });
+
+// A generic dictionary in PixiJS is initialized on each renderer, independently of Matrix and Rectangle (#1293).
+test('a dynamic write to a fresh renderer dictionary leaves Point.x alone', async () => {
+  const initialDictionary = 'Object.create(null) as T';
+  const run = (extra: string, initial = initialDictionary, other = '') =>
+    check(
+      {
+        'tsconfig.json': config(),
+        'together.ts': `${other}
+export class Renderer<T> {
+  readonly pipes = ${initial};
+  register(name: string) { (this.pipes as any)[name] = {}; }
+  ${extra}
+}
+export class Point {
+  x: number = 0;
+  /** @ensures Object.is(result, this.x) */
+  read(): number { return this.x; }
+}`,
+      },
+      {},
+      { contractsOnly: true },
+    );
+  const ok = { verified: ['Point.read'], messages: [] };
+  expect(await run('')).toEqual(ok);
+  expect(await run('', initialDictionary, 'class List { pipes: any; }')).toEqual(ok);
+  expect(await run('dispose() { (this.pipes as null) = null; }')).toEqual(ok);
+  const wrong = { verified: [], messages: [expect.stringMatching(/^Field x is given a value of another type/)] };
+  expect(await run('', 'new Point() as T')).toEqual(wrong);
+  expect(await run('', initialDictionary, 'const Object = { create(_: null) { return new Point(); } };')).toEqual({
+    verified: [],
+    messages: [expect.stringMatching(/^Shadowed intrinsics/)],
+  });
+  expect(
+    await run('', initialDictionary, 'class Child extends Renderer<Point> { override readonly pipes = new Point(); }'),
+  ).toEqual(wrong);
+  for (const replace of [
+    'constructor(point: T) { this.pipes = point; }',
+    'set(point: Point) { (this as any).pipes = point; }',
+    'set(point: Point) { Object.assign(this, { pipes: point }); }',
+    "set(point: Point) { Reflect.set(this, 'pipes', point); }",
+  ])
+    expect(await run(replace), replace).toEqual(wrong);
+});
