@@ -1,3 +1,4 @@
+import { replayArrays } from './replay-arrays.js';
 import {
   Z3_decl_kind as Op,
   type Arith,
@@ -49,7 +50,17 @@ import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTi
 import { resourceDelta } from './verified-resources.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
-import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type ObjectTerm, type Term } from './terms.js';
+import {
+  bool,
+  isDate,
+  stringIn,
+  tags,
+  timeOf,
+  type AnyTerm,
+  type ObjectTerm,
+  type Term,
+  type UnknownTerm,
+} from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -92,6 +103,8 @@ export interface Query {
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
   library?: Bool;
+  /** The length read after checking that its receiver is present. */
+  lengthRead?: { value: UnknownTerm; length: UnknownTerm; path: Bool };
   result?: AnyTerm;
   fields?: AnyTerm[];
   // The violated clause and the comparisons in it by === or Object.is.
@@ -773,13 +786,15 @@ export class Answering {
           // A method can have other names with a number, such as `this.elements.1`.
           const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
           const written = (name: string) => (pairs ? withIndexes(name) : name);
-          const inSource = <T extends { counterexample: Record<string, string> }>(given: T): T => ({
-            ...given,
-            counterexample: Object.fromEntries(
-              Object.entries(given.counterexample).map(([name, value]) => [written(name), value]),
-            ),
-          });
+          const inSource = ({ cells, counterexample, ...rest }: ReturnType<typeof describe>) => {
+            const model = Object.fromEntries(
+              Object.entries(counterexample).map(([name, value]) => [written(name), value]),
+            );
+            if (cells.size) replayArrays.set(model, cells);
+            return { ...rest, counterexample: model };
+          };
           const describe = (model: Model) => {
+            const complete = new Map<string, readonly string[]>();
             // Objects are different unless a line says otherwise.
             const distinct = (name: string, i: number) =>
               !!problem.heap &&
@@ -812,6 +827,19 @@ export class Answering {
             for (const { name, when } of fn.params)
               if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
                 delete counterexample[name];
+            // A length can be any value, even for a function. Follow the terms so a local alias
+            // still shows the input name, and stop before reads after the failure.
+            const names = new Map(args.map((arg, i) => [arg, fn.params[i]!.name]));
+            for (const earlier of problem.queries) {
+              if (earlier === q) break;
+              if (!('lengthRead' in earlier) || !earlier.lengthRead) continue;
+              const { value, length, path } = earlier.lengthRead;
+              const name = names.get(value);
+              if (!name || !Object.hasOwn(counterexample, name) || !this.ctx.isTrue(model.eval(path, true))) continue;
+              const key = name + '.length';
+              names.set(length, key);
+              counterexample[key] = display(this.ctx, model, length);
+            }
             // An array that is missing has no elements. One that is there shows them, so it needs no other line.
             const without = new Set<string>();
             for (const { name, sort } of fn.params) {
@@ -880,6 +908,7 @@ export class Answering {
                   records.get(root)!.forEach((fields, k) => {
                     if (has(input?.when, k) && !there(values[k]!)) setField(fields, path.split('.'), values[k]!);
                   });
+                if (!path) complete.set(written(root), values);
                 counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
               }
@@ -928,7 +957,7 @@ export class Answering {
                 !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
-            return { counterexample, ...(abstract ? { abstract: true } : {}) };
+            return { cells: complete, counterexample, ...(abstract ? { abstract: true } : {}) };
           };
           let shown: ReturnType<typeof describe>;
           try {

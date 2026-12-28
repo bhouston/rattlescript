@@ -400,6 +400,53 @@ export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0;
   });
 });
 
+test('shows the length behind a failed claim about an unknown value', async () => {
+  const { diagnostics } = await check(`
+/** @ensures result >= 0 */
+export function size(x: unknown): number {
+  if (typeof x !== 'object' && typeof x !== 'function') return 0;
+  if (x === null) return 0;
+  const n = (x as { length?: unknown }).length;
+  return typeof n === 'number' && !Number.isNaN(n) ? n : 0;
+}`);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+  const example = diagnostics[0]!.counterexample!;
+  expect(Number(example.$result)).toBeLessThan(0);
+  expect(example['x.length']).toBe(example.$result);
+});
+
+test('shows only the lengths read on the failing path', async () => {
+  const { diagnostics } = await check(`
+/** @ensures !result */
+export function read(x: any, y: any, skipped: any): boolean {
+  if (x == null || y == null) return false;
+  if (typeof x !== 'function') return skipped != null && skipped.length === 0 && false;
+  const alias = y;
+  return x.length === 2 && alias.length === 'bad';
+}`);
+  expect(diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'x.length': '2', 'y.length': '"bad"' } },
+  ]);
+  expect(diagnostics[0]!.counterexample).not.toHaveProperty(['skipped.length']);
+});
+
+test('follows a length stored in a local and stops at a failed read', async () => {
+  const { diagnostics } = await check(`
+/** @ensures !result */
+export function nested(x: any): boolean {
+  if (x == null) return false;
+  const child = x.length;
+  return typeof child === 'function' && child.length === true;
+}
+/** @ensures result */
+export function missing(y: any): boolean { return y.length === 0; }`);
+  expect(diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'x.length.length': 'true' } },
+    { message: 'y can be null or undefined' },
+  ]);
+  expect(diagnostics[1]!.counterexample).not.toHaveProperty(['y.length']);
+});
+
 const notNumber = 'can be something other than number';
 test.each([
   ['any length', 'x != null && typeof x.length === "number" && !Number.isInteger(x.length)', 'Postcondition failed'],

@@ -1,3 +1,4 @@
+import { replayArrays } from './replay-arrays.js';
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
 import { mayThrow } from './engine.js';
@@ -83,7 +84,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   }
 }
 
-export function literal(sort: string, value: string): string | undefined {
+export function literal(sort: string, value: string, cells?: readonly string[]): string | undefined {
   if (typeof value !== 'string') return;
   const parameter = sortParts(sort as Sort).base;
   if (isGeneric(parameter)) {
@@ -103,10 +104,8 @@ export function literal(sort: string, value: string): string | undefined {
     return base && literal(base, value);
   }
   if (isArray(sort as Param['sort'])) {
-    // Counterexamples print short arrays in full, as `[1, 2]`.
-    if (!value.startsWith('[') || !value.endsWith(']')) return;
-    const inner = value.slice(1, -1);
-    const items = inner ? inner.split(', ').map((item) => literal(elementSort(sort as ArraySort), item)) : [];
+    if (!cells) return;
+    const items = cells.map((item) => literal(elementSort(sort as ArraySort), item));
     return items.includes(undefined) ? undefined : '[' + items.join(', ') + ']';
   }
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
@@ -148,7 +147,11 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
-      const value = literal(param.sort, d.counterexample[param.name]);
+      const value = literal(
+        param.sort,
+        d.counterexample[param.name],
+        replayArrays.get(d.counterexample)?.get(param.name),
+      );
       if (!value) return { reason: 'unsupported-input' };
       inputs.set(param.name, value);
     }

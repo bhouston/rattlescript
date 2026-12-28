@@ -1467,12 +1467,13 @@ class Execution {
   private unknownLength(e: Extract<Expr, { kind: 'lengthOf' }>, env: Env, path: Bool): UnknownTerm {
     const { loc } = e;
     const value = this.untyped(this.anyExpr(e.operand, env, path), loc);
+    const length = lengthOf(value);
     this.queries.push({
       loc,
       message: `${named(e.operand)} can be null or undefined`,
       formula: path.and(hasTag(value, 'null', 'undefined')),
+      lengthRead: { value, length, path },
     });
-    const length = lengthOf(value);
     const text = value.views.string;
     if (!text) return length;
     const units: Expr = { kind: 'string', method: 'length', args: [{ kind: 'var', name: '#text', loc }], loc };
