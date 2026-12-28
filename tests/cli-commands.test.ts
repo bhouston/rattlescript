@@ -54,6 +54,36 @@ test('reports proof inputs, goals and alternative returns', async () => {
   expect(review).toHaveStdout(/alternative returns checked/);
 });
 
+test('creates a loop proof once and checks its annotations without changing the source', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'advance.ts');
+  const proof = join(dir.path, 'proof.json');
+  const original = `/** @requires n >= 0n */
+export function advance(n: bigint): bigint {
+  let i = 0n;
+  while (i < n) { i++; }
+  return i;
+}`;
+  writeFileSync(file, original);
+  const init = await cli.run(['check', file, '--init-proof', proof]);
+  expect(init).toSucceed();
+  const plan = JSON.parse(readFileSync(proof, 'utf8'));
+  expect(plan).toMatchObject({
+    version: 1,
+    source: 'advance.ts',
+    loops: [{ name: 'advance', fingerprint: expect.any(String) }],
+  });
+  plan.loops[0].invariants = ['i >= 0n'];
+  plan.loops[0].decreases = 'n - i';
+  writeFileSync(proof, JSON.stringify(plan));
+  expect((await cli.run(['check', file, '--init-proof', proof])).exitCode).toBe(2);
+  const result = await cli.run(['check', file, '--proof', proof, '--json']);
+  expect(result).toSucceed();
+  expect(result.json()).toMatchObject({ verified: ['advance'], diagnostics: [] });
+  expect(readFileSync(file, 'utf8')).toBe(original);
+});
+
 test('lists the numbers without a numeric type, which do not change the exit code', async () => {
   await using dir = scratchDirectory();
   await dir.create();

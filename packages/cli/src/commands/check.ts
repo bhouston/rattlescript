@@ -4,6 +4,8 @@ import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, pri
 import { watch } from '../watch.js';
 import {
   type Report,
+  createLoopProof,
+  verifyWithLoopProof,
   verify,
   verifyWithAssumptions,
   verifyWithEvidence,
@@ -20,6 +22,18 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .rts files. Without files, check the project of the nearest tsconfig.json',
     ).options({
+      'init-proof': {
+        type: 'string',
+        requiresArg: true,
+        conflicts: ['proof', 'watch', 'review', 'gen-tests', 'evidence', 'assumptions', 'isolated', 'format'],
+        describe: 'Write a new JSON template for loop annotations in one TypeScript file',
+      },
+      proof: {
+        type: 'string',
+        requiresArg: true,
+        conflicts: ['watch', 'review', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
+        describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
+      },
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
       all: {
         type: 'boolean',
@@ -93,6 +107,22 @@ export const command = defineCommand({
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
     const rest = { summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
+    if (args.initProof !== undefined || args.proof !== undefined) {
+      if (args.files.length !== 1 || files.length !== 1)
+        throw new Error('Provide one TypeScript file for the loop proof');
+      const proof = args.initProof ?? args.proof!;
+      if (!proof.endsWith('.json') || proof.startsWith('-')) throw new Error('Expected a .json loop proof path');
+      if (args.initProof !== undefined) {
+        const template = await createLoopProof(files[0]!, proof);
+        writeFileSync(proof, JSON.stringify(template, null, 2) + '\n', { flag: 'wx' });
+        console.log(json ? JSON.stringify(template) : 'Wrote ' + proof);
+        return;
+      }
+      const report = await verifyWithLoopProof(files[0]!, proof, options);
+      printReport({ ...report, ...rest }, json, github);
+      if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
+      return;
+    }
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
