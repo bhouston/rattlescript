@@ -1,248 +1,178 @@
+import { RegExpParser, type AST } from '@eslint-community/regexpp';
+import { CharSet, JS } from 'refa';
 import type { Context, Re } from 'z3-solver';
 import { stringLiteral } from './terms.js';
 
-// Regular-expression literals for RegExp.prototype.test, without the u or v
-// flag. A pattern matches UTF-16 code units, the alphabet of the Z3 strings
-// (see getContext). Only constructs whose language is exactly regular are
-// accepted. Annex B leniencies, such as a literal `{` or an octal escape, are
-// rejected rather than interpreted.
-
-/** A set of code units, one byte per unit in 0..0xFFFF. */
-type Units = Uint8Array;
+// Without u or v patterns consume UTF-16 code units, the alphabet of our Z3 strings.
 export type Regex =
-  | { kind: 'units'; units: Units }
+  | { kind: 'units'; units: CharSet }
   | { kind: 'seq' | 'alt'; items: Regex[] }
   | { kind: 'repeat'; body: Regex; min: number; max: number };
 
 const MAX_COUNT = 1000;
-function units(...ranges: [number, number?][]): Units {
-  const u = new Uint8Array(0x10000);
-  for (const [lo, hi = lo] of ranges) u.fill(1, lo, hi + 1);
-  return u;
-}
-const single = (x: number | Units) => (typeof x === 'number' ? units([x]) : x);
-const union = (a: Units, b: Units) => a.map((x, i) => x | b[i]!);
-const invert = (a: Units) => a.map((x) => 1 - x);
-const digit = units([0x30, 0x39]);
-const word = units([0x30, 0x39], [0x41, 0x5a], [0x5f], [0x61, 0x7a]);
-// WhiteSpace and LineTerminator (§22.2.2.9): the Unicode Zs category, plus tab,
-// vertical tab, form feed, BOM and the four line terminators.
-const space = units(
-  [0x09, 0x0d],
-  [0x20],
-  [0xa0],
-  [0x1680],
-  [0x2000, 0x200a],
-  [0x2028, 0x2029],
-  [0x202f],
-  [0x205f],
-  [0x3000],
-  [0xfeff],
-);
-const lineTerminators = units([0x0a], [0x0d], [0x2028, 0x2029]);
-const all = units([0, 0xffff]);
-export const anyUnit: Regex = { kind: 'units', units: all };
+const lineTerminators: Regex = { kind: 'units', units: CharSet.fromCharacters(0xffff, [10, 13, 0x2028, 0x2029]) };
+export const anyUnit: Regex = { kind: 'units', units: CharSet.all(0xffff) };
 export const anything: Regex = { kind: 'repeat', body: anyUnit, min: 0, max: Infinity };
 const nothing: Regex = { kind: 'seq', items: [] };
+const lineStart: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [anything, lineTerminators] }] };
+const lineEnd: Regex = { kind: 'alt', items: [nothing, { kind: 'seq', items: [lineTerminators, anything] }] };
 
-// Without u, Canonicalize (§22.2.2.7.3) maps a unit to its upper case unless a
-// non-ASCII unit would become ASCII. So ASCII letters pair only with their
-// other case, and no non-ASCII unit is equivalent to an ASCII one. Non-ASCII
-// case pairs depend on Unicode tables, so a set must contain all non-ASCII
-// units outside the uncased whitespace, or none of them.
-function fold(u: Units): Units {
-  let some = false;
-  let every = true;
-  for (let c = 0x80; c <= 0xffff; c++)
-    if (!space[c]) {
-      if (u[c]) some = true;
-      else every = false;
-    }
-  if (some && !every) throw new Error('the i flag is only supported for ASCII characters');
-  const out = u.slice();
-  for (let c = 0x41; c <= 0x5a; c++) if (u[c] || u[c + 32]) out[c] = out[c + 32] = 1;
-  return out;
+// Non-ASCII case pairs depend on Unicode tables. Outside whitespace accept all non-ASCII units or none.
+const uncertain = CharSet.fromRange(0xffff, { min: 128, max: 0xffff }).without(
+  JS.createCharSet([{ kind: 'space', negate: false }], {}),
+);
+const alternatives = (items: Regex[]): Regex => (items.length === 1 ? items[0]! : { kind: 'alt', items });
+type Branch = { start: boolean; end: boolean; items: Regex[] };
+interface Pattern {
+  branches: Branch[];
+  multiline: boolean;
+  lazy: boolean;
+  membership?: Regex;
+  match?: Match;
 }
 
-/** The strings that a regular-expression literal such as `/^a+$/i` finds a match in, or an Error with the reason why not. */
-export function parseRegex(literal: string): Regex {
-  return parse(literal, true).regex;
+function unsupported(literal: string, what: string): never {
+  throw new Error('Unsupported regular expression ' + literal + ': ' + what);
 }
 
-/** Parse a literal for test(), which looks for a match anywhere, or for the text of the match itself. */
-function parse(literal: string, search: boolean): { regex: Regex; start: boolean; end: boolean } {
-  const pinned = { start: false, end: false };
-  const end = literal.lastIndexOf('/');
-  const source = literal.slice(1, end);
-  const flags = literal.slice(end + 1);
-  const unsupported = (what: string): never => {
-    throw new Error(`Unsupported regular expression ${literal}: ${what}`);
-  };
+// Lower only our supported subset. The parser accepts Annex B syntax, including identity and octal
+// escapes and character classes with a class escape at a range boundary. Check their original spelling.
+function lower(literal: string): Pattern {
+  const refuse = (what: string) => unsupported(literal, what);
+  const delimiter = literal.lastIndexOf('/');
+  const source = literal.slice(1, delimiter);
+  const flags = literal.slice(delimiter + 1);
   for (const flag of flags)
-    if (!'ims'.includes(flag)) unsupported(`the ${flag} flag` + ('gy'.includes(flag) ? ' makes test() stateful' : ''));
-  const caseless = flags.includes('i');
-  const leaf = (u: Units): Regex => {
-    try {
-      return { kind: 'units', units: caseless ? fold(u) : u };
-    } catch (error) {
-      return unsupported((error as Error).message);
-    }
-  };
-  // The m flag lets ^ and $ also match next to a line terminator.
-  const lineStart: Regex = flags.includes('m')
-    ? { kind: 'alt', items: [nothing, { kind: 'seq', items: [anything, leaf(lineTerminators)] }] }
-    : nothing;
-  const lineEnd: Regex = flags.includes('m')
-    ? { kind: 'alt', items: [nothing, { kind: 'seq', items: [leaf(lineTerminators), anything] }] }
-    : nothing;
-  let pos = 0;
-  const at = (s: string) => pos < source.length && s.includes(source[pos]!);
+    if (!'ims'.includes(flag)) refuse('the ' + flag + ' flag' + ('gy'.includes(flag) ? ' makes test() stateful' : ''));
+  if (new Set(flags).size !== flags.length) refuse('duplicate flags');
+  const dotAll = flags.includes('s');
+  const ignoreCase = flags.includes('i');
+  let lazy = false;
 
-  function escape(inClass: boolean): number | Units {
-    const c = source[pos++];
-    if (c === undefined) return unsupported('a trailing backslash');
-    const sets: Record<string, Units> = {
-      d: digit,
-      D: invert(digit),
-      w: word,
-      W: invert(word),
-      s: space,
-      S: invert(space),
-    };
-    const controls: Record<string, number> = { t: 9, n: 10, v: 11, f: 12, r: 13 };
-    if (Object.hasOwn(sets, c)) return sets[c]!;
-    if (Object.hasOwn(controls, c)) return controls[c]!;
-    if (inClass && c === 'b') return 8;
-    if (c === '0' && !at('0123456789')) return 0;
-    if (c === 'x' || c === 'u') {
-      const hex = source.slice(pos, pos + (c === 'x' ? 2 : 4));
-      if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length !== (c === 'x' ? 2 : 4))
-        return unsupported(`the escape \\${c}${hex}`);
-      pos += hex.length;
-      return Number.parseInt(hex, 16);
+  function check({ raw, start }: AST.Character, inClass: boolean) {
+    if (!raw.startsWith('\\')) {
+      if (!inClass && '{}]'.includes(raw)) refuse('an unescaped ' + raw);
+      return;
     }
-    if ('^$\\.*+?()[]{}|/-'.includes(c)) return c.charCodeAt(0);
-    return unsupported(
-      c === 'b' || c === 'B' ? 'word boundaries' : /[1-9]/.test(c) ? 'backreferences' : `the escape \\${c}`,
-    );
+    if (raw === '\\0' && /\d/.test(source.charAt(start + 2))) refuse('the escape \\0');
+    if (/^\\(?:[tnvfr0^$\\.*+?()[\]{}|/-]|x[\da-fA-F]{2}|u[\da-fA-F]{4})$/.test(raw) || (inClass && raw === '\\b'))
+      return;
+    const c = source[start + 1];
+    if (c && /[1-9]/.test(c)) refuse('backreferences');
+    refuse('the escape ' + source.slice(start, start + (c === 'u' ? 6 : c === 'x' ? 4 : 2)));
   }
 
-  function characterClass(): Regex {
-    const negate = at('^');
-    if (negate) pos++;
-    let u = units();
-    while (!at(']')) {
-      if (pos >= source.length) unsupported('an unterminated character class');
-      const read = () => (source[pos] === '\\' ? (pos++, escape(true)) : source.charCodeAt(pos++));
-      const a = read();
-      if (at('-') && pos + 1 < source.length && source[pos + 1] !== ']') {
-        pos++;
-        const b = read();
-        if (typeof a !== 'number' || typeof b !== 'number') return unsupported('a range with a class escape');
-        if (a > b) unsupported('an out-of-order range');
-        u = union(u, units([a, b]));
-      } else u = union(u, single(a));
-    }
-    pos++;
-    // Fold the listed units before complementing, as CharacterSetMatcher does.
-    const folded = leaf(u);
-    return negate && folded.kind === 'units' ? { kind: 'units', units: invert(folded.units) } : folded;
-  }
-
-  function atom(): Regex {
-    const c = source[pos++]!;
-    switch (c) {
-      case '.':
-        return leaf(flags.includes('s') ? all : invert(lineTerminators));
-      case '[':
-        return characterClass();
-      case '\\':
-        return leaf(single(escape(false)));
-      case '(': {
-        if (source.startsWith('?:', pos)) pos += 2;
-        else if (at('?')) unsupported('lookaround, named groups and modifiers');
-        const body = alternatives(false);
-        if (!at(')')) unsupported('an unbalanced parenthesis');
-        pos++;
-        return body;
+  function atom(node: AST.Element): Regex {
+    switch (node.type) {
+      case 'Assertion':
+        if (node.kind === 'word') return refuse('word boundaries');
+        if (node.kind === 'start' || node.kind === 'end')
+          return refuse('anchors are only supported at the start or end of a top-level alternative');
+        return refuse('lookaround, named groups and modifiers');
+      case 'Backreference':
+        return refuse('backreferences');
+      case 'CapturingGroup':
+      case 'Group':
+        if (node.type === 'Group' ? node.modifiers : node.name) return refuse('lookaround, named groups and modifiers');
+        return alternatives(node.alternatives.map(({ elements }) => ({ kind: 'seq', items: elements.map(atom) })));
+      case 'Quantifier': {
+        const body = atom(node.element);
+        const { min, max } = node;
+        if (min > MAX_COUNT || (max !== Infinity && max > MAX_COUNT)) refuse('repetition counts above ' + MAX_COUNT);
+        if (!node.greedy) lazy = true;
+        return { kind: 'repeat', body, min, max };
       }
-      case '^':
-      case '$':
-        return unsupported('anchors are only supported at the start or end of a top-level alternative');
-      case '*':
-      case '+':
-      case '?':
-      case '{':
-      case '}':
-      case ']':
-        return unsupported(`an unescaped ${c}`);
-      default:
-        return leaf(units([c.charCodeAt(0)]));
+      case 'ExpressionCharacterClass':
+        return refuse('Unicode sets');
+      case 'CharacterClass':
+        if (node.unicodeSets) return refuse('Unicode sets');
+        node.elements.forEach((part, i, list) => {
+          if (part.type === 'CharacterClassRange') {
+            check(part.min, true);
+            check(part.max, true);
+          } else if (part.type === 'Character') {
+            check(part, true);
+            if (
+              part.raw === '-' &&
+              list[i - 1] &&
+              list[i - 1]!.type !== 'CharacterClassRange' &&
+              list[i + 1] &&
+              (list[i - 1]!.type === 'CharacterSet' || list[i + 1]!.type === 'CharacterSet')
+            )
+              refuse('a range with a class escape');
+          }
+        });
+        break;
+      case 'Character':
+        check(node, false);
+        break;
+      case 'CharacterSet':
+        if (node.kind === 'property') return refuse('Unicode properties');
+        break;
     }
+    const units = JS.parseCharSet(node, { dotAll });
+    if (!ignoreCase) return { kind: 'units', units };
+    if (!units.isDisjointWith(uncertain) && !uncertain.isSubsetOf(units))
+      refuse('the i flag is only supported for ASCII characters');
+    return { kind: 'units', units: JS.parseCharSet(node, { dotAll, ignoreCase }) };
   }
+  let pattern: AST.Pattern;
+  try {
+    pattern = new RegExpParser().parsePattern(source);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    const why = error.message;
+    if (/Unterminated group|Unmatched '\)'/.test(why)) return refuse('an unbalanced parenthesis');
+    if (why.endsWith('Nothing to repeat')) return refuse('a repeated quantifier');
+    if (why.endsWith('numbers out of order in {} quantifier')) return refuse('an out-of-order repetition count');
+    return refuse(why);
+  }
+  const branches = pattern.alternatives.map(({ elements }) => {
+    const start = elements[0]?.raw === '^';
+    const end = elements.at(-1)?.raw === '$';
+    return { start, end, items: elements.slice(start ? 1 : 0, end ? -1 : undefined).map(atom) };
+  });
+  return { branches, multiline: flags.includes('m'), lazy };
+}
 
-  function quantified(body: Regex): Regex {
-    let min = 0;
-    let max = Infinity;
-    if (at('+')) min = 1;
-    else if (at('?')) max = 1;
-    else if (at('{')) {
-      const count = /^\{(\d+)(,(\d*))?\}/.exec(source.slice(pos));
-      if (!count) return unsupported('an unescaped {');
-      min = Number(count[1]);
-      max = count[2] === undefined ? min : count[3] ? Number(count[3]) : Infinity;
-      if (min > max) unsupported('an out-of-order repetition count');
-      if (min > MAX_COUNT || (max !== Infinity && max > MAX_COUNT)) unsupported(`repetition counts above ${MAX_COUNT}`);
-      pos += count[0].length - 1;
-    } else if (!at('*')) return body;
-    pos++;
-    // A lazy quantifier matches the same strings as a greedy one.
-    if (at('?')) {
-      if (!search) unsupported('a lazy quantifier');
-      pos++;
+// Lowering and execution share only context-free data. Bound retained source length even in a long-lived editor.
+const patterns = new Map<string, Pattern>();
+const budget = 32768;
+let retained = 0;
+function parsed(literal: string): Pattern {
+  const known = patterns.get(literal);
+  if (known) return known;
+  const pattern = lower(literal);
+  if (literal.length <= budget) {
+    while (retained + literal.length > budget) {
+      const oldest = patterns.keys().next().value!;
+      retained -= oldest.length;
+      patterns.delete(oldest);
     }
-    if (at('*+?{')) unsupported('a repeated quantifier');
-    return { kind: 'repeat', body, min, max };
+    patterns.set(literal, pattern);
+    retained += literal.length;
   }
+  return pattern;
+}
 
-  // A test() succeeds if some substring matches. Each top-level alternative
-  // matches a substring of the input, so pad it with arbitrary text unless an
-  // anchor pins that side.
-  function alternatives(top: boolean): Regex {
-    const items: Regex[] = [];
-    for (;;) {
-      const seq: Regex[] = [];
-      if (top) {
-        const anchored = at('^');
-        if (anchored) pos++;
-        if (search) seq.push(anchored ? lineStart : anything);
-        else pinned.start = anchored;
-      }
-      let anchored = false;
-      while (pos < source.length && !at('|)')) {
-        if (top && at('$') && (pos + 1 === source.length || source[pos + 1] === '|')) {
-          pos++;
-          anchored = true;
-          break;
-        }
-        seq.push(quantified(atom()));
-      }
-      if (top && search) seq.push(anchored ? lineEnd : anything);
-      else if (top) pinned.end = anchored;
-      items.push({ kind: 'seq', items: seq });
-      if (!at('|')) break;
-      if (top && !search) unsupported('alternatives');
-      pos++;
-    }
-    if (top && pos < source.length) unsupported('an unbalanced parenthesis');
-    return items.length === 1 ? items[0]! : { kind: 'alt', items };
-  }
-  if (!search && flags.includes('m')) unsupported('the m flag');
-  return { regex: alternatives(true), ...pinned };
+/** test() succeeds on a substring. Pad each top-level alternative unless an anchor pins that side. */
+export function parseRegex(literal: string): Regex {
+  const pattern = parsed(literal);
+  const { branches, multiline } = pattern;
+  return (pattern.membership ??= alternatives(
+    branches.map(({ start, end, items }) => ({
+      kind: 'seq',
+      items: [
+        start ? (multiline ? lineStart : nothing) : anything,
+        ...items,
+        end ? (multiline ? lineEnd : nothing) : anything,
+      ],
+    })),
+  ));
 }
 
 /** From `min` to `max` code units of one set. */
-export type Run = { units: Units; min: number; max: number };
+export type Run = { units: CharSet; min: number; max: number };
 /**
  * A pattern whose match is the same for every engine that follows the standard: it starts as far to the left as it can,
  * and each quantifier takes as much as it can.
@@ -257,24 +187,30 @@ export type Match = {
   /** Units before the pivot. None of them can start the pivot. */
   lead?: Run;
   /** One set for each unit of the part that every match has. */
-  pivot: Units[];
+  pivot: CharSet[];
   /** What can follow the pivot. */
   tail: Run[];
 };
 
 const maxPivot = 20;
-const meet = (a: Units, b: Units) => a.some((x, i) => x && b[i]);
+const meet = (a: CharSet, b: CharSet) => !a.isDisjointWith(b);
 
 /** Parse a pattern whose match can be told exactly, or throw an Error that says why it cannot. */
 export function parseMatch(literal: string): Match {
-  const { regex, start, end } = parse(literal, false);
-  const unsupported = (what: string): never => {
-    throw new Error(`Unsupported regular expression ${literal}: ${what}`);
-  };
-  const runs = (regex as { items: Regex[] }).items.map((item): Run => {
+  const pattern = parsed(literal);
+  return (pattern.match ??= extract(literal, pattern));
+}
+
+function extract(literal: string, { branches, lazy, multiline }: Pattern): Match {
+  const refuse = (what: string) => unsupported(literal, what);
+  if (multiline) refuse('the m flag');
+  if (lazy) refuse('a lazy quantifier');
+  if (branches.length !== 1) refuse('alternatives');
+  const { start, end, items } = branches[0]!;
+  const runs = items.map((item): Run => {
     if (item.kind === 'units') return { units: item.units, min: 1, max: 1 };
     if (item.kind === 'repeat' && item.body.kind === 'units') return { ...item, units: item.body.units };
-    return unsupported('a group');
+    return refuse('a group');
   });
   const whole = { start, end, runs, pivot: [], tail: [] };
   if (end) {
@@ -284,7 +220,7 @@ export function parseMatch(literal: string): Match {
     const fixed = runs.every(({ min, max }) => min === max);
     // No later unit can start another match.
     const once = first?.min === 1 && first.max === 1 && !rest.some(({ units: later }) => meet(first.units, later));
-    if (!start && !one && !fixed && !once) unsupported('a match at the end that can start in several places');
+    if (!start && !one && !fixed && !once) refuse('a match at the end that can start in several places');
     return whole;
   }
   if (start) {
@@ -302,20 +238,20 @@ export function parseMatch(literal: string): Match {
   }
   const at = runs.findIndex(({ min }) => min > 0);
   if (at < 0) {
-    if (!start) unsupported('a pattern that can match an empty string');
+    if (!start) refuse('a pattern that can match an empty string');
     return { ...whole, tail: runs };
   }
-  if (at > 1) unsupported('several optional parts before the part that every match has');
-  const pivot: Units[] = [];
+  if (at > 1) refuse('several optional parts before the part that every match has');
+  const pivot: CharSet[] = [];
   const tail: Run[] = [];
   for (const { units: set, min, max } of runs.slice(at)) {
-    if (tail.length && min) unsupported('a part of fixed length after one that can repeat');
+    if (tail.length && min) refuse('a part of fixed length after one that can repeat');
     for (let k = 0; k < min; k++) pivot.push(set);
     if (max > min) tail.push({ units: set, min: 0, max: max - min });
   }
-  if (pivot.length > maxPivot) unsupported(`a match of more than ${maxPivot} characters`);
+  if (pivot.length > maxPivot) refuse(`a match of more than ${maxPivot} characters`);
   const lead = at ? runs[0] : undefined;
-  if (lead && meet(lead.units, pivot[0]!)) unsupported('an optional part that can take the character after it');
+  if (lead && meet(lead.units, pivot[0]!)) refuse('an optional part that can take the character after it');
   return { ...whole, ...(lead && { lead }), pivot, tail };
 }
 
@@ -331,15 +267,14 @@ export function exactMatch(literal: string): Match | undefined {
 /** The text of a pattern that matches only one string. */
 export function fixedText({ start, end, runs }: Match): string | undefined {
   const codes = runs.map(({ units: set, min, max }) => {
-    const code = set.indexOf(1);
-    return min === 1 && max === 1 && set.indexOf(1, code + 1) < 0 ? code : -1;
+    return min === 1 && max === 1 && set.size === 1 ? set.ranges[0]!.min : -1;
   });
   return start || end || !codes.length || codes.includes(-1) ? undefined : String.fromCharCode(...codes);
 }
 
 /** Whether each unit that can be in a match starts one, so that nothing in a set of units is left between matches. */
 export const coversSet = ({ start, end, lead, pivot, tail }: Match): boolean =>
-  !start && !end && !lead && pivot.length === 1 && tail.every((run) => !run.units.some((x, i) => x && !pivot[0]![i]));
+  !start && !end && !lead && pivot.length === 1 && tail.every((run) => run.units.isSubsetOf(pivot[0]!));
 
 /** The strings that some runs match, one after the other. */
 export const runsRegex = (runs: Run[]): Regex => ({
@@ -347,9 +282,9 @@ export const runsRegex = (runs: Run[]): Regex => ({
   items: runs.map(({ units: set, min, max }) => ({ kind: 'repeat', body: { kind: 'units', units: set }, min, max })),
 });
 /** The strings that have no unit of a set. */
-export const without = (set: Units): Regex => ({
+export const without = (set: CharSet): Regex => ({
   kind: 'repeat',
-  body: { kind: 'units', units: invert(set) },
+  body: { kind: 'units', units: set.negate() },
   min: 0,
   max: Infinity,
 });
@@ -360,13 +295,9 @@ export function regexTerm(ctx: Context, regex: Regex): Re {
   switch (regex.kind) {
     case 'units': {
       const ranges: Re[] = [];
-      for (let lo = 0; lo <= 0xffff; lo++) {
-        if (!regex.units[lo]) continue;
-        let hi = lo;
-        while (hi < 0xffff && regex.units[hi + 1]) hi++;
+      for (const { min: lo, max: hi } of regex.units.ranges) {
         const unit = (c: number) => stringLiteral(ctx, String.fromCharCode(c));
         ranges.push(lo === 0 && hi === 0xffff ? ctx.AllChar(sort) : ctx.Range(unit(lo), unit(hi)));
-        lo = hi;
       }
       return ranges.length === 0 ? ctx.Empty(sort) : ranges.length === 1 ? ranges[0]! : ctx.Union(...ranges);
     }
