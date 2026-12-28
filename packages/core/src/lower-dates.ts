@@ -154,7 +154,7 @@ export function dateUpdate(lowering: Lowering, call: ts.CallExpression, scope: S
     method === 'setTime'
       ? { kind: 'date', of: 'own', operand: clipped, loc }
       : { kind: 'date', of: 'set', name: field, operand, args, loc };
-  return [{ loc, kind: 'assign', name: operand.operand.name, expr }];
+  return [{ loc, kind: 'assign', name: operand.operand.name, expr, calls: 'Date.' + method }];
 }
 
 /** `+d`, `d1 < d2`, a call of a method of a Date, and `new Date(x)` where it cannot be. */

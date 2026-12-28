@@ -1269,3 +1269,19 @@ export function f(n) {
 `),
   ).toEqual(['f']);
 });
+
+test.each(stated)('reports %s inside a function called only after a return', async (_, fact) => {
+  const body = `function inner(): bigint {
+    HERE
+    return n;
+  }
+  function via(): bigint { return inner(); }
+  return n;
+  via();`;
+  const dead = await check(withFact(body, fact));
+  expect(dead.verified).not.toContain('f');
+  expect(dead.problems.join()).toMatch(/Nothing calls|No reachable call/);
+  const live = await check(withFact(body.replace('return n;\n  via();', 'return via();'), fact));
+  expect(live.problems).toEqual([]);
+  expect(live.verified).toContain('f');
+});
