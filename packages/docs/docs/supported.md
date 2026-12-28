@@ -137,7 +137,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.   |
 | Other library calls                 | Unsupported | `JSON.parse`, `console.log` and so on. Call them [outside the checked function](supported/rejections.md#unsupported-statement-or-unsupported-expression). |
 | `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants). Write `x * x` for a variable.                                                        |
-| `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division)                                                                                                               |
+| `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](numbers.md#integer-division)                                                                                           |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators)                                                                                                                 |
 
 ### Classes
