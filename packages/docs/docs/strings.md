@@ -316,6 +316,7 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 
 - Characters and classes, each with a greedy quantifier or none. Groups, `|` and lazy quantifiers are rejected.
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.
+- With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
 
 The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. The last part of a split needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.

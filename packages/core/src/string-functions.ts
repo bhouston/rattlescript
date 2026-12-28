@@ -181,7 +181,7 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
 
 /** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it. */
 export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
-  const { start, end, runs, lead, pivot, tail } = parseMatch(literal);
+  const { start, end, runs, lead, pivot, tail, uniquePrefix } = parseMatch(literal);
   const none = ctx.String.val('');
   const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
   const join = (parts: Seq[]) => parts.reduce((all, next) => all.concat(next));
@@ -192,6 +192,15 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   if (start && end) {
     const found = matching(s, runsRegex(runs));
     return { found, before: ctx.If(found, none, s), after: none };
+  }
+  if (uniquePrefix) {
+    const pattern = runsRegex(runs);
+    const found = matching(s, pattern, anything);
+    const match = part('match');
+    const after = part('after');
+    assume(s.eq(match.concat(after)));
+    assume(ctx.If(found, matching(match, pattern), after.eq(none)));
+    return { found, before: ctx.If(found, none, s), after };
   }
   const before = part('before');
   if (end) {

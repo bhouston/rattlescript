@@ -199,6 +199,12 @@ export function mathCall(
     if (!builtIn(binding)) fail(node, 'Expected the global Math object');
 
     const variadic = method === 'min' || method === 'max';
+    const spread = variadic && node.arguments.find(ts.isSpreadElement);
+    if (spread)
+      fail(
+        spread,
+        `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
+      );
     const arity = method === 'imul' ? 2 : 1;
     if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
       fail(node, 'Invalid argument count for Math.' + method);

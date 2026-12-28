@@ -101,6 +101,10 @@ const patterns = [
   '^a',
   '^a*',
   '^a+',
+  '^a+b',
+  '^a[^c]+c',
+  '^ab{1,2}ca',
+  '^ab*c',
   '^[ab]+',
   '^a?b',
   '^a*b',
@@ -130,13 +134,15 @@ const patterns = [
 
 test.each(patterns)('the facts about /%s/ have one solution, the match in Node.js', (pattern) => {
   const literal = `/${pattern}/`;
-  const { start, end, lead, tail } = parseMatch(literal);
+  const { start, end, lead, tail, uniquePrefix } = parseMatch(literal);
   const names =
     start && end
       ? ['whole']
       : end
         ? ['before', 'match']
-        : ['before', ...(lead ? ['lead'] : []), 'pivot', ...tail.map((_, k) => 'tail' + k), 'after'];
+        : uniquePrefix
+          ? ['match', 'after']
+          : ['before', ...(lead ? ['lead'] : []), 'pivot', ...tail.map((_, k) => 'tail' + k), 'after'];
   const facts: Term<boolean>[] = [];
   const terms = firstMatch(context, subject, literal, (fact) => facts.push(term(fact)));
   for (const s of words('abc', 5)) {
@@ -169,6 +175,8 @@ test.each(['[ab]', '[ab]+', 'a{1,2}', '[ab]a*'])(
 );
 
 test.each([
+  ['^a+[ab]', 'a part of fixed length after one that can repeat'],
+  ['^a+b*c', 'a part of fixed length after one that can repeat'],
   ['a+b', 'a part of fixed length after one that can repeat'],
   ['[ab]*b', 'an optional part that can take the character after it'],
   ['a*b*c', 'several optional parts before the part that every match has'],
@@ -200,6 +208,9 @@ const f = (ensures: string, body: string, result = 'string', k = 0) =>
   `/** @ensures ${ensures} */\nexport function f${k}(s: string): ${result} { ${body} }\n`;
 
 const yes = [
+  ['result.length <= s.length', String.raw`return s.replace(/^@[^/]+\//, '');`],
+  ["s !== '\\x40a/b/c' || result === 'b/c'", String.raw`return s.replace(/^@[^/]+\//, '');`],
+  ["s.startsWith('\\x40') || result === s", String.raw`return s.replace(/^@[^/]+\//, '');`],
   // The split in dirname of Hono.
   ["!result.includes('/') && s.endsWith(result)", String.raw`return s.split(/[\\/]/).pop()!;`],
   ["!result.includes('/') && s.startsWith(result)", String.raw`return s.split(/[\\/]/)[0];`],
