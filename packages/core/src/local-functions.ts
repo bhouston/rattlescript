@@ -1,5 +1,4 @@
 import ts from 'typescript';
-import { unreached } from './contract-expression.js';
 import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
@@ -16,7 +15,18 @@ import { convert, marker, parameterName, type Lowering, type Mode, type Signatur
 import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
-import { declared, declares, early, isFunctionValue, named, strip, type Inner } from './inner-functions.js';
+import {
+  active,
+  calledFunctions,
+  noteCall,
+  declared,
+  declares,
+  early,
+  isFunctionValue,
+  named,
+  strip,
+  type Inner,
+} from './inner-functions.js';
 
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
@@ -251,31 +261,12 @@ const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
 export const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
-const lowerings = new WeakMap<Lowering, Set<Inner>>();
-/** The functions inside the checked one whose calls are being lowered, also in a function that is lowered on its own. */
-function active(lowering: Lowering): Set<Inner> {
-  const root = lowering.outer ?? lowering;
-  const set = lowerings.get(root) ?? new Set();
-  lowerings.set(root, set);
-  return set;
-}
-
-const calls = new WeakMap<Lowering, Set<Inner>>();
-export function noteCall(lowering: Lowering, node: ts.CallExpression, fn: Inner) {
-  const root = lowering.outer ?? lowering;
-  const running = active(lowering);
-  // Even dead calls are lowered. A nested call counts only if its caller
-  // also has a path from the checked function.
-  const called = calls.get(root) ?? new Set<Inner>();
-  if (!unreached(node) && [...running].every((outer) => called.has(outer))) calls.set(root, called.add(fn));
-}
-
 /**
  * A comment in a function with a name is checked where a call lowers the body. In a function that nothing calls,
  * nothing would read it, and a false assertion would look checked. So it is an error there.
  */
 export function unreadComments(lowering: Lowering) {
-  const called = calls.get(lowering);
+  const called = calledFunctions(lowering);
   const visit = (node: ts.Node, unread: boolean): void => {
     if (unread && ts.isCallExpression(node) && node.expression.getText().startsWith('__rattlescript_js_'))
       fail(

@@ -1,7 +1,6 @@
 import ts from 'typescript';
 import { invariantFirst } from './contract-expression.js';
-import { noteCall } from './local-functions.js';
-import { callbackArgument } from './inner-functions.js';
+import { callbackArgument, noteCall } from './inner-functions.js';
 import {
   arraySort,
   declared,
