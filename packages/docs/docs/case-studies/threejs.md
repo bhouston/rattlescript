@@ -11,7 +11,7 @@ We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.co
 
 RattleScript found these cases while we wrote the contracts. A contract that states the expected result does not verify with the original code. We call them findings, because we do not speak for the Three.js maintainers, who may not consider each case a bug. A library can reasonably require a separate target. This page shows three examples from the original study. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists the original findings with programs to run.
 
-The [full check](https://github.com/bhouston/rattlescript/actions/runs/52387471539/job/162048833349) on the 0.0.18 release commit reproduced the 0.0.15 counts. The diagnostic excerpts for the original study are from 0.0.15. The [follow-up checks](#four-more-proofs-with-comments-alone) add four proofs in a separate copy and seven findings. The findings happen in unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1), from 26 December 2026.
+The [full check](https://github.com/bhouston/rattlescript/actions/runs/52397269451) for 0.0.18 reproduced the 0.0.15 counts. The diagnostic excerpts for the original study are from 0.0.15. The [follow-up checks](#four-more-proofs-with-comments-alone) add four proofs in a separate copy and seven findings. The findings happen in unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1), from 26 December 2026.
 
 ## How it was integrated
 

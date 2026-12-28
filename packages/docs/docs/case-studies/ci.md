@@ -109,7 +109,7 @@ We also tried a deliberately wrong postcondition for each of the nine functions.
 
 A simple getter can now read a [numeric constructor parameter property](../unsupported.md#parameter-properties). In jest-gpu and vitest-gpu, the canvas passes `this` to its context during initialization. The [type check](../tsconfig.md) therefore keeps the full dependency. Asking the checker to prove `result === this.width` on `clientWidth` in either project still reports TS2717. The DOM and `@webgpu/types` disagree on whether `maxStorageBuffersInVertexStage` can be `undefined`.
 
-The zstdify little-endian readers still reach a solver limit in the default numeric mode when checking a byte at `offset + 1` with a `number` offset.
+The zstdify little-endian readers still reach [a solver limit](https://github.com/bhouston/rattlescript/issues/1295) in the default numeric mode when checking a byte at `offset + 1` with a `number` offset.
 
 ## What changed with 0.0.17
 
@@ -233,7 +233,7 @@ Running the CLI explicitly selects 0.0.18 even where the repository pins an earl
 
 ## RattleScript's own coverage check {#rattlescripts-own-coverage-check}
 
-RattleScript uses a separate inventory of core and CLI declarations. [The release](https://github.com/bhouston/rattlescript/tree/v0.0.17) verified 32 of 1,753. The [next self-check](https://github.com/bhouston/rattlescript/tree/c4c50541a3ee092be137f6dd0c3b974b6b18a19c) verified 33 of 1,754. The [additional proof](https://github.com/bhouston/rattlescript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
+RattleScript uses a separate inventory of core and CLI declarations. Version 0.0.17 verified 32 of 1,753. The [0.0.18 self-check](inventories.md#checking-its-own-helpers) verified 33 of 1,799. The [additional proof](https://github.com/bhouston/rattlescript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
 
 **Contract.** Moving a function between source files without changing it should leave project coverage unchanged.
 

@@ -6,7 +6,7 @@ title: 'lodash: 104 of 478 functions'
 
 We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/f35254a68bab355bdb5817645367f9a575ee1815) and checked them with one project file.
 
-- **Verified:** 104 of the 478 functions (22%), 53 of them resting on 11 trusted helpers. Twenty lines of code in 15 files are different. The other files only have new comments.
+- **Verified:** 104 of the 478 functions (22%), 53 of them resting on 11 trusted helpers. Twenty lines of code in 15 files are different. The other files only have new comments. In a separate copy, we [restored two upstream loops](#two-rewrites-we-can-drop) and [verified three more functions](#three-more-contracts), bringing the count to 107.
 - **Found:** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
 [lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts. We repeated the lodash-es 4.18.1 project check with RattleScript 0.0.18. A [second check](#two-rewrites-we-can-drop) restores two original loops and adds three proofs. The earlier runtime comparisons, diagnostic excerpt and mutation study are from 0.0.15.
