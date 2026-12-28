@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { z as zod4 } from 'zod';
-import { z as zod3 } from 'zod3';
+import { z as zod3 } from 'zod/v3';
 import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 import {
   differences,
@@ -17,7 +17,7 @@ import {
 } from './zod-rules.js';
 
 // Zod schemas as contracts (#501). The fixtures stand in the repository, where `zod` resolves to Zod 4. `zod3` is
-// Zod 3 under another name, which only Node runs here.
+// the Zod 3 compatibility API, which only Node runs here.
 const dir = resolve(mkdtempSync('zod-schemas-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
