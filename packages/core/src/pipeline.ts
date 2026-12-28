@@ -1,3 +1,4 @@
+import type { ClauseInventory } from './clause-coverage.js';
 import { validQueryLimit } from './verified-es.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
@@ -60,6 +61,7 @@ import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options,
 interface Collectors {
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
+  clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
   review?: ReviewCase[];
@@ -803,7 +805,11 @@ async function checkProgram(
     countSkipped = false,
   }: { countSkipped?: boolean; classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
-  const { pass, tests } = collectors;
+  const { pass, tests, clauses } = collectors;
+  if (clauses) {
+    config.clauseGoals = new Map();
+    if (!classes) for (const path of paths) clauses.read(path);
+  }
   const describe = !!(collectors.assumptions ?? collectors.evidence);
   const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
     connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
@@ -848,6 +854,8 @@ async function checkProgram(
     loaded: runs,
   } = connection ??
   connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
+  if (clauses && !classes)
+    for (const file of connected.flat()) clauses.read(loaded.virtual(file) ? file.slice(0, -3) : file);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -923,6 +931,16 @@ async function checkProgram(
     if (countSkipped) for (const file of skipped) result.unchecked += countFunctions(file, true);
     if (targets.size)
       for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
+  }
+  if (clauses && config.clauseGoals) {
+    for (const goals of config.clauseGoals.values()) {
+      for (const goal of goals) {
+        const at =
+          parsedSource(goal.file)?.original({ file: goal.file, line: goal.line, column: goal.column, message: '' }) ??
+          goal;
+        clauses.goals.push({ ...goal, file: resolve(at.file), line: at.line, column: at.column });
+      }
+    }
   }
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
   // These have positions in the original source already.
@@ -1121,7 +1139,12 @@ async function checkClasses(
   collectors: Collectors,
   firstCase: number,
 ): Promise<Checked> {
-  const result = await checkProgram(classes.roots, config, collectors, { classes, firstCase });
+  const offset = collectors.clauses?.goals.length ?? 0;
+  const result = await checkProgram(classes.roots, config, collectors, {
+    classes,
+    firstCase,
+    kinds: !!collectors.clauses,
+  });
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
@@ -1132,6 +1155,8 @@ async function checkClasses(
     const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
     return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
   };
+  const goals = collectors.clauses?.goals;
+  if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.
   const explain = (d: ProofDiagnostic): ProofDiagnostic => {
     const at = locate(d);

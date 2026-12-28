@@ -1,3 +1,5 @@
+import { ClauseInventory, type ClauseCoverage } from './clause-coverage.js';
+export type { ClauseCoverage } from './clause-coverage.js';
 import { readFileSync } from 'node:fs';
 import { inspectProperties, type PropertySuggester } from './properties.js';
 export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, PropertySuggestion } from './properties.js';
@@ -13,7 +15,7 @@ import { declarationFile, javascriptFile } from './extensions.js';
 import { analyze } from './pipeline.js';
 import type { GoalEvidence } from './answer.js';
 import type { ReviewCase } from './review.js';
-import type { Location, Report } from './ir.js';
+import type { Location, ProofDiagnostic, Report } from './ir.js';
 export type { GoalEvidence } from './answer.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
@@ -148,6 +150,20 @@ export interface Options {
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
   const { outputs: _, ...report } = await analyze(paths, false, config);
   return report;
+}
+
+/** A source inventory with independent outcomes for every explicit clause, including failed checks. */
+export interface ClauseCoverageReport extends Report {
+  clauses: ClauseCoverage[];
+}
+
+/** Verify while recording every requested source clause, including those that produced no proof goal. */
+export async function verifyWithClauseCoverage(paths: string[], config: Options = {}): Promise<ClauseCoverageReport> {
+  const inventory = new ClauseInventory();
+  const { outputs: _, ...report } = await analyze(paths, false, config, { clauses: inventory, kinds: true });
+  const clauses = inventory.report(report.diagnostics, report.trusted ?? []);
+  for (const d of report.diagnostics as ProofDiagnostic[]) delete d.kind;
+  return { ...report, clauses };
 }
 
 /** Result of {@link verifyWithAssumptions}. */
