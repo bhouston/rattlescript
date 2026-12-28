@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { unreached } from './contract-expression.js';
 import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
@@ -272,6 +273,16 @@ export function unreadComments(lowering: Lowering) {
         node,
         'Nothing calls the function that this comment is in, so nothing checks it. Remove it or call the function',
       );
+    if (unread && ts.isCallExpression(node)) {
+      const name = marker(lowering.checker, node);
+      if (
+        name === 'assert' ||
+        name === 'lemma' ||
+        name === 'invariant' ||
+        lowering.signatureOf(node.expression)?.fn.lemma
+      )
+        fail(node, 'No reachable call of this function checks this assertion, lemma or invariant');
+    }
     const fn = node === lowering.declaration ? undefined : declares(node);
     ts.forEachChild(node, (child) => visit(child, unread || (!!fn && !called?.has(fn))));
   };
@@ -315,8 +326,11 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
   const root = lowering.outer ?? lowering;
-  calls.set(root, (calls.get(root) ?? new Set()).add(fn));
   const running = active(lowering);
+  // Even dead calls are lowered. A nested call counts only if its caller
+  // also has a path from the checked function.
+  const called = calls.get(root) ?? new Set<Inner>();
+  if (!unreached(node) && [...running].every((outer) => called.has(outer))) calls.set(root, called.add(fn));
   if (running.has(fn))
     fail(
       node,
