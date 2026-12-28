@@ -47,6 +47,26 @@ export function constantTable(node: ts.Node, checker: ts.TypeChecker, constants:
   return typeof table === 'object' ? table : undefined;
 }
 
+/**
+ * An imported constant array can occupy a field without making its contents known.
+ * Require the actual initializer, since a type alone cannot rule out a callable
+ * property that could receive the object as `this` and mutate its other fields.
+ */
+export function importedArray(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = checker.getSymbolAtLocation(value);
+  if (!symbol || !(symbol.flags & ts.SymbolFlags.Alias)) return false;
+  const d = checker.getAliasedSymbol(symbol).valueDeclaration;
+  return (
+    !!d &&
+    ts.isVariableDeclaration(d) &&
+    ts.isIdentifier(d.name) &&
+    !!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) &&
+    !!d.initializer &&
+    ts.isArrayLiteralExpression(unwrap(d.initializer))
+  );
+}
+
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
   return typeof table === 'string'
@@ -54,7 +74,7 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
     : tableProblem(
         d,
         table,
-        (value) => closed(value, checker, constants),
+        (value) => closed(value, checker, constants) || (table.kind === 'object' && importedArray(value, checker)),
         (value) => inexactPower(value, checker, constants),
       );
 }

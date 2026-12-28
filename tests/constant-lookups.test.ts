@@ -429,3 +429,23 @@ export function f(s: string, x: number): number { return SIZES[s]; }`,
   expect(() => f('toString', 0)).toThrow('f');
   expect(() => f('small', 1)).toThrow('f');
 });
+
+test('an imported array leaves other fields known, subject to the same mutation checks', async () => {
+  writeFileSync(join(root, 'table.ts'), 'export const TABLE = [{ value: 1 }];');
+  const defaults = `import { TABLE } from './table.js';
+const defaults = { label: '', table: TABLE };
+`;
+  const read = `/** @ensures result === '' */
+export function getLabel(): string { return defaults.label; }`;
+  expect(await check(defaults + read)).toEqual({ verified: ['getLabel'], messages: [] });
+  expect((await check(defaults + "export function change() { defaults.label = 'x'; }\n" + read)).verified).toEqual([]);
+  for (const key of ["'table'", 'key']) {
+    const result = await check(
+      defaults +
+        `/** @ensures result */
+export function present(key: 'table' | 'label'): boolean { return defaults[${key}] !== undefined; }`,
+    );
+    expect(result.verified).toEqual([]);
+    expect(result.messages.join()).toContain('field table is unknown because TABLE is an imported array');
+  }
+});

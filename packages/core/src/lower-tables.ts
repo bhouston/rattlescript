@@ -5,7 +5,7 @@ import { nullable, sortParts, type Expr, type Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './lower-arrays.js';
 import { convert, once, type Lowering, type Mode } from './lowering.js';
-import { constantTable, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
+import { constantTable, importedArray, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
 import { common, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -46,7 +46,16 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     if (d && ts.isVariableDeclaration(d) && isModuleValue(d) && !constants.has(d) && tableOf(d))
       fail(at, moduleValue(at.getText(), d, false, checker, constants));
     // The operands belong to the file of the constant, so they mean what they mean there.
-    return table && { ...table, at, value: (e: ts.Expression) => lowering.expression(e, new Map(), mode) };
+    if (!table) return;
+    const value = (e: ts.Expression) => {
+      if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
+        fail(
+          given,
+          `The value of field ${e.parent.name.getText()} is unknown because ${e.getText()} is an imported array. Pass it as a parameter instead`,
+        );
+      return lowering.expression(e, new Map(), mode);
+    };
+    return { ...table, at, value };
   };
   type Found = NonNullable<ReturnType<typeof tableIn>>;
 
