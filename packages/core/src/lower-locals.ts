@@ -43,13 +43,15 @@ import { parsedLocal } from './zod-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
 // storage with another name, so an initializer check alone would be insufficient.
-function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker) {
+function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: Stmt[]) {
   const seen = new Set<ts.TypeNode>();
   const visit = (node: ts.TypeNode, nested: boolean): void => {
     if (seen.has(node)) return;
     seen.add(node);
     const range = numericAnnotationName(node, checker);
     if (range) {
+      // Record storage already emits obligations for literals, moves and pushes.
+      if (record?.some((stmt) => stmt.kind === 'assert' && stmt.refinement === range)) return;
       if (nested && numericRefinement(range, '', location(type), false))
         fail(
           type,
@@ -77,7 +79,6 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
     const note = d.type ?? ts.getJSDocType(d);
-    if (note) checkLocalRange(note, checker);
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
@@ -87,6 +88,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
             objectLocal(lowering, d, scope) ??
             createdLocal(lowering, d, scope) ??
             recordLocal(lowering, d, scope))));
+    if (note) checkLocalRange(note, checker, record || undefined);
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;
