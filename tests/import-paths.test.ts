@@ -115,6 +115,49 @@ test.each<[string, string, Files, object?]>([
   );
 });
 
+test.each([
+  ['browser', './src/b.js', './b.js'],
+  ['react-native', './src/b.ts', './b'],
+  ['alias', './src/b.js', '@/b'],
+])('%s can replace %s when importing %s', async (field, key, path) => {
+  const report = await check(
+    {
+      'src/a.ts': use(path),
+      'src/b.ts': id(1),
+      'src/package.json': '{}',
+      'other.mjs': js,
+      'package.json': JSON.stringify({ [field]: { [key]: './other.mjs' } }),
+    },
+    { paths: { '@/*': ['./src/*'] } },
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toContain(
+    `Ambiguous import. A bundler can replace '${path}' because ${field} in package.json maps '${key}'`,
+  );
+});
+
+test('a map can disable a re-exported JavaScript file', async () => {
+  const report = await check({
+    'src/a.ts': use('./index.js'),
+    'src/index.ts': "export { id } from './b.js';",
+    'src/b.js': id(1).replace(': number', ''),
+    'src/package.json': JSON.stringify({ browser: { './b.js': false } }),
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toContain(
+    "Ambiguous import. A bundler can replace './b.js' because browser in src/package.json maps './b.js'",
+  );
+});
+
+test('mapping a package or a different file leaves the import alone', async () => {
+  const report = await check({
+    'src/a.ts': use('./b.js'),
+    'src/b.ts': id(1),
+    'src/package.json': JSON.stringify({ browser: { fs: false, 'b.js': false, './c.js': false } }),
+  });
+  expect(report).toMatchObject({ verified: ['f', 'id'], messages: [] });
+});
+
 test('an import with an extension names both files too', async () => {
   const report = await check({ 'src/a.ts': use('./b.js'), 'src/b.ts': id(1), 'src/b.js': js });
   expect(report.verified).toEqual([]);
