@@ -23,29 +23,35 @@ export function pageCount(items, perPage) {
 }
 ```
 
+## Avoid test theater
+
+Ask what wrong answer would hurt the caller. Write a guarantee that rules it out. Copying a mistake from the implementation into the contract is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Never add exceptions for known bad behavior to raise verified coverage.
+
+Trace each precondition back to where the input enters the program, including unchecked callers. For example, a backoff helper can prove it caps the next delay while a server-supplied retry interval bypasses it on the first wait. Test the first wait as well as the next one.
+
 ## Workflow
 
 1. Pick small synchronous functions that compute a value. Put logic that is mixed with I/O in its own function first.
-2. Write the contract from the request, before reading or writing the implementation.
+2. Derive the contract from the request, API documentation and caller needs. Flag any ambiguity in the expected behavior.
 3. Run `rts check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
-4. Act on each diagnostic using the table below. Repeat until the exit code is 0.
+4. Investigate surprising behavior even if the check passes. For a confirmed bug, capture a failing regression test and fix the cause when in scope. Otherwise report the reproducer.
 5. Run `rts check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
-6. Run the project's tests. Verification does not replace them.
-7. Report the contract, every `@requires` and who guarantees it, and anything not checked.
+6. Rerun verification on the final code and run the project's tests.
+7. Report the guarantee in plain words and give expected and actual behavior for confirmed bugs. Distinguish solver counterexamples from bugs found by inspecting callers or running tests. Include unresolved risks, unchecked code and who guarantees each `@requires`.
 
 Exit codes: 0 verified, 1 failed check, 2 usage error.
 
 ## React to a diagnostic
 
-| Diagnostic                                  | Action                                                                                                                     |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `counterexample` without `abstract`         | Run the function on those inputs. If the result is wrong, fix the code. If it is right, the contract misstates the intent. |
-| `counterexample` with `"abstract": true`    | The state may be unreachable. Strengthen the loop invariant or the helper's `@ensures`.                                    |
-| `Precondition failed calling f`             | Handle the case in the caller. Do not delete the helper's `@requires`.                                                     |
-| `Unsafe integer arithmetic`                 | Add a realistic upper bound, or use `bigint`.                                                                              |
-| `NaN` in the counterexample                 | Use `int`, or require `Number.isFinite(x)` if callers guarantee it.                                                        |
-| `Inconclusive solver result`                | Not a proof and not a bug. Simplify the function or tighten realistic bounds. A rerun gives the same answer.               |
-| `Unsupported ...`, `Expected ...`, `TS....` | Outside the subset. Use `--isolated`, or extract a pure function. If that is not reasonable, report it as not checked.     |
+| Diagnostic                                  | Action                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `counterexample` without `abstract`         | Reproduce the input and compare the outcome with the intended behavior. Explain any correction to the contract.                       |
+| `counterexample` with `"abstract": true`    | Check reachability before claiming a bug. A missing loop invariant or helper guarantee may explain the state.                         |
+| `Precondition failed calling f`             | Handle the case in the caller. Do not delete the helper's `@requires`.                                                                |
+| `Unsafe integer arithmetic`                 | Check the largest reachable values. Enforce a justified bound at the boundary or use suitable arithmetic.                             |
+| `NaN` or infinity in the counterexample     | Trace the value to its source. If it can reach the function, test the intended handling, including rejection or a documented default. |
+| `Inconclusive solver result`                | Report the property as unresolved. Use only bounds that callers actually guarantee.                                                   |
+| `Unsupported ...`, `Expected ...`, `TS....` | Check type errors first. For unsupported code, consider `--isolated` in JavaScript or report what remains unchecked.                  |
 
 ## Rules
 

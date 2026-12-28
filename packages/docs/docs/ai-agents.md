@@ -2,7 +2,7 @@
 
 When an agent writes a function, someone has to decide whether it is right. A contract is usually shorter than the code and says what the function is for, so it is easier to review. The checker then looks for inputs that break it and gives the agent something concrete to fix.
 
-This only works if the contract is honest. An agent that is told to make the check pass can weaken the promise instead of fixing the code. Review contract changes as carefully as code changes.
+An agent can raise verified coverage while preserving a bug. To avoid [test theater](https://ben3d.ca/blog/the-rise-of-test-theater), ask which plausible mistake each guarantee would catch. Review contract changes as carefully as code changes.
 
 The contracts on this page are JSDoc comments. [Common functions](common-functions.md) has whole functions for an agent to start from.
 
@@ -41,7 +41,7 @@ In the edit that makes a failing check pass, be suspicious of a change that:
 - removes or loosens an `@ensures`,
 - narrows a type.
 
-A new precondition is fine when callers really do guarantee it.
+Ask where each caller guarantees the new precondition. An unchecked caller can [bypass a verified helper](jsdoc.md#avoid-test-theater) entirely.
 
 ## Do not repeat the implementation
 
@@ -73,6 +73,9 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 
 ## What to ask an agent to report
 
+- Confirmed bugs, with a reproducer, expected and actual results, and any regression test
+- How each bug surfaced, whether through a solver counterexample, caller review or runtime testing
+- Surprising behavior that still needs a decision, separately from confirmed bugs
 - The contract, in plain words
 - New or changed `@requires` clauses, and who guarantees them
 - Functions that were unsupported, inconclusive or unchecked
@@ -85,7 +88,7 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
 3. **Run a `Counterexample` by hand** when one is reported. Decide whether the code or the contract is wrong.
-4. **Fix the code.** Change the contract only when it misstates the intent, and say so.
+4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
 5. **Review the contract** once it verifies, with `--review`.
 6. **Report** what was promised, what callers must provide, and what was not checked.
 
