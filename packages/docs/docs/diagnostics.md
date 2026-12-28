@@ -136,6 +136,31 @@ Use the same syntax in JSDoc, including isolated methods, as in `@ensures inRang
 
 On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnostics carry `clause: "inRange"` alongside the usual message and source location. Labels have no effect on proof obligations or emitted code.
 
+## Find clauses that did not get a proof
+
+A safe division can still give a wrong answer. Save this as `quotient.ts` and run `rts check --clause-coverage quotient.ts`.
+
+```ts
+/**
+ * @requires d > 0n
+ * @ensures sign: result >= 0n
+ * @ensures exact: result * d === 5n
+ */
+export function quotient(d: bigint): bigint {
+  return 5n / d;
+}
+```
+
+The checker assumes `d > 0n`, proves `sign` and refutes `exact` for `d = 2n`. Integer division rounds down here, so multiplying the result by two gives four. Change `===` to `<=` and both guarantees verify.
+
+Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(files, options)` from `@rattlescript/core`. Each entry gives the declaration, source span, kind, optional label, status and individual checks in execution order. A merged return can yield one check for several paths. When returns are checked separately, every check must pass or be unreachable, and at least one must pass. The checker makes extra queries to identify guards that cannot hold. If it cannot decide reachability, a proved conditional guarantee remains proved.
+
+- `assumed` identifies a precondition and `trusted` marks a trusted declaration. Neither counts toward proof coverage.
+- `proved` and `refuted` describe a clause under the verifier's model. An earlier clause may pass in a function that fails later. Use the overall result to decide whether the function verified.
+- `inconclusive` means the solver could not establish the clause. `unsupported` identifies a translation problem. `unchecked` means a check was missing or verification stopped early. `unreachable` means every checked path to that clause was ruled out.
+
+Use `rts check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
+
 ## Check whether a contract permits a simpler implementation
 
 ```sh
@@ -213,7 +238,7 @@ A suggestion describes what the code does, not what it should do, so it is a pro
 
 The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
-It does not suggest postconditions or loop invariants. It skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
+The default mode skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
 
 The API is `suggestContracts(paths, options)`. Each suggestion has `kind` (`failure` or `guard`), the function `name`, the location, `message`, and `requires` when there is a precondition to propose.
 
@@ -225,6 +250,36 @@ for (const { name, line, message, requires } of suggestions) {
   console.log(name, line, message, requires ? '@requires ' + requires : '');
 }
 ```
+
+## Suggest postconditions and loop annotations
+
+Use `rts suggest --ensures bounds.ts` to check possible return guarantees. This mode looks for a top-level function with an `if` comparing two `bigint` or two `number` parameters and two paths that return those parameters. It reads TypeScript types or JSDoc.
+
+```ts title="bounds.ts"
+export function floorAt(x: bigint, low: bigint): bigint {
+  if (x < low) return low;
+  return x;
+}
+```
+
+The checker proves `@ensures result >= low` and `@ensures x < low || result === x` independently. With `number` instead of `bigint`, NaN can refute both. A suggestion can be proved, refuted, inconclusive or unsupported. Review the domain and any counterexample before copying a clause into your contract.
+
+Use `rts suggest --loops scan.ts` to see inferred bounds and measures for `while` and `for` loops in top-level functions, including those with existing preconditions.
+
+```ts title="scan.ts"
+/** @requires n >= 0n */
+export function scan(n: bigint): bigint {
+  let i = 0n;
+  while (i < n) {
+    i += 1n;
+  }
+  return i;
+}
+```
+
+The checker suggests `@invariant 0n <= i && i <= n` and `@decreases n - i`. Insert both in one JSDoc block immediately before the loop. The checker tries each group in a separate copy of the source. It only shows a group when the function verifies with those explicit clauses. Some inferred facts use internal values that cannot be written as source expressions and are omitted.
+
+Either flag replaces the default precondition report. Combine both to get both kinds of suggestions. Add `--json` or call `suggestAnnotations(paths, { ensures: true, loops: true })` from `@rattlescript/core` to read the source positions, domains, statuses and groups of clauses. The original files stay unchanged.
 
 ## Suggest independent properties
 

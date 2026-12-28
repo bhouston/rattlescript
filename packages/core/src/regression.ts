@@ -6,6 +6,7 @@ import {
   elementSort,
   isArray,
   isConversion,
+  isCollection,
   isGeneric,
   isNullable,
   sortParts,
@@ -24,6 +25,7 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   switch (expr.kind) {
     case 'literal':
       if (typeof expr.value === 'string') return JSON.stringify(expr.value);
+      if (Object.is(expr.value, -0)) return '-0';
       return String(expr.value) + (typeof expr.value === 'bigint' ? 'n' : '');
     case 'convert':
       return print(expr.operand);
@@ -71,8 +73,10 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       return `${receiver}.${expr.method}(${args.join(', ')})`;
     }
     case 'math': {
-      const x = isConversion(expr.method) && print(expr.args[0]!);
-      return x ? `${expr.method}(${x})` : undefined;
+      const numberTest = ['isFinite', 'isInteger', 'isSafeInteger', 'isNaN'].includes(expr.method);
+      if (!numberTest && !isConversion(expr.method)) return;
+      const x = print(expr.args[0]!);
+      return x && `${numberTest ? 'Number.' : ''}${expr.method}(${x})`;
     }
     case 'conditional': {
       const test = print(expr.test);
@@ -130,7 +134,7 @@ export function replayPath(file: string, source: string) {
   if (!isAbsolute(path)) return './' + path.split(sep).map(encodeURIComponent).join('/');
 }
 
-export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {
+function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
   if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
@@ -152,31 +156,56 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
       if (!value) return { reason: 'unsupported-input' };
       inputs.set(param.name, value);
     }
-    const args = fn.params.map(({ name, set }) => (set ? `new Set(${inputs.get(name)})` : inputs.get(name))).join(', ');
-    const check = render(post.expr, inputs.set(post.result, 'result'));
+    const args = fn.params
+      .map(({ name: key, set }) => (set ? `new Set(${inputs.get(key)})` : inputs.get(key)))
+      .join(', ');
+    const check = render(post.expr, new Map(inputs).set(post.result, 'result'));
     if (!check) return { reason: 'unsupported-predicate' };
-    const specifier = replayPath(file, d.file);
-    if (!specifier) return { reason: 'unreachable-module' };
-    // The postcondition says nothing about an input that throws, so a fix may add one.
-    const [context, call] = mayThrow(functions).has(fn.name)
-      ? [
-          't',
-          `let result;
+    return { fn, name, args, check, inputs };
+  }
+  return { reason: 'unsupported-declaration' };
+}
+
+/** Prepare only scalar calls. In particular, object identity cannot be recovered from printed values. */
+export function replayPlan(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
+  const target = subject(source, functions, d);
+  if (target.reason !== undefined) return { reason: target.reason };
+  const { fn, name, args, check, inputs } = target;
+  if (d.abstract && !fn.params.length) return { reason: 'abstract-model' };
+  for (const p of fn.params) {
+    if (p.object || p.class || p.set || isArray(p.sort) || isCollection(p.sort)) return { reason: 'unsupported-input' };
+    const { base } = sortParts(p.sort);
+    if (isGeneric(base) || base === 'object' || base === 'unknown') return { reason: 'unsupported-input' };
+  }
+  const requires = fn.requires.map((expr) => render(expr, inputs));
+  if (requires.includes(undefined)) return { reason: 'unsupported-precondition' };
+  return { name, args, check, guard: requires.join(' && ') || 'true' };
+}
+
+export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {
+  const target = subject(source, functions, d);
+  if (target.reason !== undefined) return { reason: target.reason };
+  const { fn, name, args, check } = target;
+  const specifier = replayPath(file, d.file);
+  if (!specifier) return { reason: 'unreachable-module' };
+  // The postcondition says nothing about an input that throws, so a fix may add one.
+  const [context, call] = mayThrow(functions).has(fn.name)
+    ? [
+        't',
+        `let result;
   try {
     result = subject${index}(${args});
   } catch (error) {
     return t.skip(String(error));
   }`,
-        ]
-      : ['', `const result = subject${index}(${args});`];
-    return {
-      code: `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
+      ]
+    : ['', `const result = subject${index}(${args});`];
+  return {
+    code: `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
 test(${JSON.stringify(name + '(' + args + ')')}, (${context}) => {
   ${call}
   assert.ok(${check});
 });
 `,
-    };
-  }
-  return { reason: 'unsupported-declaration' };
+  };
 }

@@ -59,9 +59,15 @@ test.each([
   ['n % CHUNK', 'n % MISSING'],
   ['x*x', 'align()'],
   ['x*x', 'x;return x'],
-  ['n % CHUNK', '(n % CHUNK) + (CHUNK - CHUNK) / 2'],
 ])('rejects unproved integer computation %s -> %s', async (from, to) => {
   expect((await check(fixture.replace(from, to))).diagnostics.length).toBeGreaterThan(0);
+});
+
+test('a floating addition before remainder must still have a safe integer result', async () => {
+  const withOffset = (delta: string) => check(fixture.replace('n % CHUNK', '(n % CHUNK) + ' + delta + ' / 2'));
+  // CHUNK is 4. Adding zero keeps the dividend integral, adding one half does not.
+  expect(await withOffset('(CHUNK - CHUNK)')).toEqual({ verified: ['align', 'square'], diagnostics: [] });
+  expect((await withOffset('(CHUNK - 3)')).diagnostics[0]?.message).toContain('safe integer');
 });
 
 test('named uintRange includes its exact upper endpoint', async () => {
