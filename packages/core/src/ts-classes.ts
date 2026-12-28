@@ -131,6 +131,7 @@ function context(
   checker: ts.TypeChecker,
   kept: ReadonlySet<string>,
   importClass: ImportClass,
+  classArrays: ReadonlySet<ts.TypeAliasDeclaration>,
 ) {
   let text = '';
   const unresolved = new Set<string>();
@@ -153,7 +154,9 @@ function context(
     const [declaration, ...rest] = target?.declarations ?? [];
     named(id.text, target?.valueDeclaration);
     const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
-    if (shape) text += shape;
+    if (declaration && ts.isTypeAliasDeclaration(declaration) && classArrays.has(declaration))
+      text += `/** @typedef {${type(declaration.type)}} ${id.text} */\n`;
+    else if (shape) text += shape;
     // An alias or an enum that can be something else can still be a number too, which `===` does not compare by identity.
     else if (declaration && (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration))) {
       const number = numberLike(checker.getDeclaredTypeOfSymbol(target!));
@@ -256,6 +259,7 @@ export function classesAsJavaScript(
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
+  const classArrays = new Set<ts.TypeAliasDeclaration>();
   // The names of the program have symbols. The numeric types mean the same in every file.
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
     const array = arrayType(same, checker);
@@ -265,7 +269,27 @@ export function classesAsJavaScript(
     const alias = ts.findAncestor(element, ts.isTypeAliasDeclaration);
     const here = alias ? alias.parent === program : element.getSourceFile() === program;
     const known = universal(element) || (ts.isTypeReferenceNode(element) && here);
-    const name = numericAnnotationName(element, checker) ?? (known ? type(element) : undefined);
+    // Expanding a module alias inside a generic method can capture its element name.
+    if (
+      alias?.parent === program &&
+      array.type === alias.type &&
+      ts.isTypeReferenceNode(array.type) &&
+      ts.isTypeReferenceNode(element) &&
+      ts.isIdentifier(element.typeName) &&
+      resolveSymbol(element.typeName, checker)?.declarations?.some(ts.isClassDeclaration) &&
+      same &&
+      ts.isTypeReferenceNode(same) &&
+      resolveSymbol(same.typeName, checker)?.declarations?.includes(alias) &&
+      checker.resolveName(element.typeName.text, same, ts.SymbolFlags.Type, false)?.flags ===
+        ts.SymbolFlags.TypeParameter
+    ) {
+      classArrays.add(alias);
+      return type(node);
+    }
+    // Keep an imported alias's numeric element independent of any local type of the same name.
+    const numeric = numericAnnotationName(element, checker);
+    const name =
+      numeric && !here ? `import('@rattlescript/core').${numeric}` : (numeric ?? (known ? type(element) : undefined));
     if (!name) return type(node);
     if (ts.isUnionTypeNode(element)) return `${readonly ? 'Readonly' : ''}Array<${name}>`;
     return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
@@ -385,7 +409,7 @@ export function classesAsJavaScript(
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
   // Another file imports each class by its own name.
   if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
-  text += context(source, program, checker, kept, importClass);
+  text += context(source, program, checker, kept, importClass, classArrays);
   return {
     text,
     origin(offset: number) {

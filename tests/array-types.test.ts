@@ -568,4 +568,48 @@ export class A {
     const files = javascript('Bytes', first('result <= 255'));
     await rejected({ ...files, 'a.js': `const uint8 = 5;\n${files['a.js']}` }, 'Shadowed numeric type uint8');
   });
+
+  test.each([
+    ['class', '<P>', ''],
+    ['method', '', '<P>'],
+  ])('an array alias still names the module class when a %s parameter hides it', async (_, cls, method) => {
+    const code = (post: string, type = 'Ps') => `export class P { v: number = 1; }
+type Ps = Array<P>;
+export class A${cls} {
+  /** @requires ps.length === 2
+   * @ensures ${post} */
+  m${method}(ps: ${type}): number { return ps[0].v; }
+}`;
+    expect(await check(code('Object.is(result, ps[0].v)'))).toEqual(verified);
+    expect(await check(code('Object.is(result, ps[1].v)'))).toEqual(failed);
+    await rejected(
+      { 'a.ts': code('true', 'Array<P>').replace('return ps[0].v;', 'return ps.length;') },
+      'Arrays of P are unsupported',
+    );
+  });
+
+  test.each(['type uint8 = number;', 'class uint8 {}'])(
+    'an imported numeric array alias is independent of %s',
+    async (local) => {
+      const code = (post: string, type = 'Bytes') => ({
+        'a.ts': `import type { Bytes } from './b.js';
+${local}
+export class A {
+  /** @requires xs.length === 1
+   * @ensures ${post} */
+  m(xs: ${type}): number { return xs[0]; }
+}`,
+        'b.ts': "import type { uint8 } from '@rattlescript/core'; export type Bytes = readonly uint8[];",
+      });
+      expect(await check(code('result <= 255'))).toEqual(verified);
+      expect(await check(code('result <= 254'))).toEqual(failed);
+      const direct = code('result <= 255', 'readonly uint8[]');
+      expect((await check(direct)).verified).toEqual([]);
+      const other = {
+        ...code('result <= 255'),
+        'b.ts': 'type uint8 = number; export type Bytes = readonly uint8[];',
+      };
+      expect((await check(other)).verified).toEqual([]);
+    },
+  );
 });
