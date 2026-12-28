@@ -235,6 +235,8 @@ Omit `files` and `args` to check the current TypeScript project. Use a CLI relea
 
 `minimum-coverage` accepts a percentage from 0 (default) to 100. The action compares the full percentage before truncating the output to two decimal places. Verification errors always fail the step.
 
+If you use a coding agent, [install the RattleScript skill](ai-agents.md#install-the-skill). The [SKILL.md file](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) explains how to write contracts, investigate failures and set up the GitHub Action. The [badge guide](https://github.com/bhouston/rattlescript/blob/main/badge/README.md) shows how to publish the coverage output in your README.
+
 ## Next
 
 - [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `rts check`, and see which functions it covers
