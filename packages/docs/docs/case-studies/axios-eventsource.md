@@ -7,19 +7,19 @@ title: 'axios-eventsource: 6 of 30 functions'
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. We added JSDoc contracts to its TypeScript source and followed the retry delay from a server message to the timer.
 
 - **Verified** 6 of 30 functions (20%) across the client package.
-- **Found** five reconnect bugs while reviewing the callers and testing timing behavior. The solver verified the helpers but did not produce counterexamples for these bugs.
+- **Found** six reconnect bugs while reviewing the callers and testing the client. Five have fixes. The 0.0.18 review found one more in the handling of event IDs. The solver verified the helpers but did not produce counterexamples for these bugs.
 
 ## How it was integrated
 
-The package uses its own `tsconfig.json`. The root `verify` script runs `rts check --project packages/axios-eventsource` with RattleScript 0.0.17. To repeat the study, run these commands from the root of [the measured revision](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) with Node.js 26 and pnpm.
+The package uses its own `tsconfig.json`. The root `verify` script pins RattleScript 0.0.17. We repeated the project check with 0.0.18. To repeat the study, run these commands from the root of [the measured revision](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) with Node.js 26 and pnpm.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm verify
+pnpm install --frozen-lockfile --ignore-scripts
+npx --yes --package=@rattlescript/cli@0.0.18 rts check --project packages/axios-eventsource
 pnpm exec vitest run packages/axios-eventsource/src
 ```
 
-The check reported `6 verified, 0 diagnostics`. The [first upgrade](https://github.com/bhouston/axios-eventsource/pull/106/files) added the delay pair and strengthened the media type check. The [updated contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) cover delay selection as well as individual retry steps.
+The check reported `6 verified, 0 diagnostics`. All 76 existing client tests passed. The [first upgrade](https://github.com/bhouston/axios-eventsource/pull/106/files) added the delay pair and strengthened the media type check. The [updated contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) cover delay selection as well as individual retry steps.
 
 | Function                   | What the contract guarantees                                                                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -30,7 +30,45 @@ The check reported `6 verified, 0 diagnostics`. The [first upgrade](https://gith
 | `toParsedEvent`            | An event keeps its data, defaults a missing type to `message` and inherits the previous ID when its ID is absent.                                                              |
 | `isEventStreamContentType` | The helper accepts `text/event-stream` with or without a semicolon suffix and rejects `application/json`. A match requires at least as many characters as `text/event-stream`. |
 
+## Replaying a failed claim
+
+Does each retry wait **strictly longer** until it reaches the maximum? We tried this stronger claim by inserting two lines after the existing `@requires` on `getNextDelay` in `packages/axios-eventsource/src/reconnect.ts`.
+
+```text
+ * @requires maxDelayMs === 100 && currentDelayMs < maxDelayMs
+ * @ensures grows: result > currentDelayMs
+```
+
+The [replay command](../cli-guide.md) loads and runs the source file. Use it only on code you trust.
+
+```sh
+npx --yes --package=@rattlescript/cli@0.0.18 rts replay packages/axios-eventsource/src/reconnect.ts --json
+```
+
+The solver chose a current delay of 0 ms. Replay called `getNextDelay(0, 100)` and confirmed a result of 0. Doubling zero keeps it at zero. The original contract allows this, so the example refutes our stronger claim. It adds no bug to the count.
+
+Selecting this file directly also checks two functions outside the six contracts. Replay skips their diagnostics about the intersection return type of `getReconnectConfig` and the `AbortSignal` parameter of `sleepWithAbort`. Restore the original comment before repeating the project check.
+
 ## What it found
+
+### A block with just an ID is forgotten
+
+**The contract.** A blank line ends a block of server-sent events. The [HTML dispatch algorithm](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) updates the last event ID before deciding whether there is data to deliver. An ID on its own must therefore affect the next message and the next connection.
+
+**The error.** Run this module from the measured revision with Node.js 26.
+
+```js
+import { parseSseStream } from './packages/axios-eventsource/src/parseSseStream.ts';
+
+const stream = new Blob(['id: 42\n\ndata: hello\n\n']).stream();
+for await (const event of parseSseStream(stream, {}, undefined, '7')) {
+  console.log(event.lastEventId); // '7'
+}
+```
+
+The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b4207a3af42d2c1219378a397c0c918c752/packages/axios-eventsource/src/parseSseStream.ts) updates the saved ID only when the parser delivers a message. The first block contains no data, so `toParsedEvent` never sees `42`. An empty `id:` in a block of its own likewise fails to clear the saved ID.
+
+**The correct behavior.** Deliver just one message, `hello`, with ID `42`. On reconnect, send `Last-Event-ID: 42`. We repeated the [client test](https://github.com/bhouston/axios-eventsource/blob/71cc4b4207a3af42d2c1219378a397c0c918c752/packages/axios-eventsource/src/index.test.ts#L438-L458) with a blank line after each ID. It received four empty IDs and sent no ID header on any request. The expected message IDs were `['42', '42', '', '']`. This bug is present at the measured revision.
 
 ### A 100 ms maximum becomes one second
 
@@ -109,7 +147,7 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 ## Where the contracts and fixes are
 
-[PR #91](https://github.com/bhouston/axios-eventsource/pull/91) added the backoff contract and CI check. [PR #101](https://github.com/bhouston/axios-eventsource/pull/101) added the timer contract. [PR #102](https://github.com/bhouston/axios-eventsource/pull/102) extended verification to event parsing, retry limits and media types. The fixes above and their regression tests all landed in the project.
+[PR #91](https://github.com/bhouston/axios-eventsource/pull/91) added the backoff contract and CI check. [PR #101](https://github.com/bhouston/axios-eventsource/pull/101) added the timer contract. [PR #102](https://github.com/bhouston/axios-eventsource/pull/102) extended verification to event parsing, retry limits and media types. The five earlier fixes and their regression tests landed in the project.
 
 ## Limits of this study
 

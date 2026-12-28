@@ -9,9 +9,9 @@ We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.co
 - **Verified:** 881 of 3,909 eligible declarations (22.5%), among them 376 of the 541 functions and methods in `src/math` (69.5%).
 - **Found:** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-RattleScript found all of them while we wrote the contracts: a contract that states the expected result does not verify with the original code. We call them findings, because we do not speak for the Three.js maintainers, who may not consider each case a bug. A library can reasonably require a separate target. This page shows three of the findings. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every one with a program to run.
+RattleScript found these cases while we wrote the contracts. A contract that states the expected result does not verify with the original code. We call them findings, because we do not speak for the Three.js maintainers, who may not consider each case a bug. A library can reasonably require a separate target. This page shows three examples from the original study. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists the original findings with programs to run.
 
-The counts and solver results are from RattleScript 0.0.15. The findings happen in unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1), from 26 December 2026.
+The [full check](https://github.com/bhouston/rattlescript/actions/runs/52397269451) for 0.0.18 reproduced the 0.0.15 counts. The diagnostic excerpts for the original study are from 0.0.15. The [follow-up checks](#four-more-proofs-with-comments-alone) add four proofs in a separate copy and seven findings. The findings happen in unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1), from 26 December 2026.
 
 ## How it was integrated
 
@@ -172,6 +172,93 @@ Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are
 
 **The correct behavior.** The code is right for every caller in the library, and the documentation was wrong. Without the brackets, the contract verifies, and so do the seven methods. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
 
+## Four more proofs with comments alone
+
+Of the 3,028 eligible declarations without a proof on the pinned fork, 3,017 lack a nontrivial postcondition. Only 11 have one that did not verify. To see what more we could prove, we changed just the JSDoc in a copy of four files. Three of those 11 declarations then verified, along with one function that had no contract.
+
+To reproduce the check, copy `submodules/three.js/src` to `build/three`. Make these edits in the copy.
+
+- **`NodeManager.getForRenderCacheKey`** returns the initial cache key of the render object. Add `/** @import RenderObject from '../RenderObject.js' */` at the top of `renderers/common/nodes/NodeManager.js`. The checker can now see that `initialCacheKey` is a data field.
+- **`Node.getHash`** returns the node's integer ID. In `nodes/core/Node.js`, change the method's `@return {int|string}` to `@return {int}`. This checks the base implementation only. Overrides may return strings.
+- **`Timer.update`** stores the scaled time difference and adds it to the elapsed time. In `core/Timer.js`, replace `[timestamp]` with `timestamp` in the parameter tag. This covers calls with an explicit timestamp when the page visibility handler is absent. It leaves out calls that read the clock.
+- **`euclideanModulo`** returns the nonnegative remainder. In `math/MathUtils.js`, replace the function's JSDoc with the following contract. Keep the body as it is.
+
+```js
+/**
+ * @param {int} n
+ * @param {int} m
+ * @return {int} The Euclidean modulo.
+ * @requires m > 0 && m <= 4503599627370496
+ * @ensures 0 <= result && result < m
+ * @ensures result === (n % m < 0 ? n % m + m : n % m)
+ */
+function euclideanModulo(n, m) {
+  return ((n % m) + m) % m;
+}
+```
+
+```sh
+pnpm rts check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
+  build/three/nodes/core/Node.js build/three/renderers/common/nodes/NodeManager.js
+```
+
+The four files give `27 verified, 0 diagnostics`. JavaScript gives a negative remainder for `-5 % 3`. The second postcondition says to add 3 in that case, so the answer must be 1. The contract covers safe integers only.
+
+### Why the upper bound matters
+
+With `m` at most 2⁵², the sum in the middle is at most 2⁵³ − 1, the largest safe integer. Change the precondition to just `@requires m > 0` and RattleScript reports `Unsafe integer arithmetic` for `n = 1` and `m = 9007199254740991`. The sum is still exactly representable for that input. Increasing `n` by one shows the first lost unit.
+
+```js
+import { MathUtils } from './src/Three.Core.js';
+
+console.log(MathUtils.euclideanModulo(2, Number.MAX_SAFE_INTEGER)); // 1
+```
+
+The answer should be 2. The sum 9,007,199,254,740,993 rounds down to 9,007,199,254,740,992 before the second remainder. This happens on both the fork and the original code.
+
+## Six more shared inputs to try in Node
+
+We also tested methods that read an array of objects while writing into one of its elements, or copy between objects that share parts. These six findings come from running JavaScript. They are separate from the 41 methods in the original report. Run this example from the root of either Three.js revision linked above.
+
+```js
+import { Box2, Box3, Frustum, Sphere, SphericalHarmonics3, Triangle, Vector3 } from './src/Three.Core.js';
+
+const s = new Sphere();
+s.setFromPoints([s.center, new Vector3(4, 2, 0), new Vector3(2, 4, 0)]);
+console.log(s.radius, s.containsPoint(new Vector3())); // 2 false
+
+for (const Box of [Box2, Box3]) {
+  const box = new Box();
+  box.min.setScalar(1);
+  box.max.setScalar(5);
+  box.setFromPoints([box.min, box.max]);
+  console.log(box.min.x, box.max.x); // Infinity Infinity
+}
+
+const t = new Triangle(new Vector3(1, 0, 0), new Vector3(5, 0, 0), new Vector3(0, 1, 0));
+t.setFromPointsAndIndices([t.a, t.b, t.c], 1, 0, 2);
+console.log(t.a.x, t.b.x, t.getArea()); // 5 5 0
+
+const f = new Frustum();
+f.planes[0].constant = 1;
+f.planes[1].constant = 5;
+f.copy(new Frustum(f.planes[1], f.planes[0]));
+console.log(f.planes[0].constant, f.planes[1].constant); // 5 5
+
+const sh = new SphericalHarmonics3();
+const c = sh.coefficients;
+c[0].x = 1;
+c[1].x = 5;
+sh.set([c[1], c[0], ...c.slice(2)]);
+console.log(c[0].x, c[1].x); // 5 5
+```
+
+- **Sphere.** The new center is (2, 2, 0). Storing it erases the origin from the list before the radius is computed. The sphere misses the original first point, which is √8 away.
+- **Both boxes.** Clearing the bounds also clears the input points. The bounds should still be 1 and 5.
+- **Triangle, frustum and spherical harmonics.** Each swap should give 5 and 1. The first copy destroys the second source. The triangle loses its entire area of 2.
+
+Pass copies of the points, planes or coefficients to preserve their original values.
+
 ## Where the contracts and fixes are
 
 The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [b17c999](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72).
@@ -180,11 +267,11 @@ The contracts and the fixes are on the fork, [bhouston/three.js](https://github.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
-Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks every fix.
+Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks the fixes from the original study.
 
 ## What was not proved
 
-- The other 3,028 eligible declarations, which include most of the code outside math.
+- The other 3,028 eligible declarations on the pinned fork, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 
@@ -192,7 +279,7 @@ To try shared objects at runtime on your own code, `rts explore-aliases` runs a 
 
 ## Run it yourself
 
-From a [RattleScript checkout](https://github.com/bhouston/rattlescript):
+From a [RattleScript 0.0.18 checkout](https://github.com/bhouston/rattlescript/tree/v0.0.18):
 
 ```sh
 git submodule update --init --depth 1 submodules/three.js

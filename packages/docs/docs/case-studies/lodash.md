@@ -4,24 +4,25 @@ title: 'lodash: 104 of 478 functions'
 
 # lodash: 104 of 478 functions
 
-We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/rattlescript-contracts) and checked them with one project file.
+We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/f35254a68bab355bdb5817645367f9a575ee1815) and checked them with one project file.
 
-- **Verified:** 104 of the 478 functions (22%), 53 of them resting on 11 trusted helpers. Twenty lines of code in 15 files are different. The other files only have new comments.
+- **Verified:** 104 of the 478 functions (22%), 53 of them resting on 11 trusted helpers. Twenty lines of code in 15 files are different. The other files only have new comments. In a separate copy, we [restored two upstream loops](#two-rewrites-we-can-drop) and [verified three more functions](#three-more-contracts), bringing the count to 107.
 - **Found:** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
-[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts. The numbers are for lodash-es 4.18.1 and RattleScript 0.0.15.
+[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts. We repeated the lodash-es 4.18.1 project check with RattleScript 0.0.18. A [second check](#two-rewrites-we-can-drop) restores two original loops and adds three proofs. The earlier runtime comparisons, diagnostic excerpt and mutation study are from 0.0.15.
 
 ## How it was integrated
 
-The fork has three kinds of changes: a contract in a JSDoc comment above each function, a project file `rattlescript.tsconfig.json` that names the files to check, and small rewrites of code that RattleScript cannot read. To run the check:
+The fork has three kinds of changes: a contract in a JSDoc comment above each function, a project file `rattlescript.tsconfig.json` that names the files to check, and small rewrites that helped the original check. To run the check:
 
 ```sh
 git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
 cd lodash
-npx -p @rattlescript/cli@0.0.15 rts check -p rattlescript.tsconfig.json
+git checkout f35254a68bab355bdb5817645367f9a575ee1815
+npx -p @rattlescript/cli@0.0.18 rts check -p rattlescript.tsconfig.json
 ```
 
-It takes about a minute and ends with `104 verified, 11 trusted, 0 diagnostics`.
+The check ends with `104 verified, 11 trusted, 0 diagnostics`.
 
 | Group                                                               | Functions | Of them resting on a trusted helper |
 | ------------------------------------------------------------------- | --------: | ----------------------------------: |
@@ -77,6 +78,77 @@ The [pull request](https://github.com/bhouston/lodash/pull/1) lists the inputs a
 Arrays with holes and functions made from text are [unsupported on purpose](../unsupported.md). Few lines are enough because lodash builds many functions from a few small ones: 43 functions import one of these files.
 
 We compared the 60 public functions that verify, and nine internal ones, with the original build in about 77,000 calls, also with array-likes, proxies and unusual numbers. No result differs. If the internal `_arrayMap` and `_baseTimes` are called directly with a length that is no whole number of at least 0, such as `2.5`, they give another result than the original.
+
+## Two rewrites we can drop
+
+The original lodash loops for trimming characters call `baseIndexOf` in the loop condition. RattleScript 0.0.18 can check that call. In a copy of the pinned fork, keep the contracts and loop invariants. Replace each `while` loop, including its body, with the corresponding original line below.
+
+```js
+// _charsStartIndex.js
+while (++index < length && baseIndexOf(chrSymbols, strSymbols[index], 0) > -1) {}
+
+// _charsEndIndex.js
+while (index-- && baseIndexOf(chrSymbols, strSymbols[index], 0) > -1) {}
+```
+
+The whole project still gives `104 verified, 11 trusted, 0 diagnostics`. Both helpers prove where trimming stops. Every symbol they skip belongs to the set of characters to trim, and the first symbol left over, if any, does not. This brings the number of files with changed code down from 15 to 13.
+
+## Three more contracts
+
+In the same copy, add `startsWith.js`, `_arrayReduce.js` and `_arrayReduceRight.js` to `files` in `rattlescript.tsconfig.json`. Add only the comments below and repeat the project check. The result is **107 verified, 11 trusted, 0 diagnostics**. These three additional proofs are separate from the 104 in the linked fork.
+
+### A prefix check for strings
+
+Place this comment immediately above `function startsWith`. For two strings and no start position, the result agrees with JavaScript's `String.prototype.startsWith`, including for an empty prefix. This uses the existing trusted contract of `baseToString`. The extra precondition brings the number of unchecked uses of functions with preconditions from 12 to 13. The corresponding check for `endsWith` reached the solver limit.
+
+```js
+/**
+ * @param {string} string
+ * @param {string} target
+ * @param {int} [position]
+ * @returns {boolean}
+ * @requires position === undefined
+ * @ensures result === string.startsWith(target)
+ * @ensures implies(target.length === 0, result)
+ */
+```
+
+### Which argument comes first in a reduction?
+
+For a pair `[a, b]`, the left reduction should call the callback with `a` and `b`, and the right reduction with `b` and `a`. This matters for subtraction. On `[5, 2]`, the answers should be 3 and −3. Both directions should return the sole element of a one-element array.
+
+The following contracts state those results for arrays of numbers when `initAccum` is true, so the array supplies the initial value. They assume a pure callback and say nothing about the result on longer arrays. In `_arrayReduce.js`, put the first comment above the function and the second above its `while` loop.
+
+```js
+/**
+ * @param {readonly number[]} array
+ * @param {(acc: number, v: number, index: number, array: readonly number[]) => number} iteratee
+ * @param {number} accumulator
+ * @param {boolean} initAccum
+ * @returns {number}
+ * @pure iteratee
+ * @ensures implies(initAccum && array.length === 1, Object.is(result, array[0]))
+ * @ensures implies(initAccum && array.length === 2, Object.is(result, iteratee(array[0], array[1], 1, array)))
+ */
+
+/**
+ * @invariant 0 <= index && index <= length && implies(initAccum && length > 0, index >= 1)
+ * @invariant implies(initAccum && array.length === 1, Object.is(accumulator, array[0]))
+ * @invariant implies(initAccum && array.length === 2, Object.is(accumulator, index === 1 ? array[0] : iteratee(array[0], array[1], 1, array)))
+ */
+```
+
+For `_arrayReduceRight.js`, use the same function comment with `iteratee(array[1], array[0], 0, array)` in the last clause. The loop counts down, so use these invariants.
+
+```js
+/**
+ * @invariant -1 <= length && length < array.length && implies(initAccum && array.length > 0, length < array.length - 1)
+ * @invariant implies(initAccum && array.length === 1, Object.is(accumulator, array[0]))
+ * @invariant implies(initAccum && array.length === 2, Object.is(accumulator, length === 0 ? array[1] : iteratee(array[1], array[0], 0, array)))
+ */
+```
+
+As a control, we swapped the first two arguments of the callback in both loops, reversed the comparison in `startsWith`, and changed `> -1` to `> 0` in both trim loops. The checker rejected all five changes. The reductions broke their loop invariants and the other three functions failed their postconditions.
 
 ## What it found
 
@@ -178,5 +250,5 @@ This is evidence for these functions, not a proof that RattleScript is sound. Th
 ## Limits of this study
 
 - The functions come from trying candidates, not from a complete search, so more may verify.
-- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places, lodash code without a contract calls a function with a precondition that nothing checks.
+- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places on the pinned fork, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. The single file `lodash.js` cannot be checked, because all its functions are inside another function.
