@@ -835,7 +835,8 @@ export class Methods {
       (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
       !!ts.forEachChild(n, shadows);
     if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
-    return this.exportedNumber(binding.path, binding.name, new Set([file.fileName]));
+    // importedScript resolves native paths. TypeScript uses forward slashes on Windows.
+    return this.exportedNumber(binding.path, binding.name, new Set([resolve(file.fileName)]));
   }
 
   // Follow an export through aliases and named re-exports. `modules` holds the
@@ -2259,7 +2260,7 @@ export class Methods {
       if (!target) return false;
       const ref = { file: target, name };
       if (typedef(ref)) return this.numericName(ref, 'every', seen);
-      if (this.known(() => this.exportedNumber(path, name, new Set([from.fileName])))) return true;
+      if (this.known(() => this.exportedNumber(path, name, new Set([resolve(from.fileName)])))) return true;
       return target.statements.some(
         (s) => ts.isExportDeclaration(s) && !s.exportClause && shows(target, s.moduleSpecifier, name, [...paths, path]),
       );
@@ -2278,7 +2279,7 @@ export class Methods {
       });
       const own = imports.find(({ item }) => item);
       if (own) return shows(file, own.module, (own.item!.propertyName ?? own.item!.name).text, []);
-      if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
+      if (this.known(() => this.moduleNumber(file, name, new Set([resolve(file.fileName)]), new Set()))) return true;
       return (
         !this.imported({ file, name }) &&
         !this.bound({ file, name }) &&

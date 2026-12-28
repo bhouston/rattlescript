@@ -13,7 +13,7 @@ function save(source: string, ext = 'rts') {
   return path;
 }
 const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
-const points = readFileSync('examples/native/points.rts', 'utf8');
+const points = readFileSync('examples/native/points.rts', 'utf8').replaceAll('\r\n', '\n');
 
 test('record parameters, nested records and record arguments verify', async () => {
   const report = await verify(['examples/native/points.rts']);
