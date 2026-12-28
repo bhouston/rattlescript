@@ -81,7 +81,7 @@ npm run verify -- discount.js
 
 - The [tutorial](tutorial.md) finds a bug, fixes it, strengthens a weak contract and sets up CI.
 - [Will it work on my code?](supported.md) lists what is supported and what to do about the rest.
-- [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy.
+- [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy. Give your agent the [RattleScript skill (SKILL.md)](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) to use that workflow in your project.
 - [Common functions](common-functions.md) has complete examples to copy.
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
 - [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.

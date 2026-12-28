@@ -1,6 +1,6 @@
 ---
 name: rattlescript
-description: Write and check contracts on JavaScript or TypeScript functions with RattleScript (the `rts` command). Use when a project has @rattlescript/cli or @requires/@ensures JSDoc tags, when asked to verify or prove a function, or when writing small pure logic such as ranges, indices, rounding or money where edge cases matter.
+description: Write and check contracts on JavaScript or TypeScript functions with RattleScript (the `rts` command). Use when a project has @rattlescript/cli or @requires/@ensures JSDoc tags, when asked to verify a function or set up verification in GitHub Actions, or when writing small pure logic such as ranges, indices, rounding or money where edge cases matter.
 ---
 
 # RattleScript
@@ -75,6 +75,22 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Not supported: `?.`, arrays of objects in class methods, changing parameters, most library calls, `Promise.race`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
+
+## Run in GitHub Actions
+
+After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [RattleScript GitHub Action](https://github.com/bhouston/rattlescript/blob/main/action.yml). Choose a [release](https://github.com/bhouston/rattlescript/releases) with coverage support and replace both placeholders with the matching tag and npm version.
+
+```yaml
+- uses: bhouston/rattlescript@<tag>
+  id: verify
+  with:
+    version: '<version>'
+    minimum-coverage: 0
+```
+
+Omit `files` to check the current project. For a monorepo, use `args: --project packages/core` with the actual package path. Report the scope alongside `verified`, `trusted`, `checked` and `coverage`. The minimum is a percentage and defaults to zero. Verification errors still fail CI. Preserve existing thresholds and tests.
+
+See the [CI tutorial](https://bhouston.github.io/rattlescript/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/rattlescript/blob/main/badge/README.md), pass the coverage output to `bhouston/rattlescript/badge@<tag>` in a separate job with write access only on default-branch pushes.
 
 ## More
 
