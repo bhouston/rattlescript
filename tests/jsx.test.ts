@@ -190,7 +190,7 @@ test('a checked function cannot call a component', async () => {
   const caller = '/** @ensures result === 1 */\nexport function f(): number { return View(); }\n';
   expect(await check({ 'a.tsx': code + caller })).toMatchObject({
     verified: [],
-    problems: ['a.tsx:3:38 Only direct calls to verified functions are supported'],
+    problems: ['a.tsx:3:38 Cannot check f because View has no checked signature'],
   });
 });
 
