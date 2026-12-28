@@ -441,8 +441,8 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker, isol
   cache.set(file, found);
   const compare = (node: ts.Expression, own: ts.Type, declared: ts.Type | undefined, misfits: Misfits = 'none') => {
     // Only the ordinary pass reports TypeScript errors for incompatible arguments.
-    if (isolated && misfits === 'classes') misfits = 'all';
-    for (const wrong of declared ? misplaced(own, declared, checker, misfits) : []) found.push({ node, ...wrong });
+    const mode = isolated && misfits === 'classes' ? 'all' : misfits;
+    for (const wrong of declared ? misplaced(own, declared, checker, mode) : []) found.push({ node, ...wrong });
   };
   /** What a loop or an assignment stores in each place of a pattern, as in `[shape] = squares`. */
   const store = (target: ts.Expression, given: ts.Type | undefined): void => {
