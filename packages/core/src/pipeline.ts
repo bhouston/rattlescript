@@ -1,3 +1,4 @@
+import type { ClauseInventory } from './clause-coverage.js';
 import { validQueryLimit } from './verified-es.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
@@ -30,7 +31,7 @@ import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
 import { methodReplay } from './method-replay.js';
-import { regressionCase, replayPath } from './regression.js';
+import { regressionCase, replayPath, replayPlan } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
@@ -43,18 +44,30 @@ import { outsideStores } from './outside-stores.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
-import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
+import {
+  declaredName,
+  displayName,
+  statements as allStatements,
+  type Diagnostic,
+  type Fn,
+  type Location,
+  type ProofDiagnostic,
+} from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
 interface Collectors {
+  /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
+  loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
+  clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
   review?: ReviewCase[];
   assumptions?: Assumptions[];
   evidence?: Evidence[];
+  replay?: Map<Diagnostic, ReturnType<typeof replayPlan>>;
   tests?: { file: string; cases: string[]; reasons: SkipReason[] };
 }
 type SkipReason = { diagnostic: number; reason: string };
@@ -792,7 +805,11 @@ async function checkProgram(
     countSkipped = false,
   }: { countSkipped?: boolean; classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
-  const { pass, tests } = collectors;
+  const { pass, tests, clauses } = collectors;
+  if (clauses) {
+    config.clauseGoals = new Map();
+    if (!classes) for (const path of paths) clauses.read(path);
+  }
   const describe = !!(collectors.assumptions ?? collectors.evidence);
   const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
     connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
@@ -837,6 +854,8 @@ async function checkProgram(
     loaded: runs,
   } = connection ??
   connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
+  if (clauses && !classes)
+    for (const file of connected.flat()) clauses.read(loaded.virtual(file) ? file.slice(0, -3) : file);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -877,6 +896,15 @@ async function checkProgram(
       config,
       collectors,
     );
+    if (collectors.loops)
+      for (const fn of group.functions) {
+        if (fn.expanded || fn.trusted) continue;
+        for (const s of allStatements(fn.body)) {
+          if (s.kind !== 'while' || !(s.inferred.invariant || s.inferred.decreases)) continue;
+          const at = parsedSource(s.loc.file)?.original({ ...s.loc, message: '' }) ?? s.loc;
+          collectors.loops(at, declaredName(fn.name), s.inferred.invariant, s.inferred.decreases);
+        }
+      }
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
@@ -904,6 +932,16 @@ async function checkProgram(
     if (targets.size)
       for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
   }
+  if (clauses && config.clauseGoals) {
+    for (const goals of config.clauseGoals.values()) {
+      for (const goal of goals) {
+        const at =
+          parsedSource(goal.file)?.original({ file: goal.file, line: goal.line, column: goal.column, message: '' }) ??
+          goal;
+        clauses.goals.push({ ...goal, file: resolve(at.file), line: at.line, column: at.column });
+      }
+    }
+  }
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
   // These have positions in the original source already.
   const suppressed = [...loaded.suppressions.values()].flat();
@@ -913,6 +951,19 @@ async function checkProgram(
     return atLoops(d, (at) => parsedSource(file)?.original({ ...at, file }) ?? { ...at, file });
   });
   original.push(...suppressed);
+  // Keep the mapped diagnostic as the key, but use the checked location to find the failing clause.
+  if (collectors.replay && !config.projected) {
+    const failures = new Map(groups.flatMap((g) => g.failures.map((d) => [d, g.functions] as const)));
+    for (const [index, d] of found.entries()) {
+      const mapped = original[index]!;
+      const functions = failures.get(d);
+      if (!functions || mapped.kind !== 'postcondition') continue;
+      const plan = loaded.native.has(resolve(d.file))
+        ? { reason: 'native-module' }
+        : replayPlan(program.getSourceFile(d.file)!, functions, d);
+      collectors.replay.set(mapped, plan);
+    }
+  }
   if (tests)
     Object.assign(
       result,
@@ -1088,7 +1139,12 @@ async function checkClasses(
   collectors: Collectors,
   firstCase: number,
 ): Promise<Checked> {
-  const result = await checkProgram(classes.roots, config, collectors, { classes, firstCase });
+  const offset = collectors.clauses?.goals.length ?? 0;
+  const result = await checkProgram(classes.roots, config, collectors, {
+    classes,
+    firstCase,
+    kinds: !!collectors.clauses,
+  });
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
@@ -1099,6 +1155,8 @@ async function checkClasses(
     const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
     return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
   };
+  const goals = collectors.clauses?.goals;
+  if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.
   const explain = (d: ProofDiagnostic): ProofDiagnostic => {
     const at = locate(d);

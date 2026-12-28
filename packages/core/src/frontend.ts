@@ -25,6 +25,7 @@ import {
   recordShape,
   recordValues,
 } from './records.js';
+import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
 import { genericField, resultField } from './generic-fields.js';
@@ -245,7 +246,7 @@ import {
   sortParts,
   statements,
 } from './ir.js';
-import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
+import type { CallbackContract, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -701,6 +702,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (child) => lowering.condition(child, scope, mode),
     fail,
     !mode.inContract && !mode.quantified && !mode.inCallback,
+    lowering.fn.requires,
   );
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
@@ -1876,9 +1878,11 @@ export function lower(
   const assumed = new Set<string>();
   let fatal: Diagnostic | undefined;
   let owner: string | undefined;
+  const callbacks = new Map<ts.ParameterDeclaration, CallbackContract>();
+  const callbackUsers = new Set<ts.Node>();
   /** Whether a statement or function is left out, unless a function with a contract uses it. */
   const optional = (node: ts.Node) =>
-    contractsOnly && !isNative(node.getSourceFile()) && !statesContract(node, checker);
+    contractsOnly && !callbackUsers.has(node) && !isNative(node.getSourceFile()) && !statesContract(node, checker);
   function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {
@@ -1905,6 +1909,7 @@ export function lower(
   const components: ts.Node[] = [];
   const sources = Array.isArray(source) ? source : [source];
   for (const file of sources) {
+    if (!isNative(file) && !projected) attempt(() => callbackContracts(file, checker, callbacks, callbackUsers));
     // Its exports can differ from its declarations, and TypeScript finds only some of the files that it loads.
     const { commonJsModuleIndicator } = file as { commonJsModuleIndicator?: ts.Node };
     const form =
@@ -2253,6 +2258,7 @@ export function lower(
         const params: Param[] = [];
         const functions: NonNullable<Fn['functions']> = {};
         let callback: string | undefined;
+        const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
         const uncallable = !external && !proofOnly(node) && node.parameters.some((p) => takesNever(p, checker));
         if (uncallable && contracted(node, checker))
@@ -2297,6 +2303,7 @@ export function lower(
           if (
             proofOnly(node) ||
             callbackContext ||
+            callbackContract ||
             node.parameters.some((p) => increasingCallback(p.type, checker, !!callbackContext))
           )
             fail(at, `${what} are supported only on parameters of first-order executable functions`);
@@ -2348,10 +2355,13 @@ export function lower(
           if (taken.has(id)) fail(param, 'Duplicate parameter');
           taken.add(id);
           const type = parameterType(param, checker);
-          if (param.questionToken && (callbackContext || increasingCallback(param.type, checker, !!callbackContext)))
+          if (
+            param.questionToken &&
+            (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
+          )
             fail(param, onlyScalars);
           if (callbackContext && param === node.parameters[2]) continue;
-          if (increasingCallback(param.type, checker, !!callbackContext)) {
+          if (callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext)) {
             if (
               trusted ||
               ts.isArrowFunction(node) ||
@@ -2609,6 +2619,7 @@ export function lower(
               checker.getNonNullableType(result).getSymbol()?.name !== 'ReadonlyArray' && { newArray: true }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
+            ...(callbackContract && { callbackContract }),
             ...(callbackContext && { callbackContext }),
             ...(ranged.length && { inline: true }),
             lemma,

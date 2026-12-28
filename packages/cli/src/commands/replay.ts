@@ -1,0 +1,33 @@
+import { defineCommand } from 'yargs-file-commands';
+import { verifyWithReplay } from '@rattlescript/core';
+import { leftOut, nullChecks, printReport, projectOf, sourceOptions, verificationOptions } from '../cli-shared.js';
+
+export const command = defineCommand({
+  command: 'replay [files..]',
+  describe: 'Check contracts and execute scalar postcondition counterexamples in Node. Use only on trusted code',
+  builder: (parser) =>
+    sourceOptions(parser, 'Trusted JavaScript or TypeScript files').options({
+      json: { type: 'boolean', describe: 'Print verification diagnostics and replay observations as JSON' },
+      timeout: {
+        type: 'number',
+        requiresArg: true,
+        default: 5000,
+        describe: 'Limit in milliseconds per replay process',
+      },
+    } as const),
+  async handler(args) {
+    if (!args.files.length) throw new Error('Provide at least one trusted source file');
+    const { options, summaries } = verificationOptions(args);
+    const project = projectOf(args);
+    const { files, compilerOptions, skipped } = project;
+    const report = await verifyWithReplay(files, { ...options, compilerOptions, otherFiles: skipped }, args.timeout);
+    printReport({ ...report, summaries, ...leftOut(project), ...nullChecks(compilerOptions) }, args.json);
+    if (!args.json)
+      for (const replay of report.replays) {
+        const d = report.diagnostics[replay.diagnostic]!;
+        const detail =
+          'actual' in replay ? '  result = ' + replay.actual : 'reason' in replay ? '  ' + replay.reason : '';
+        console.error(`Replay ${d.file}:${d.line}:${d.column}  ${replay.status}${detail}`);
+      }
+  },
+});
