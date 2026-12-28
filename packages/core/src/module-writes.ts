@@ -24,6 +24,8 @@ type ClassChange = {
 };
 
 export type ModuleWrites = {
+  /** A possible change of a constructor’s base class, including through an alias. */
+  changesPrototype?: boolean;
   /** Functions, classes and other bindings assigned or declared again. */
   bindings: Set<string>;
   /** Property names assigned, deleted or redefined. */
@@ -671,6 +673,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   };
   const put = <T>(names: Map<string, T[]>, key: string, value: T) => names.set(key, [...(names.get(key) ?? []), value]);
   function property(key: string, object: ts.Expression, value?: Stored) {
+    if (key === '__proto__') writes.changesPrototype = true;
     writes.properties.add(key);
     if (value) put(writes.stores, key, value);
     // A function can run a method of a class with itself as `this`.
@@ -686,6 +689,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.bindings.add(key);
   }
   function unknownNames(object: ts.Expression, accessors: boolean, source?: ts.Expression) {
+    if (accessors) writes.changesPrototype = true;
     const name = className(object);
     if (!name) return;
     // A global that the file does not declare, such as `performance`, is a built-in object of the platform.

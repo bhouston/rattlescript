@@ -1990,10 +1990,8 @@ export function lower(
     const error = inheritedError(node, checker);
     if (error && files.has(error.getSourceFile())) {
       // Changing the class's prototype can replace the constructor that super calls.
-      for (const file of sources) {
-        const edits = foreignWrites(file).classes;
-        if (edits.some(({ name }) => resolveSymbol(name, checker)?.valueDeclaration === error))
-          fail(node, 'The constructor of this error may have changed');
+      for (const file of [...sources, ...loaded, ...elsewhere]) {
+        if (foreignWrites(file).changesPrototype) fail(node, 'The constructor of this error may have changed');
       }
       return;
     }

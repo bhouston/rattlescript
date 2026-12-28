@@ -92,6 +92,22 @@ test('custom error code and unsafe arguments still fail', async () => {
   ).toEqual([]);
 });
 
+test('a changed superclass can execute application code before the catch', async () => {
+  const code = `import { Bad } from './error.js';
+export function corrupt(x: { n: number }) {
+  const alias = Bad;
+  Object.setPrototypeOf(alias, class { constructor() { x.n = 0; } });
+}
+/** @ensures result === 1 */
+export function size(x: { n: number }): number {
+  if (x.n !== 1) return 1;
+  try { throw new Bad('negative'); } catch { return x.n; }
+}`;
+  const report = await project(code, { 'error.ts': 'export class Bad extends Error {}' });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('constructor of this error may have changed');
+});
+
 test('checker-specific literal ordering does not hide undefined or change a string literal', () => {
   expect(sameInferredType('(u: U) => "lx" | "fc"', '(u: U) => "fc" | "lx"')).toBe(true);
   expect(sameInferredType('(u: U) => "lx" | "fc"', '(u: U) => "fc" | "lx" | undefined')).toBe(false);
