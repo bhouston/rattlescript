@@ -1364,6 +1364,80 @@ class Z { b = new <<Other|||B>>(); y = 1; }\nconst p: Y = new Z();`,
       'p.b',
     ],
     ['a union', `${q}\nconst p: { b: B } | { c: B } = q;`, '(p as { b: B }).b'],
+    [
+      'a second choice with another property',
+      `const q = { b: new <<Other|||B>>(), c: 1 };
+const p: { b: B } | { c?: number } = q;`,
+      `'b' in p ? p.b : new B()`,
+    ],
+    [
+      'a second choice with unknown',
+      `const q = { b: new <<Other|||B>>() };
+const p: { b: B } | { b: unknown } = q;`,
+      `(p as { b: B }).b`,
+    ],
+    [
+      'a second choice with object',
+      `const q = { b: new <<Other|||B>>() };
+const p: { b: B } | object = q;`,
+      `(p as { b: B }).b`,
+    ],
+    [
+      'Object.assign',
+      `const q = { b: new B() };
+Object.assign(q, { b: new <<Other|||B>>() });`,
+      `q.b`,
+    ],
+    [
+      'Object.defineProperty',
+      `const q = { b: new B() };
+Object.defineProperty(q, 'b', { value: new <<Other|||B>>() });`,
+      `q.b`,
+    ],
+    [
+      'a type predicate',
+      `const isB = (u: unknown): u is B => typeof u === 'object';
+const u: unknown = new <<Other|||B>>();`,
+      `isB(u) ? u : new B()`,
+    ],
+    [
+      'a caught value',
+      `let b = new B();
+try {
+  throw new <<Other|||B>>();
+} catch (e) {
+  if (e && typeof e === 'object' && 'v' in e) b = e as B;
+}`,
+      `b`,
+    ],
+    [
+      'a builder that drops one key at a time',
+      `type Builder<T, Left extends string> = { [K in Left]: () => Builder<T, Exclude<Left, K>> } & {
+  build: [Left] extends [never] ? () => T : null;
+};
+const step = (): unknown => ({ name: step, size: step, color: step, build: () => ({ b: new <<Other|||B>>() }) });
+const q = step() as Builder<{ b: <<Other|||B>> }, 'name' | 'size' | 'color'>;
+const p: Builder<{ b: B }, 'name' | 'size' | 'color'> = q;`,
+      `p.name().size().color().build().b`,
+    ],
+    [
+      'a state that gains one key at a time',
+      `type Step<T, S> = {
+  state: S;
+  next: S extends { c: 1 } ? never : S extends { b: 1 } ? Step<T, S & { c: 1 }> : S extends { a: 1 } ? Step<T, S & { b: 1 }> : Step<T, S & { a: 1 }>;
+  done: S extends { c: 1 } ? T : null;
+};
+const made = { b: new <<Other|||B>>() };
+const step = (n: number): unknown => ({ state: {}, next: n > 0 ? step(n - 1) : undefined, done: n === 0 ? made : null });
+const q = step(3) as Step<{ b: <<Other|||B>> }, {}>;
+const p: Step<{ b: B }, {}> = q;`,
+      `p.next.next.next.done.b`,
+    ],
+    [
+      'a copied static factory',
+      'class R extends B { static make(): B { return new this(); } }\nclass OtherFactory extends <<Other|||B>> { static make = R.make; }',
+      'OtherFactory.make()',
+    ],
     ['a dictionary', `${q}\nconst p: Record<string, B> = q;`, "p['b']!"],
     ['a spread', `${q}\nconst p: { b: B; n: number } = { n: 1, ...q };`, 'p.b'],
     [
@@ -1648,6 +1722,34 @@ const r = new R();
 r.b = new <<Other|||B>>();`;
   test.each([
     ['a constant', '/** @type {typeof B} */\nconst E = <<Other|||B>>;'],
+    [
+      'a mixin in a property',
+      `${mixin}\nconst q = { b: new E() };
+/** @type {{ b: B }} */
+const p = q;`,
+      `p.b`,
+    ],
+    [
+      'a mixin below a union',
+      `${mixin}\nconst q = { b: new E() };
+/** @type {{ b: B } | { c: number }} */
+const p = q;`,
+      `p.b`,
+    ],
+    [
+      'a mixin returned by a function',
+      `${mixin}\nconst g = () => new E();
+/** @type {() => B} */
+const p = g;`,
+      `p()`,
+    ],
+    [
+      'a mixin constructor in a property',
+      `${mixin}\nconst q = { C: E };
+/** @type {{ C: typeof B }} */
+const p = q;`,
+      `new p.C()`,
+    ],
     ['a mixin and a union with null', `${mixin}\n/** @type {B | null} */\nconst b = new E();`, '/** @type {B} */ (b)'],
     [
       'a mixin and a union with a string',
@@ -1714,6 +1816,8 @@ export const g = (a: A) => new H().f(([a] as B[])[0]!);
   });
 
   test.each([
+    ['an array assignment', 'let z = new Z(); const ks = [new <<K|||Z>>()]; [z] = ks;'],
+    ['a nested object assignment', 'let z = new Z(); const ks = { data: [new <<K|||Z>>()] }; ({ data: [z] } = ks);'],
     ['a constant', 'const E: typeof Z = <<K|||Z>>;\nconst z = new E();'],
     ['a parameter', 'const make = (E: typeof Z): Z => new E();\nconst z = make(<<K|||Z>>);'],
     ['a conditional', 'const z = new (Date.now() > 0 ? <<K|||Z>> : Z)();'],

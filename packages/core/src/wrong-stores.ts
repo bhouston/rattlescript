@@ -154,6 +154,10 @@ export function wrongStores(
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
+  const mismatch = (type: ts.Type, target: ts.Type) =>
+    checker.isTypeAssignableTo(type, target)
+      ? undefined
+      : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
     const value = placeValue(store);
@@ -162,11 +166,8 @@ export function wrongStores(
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
     if (code && ts.isConstructorDeclaration(code)) return;
     const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
-    const type = checker.getTypeAtLocation(value);
     if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
-    return checker.isTypeAssignableTo(type, target)
-      ? undefined
-      : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
+    return mismatch(checker.getTypeAtLocation(value), target);
   };
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type) => {
@@ -291,7 +292,17 @@ export function wrongStores(
         if (!changes(store, key, checker) || !mayBe(store.object)) continue;
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
         const misfits = (found.misfits ??= find(source));
-        // The type of the object is taken as it is in a file apart, so only a wrong value counts.
+        // The declared type of the base constructor can hide the actual base from TypeScript.
+        // Compare a subclass initializer with the field that the checked method reads.
+        const member = store.node;
+        const override =
+          target &&
+          ts.isPropertyDeclaration(member) &&
+          member.initializer &&
+          !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) &&
+          subclasses.includes(member.parent)
+            ? mismatch(checker.getTypeAtLocation(member.initializer), target)
+            : undefined;
         const wrong = isApart.has(source)
           ? misfitOf(
               store.node,
@@ -301,6 +312,7 @@ export function wrongStores(
           : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
         const misfit =
           wrong ??
+          override ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());

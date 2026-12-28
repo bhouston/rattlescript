@@ -3,9 +3,9 @@ import { changed, changedParameter, changers, fieldChanges, placeValue, type Fie
 import { classesOf, classStandIns, misplaced, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
-import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
+import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { classesIn, derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
@@ -145,8 +145,7 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  * out the functions without a contract, and no check reads the initializer of a constant, a class expression or a
  * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  *
- * With `apart` it looks only in those files, which no import connects with the others and no check reads. There it takes
- * the object of a store by the type that it has at that place, and follows no conversion.
+ * With `apart` it looks only in those files, which no import connects with the others and no check reads.
  */
 export function outsideStores(
   files: ts.SourceFile[],
@@ -302,7 +301,13 @@ export function outsideStores(
             if (from && shaped(from)) convert(from, to, shapes);
           }
     };
-    for (const file of files) {
+    /** A cast can also give the parts of a value another type. On the left of an assignment it runs backwards. */
+    const cast = (from: ts.Type, to: ts.Type) => {
+      convert(from, to, shaped(from) && !classOf(from) ? shapes : named);
+      for (const { own, classes } of misplaced(from, to, checker, 'all'))
+        for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
+    };
+    for (const file of searched) {
       for (const { node, own, classes } of classStandIns(file, checker))
         for (const cls of classes) {
           convert(constraint(own), checker.getTypeAtLocation(cls), named);
@@ -327,19 +332,60 @@ export function outsideStores(
               node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
           for (let value: ts.Expression = node; wrapper(value);) {
             value = value.expression;
-            if (stored) convert(to, typeOf(value), named);
-            if (target) continue;
-            add(value, to);
-            // `boxes as Other[]` gives the objects in an array another type.
-            for (const { own, classes } of misplaced(typeOf(value), to, checker, 'all'))
-              for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
+            const from = typeOf(value);
+            if (stored || (isAccess(node.parent) && node.parent.expression === node && replacedBy(node.parent))) {
+              cast(to, from);
+              if (stored && ts.isBinaryExpression(node.parent)) cast(typeOf(unwrap(node.parent.right)), from);
+              if (stored && to.flags & ts.TypeFlags.TypeParameter) convert(to, from, shapes);
+            }
+            if (!target) {
+              cast(from, to);
+              // `const n = (place = value as any)` gives n the value of the right side, whatever the type of place.
+              const d = !known(from) && ts.isIdentifier(value) && resolveSymbol(value, checker)?.valueDeclaration;
+              if (d && ts.isVariableDeclaration(d) && d.initializer) {
+                const start = unwrap(d.initializer);
+                const assigned = ts.isBinaryExpression(start) && start.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+                cast(typeOf(assigned ? unwrap(start.right) : start), to);
+              }
+            }
           }
         }
+        if (ts.isCallExpression(node)) {
+          const signature = checker.getResolvedSignature(node);
+          const guard = signature && checker.getTypePredicateOfSignature(signature);
+          const arg = guard && guard.parameterIndex !== undefined && node.arguments[guard.parameterIndex];
+          if (arg && guard.type) cast(typeOf(arg), guard.type);
+          // A static method can run with an instance as its `this`.
+          const call = node.expression;
+          const [receiver] = node.arguments;
+          if (receiver && isAccess(call) && /^(call|apply|bind)$/.test(keyOf(call) ?? '') && isAccess(call.expression))
+            add(receiver, typeOf(call.expression.expression));
+          // `Object.assign(counter, { label })` can give the result extra members even where there is no
+          // contextual type, as in a generic call or a list that passes each element to a callback.
+          const result = typeOf(node);
+          if (result.isIntersection()) for (const part of result.types) convert(part, result, named);
+        }
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
-        if (ts.isExpression(node) && [node, node.parent].some((at) => errors.has(at.getStart())))
-          add(node, checker.getContextualType(node));
+        if (
+          ts.isExpression(node) &&
+          node.kind !== ts.SyntaxKind.NullKeyword &&
+          [node, node.parent].some((at) => errors.has(at.getStart())) &&
+          !replacedBy(node)
+        ) {
+          // The error may be elsewhere in the statement. Passing an object to an optional
+          // parameter does not convert it to undefined, nor can a literal null hold an object.
+          const expected = checker.getContextualType(node);
+          const concrete = expected?.isUnion() && checker.getNonNullableType(expected);
+          add(
+            node,
+            concrete && checker.isTypeAssignableTo(checker.getNonNullableType(typeOf(node)), concrete)
+              ? concrete
+              : expected,
+          );
+        }
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
-        if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
+        if (to && shaped(typeOf(node)) && (narrow(to) || (shaped(to) && !classOf(to) && !classOf(typeOf(node)))))
+          add(node, to, shapes);
         // The object of `Object.assign(counter, { label })` can have a type that needs a label, which no class has.
         if (to && typeOf(node).isIntersection()) add(node, checker.getNonNullableType(to));
         if (to) callback(typeOf(node), to);
@@ -416,6 +462,7 @@ export function outsideStores(
    * `Record<string, unknown>` gets a narrower type only with a conversion, which counts by itself.
    */
   const sees = (type: ts.Type, other: ts.Type): boolean => {
+    if (other.isIntersection() && checker.isTypeAssignableTo(other, type)) return true;
     if (!dictionary(other)) return overlaps(type, other);
     if (type.isUnion()) return type.types.some((t) => sees(t, other));
     if (type.isIntersection()) return type.types.every((t) => sees(t, other));
@@ -427,16 +474,20 @@ export function outsideStores(
   };
 
   const disguises = new Map<ts.Type, ts.Type[]>();
+  const namedDisguises = new Map<ts.Type, ts.Type[]>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
-  function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
-    if (!owner || overlaps(type, owner)) return true;
-    let others = disguises.get(owner);
+  function maySame(type: ts.Type, owner: ts.Type | undefined, namedOnly = false): boolean {
+    if (!owner || (namedOnly ? names(type, owner) : overlaps(type, owner))) return true;
+    const cache = namedOnly ? namedDisguises : disguises;
+    let others = cache.get(owner);
     if (!others) {
       const found = (others = [owner]);
       const { named, shapes } = conversions();
-      const [rest, open] = [new Set(named.keys()), new Set(shapes.keys())];
+      const [rest, open] = [new Set(named.keys()), new Set(namedOnly ? [] : shapes.keys())];
       const add = (types: Set<ts.Type>) =>
-        found.push(...[...types].flatMap(partsOf).filter((to) => !overlaps(to, owner)));
+        found.push(
+          ...[...types].flatMap(partsOf).filter((to) => namedOnly || to.isIntersection() || !overlaps(to, owner)),
+        );
       // An object can get a type in more than one step.
       for (const other of found) {
         const any = dictionary(other);
@@ -445,15 +496,16 @@ export function outsideStores(
             add(named.get(from)!);
         for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
       }
-      disguises.set(owner, others);
+      cache.set(owner, others);
     }
-    return others.some((other) => sees(type, other));
+    return others.some((other) => (namedOnly ? names(type, other) : sees(type, other)));
   }
 
   const isContainer = (type: ts.Type) => checker.isArrayLikeType(type) || isCollection(type);
   /**
-   * Whether an object of a type may be the value of an expression in a file apart. A type that says nothing, such as
-   * `any` or a dictionary, counts if the file names both the class and the field.
+   * Whether an expression in a file apart can have the object as its value. For writes to fields that
+   * an invariant reads, the field name alone is enough on an object of type `any`. For method replacements
+   * and type errors the file must name the class or the types must show how the object can reach the store.
    */
   function holds(
     object: ts.Node,
@@ -461,6 +513,7 @@ export function outsideStores(
     cls: ts.ClassLikeDeclaration,
     namesField: boolean,
     given = typeOf(object),
+    namedOnly = false,
   ): boolean {
     // `Object.assign` can give the functions of an object literal to any class.
     const mixin =
@@ -492,7 +545,35 @@ export function outsideStores(
       return fits(type, of) || (!!named && fitsClass(named, b ? type : of));
     };
     if (may(given, owner)) return true;
-    return ts.isExpression(object) && wrapper(object) && holds(object.expression, owner, cls, namesField);
+    // A call can give a method another receiver, but it cannot do that with a class constructor.
+    // The base classes (including an unknown base) already count in `may`.
+    if (namedOnly && object.kind === ts.SyntaxKind.ThisKeyword) {
+      const scope = ts.findAncestor(object, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
+      if (scope && ts.isConstructorDeclaration(scope) && classOf(given) === scope.parent) return false;
+    }
+    // A cast elsewhere does not change the object of `const c = new C()`. An unknown constructor,
+    // including one that can return a different object, still needs the full search.
+    if (namedOnly && ts.isIdentifier(object)) {
+      const d = resolveSymbol(object, checker)?.valueDeclaration;
+      if (
+        d &&
+        ts.isVariableDeclaration(d) &&
+        ts.isIdentifier(d.name) &&
+        ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const
+      ) {
+        const value = d.initializer && unwrap(d.initializer);
+        const made = value && ts.isNewExpression(value) && classesIn(value.expression, checker);
+        if (made && made.length && made.every((c) => c !== 'other')) return made.some((c) => related(c, cls));
+      }
+    }
+    // For a method name in an unrelated file, follow the actual types along a chain of casts.
+    // Connecting every shape would let unrelated casts link any two classes in the project.
+    if (namesField && owner && !isContainer(owner) && maySame(given, owner, namedOnly)) return true;
+    return (
+      ts.isExpression(object) &&
+      wrapper(object) &&
+      holds(object.expression, owner, cls, namesField, undefined, namedOnly)
+    );
   }
 
   /** Whether a key can be the name. The type of a calculated one can list its names. */
@@ -847,7 +928,7 @@ export function outsideStores(
      */
     holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
       !(!ts.isClassLike(object) && literal(object)) &&
-      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true)),
+      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
     rangeStore,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {

@@ -837,6 +837,39 @@ test.each([
 });
 
 test.each([
+  'const o = { n: v(1) }; this.f = o.n;',
+  'const { n } = { n: v(1) }; this.f = n;',
+  'this.f = w().n;',
+  'this.f = typed().n;',
+])('checks a function result read from an object: %s', async (store) => {
+  const code = (result: string) => `${overloads}
+function v(a: any): any { return ${result}; }
+function w() { return { n: v(1) }; }
+function typed(): { n: number } { return { n: v(1) }; }
+export class Lamp {
+  f = 1;
+  fill(): void { ${store} }
+  /** @ensures result <= 0 || result >= 0 || result !== result */
+  read(): number { return this.f; }
+}`;
+  expect((await run({ 'main.ts': code("'a'") })).verified).not.toContain('Lamp.read');
+  expect((await run({ 'main.ts': code('1') })).verified).toContain('Lamp.read');
+});
+
+const lampWith = (declaration: string) => `class Q { ${declaration} }
+interface Box { readonly n: number }
+export class Lamp {
+  box: Box = { n: 1 };
+  fill(): void { this.box = { n: new Q().size }; }
+  /** @ensures result <= 0 || result >= 0 || result !== result */
+  read(): number { return this.box.n; }
+}`;
+test('checks an unset field inside an object that a field gets', async () => {
+  expect((await run({ 'main.ts': lampWith('size!: number') })).verified).not.toContain('Lamp.read');
+  expect((await run({ 'main.ts': lampWith('size = 1') })).verified).toContain('Lamp.read');
+});
+
+test.each([
   'const n = v(1); this.box = { n: n };',
   'const n = v(1); this.box = { n };',
   'const n = v(1); const b: Box = { n }; this.box = b;',
@@ -933,3 +966,29 @@ export function set(s: ${type}) { ${(store || 's.other = VALUE;').replace('VALUE
   expect((await run({ 'main.ts': code(store ? "'a'" : 'null') })).verified).not.toContain('Shape.read');
   expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
 });
+
+test.each(['Math.foo = 1;', "eval('1');", '/** @trusted */\nexport function change() { Math.foo = 1; }'])(
+  'isolated follows the declared receiver of a store through a file containing %s',
+  async (extra) => {
+    const source = `import './c.js';
+export class B {
+  constructor() { this.n = 0; }
+  /** @ensures result === true */
+  r() { return this.n <= 5 || this.n > 5 || this.n !== this.n; }
+}
+`;
+    for (const subclass of [true, false]) {
+      const store = (n: string) => `/** @param {${subclass ? 'K' : 'B'}} b */
+export function go(b) { b.n = ${n}; }`;
+      const files = (n: string): Record<string, string> =>
+        subclass
+          ? { 'c.js': `import { B } from './main.js';\n${extra}\nclass K extends B {}\n${store(n)}` }
+          : {
+              'idx.js': `import { B } from './main.js';\n${extra}\nexport { B };`,
+              'c.js': `import { B } from './idx.js';\n${store(n)}`,
+            };
+      expect(await check(source, files('1'))).toEqual({ verified: ['B.r'], messages: [] });
+      expect((await check(source, files("'abc'"))).messages.join()).toMatch(/Field n holds 'abc'/);
+    }
+  },
+);

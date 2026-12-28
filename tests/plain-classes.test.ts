@@ -415,3 +415,41 @@ test('the type of a class field can hold a comment and the end of a comment', as
   expect(verified).not.toContain('A.bad');
   expect(diagnostics.map(({ message }) => message)).toEqual([expect.stringContaining('Postcondition failed')]);
 });
+
+test.each([
+  ['@param {uint8} k', 'k'],
+  ['@arg {uint8} k', 'k'],
+  ['@argument {uint8} k', 'k'],
+  ['@param k {uint8} the level', 'k'],
+  ['', '/** @type {uint8} */ k'],
+])('TypeScript parameter types take precedence over %s on %s', async (tag, param) => {
+  const run = (claim: string) =>
+    verify([
+      save(
+        method(`/** ${tag}
+   * @ensures ${claim} */
+  m(${param}: number): number { return k; }`),
+        'ts',
+      ),
+    ]);
+  expect((await run('Object.is(result, k)')).verified).toContain('A.m');
+  expect((await run('result <= 255')).diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('Postcondition failed'),
+  ]);
+});
+
+test('a JSDoc array type cannot remove null from a TypeScript method parameter', async () => {
+  const run = async (tag: string) => {
+    const report = await verify([
+      save(
+        method(`/** ${tag}
+   * @ensures result === false */
+  m(names: string[] | null): boolean { return names === null; }`),
+        'ts',
+      ),
+    ]);
+    expect(report.verified).not.toContain('A.m');
+    return report.diagnostics.map((d) => d.message);
+  };
+  expect(await run('@param {string[]} names - The names')).toEqual(await run(''));
+});

@@ -3,7 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
-import { isPattern, memberKey, storing } from './module-writes.js';
+import { isPattern, memberKey, reflected, storing, unwrap } from './module-writes.js';
 import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
@@ -328,7 +328,19 @@ export function misplaced(
       // A value of type `any` is assumed to fit.
       if (!(part.flags & object)) continue;
       const named = partsOf(declared, checker).filter(({ flags }) => !(flags & primitive));
-      if (grows(part, 0) || named.some((type) => grows(type, 1))) continue;
+      if (grows(part, 0) || named.some((type) => grows(type, 1))) {
+        // A builder can reveal T only at its last step. Compare its type arguments before cutting off recursion.
+        const source = instanceOf(part, checker);
+        for (const place of named) {
+          const target = instanceOf(place, checker);
+          if (!source.of || source.of !== target.of) continue;
+          for (const [i, arg] of source.args.entries()) {
+            const to = target.args.at(i);
+            if (to) for (const wrong of next(arg, to)) all.add(wrong);
+          }
+        }
+        continue;
+      }
       const open = () => classesOf(part, checker).some((c) => openBase(c, checker));
       const target = (type: ts.Type) => (type as ts.TypeReference).target;
       // An isolated run reports no type error. An array or a `Map` can hold a class that fits nowhere.
@@ -355,16 +367,19 @@ export function misplaced(
         const types = checker.getTypeArguments(b!);
         return checker.getTypeArguments(a!).map((type, i) => next(type, types[i]!));
       };
-      // One place without a wrong part is enough. In a list of many kinds of objects, that is the one of the same kind,
-      // and TypeScript takes long to compare each item with all of them.
+      // A genuine member of a union is allowed. But a second place such as `object` does not stop
+      // `'b' in p` from selecting the place with a property of type B.
       const same = named.find(({ symbol }) => symbol && symbol === part.symbol);
       const first = same && checker.isTypeAssignableTo(part, same) && wrongAt(same);
-      if (first && !first.some(({ size }) => size)) continue;
+      if (first && !first.some(({ size }) => size) && (same === part || named.length === 1)) continue;
       const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
       const near = fitting.length || misfits === 'none' ? fitting : other();
       const places = near.map((place) => (first && place === same ? first : wrongAt(place)));
-      if (places.every((place) => place.some(({ size }) => size)))
-        for (const wrong of places.flat()) for (const one of wrong) all.add(one);
+      // In isolated JavaScript, a nested class may have an unknown base. The container itself
+      // need not fit for a matching property or return type to contain such a class.
+      if (!near.length && misfits === 'classes') for (const place of named) places.push(inside(part, place));
+      const every = places.every((place) => place.some(({ size }) => size));
+      for (const wrong of places.flat()) for (const one of wrong) if (every || one.own !== part) all.add(one);
     }
     if (start < path.length) known.delete(declared);
     start = Math.min(start, outer);
@@ -425,7 +440,7 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
   const compare = (node: ts.Expression, own: ts.Type, declared: ts.Type | undefined, misfits: Misfits = 'none') => {
     for (const wrong of declared ? misplaced(own, declared, checker, misfits) : []) found.push({ node, ...wrong });
   };
-  /** What a loop stores in a variable or a pattern of the code before it, as in `for (shape of squares)`. */
+  /** What a loop or an assignment stores in each place of a pattern, as in `[shape] = squares`. */
   const store = (target: ts.Expression, given: ts.Type | undefined): void => {
     if (!given) return;
     if (ts.isArrayLiteralExpression(target)) {
@@ -463,6 +478,84 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
           if (to) compare(arg.expression, checker.getTypeOfSymbol(item), to);
         }
   };
+  /** The fields that Object.assign or a property descriptor replaces on an existing object. */
+  const copied = (node: ts.CallExpression) => {
+    const method = reflected(node);
+    if (
+      node.arguments.length < 2 ||
+      !method ||
+      !['assign', 'defineProperty', 'defineProperties', 'set'].includes(method)
+    )
+      return;
+    const [receiver, ...sources] = node.arguments;
+    const target = typeAt(receiver!, checker);
+    const put = (source: ts.Expression, key: string, type: ts.Type, descriptor = false) => {
+      const value = descriptor ? type.getProperty('value') : undefined;
+      if (descriptor && !value) return;
+      for (const part of partsOf(target, checker)) {
+        const property = part.getProperty(key);
+        if (property)
+          compare(source, value ? checker.getTypeOfSymbol(value) : type, checker.getTypeOfSymbol(property), 'classes');
+      }
+    };
+    if (method === 'assign' || method === 'defineProperties') {
+      for (const source of sources)
+        for (const type of partsOf(typeAt(source, checker), checker))
+          for (const property of type.getProperties())
+            put(source, property.name, checker.getTypeOfSymbol(property), method === 'defineProperties');
+    } else {
+      if (sources.length < 2) return;
+      const key = sources[0]!;
+      const source = sources[1]!;
+      for (const name of partsOf(typeAt(key, checker), checker))
+        if (name.isStringLiteral() || name.isNumberLiteral())
+          put(source, String(name.value), typeAt(source, checker), method === 'defineProperty');
+    }
+  };
+  /** A predicate is a claim about its argument. Check the value even if a variable hides it behind unknown. */
+  const guarded = (node: ts.CallExpression) => {
+    const signature = checker.getResolvedSignature(node);
+    const predicate = signature && checker.getTypePredicateOfSignature(signature);
+    if (!predicate?.type || predicate.parameterIndex === undefined) return;
+    const arg = node.arguments.at(predicate.parameterIndex);
+    if (!arg) return;
+    const variable = ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg)?.valueDeclaration;
+    const value = (variable && ts.isVariableDeclaration(variable) && variable.initializer) || arg;
+    compare(value, typeAt(value, checker), predicate.type);
+  };
+  /** A cast of a caught value can hide the object thrown in the corresponding try block. */
+  const caught = (node: ts.AssertionExpression) => {
+    const name = unwrap(node.expression);
+    const variable = ts.isIdentifier(name) && checker.getSymbolAtLocation(name)?.valueDeclaration;
+    if (!variable || !ts.isCatchClause(variable.parent)) return;
+    const inspect = (part: ts.Node): void => {
+      if (ts.isThrowStatement(part)) compare(part.expression, typeAt(part.expression, checker), typeAt(node, checker));
+      else if (!ts.isFunctionLike(part)) ts.forEachChild(part, inspect);
+    };
+    inspect(variable.parent.parent.tryBlock);
+  };
+  /** A static method copied to another class constructs the actual receiver when it returns new this(). */
+  const factory = (node: ts.CallExpression) => {
+    const access = node.expression;
+    if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return;
+    const method = checker.getResolvedSignature(node)?.getDeclaration();
+    if (
+      !method ||
+      !ts.isMethodDeclaration(method) ||
+      !method.body ||
+      !(ts.getCombinedModifierFlags(method) & ts.ModifierFlags.Static)
+    )
+      return;
+    const constructs = (part: ts.Node): boolean => {
+      if (ts.isReturnStatement(part) && part.expression) {
+        const result = unwrap(part.expression);
+        return ts.isNewExpression(result) && result.expression.kind === ts.SyntaxKind.ThisKeyword;
+      }
+      return !ts.isFunctionLike(part) && !!ts.forEachChild(part, constructs);
+    };
+    const instance = typeAt(access.expression, checker).getConstructSignatures().at(0)?.getReturnType();
+    if (instance && constructs(method.body)) compare(access.expression, instance, typeAt(node, checker));
+  };
   /** `f.call(o, a)`, `f.bind(o, a)` and `f.apply(o, [a])` give `f` the argument `a`. */
   const passes = (node: ts.CallExpression) => {
     const callee = node.expression;
@@ -498,7 +591,19 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     ts.forEachChild(node, visit);
     if (ts.isClassLike(node)) overrides(node);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) constraints(node);
-    if (ts.isCallExpression(node)) passes(node);
+    if (ts.isAssertionExpression(node)) caught(node);
+    if (ts.isCallExpression(node)) {
+      passes(node);
+      copied(node);
+      guarded(node);
+      factory(node);
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      (ts.isArrayLiteralExpression(node.left) || ts.isObjectLiteralExpression(node.left))
+    )
+      store(node.left, typeAt(node.right, checker));
     if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer))
       store(node.initializer, itemsOf(checker.getTypeAtLocation(node.expression), checker));
     // The value of a property is an expression of its own.
@@ -534,7 +639,20 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     // The type of an entry of `Object.defineProperties` describes its value.
     if (ts.isPropertyAssignment(parent) && placeValue({ node: parent, object: node }) !== node) return;
     const own = typeAt(node, checker);
-    const declared = checker.getContextualType(node);
+    // In `const bounds = rectangle || { x, y }`, TypeScript gives the literal the type of the
+    // left side as context. The inferred union still has a separate place for that literal.
+    const context = checker.getContextualType(node);
+    const fallback =
+      context &&
+      ts.isBinaryExpression(parent) &&
+      parent.right === node &&
+      (parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) &&
+      ts.isVariableDeclaration(parent.parent) &&
+      !parent.parent.type &&
+      !checker.getContextualType(parent) &&
+      !checker.isTypeAssignableTo(own, context);
+    const declared = fallback ? typeAt(parent, checker) : context;
     const members = declared?.isUnion() ? declared.types : declared ? [declared] : [];
     const classes = members.flatMap((type) => classesOf(type, checker));
     if (
@@ -571,7 +689,12 @@ const collectionSize = (d: ts.Declaration) =>
  * field is what an object of the class would hold, unless the class has an invariant. What a method only uses of `this`
  * matters if the value can hold that method.
  */
-export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], checker: ts.TypeChecker) {
+export function standInForClass(
+  standIns: ClassStandIn[],
+  members: MemberUse[],
+  checker: ts.TypeChecker,
+  elsewhere?: ReadonlySet<ts.SourceFile>,
+) {
   for (const { node, own, classes, literal } of standIns) {
     const holdsMethod = borrows(own, checker);
     for (const { cls, key, data, self } of members) {
@@ -586,6 +709,8 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
       // What a contract reads is only known by name, so it can be of any class or no member at all.
       const member = checker.getTypeAtLocation(cls).getProperty(key);
       const replaces = member && classes.some((c) => c === cls || mayDerive(c, cls, checker));
+      // A getter of an unrelated class in a separate group can have the same name as this field.
+      if (!replaces && elsewhere?.has(node.getSourceFile())) continue;
       const missing = member && !value && !optional(member);
       if (data ? accessor || (replaces && (missing || classInvariants(cls).length)) : replaces) {
         const name = classes[0]!.name?.text ?? 'The type';

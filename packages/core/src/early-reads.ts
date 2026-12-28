@@ -27,6 +27,8 @@ interface Run {
   also?: Run[];
   /** Code that is found only by its type. What it sets does not count. */
   weak?: boolean;
+  /** Leading arguments supplied by bind. */
+  bound?: (Known | undefined)[];
 }
 /**
  * What a value can be: the new object, one that is possibly another object in some call, a function, or a value such as
@@ -290,9 +292,8 @@ function definedKeys(node: ts.CallExpression, checker: ts.TypeChecker): string[]
       const of = part && checker.getTypeOfSymbol(part);
       return name === 'get' ? (of?.getCallSignatures().map((one) => one.getReturnType()) ?? []) : (of ?? []);
     });
-    const literal = second && ts.isObjectLiteralExpression(unwrap(second));
     const types = given.length ? given : type ? [type] : [];
-    const any = !literal && types.some((one) => one.flags & ts.TypeFlags.Any);
+    const any = types.some((one) => one.flags & ts.TypeFlags.Any);
     return any || types.some((one) => canBeFunction(one, checker)) ? ['*', '()'] : ['*'];
   }
   // The type of `{ size: 1, ...more }` does not show that `more` can have any field, so each spread counts of its own.
@@ -323,7 +324,10 @@ function definedKeys(node: ts.CallExpression, checker: ts.TypeChecker): string[]
           ({ valueDeclaration: d }) => !d || !ts.isMethodDeclaration(d) || ts.isObjectLiteralExpression(d.parent),
         );
       const index = type.getStringIndexType();
-      const open = isGeneric(type) || (!literal && isOpen(type, checker)) || (index && canBeFunction(index, checker));
+      const open =
+        isGeneric(type) ||
+        (!literal && isOpen(type, checker)) ||
+        (index && (/defineProperties/.test(callee.getText()) || canBeFunction(index, checker)));
       return [...own.map(({ name }) => name), ...(literal && !open ? [] : ['*']), ...(open ? ['()'] : [])];
     });
 }
@@ -366,6 +370,14 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       writes.set(key, all);
       all.push({ at: node, ...(value && { value }), ...(target && { target }) });
     };
+    if (
+      ts.isPropertyDeclaration(node) &&
+      node.initializer &&
+      ts.isClassLike(node.parent) &&
+      node.parent.heritageClauses &&
+      lineage(node.parent, checker).some(givesOther)
+    )
+      add(memberKey(node.name) ?? '()', node.initializer);
     if (ts.isPropertyAssignment(node)) put(memberKey(node.name), node.initializer);
     else if (ts.isPropertyDeclaration(node) && node.initializer) put(memberKey(node.name), node.initializer);
     else if (ts.isAccessor(node)) put(memberKey(node.name), undefined);
@@ -381,19 +393,24 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
     if (isAccess(node) && namesSetter(node) && !isCalled(node)) add('()');
     // Another prototype gives the object other methods.
     if (
-      ts.isIdentifier(node) &&
+      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       /^(?:setPrototypeOf|__proto__)$/.test(node.text) &&
       !ts.isPropertyAssignment(node.parent)
     ) {
       const { parent: callee } = node;
-      const call = ts.isPropertyAccessExpression(callee) && ts.isCallExpression(callee.parent) && callee.parent;
+      const call = isAccess(callee) && ts.isCallExpression(callee.parent) && callee.parent;
       const to = call && call.expression === callee ? call.arguments[0] : undefined;
       add('()', undefined, to && !ts.isSpreadElement(to) ? to : undefined);
     }
     // `const { assign: set } = Object`
     if (ts.isBindingElement(node) && node.propertyName && namesSetter(node.propertyName)) add('()');
     if (ts.isCallExpression(node)) {
-      const [first] = node.arguments;
+      const [first, descriptors] = node.arguments;
+      if (descriptors && node.expression.getText() === 'Object.create') {
+        if (ts.isObjectLiteralExpression(descriptors)) {
+          for (const p of descriptors.properties) mixed.add((p.name && memberKey(p.name)) ?? '{}');
+        } else mixed.add('{}');
+      }
       const several = /assign\W*$/.test(node.expression.getText());
       // Not in `Object.assign(...list)` and `Reflect.set(o, k, f, other)`, which stores into the other object.
       const target = first && !ts.isSpreadElement(first) && (several || node.arguments.length < 4) ? first : undefined;
@@ -806,6 +823,21 @@ function walk(
   /** Variables that got the value of a field before it was set. */
   const held = new Map<ts.Symbol, string>();
   const running = new Set<ts.Node>();
+  const argumentsOf = new Map<ts.Node, (Known | undefined)[]>();
+  const recursive = new Map<Code, Set<string>>();
+  // A function stored in a field can run later even after that field also got another value.
+  const callbacks = new Map<ts.Symbol | string, Map<Code, Run>>();
+  const getters = new Map<string, Run>();
+  const callbackKey = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
+    const key = keyOf(access);
+    if (key === undefined) return;
+    const property = checker.getSymbolAtLocation(access);
+    if (property) return property;
+    // Even an object of type any can have properties assigned and called in the same scope.
+    const owner = unwrap(access.expression);
+    const variable = ts.isIdentifier(owner) && symbolOf(owner)?.valueDeclaration;
+    return variable ? [variable.getSourceFile().fileName, variable.pos, key].join(':') : key;
+  };
   /** The body of the code that runs, if it certainly runs on the new object. */
   let body: ts.Node | undefined;
   /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
@@ -817,6 +849,8 @@ function walk(
     (invariant && !ts.isConstructorDeclaration(code) && chain.includes(code.parent as ts.ClassLikeDeclaration));
   /** The members that are fields of the object, so not the methods of the class. */
   const replaced = new Set<string>();
+  /** A calculated write to the new object can supply any method. */
+  let patched = false;
   /** Those that a statement of the constructor itself sets. */
   const placed = new Set<string>();
   const deleted = new Set<string>();
@@ -827,12 +861,45 @@ function walk(
   /** Whether a field gets a value that its type does not have. It counts as not set then. */
   const hides = (key: string, value: ts.Expression) => {
     const property = fields.has(key) && instance && checker.getPropertyOfType(instance, key);
-    if (!property || !hidesNil(value, checker.getTypeOfSymbol(property), checker)) return false;
+    if (!property) return false;
+    const type = checker.getTypeOfSymbol(property);
+    const seen = new Set<ts.Node>();
+    const missing = (given: ts.Expression): boolean => {
+      if (seen.has(given)) return false;
+      seen.add(given);
+      if (hidesNil(given, type, checker)) return true;
+      return arms(given).some((node) => {
+        const d = ts.isIdentifier(node) && symbolOf(node)?.valueDeclaration;
+        return (
+          !!d &&
+          ts.isVariableDeclaration(d) &&
+          !!d.initializer &&
+          !!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) &&
+          missing(d.initializer)
+        );
+      });
+    };
+    if (!missing(value)) return false;
     hidden.set(key, value.getText());
     set?.delete(key);
     set?.delete(certainly(key));
     return true;
   };
+  // A later call can see the object through a new variable or field, or call a new function.
+  // Invalidate cached calls only for a new possibility, never for a new instance of the same closure.
+  const seenValues = new Map<ts.Symbol | string, Set<ts.Node | string>>();
+  let revision = 0;
+  function remember(place: ts.Symbol | string, value: Known | undefined) {
+    if (!wide || !value) return;
+    const seen = seenValues.get(place) ?? new Set<ts.Node | string>();
+    seenValues.set(place, seen);
+    const size = seen.size;
+    if (typeof value === 'object') {
+      seen.add(value.code);
+      for (const other of value.also ?? []) seen.add(other.code);
+    } else seen.add(value);
+    if (seen.size !== size) revision++;
+  }
   const done = new Map<ts.Node, Map<string, { fields: Fields }>>();
   // The states at each `return` of the code that runs, and at each `break` of its loops.
   let exits: Fields[] = [];
@@ -864,10 +931,15 @@ function walk(
         )
           return m;
   };
+  const literal = (node: ts.Expression) => {
+    const value = unwrap(node);
+    if (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) return value.text;
+    const type = checker.getTypeAtLocation(value);
+    return type.isStringLiteral() || type.isNumberLiteral() ? String(type.value) : undefined;
+  };
   const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
     if (ts.isPropertyAccessExpression(node)) return node.name.text;
-    const type = checker.getTypeAtLocation(node.argumentExpression);
-    return type.isStringLiteral() ? type.value : undefined;
+    return literal(node.argumentExpression);
   };
   /** The variable that a name reads, also in `{ x }`. */
   const symbolOf = (node: ts.Identifier) => resolveSymbol(node, checker);
@@ -876,11 +948,20 @@ function walk(
   /** Read a property of a value that can be the new object. */
   function readNear(node: ts.Node, given: ts.Type, key: string | undefined) {
     const type = checker.getNonNullableType(given);
-    const d = key === undefined ? undefined : type.getProperty(key)?.valueDeclaration;
-    if (!d || (wide && ts.isPropertyDeclaration(d) && isStaticMember(d))) return;
-    if (!(inChain(d) || undeclared.has(key!) || fits(type))) return;
+    if (type.isUnion()) {
+      for (const one of type.types) readNear(node, one, key);
+      return;
+    }
+    if (key === undefined) return;
+    // A Map without type arguments and an untyped rest parameter give any. There is no
+    // declaration for the read, but this value is already known to lead to the object.
+    if (!(wide && type.flags & ts.TypeFlags.Any)) {
+      const d = type.getProperty(key)?.valueDeclaration;
+      if (!d || (wide && ts.isPropertyDeclaration(d) && isStaticMember(d))) return;
+      if (!(inChain(d) || undeclared.has(key) || fits(type))) return;
+    }
     const before = copy(set);
-    get(node, key!);
+    get(node, key);
     set = before;
   }
 
@@ -963,6 +1044,16 @@ function walk(
     const node = unwrap(given);
     if (node.kind === ts.SyntaxKind.ThisKeyword) return self ? 'object' : undefined;
     if (isFunctionValue(node)) return { code: node, self: ts.isArrowFunction(node) && self };
+    if (
+      wide &&
+      ts.isElementAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'arguments'
+    ) {
+      const code = thisOf(node);
+      const args = code && argumentsOf.get(code);
+      if (args) return args[Number(keyOf(node))] ?? (args.some(Boolean) ? 'near' : undefined);
+    }
     if (ts.isIdentifier(node)) {
       const symbol = symbolOf(node);
       const value = symbol && names.get(symbol);
@@ -987,6 +1078,7 @@ function walk(
       const [first, ...rest] = node.arguments;
       const fn: Run = {
         ...bound,
+        ...(wide && rest.length && { bound: [...(bound.bound ?? []), ...passed(rest, self)] }),
         self: ts.isArrowFunction(bound.code) ? bound.self : !!first && known(first, self) === 'object',
       };
       return rest.length || (first && !sure(first, self)) ? weaken(fn) : fn;
@@ -1125,6 +1217,7 @@ function walk(
     if (key === undefined) return false;
     if (node.expression.kind === ts.SyntaxKind.SuperKeyword) return true;
     if (known(node.expression, self) === 'object') {
+      if (patched) return false;
       const m = member(key);
       if (!m || ts.isPropertyDeclaration(m)) return keepsFunction(key);
       if (!replaced.has(key)) return ts.isMethodDeclaration(m) && !isStored(key, sources, node);
@@ -1182,10 +1275,17 @@ function walk(
       ({ value }) => !!value && isPresent(value, self, [...seen, symbol]),
     );
   }
+  // A tuple may supply several arguments. Its elements are possible aliases only,
+  // since even a list in a constant can be changed before the call.
+  const spreadValues = (list: ts.Expression, self: boolean) => {
+    const type = checker.getTypeAtLocation(list);
+    const size = checker.isTupleType(type) ? checker.getTypeArguments(type as ts.TypeReference).length : 1;
+    return Array<Known | undefined>(size).fill(leads([list], self));
+  };
   /** The arguments of a call. A default, or a list of other arguments before it, can take the place of one. */
   const passed = (args: ts.Expression[], self: boolean, runs: Run[] = []) =>
-    args.map((arg, i): Known | undefined => {
-      if (wide && ts.isSpreadElement(arg)) return leads([arg.expression], self);
+    args.flatMap((arg, i): Known | undefined | (Known | undefined)[] => {
+      if (wide && ts.isSpreadElement(arg)) return spreadValues(arg.expression, self);
       const value = valueOf(arg, self);
       const moved = args.slice(0, i).some(ts.isSpreadElement);
       const other = moved || (runs.some(({ code }) => code.parameters[i]?.initializer) && !isPresent(arg, self));
@@ -1211,8 +1311,9 @@ function walk(
       : value;
 
   /** Run code with its arguments. */
-  function run({ code, self, guess, also, weak }: Run, args: (Known | undefined)[], sure = false): void {
+  function run({ code, self, guess, also, weak, bound }: Run, given: (Known | undefined)[], sure = false): void {
     if (!set || found) return;
+    const args = bound ? [...bound, ...given] : given;
     if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }) }, args));
     if (also) {
       const before = set;
@@ -1224,26 +1325,47 @@ function walk(
       set = states.reduce(both);
       return;
     }
-    if (running.has(code)) return;
     // Other code does not have the object.
     if (!self && !escaped && !args.some(Boolean) && !within(code)) return;
+    if (args.some(isObject) || self) sources.add(code.getSourceFile());
     const id = [
+      patched,
+      running.has(code),
+      sources.size,
       ...[...set].filter((key) => typeof key === 'string'),
       '',
       ...[...held.keys()].filter(missing).map((symbol) => symbol.valueDeclaration?.pos),
       '',
       ...args.map(textOf),
+      revision,
       self,
       sure,
       guess,
       checked,
     ].join();
+    // A recursive call may see different arguments or captured values. A
+    // call that is already being checked cannot establish that a field is set.
+    const active = running.has(code);
+    if (active && !wide) return;
     const before = done.get(code)?.get(id);
     if (before) {
-      set = copy(before.fields);
+      set = active ? both(set, before.fields) : copy(before.fields);
       return;
     }
+    // A recursive call can keep adding arguments or building closures. Only follow a
+    // new way of passing the object to a parameter on the current stack.
+    const key = active
+      ? code.parameters.map((_, i) => (isObject(args[i]) ? 'o' : args[i] === 'near' ? 'n' : '-')).join('')
+      : undefined;
+    if (key !== undefined) {
+      const contexts = recursive.get(code) ?? new Set<string>();
+      if (contexts.has(key)) return;
+      recursive.set(code, contexts);
+      contexts.add(key);
+    }
     running.add(code);
+    const previous = argumentsOf.get(code);
+    argumentsOf.set(code, args);
     const start = copy(set);
     const outer = [exits, breaks, body, checked] as const;
     checked ||= isChecked(code);
@@ -1267,7 +1389,13 @@ function walk(
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
     [exits, breaks, body, checked] = outer;
-    running.delete(code);
+    if (previous) argumentsOf.set(code, previous);
+    else argumentsOf.delete(code);
+    if (key === undefined) running.delete(code);
+    else {
+      recursive.get(code)!.delete(key);
+      set = both(start, set);
+    }
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
   }
 
@@ -1296,19 +1424,34 @@ function walk(
       const nil =
         right.kind === ts.SyntaxKind.NullKeyword ? ts.SyntaxKind.NullKeyword : ts.isIdentifier(right) && right.text;
       const strict = kind === EqualsEqualsEqualsToken || kind === ExclamationEqualsEqualsToken;
-      if (nil === 'undefined' || (nil === ts.SyntaxKind.NullKeyword && !strict))
-        if ((holds ? unequal : equal).includes(kind)) assume(node.left, true, self);
-      // `this.x === value` holds only for a value. A type `any` says nothing about it.
-      const other = checker.getTypeAtLocation(right);
-      if ((holds ? equal : unequal).includes(kind) && strict && !nilOf(other).undefined) assume(node.left, true, self);
+      // A comparison constrains only its operand. In `(a && x) !== undefined`, x need not even run.
+      const left = unwrap(node.left);
+      if (
+        ts.isTypeOfExpression(left) &&
+        ts.isStringLiteralLike(right) &&
+        ['number', 'boolean', 'string', 'bigint', 'symbol', 'function'].includes(right.text) &&
+        (holds ? equal : unequal).includes(kind)
+      ) {
+        if (isAccess(unwrap(left.expression))) assume(left.expression, true, self);
+        return;
+      }
+      if (!isAccess(left) && !ts.isIdentifier(left)) return;
+      const field = missingField(left, self);
+      if (nil === 'undefined' || (nil === ts.SyntaxKind.NullKeyword && !strict)) {
+        // A field initialized with null! also passes a strict test against undefined.
+        if ((holds ? unequal : equal).includes(kind) && !(strict && field && hidden.has(field)))
+          assume(left, true, self);
+      }
+      const other = nilOf(checker.getTypeAtLocation(right));
+      if ((holds ? equal : unequal).includes(kind) && strict && !other.undefined && !other.null)
+        assume(left, true, self);
     }
   }
 
   const isGetter = (key: string) => member(key)?.kind === ts.SyntaxKind.GetAccessor;
   /** The key of a member in a pattern, also of `[K]` with a constant `K`. */
   const nameIn = (name: ts.PropertyName) => {
-    const type = ts.isComputedPropertyName(name) && checker.getTypeAtLocation(name.expression);
-    return type && type.isStringLiteral() ? type.value : memberKey(name);
+    return ts.isComputedPropertyName(name) ? literal(name.expression) : memberKey(name);
   };
 
   /** Read the names in `const { x } = this`. */
@@ -1324,12 +1467,25 @@ function walk(
       const key = wide ? nameIn(name) : memberKey(name);
       if (value === 'near') readNear(e, checker.getTypeAtLocation(node), key);
       else if (e.dotDotDotToken) readAll(e);
-      else if (key !== undefined) get(e, key);
+      else if (key !== undefined) {
+        // A literal default replaces undefined, but not null or a getter that performs a read.
+        const fallback = e.initializer && unwrap(e.initializer);
+        if (!fallback || !ts.isLiteralExpression(fallback) || hidden.has(key) || isGetter(key)) get(e, key);
+        if (wide) {
+          const m = member(key);
+          const part =
+            m && ts.isMethodDeclaration(m) && hasBody(m) ? weaken({ code: m, self: false }) : contents.get(key);
+          if (symbol) begin(symbol, part);
+          else pattern(e.name as ts.BindingPattern, part);
+        }
+      }
     }
   }
 
   function get(node: ts.Node, key: string, from = 0) {
     const m = member(key, from);
+    const getter = getters.get(key);
+    if (getter) maybe(() => run(getter, []));
     if (m && ts.isGetAccessorDeclaration(m) && hasBody(m)) {
       const field = !hasContractTag(m) && returned(m);
       if (field) read(node, field);
@@ -1379,6 +1535,7 @@ function walk(
 
   /** Give a variable or a parameter its first value. A function that is made earlier can still use the value before. */
   function begin(symbol: ts.Symbol, value: Known | undefined) {
+    remember(symbol, value);
     const before = names.get(symbol);
     const what = value ?? (before === 'object' ? 'maybe' : weaken(before));
     if (what) names.set(symbol, what);
@@ -1389,6 +1546,7 @@ function walk(
   function hold(symbol: ts.Symbol, value: Known | undefined) {
     const d = symbol.valueDeclaration;
     const start = d && ts.isVariableDeclaration(d) && d.initializer;
+    remember(symbol, value);
     const before = names.get(symbol);
     const mixed = wide && before !== value && (before || (start && !isNil(start)));
     const what = mixed ? orElse(before, value) : value;
@@ -1406,6 +1564,7 @@ function walk(
     const symbol = ts.isIdentifier(node) && resolveSymbol(node, checker);
     const d = symbol && symbol.valueDeclaration;
     if (!d || !(ts.isVariableDeclaration(d) || ts.isClassLike(d)) || names.has(symbol)) return;
+    remember(symbol, 'near');
     names.set(symbol, 'near');
     if (isShared(d)) escaped = true;
   }
@@ -1442,6 +1601,16 @@ function walk(
         : near;
       assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type);
     };
+    if (wide && isAccess(node) && typeof value === 'object') {
+      const key = callbackKey(node);
+      if (key !== undefined) {
+        const all = callbacks.get(key) ?? new Map<Code, Run>();
+        all.set(value.code, value);
+        callbacks.set(key, all);
+        remember(key, value);
+        if (node.expression.kind === ts.SyntaxKind.ThisKeyword && !self) escaped = true;
+      }
+    }
     const above =
       isAccess(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
         ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1
@@ -1452,7 +1621,10 @@ function walk(
       if (!above) look(node.expression, self);
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
       const key = keyOf(node);
-      if (key === undefined) return;
+      if (key === undefined) {
+        if (typeof value === 'object' || !from || !isPlain(from)) patched = true;
+        return;
+      }
       const m = member(key, above, ts.SyntaxKind.GetAccessor);
       const { parent } = target;
       const exact =
@@ -1472,6 +1644,7 @@ function walk(
           ts.isExpressionStatement(statement) &&
           statement.parent === body &&
           ts.isConstructorDeclaration(statement.parent.parent);
+        remember(key, value);
         const before = contents.get(key);
         const what = typeof before === 'object' && typeof value === 'object' ? orElse(before, value) : value;
         if (always) placed.add(key);
@@ -1483,7 +1656,10 @@ function walk(
       const symbol = ts.isIdentifier(node.expression) && resolveSymbol(node.expression, checker);
       const local = symbol && symbol.valueDeclaration && ts.isVariableDeclaration(symbol.valueDeclaration);
       const leads = isObject(value) || value === 'near';
-      if (local && leads) names.set(symbol, 'near');
+      if (local && leads) {
+        remember(symbol, 'near');
+        names.set(symbol, 'near');
+      }
       if (wide && leads) keep(node.expression);
       visit(node.expression, self);
       if (ts.isElementAccessExpression(node)) visit(node.argumentExpression, self);
@@ -1533,6 +1709,32 @@ function walk(
     if (code) run({ code, self: false, weak: true }, given);
   }
 
+  /** Arguments of apply are taken from a list. */
+  function applied(given: ts.Expression | undefined, self: boolean) {
+    const list = given && unwrap(given);
+    if (!wide || !list) return [];
+    return ts.isArrayLiteralExpression(list) ? passed([...list.elements], self) : spreadValues(list, self);
+  }
+
+  /** Implicit calls made by primitive conversion and iteration. Their stores are not certain. */
+  function convert() {
+    for (const cls of chain)
+      for (const code of cls.members)
+        if (hasBody(code) && code.name && ['valueOf', 'toString', '[Symbol.toPrimitive]'].includes(code.name.getText()))
+          maybe(() => run({ code, self: true }, []));
+  }
+  function iterate(given: ts.Expression, self: boolean) {
+    const node = unwrap(given);
+    const own = known(node, self) === 'object';
+    const members = own
+      ? chain.flatMap((c) => [...c.members])
+      : ts.isObjectLiteralExpression(node)
+        ? node.properties
+        : [];
+    for (const code of members)
+      if (hasBody(code) && code.name?.getText() === '[Symbol.iterator]') maybe(() => run({ code, self: own }, []));
+  }
+
   function call(node: ts.CallExpression | ts.NewExpression, self: boolean) {
     const callee = unwrap(node.expression);
     // `f(...[a, b])` is `f(a, b)`.
@@ -1567,6 +1769,29 @@ function walk(
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
+    if (wide && isAccess(callee)) {
+      if (callbacks.size) {
+        const key = callbackKey(callee);
+        if (key !== undefined) for (const fn of callbacks.get(key)?.values() ?? []) maybe(() => run(fn, values));
+      }
+      if (keyOf(callee) === 'join' && leads([callee.expression], self)) convert();
+      if (keyOf(callee) === 'apply' && ts.isIdentifier(callee.expression) && callee.expression.text === 'Reflect') {
+        const [fn, receiver] = values;
+        if (typeof fn === 'object')
+          maybe(() =>
+            run({ ...fn, self: ts.isArrowFunction(fn.code) ? fn.self : isObject(receiver) }, applied(args[2], self)),
+          );
+        return;
+      }
+    }
+    if (
+      wide &&
+      ts.isNewExpression(node) &&
+      args[0] &&
+      ts.isIdentifier(callee) &&
+      ['Set', 'Map', 'WeakSet', 'WeakMap'].includes(callee.text)
+    )
+      iterate(args[0], self);
     // `f.call(this, x)`
     if (isAccess(callee) && ['call', 'apply'].includes(keyOf(callee) ?? '')) {
       const fn = certain(known(callee.expression, self), callee.expression, self);
@@ -1575,7 +1800,7 @@ function walk(
         const code = (): void =>
           run(
             { ...fn, self: ts.isArrowFunction(fn.code) ? fn.self : !!bound },
-            keyOf(callee) === 'call' ? passed(args.slice(1), self, [fn, ...(fn.also ?? [])]) : [],
+            keyOf(callee) === 'call' ? passed(args.slice(1), self, [fn, ...(fn.also ?? [])]) : applied(args[1], self),
           );
         if (bound) through(args[0]!, self, code);
         else code();
@@ -1622,14 +1847,20 @@ function walk(
       runsCallback.test(place.name.text) &&
       !place.name.text.startsWith('Weak')
     )
-      for (const value of values)
+      for (const [i, value] of values.entries())
         if (typeof value === 'object')
-          maybe(() =>
+          maybe(() => {
+            const name = isAccess(callee) && keyOf(callee);
+            const reduce = name === 'reduce' || name === 'reduceRight';
+            const callback =
+              wide && i === 0 && !reduce && isObject(values[1]) && !ts.isArrowFunction(value.code)
+                ? { ...value, self: true }
+                : value;
             run(
-              value,
-              value.code.parameters.map(() => of),
-            ),
-          );
+              callback,
+              value.code.parameters.map((_, j) => (wide && reduce && !j ? (values[1] ?? of) : of)),
+            );
+          });
   }
 
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
@@ -1653,22 +1884,41 @@ function walk(
             memberKey(p.name) === 'value' &&
             hasValue(checker.getTypeAtLocation(ts.isPropertyAssignment(p) ? p.initializer : p.name)),
         );
+      if (wide && as && ts.isObjectLiteralExpression(as)) {
+        for (const p of as.properties)
+          if (p.name && memberKey(p.name) === 'get') {
+            const getter = ts.isPropertyAssignment(p)
+              ? known(p.initializer, true)
+              : hasBody(p)
+                ? { code: p, self: true }
+                : undefined;
+            if (typeof getter === 'object') getters.set(key, { ...getter, self: true });
+          }
+      }
       define(key, value);
       // It replaces the value that the field has.
       if (!value) set?.delete(certainly(key));
     } else if (name === 'assign' || name === 'defineProperties') {
       for (const arg of args.slice(1)) {
         const type = checker.getTypeAtLocation(arg);
-        // Options without a type are trusted to have every field, as in a store under a calculated key.
-        if (type.flags & ts.TypeFlags.Any) fields.forEach((key) => set?.add(key));
+        // An options parameter may have extra members. A source of type any may have no keys at all.
+        const source = unwrap(arg);
+        const d = ts.isIdentifier(source) && symbolOf(source)?.valueDeclaration;
+        if (type.flags & ts.TypeFlags.Any || (d && ts.isParameter(d))) patched = true;
         const literal = ts.isObjectLiteralExpression(arg) ? arg.properties : [];
-        for (const p of checker.getPropertiesOfType(type))
+        for (const p of checker.getPropertiesOfType(type)) {
+          const setter = name === 'assign' && member(p.name, 0, ts.SyntaxKind.GetAccessor);
+          if (setter && ts.isSetAccessorDeclaration(setter) && hasBody(setter)) {
+            maybe(() => run({ code: setter, self: true }, []));
+            continue;
+          }
           if (
             p.flags & ts.SymbolFlags.Property &&
             !(p.flags & ts.SymbolFlags.Optional) &&
             hasValue(checker.getTypeOfSymbol(p))
           )
             define(p.name, name === 'assign' && literal.some((own) => own.name && memberKey(own.name) === p.name));
+        }
       }
     } else if (name === 'deleteProperty') {
       remove(args[1] && ts.isStringLiteralLike(args[1]) ? args[1].text : undefined);
@@ -1708,7 +1958,14 @@ function walk(
         else if (ts.isPropertyDeclaration(m) && isStaticMember(m) && m.initializer) visit(m.initializer, false);
     if (ts.isTypeNode(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     const next = (child: ts.Node | undefined) => child && visit(child, self);
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+    if (
+      wide &&
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)
+    ) {
+      next(node.operand);
+      assign(node.operand, self);
+    } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       if (ts.isCallExpression(node) && ts.isOptionalChain(node)) maybe(() => call(node, self));
       else call(node, self);
     } else if (isAccess(node)) {
@@ -1764,6 +2021,18 @@ function walk(
             next(node.right);
           });
         else next(node.right);
+        if (
+          wide &&
+          [
+            ts.SyntaxKind.PlusToken,
+            ts.SyntaxKind.LessThanToken,
+            ts.SyntaxKind.LessThanEqualsToken,
+            ts.SyntaxKind.GreaterThanToken,
+            ts.SyntaxKind.GreaterThanEqualsToken,
+          ].includes(op) &&
+          [node.left, node.right].some((e) => known(e, self) === 'object')
+        )
+          convert();
       }
     } else if (ts.isSpreadElement(node) || ts.isSpreadAssignment(node)) {
       if (known(node.expression, self) === 'object') readAll(node);
@@ -1777,6 +2046,7 @@ function walk(
         return;
       }
       next(node.initializer);
+      if (wide && ts.isArrayBindingPattern(node.name)) iterate(node.initializer, self);
       pattern(node.name as ts.BindingPattern, value);
       if (wide || value !== 'object') next(node.name);
     } else if (wide && ts.isBindingElement(node)) {
@@ -1800,24 +2070,31 @@ function walk(
       else if (ts.isForStatement(node)) {
         next(node.initializer);
         next(node.condition);
-        loop(() => [node.statement, node.incrementor].forEach(next));
+        loop(
+          () => [node.statement, node.incrementor].forEach(next),
+          !node.condition || node.condition.kind === ts.SyntaxKind.TrueKeyword,
+        );
       } else {
         next((node as ts.WhileStatement).expression);
-        loop(() => {
-          if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
-            if (ts.isVariableDeclarationList(node.initializer)) {
-              const { name } = node.initializer.declarations[0]!;
-              const symbol = ts.isIdentifier(name) && checker.getSymbolAtLocation(name);
-              const of = leads([node.expression], self);
-              if (!symbol) pattern(name as ts.BindingPattern, of);
-              else if (of) names.set(symbol, of);
-            } else {
-              const items = checker.getTypeAtLocation(node.expression).getNumberIndexType();
-              assign(node.initializer, self, leads([node.expression], self), items);
+        if (wide && ts.isForOfStatement(node)) iterate(node.expression, self);
+        loop(
+          () => {
+            if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+              if (ts.isVariableDeclarationList(node.initializer)) {
+                const { name } = node.initializer.declarations[0]!;
+                const symbol = ts.isIdentifier(name) && checker.getSymbolAtLocation(name);
+                const of = leads([node.expression], self);
+                if (!symbol) pattern(name as ts.BindingPattern, of);
+                else if (of) names.set(symbol, of);
+              } else {
+                const items = checker.getTypeAtLocation(node.expression).getNumberIndexType();
+                assign(node.initializer, self, leads([node.expression], self), items);
+              }
             }
-          }
-          next((node as ts.WhileStatement).statement);
-        });
+            next((node as ts.WhileStatement).statement);
+          },
+          ts.isWhileStatement(node) && node.expression.kind === ts.SyntaxKind.TrueKeyword,
+        );
       }
     } else if (ts.isSwitchStatement(node)) {
       next(node.expression);
