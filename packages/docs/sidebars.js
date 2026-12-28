@@ -21,6 +21,8 @@ module.exports = {
             'case-studies/open-source',
             'case-studies/lodash',
             'case-studies/threejs',
+            'case-studies/axios-eventsource',
+            'case-studies/humanize-units',
             'case-studies/checkout',
             'case-studies/inventories',
           ],

@@ -82,11 +82,11 @@ generateDictionary([new Uint8Array([1])], { maxDictSize: 64, shrink: true }).len
 
 ### axios-eventsource
 
-**Contract.** A retry delay must fit the timer range. The verified helper `timerDelay` preserves a valid delay, uses the fallback for a missing value or `NaN`, and clamps out-of-range values.
+**Contract.** If opening a response stream fails, the caller must still be able to read it. This is a resource ownership rule. The [five verified functions](axios-eventsource.md) cover parsing and retry decisions.
 
-**Error.** Setting `maxDelayMs` to `NaN` could turn a one-second wait into a one-millisecond retry. In a separate test, an invalid encoding made the decoder constructor throw after the code had locked the response stream. The caller could no longer acquire a reader.
+**Error.** An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader.
 
-**Correction.** [Normalize delays](https://github.com/bhouston/axios-eventsource/pull/101/files) before calculating backoff. [Construct the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and release the reader in a `finally` block. A regression test checks that `stream.locked` is false after the error. The [parser contracts](https://github.com/bhouston/axios-eventsource/pull/102/files) cover event fields and retry decisions. They make no claim about stream ownership.
+**Correction.** [Construct the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and release the reader in a `finally` block. A regression test checks that `stream.locked` is false after the error. The [reconnect study](axios-eventsource.md) covers the separate delay and event ID bugs.
 
 ### yargs-file-commands
 
