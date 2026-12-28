@@ -39,6 +39,7 @@ import {
   castType,
   changed,
   fieldChanges,
+  heldField,
   foreignName,
   placesOf,
   replaces,
@@ -1547,7 +1548,13 @@ export class Methods {
     if (type?.field && (type.record || !this.classDeclaration(type)))
       for (const value of this.stored(type.field.owner, type.field.key))
         if (value !== 'unseen') this.plainValue(value, key, false);
-    if (type?.record) return;
+    if (type?.record) {
+      const field = type.field;
+      const owner = field && this.classDeclaration(field.owner);
+      const problem = owner && this.consult(() => this.misfit(owner, field.key, key));
+      if (problem) throw new Error(problem);
+      return;
+    }
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
     if (type && holdsSize(globalName(type) ?? '', key)) return;
     const cls = type && this.classDeclaration(type);
@@ -2048,15 +2055,19 @@ export class Methods {
   }
 
   // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
-  private misfit(cls: ts.ClassDeclaration, key: string) {
+  private misfit(cls: ts.ClassDeclaration, key: string, member?: string) {
     for (const file of this.filesOf(cls)) {
       const misfits = this.checked?.read(file).misfits() ?? [];
       if (!misfits.length) continue;
       for (const { key: name, node, object } of fieldChanges(file)) {
-        if (name !== key) continue;
+        if (name !== (member ?? key)) continue;
+        // A store to this.p.x or to q.x after const q = this.p affects the member x of p.
+        const field = member && !ts.isClassLike(object) ? heldField(object) : undefined;
+        if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits);
-        if (!first || this.mayHold(object, cls) !== true) continue;
-        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
+        if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        const path = member ? key + '.' + member : key;
+        return `Field ${path} is given a value of another type in ${this.place(node)}: ${first.message}`;
       }
     }
     return this.checked?.wrongStore?.(cls, key);

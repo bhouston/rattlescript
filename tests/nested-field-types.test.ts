@@ -786,3 +786,27 @@ export class A {
   // A name that leads back to itself says nothing.
   expect(messages).toEqual(valid ? [] : [second === 'F' ? notModeled('e', '(E|F)') : 'Expected float64, got object']);
 });
+
+const inlinePoint = (store: string) => `export class C {
+  constructor() {
+    /** @type {{x: number, y: number}} */
+    this.p = { x: 1, y: 2 };
+  }
+  bad() { ${store} }
+  /** @returns {number}
+   * @ensures result <= 0 || result > 0 || Number.isNaN(result) */
+  f() { return this.p.x; }
+}`;
+
+test.each([true, false])('checks stores into an inline record field, isolated: %s', async (isolated) => {
+  for (const store of ['this.p.x = "a";', 'const q = this.p; q.x = "a";', 'const { p } = this; p.x = "a";']) {
+    const { verified, messages } = await check(inlinePoint(store), isolated);
+    expect(verified).not.toContain('C.f');
+    expect(messages).toContainEqual(expect.stringContaining('Field p.x is given a value of another type'));
+    expect(await check(inlinePoint(store.replace('"a"', '3')), isolated)).toEqual({ verified: ['C.f'], messages: [] });
+  }
+});
+
+test('an unrelated store does not invalidate a read from an inline record field', async () => {
+  expect(await check(inlinePoint('const q = this.p; q.y = "a";'))).toEqual({ verified: ['C.f'], messages: [] });
+});
