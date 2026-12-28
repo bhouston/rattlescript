@@ -5,16 +5,39 @@ sidebar_label: Inventories
 
 # Case study inventories
 
-The full tables behind the [case studies](index.md), for readers who want to audit a count: what each contract in the [five open-source projects](open-source.md) states, how each was tested, and what stops every other function. The page ends with [a fixed sample](#a-fixed-sample) of library functions and the check that RattleScript runs on [its own helpers](#checking-its-own-helpers).
+These tables support the [five open-source projects](open-source.md). The page ends with [a fixed sample](#a-fixed-sample) of library functions and the check that RattleScript runs on [its own helpers](#checking-its-own-helpers).
 
 ## How to read the project tables
 
-The project numbers are from RattleScript [0.0.15](https://github.com/bhouston/rattlescript/tree/v0.0.15). The tables of what stops the other functions are from 0.0.14, which verifies the same functions.
+We checked two revisions of each project during the [RattleScript 0.0.18](https://github.com/bhouston/rattlescript/tree/v0.0.18) release. We repeated the PixiJS checks after fixing [a regression](https://github.com/bhouston/rattlescript/issues/1293) in the release candidate. The first two columns use the commits in the original studies below, and the last uses the [newer revisions](open-source.md) of the same forks. Each count covers functions in the original sample with contracts of their own.
+
+| Project                   | Original study, 0.0.15 | Same fork revision, 0.0.18 | Updated fork, 0.0.18 |
+| ------------------------- | ---------------------: | -------------------------: | -------------------: |
+| [date-fns](#date-fns)     |                    120 |                        120 |                  133 |
+| [es-toolkit](#es-toolkit) |                    154 |                        154 |                  161 |
+| [PixiJS](#pixijs)         |                     94 |                         94 |                   94 |
+| [Hono](#hono)             |                     28 |                         28 |                   32 |
+| [Recharts](#recharts)     |                    134 |                        132 |                  163 |
+| Total                     |                    530 |                        528 |                  583 |
+
+**Testing the new contracts.** We negated the first postcondition of each of the 53 additional contracts. For each project we checked the affected files with a configuration extending its own. We checked six date-fns callers separately with the original contracts on their helpers. **None of the 53 wrong contracts verified.** The solver reached its limit on four, three in date-fns and one in Hono. It reported a postcondition failure for the other 49. Of those reports, 37 used abstract values, so the examples may not correspond to a call you can run.
+
+**Earlier tests.** The original study replaced each of the 530 contracts with a wrong one. The solver reported a counterexample for 496 and reached its limit on 34. It verified none. The tests on 24 changed Recharts functions used 0.0.15 and the others used 0.0.14. The per-project tables below preserve these tests and the earlier survey of obstacles. They describe the original revisions. Some of the obstacles have since been removed.
 
 - **Not decided** means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
 - **What stops a function first.** The tables count each function under the first cause only. Most functions have more than one, so removing a cause does not make all its functions verify.
 
 ## date-fns
+
+The [updated fork](https://github.com/bhouston/date-fns/tree/134e2ec3d697f8f2d3511282ee0da8962986b7ce) adds 13 proofs. Seven functions call `normalizeDate` once per argument instead of using a pair from `normalizeDates`. The other six call one of these seven.
+
+- `differenceInCalendarMonths`, `differenceInCalendarQuarters` and `differenceInCalendarYears` return `NaN` for an invalid date. The year difference is either `NaN` or an integer with absolute value at most 547,582.
+- `isSameDay`, `isSameHour`, `isSameMonth` and `isSameYear` return `false` if either date is invalid.
+- `isThisHour`, `isThisMonth`, `isThisYear`, `isToday`, `isTomorrow` and `isYesterday` return `false` for an invalid date.
+
+The new helper also verifies. It falls outside the original 360 functions.
+
+### Original date-fns study
 
 [date-fns](https://github.com/date-fns/date-fns/tree/v4.4.0) v4.4.0 has 360 functions and parser methods without the locales and the `fp` folder. **120 of them verify with a contract**, in one check of the whole project with its own `pkgs/core/tsconfig.json`. [The fork](https://github.com/bhouston/date-fns/tree/bda1da52bdcd23aa36d8020660d1cf196dd60464) adds only contracts and number types. The tests of date-fns give the same result with it. The contracts do not all say the same amount:
 
@@ -51,6 +74,10 @@ This is what stops the other 238 functions first:
 [date-fns.json](https://github.com/bhouston/rattlescript/blob/main/studies/projects/date-fns.json) lists every function with its wrong contract and its change to the code, or with the first message.
 
 ## es-toolkit
+
+The [seven new contracts](https://github.com/bhouston/es-toolkit/commit/553021a2505a506a15c1bae687940d086bc847f3) cover `every`, `some`, `findKey` and `findValue` for maps, and `every`, `some` and `find` for sets. Each takes a pure callback. They bring the count with original code to 145. The 16 rewrites still verify.
+
+### Original es-toolkit study
 
 [es-toolkit](https://github.com/toss/es-toolkit/tree/v1.54.0) v1.54.0 has 643 functions. **154 of them verify with a contract**, 138 with their original code and 16 after a rewrite, in one check of the whole project with its own `tsconfig.json`. The contracts and the rewrites are in [a fork](https://github.com/bhouston/es-toolkit/tree/f837a36415e2675be88f24ffc9304297bc110e66). es-toolkit's own tests give the same result with it. Two more functions, `noop` and `asyncNoop`, are empty. They pass the built-in checks and have nothing to state.
 
@@ -93,6 +120,34 @@ As published, about 114 functions stop at a hidden type error, most of them at o
 [es-toolkit.json](https://github.com/bhouston/rattlescript/blob/main/studies/projects/es-toolkit.json) lists every function with its wrong contract or its first message.
 
 ## PixiJS
+
+Both the original and [updated fork](https://github.com/bhouston/pixijs/tree/183c3e0e1ffee9571f763274138ef460ab506761) verify 94 contracts. The rerun exposed a [RattleScript regression](https://github.com/bhouston/rattlescript/issues/1293) before release. It treated a write to a renderer's dictionary as a possible write to a numeric field of an unrelated class. After the fix, 14 methods of `Matrix` and 15 of `Rectangle` verified again. The separate diagnostic for [`containsRect`](open-source.md#an-empty-rectangle-contains-another-rectangle) remains.
+
+### Five more PixiJS contracts checked locally
+
+In a separate copy of the updated fork, five more functions verified with JSDoc and number types alone. That brought the local count to 99. The totals above use only contracts available on the fork. The command still reported the replacement of `containsRect` and two side-effect imports in `math-extras/util.ts`.
+
+| Function               | What the additional contract checks                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `fourCCToInt32`        | For at least four code units, the result is an integer. If units 2 through 4 are zero, it equals the first.      |
+| `floatEqual`           | Equal inputs pass. A difference below the tolerance passes, and an unequal pair at or above the tolerance fails. |
+| `getTextureSampleType` | A suffix of `<u32>` gives `uint`, `<i32>` gives `sint`, and everything else gives `float`.                       |
+| `isFullCircle`         | Equal angles give false. A clockwise sweep of at least a full turn gives true.                                   |
+| `removeUrlParams`      | Neither `?` nor `#` remains, and a string with neither stays unchanged.                                          |
+
+To try the last contract, add this comment above `removeUrlParams` in [`src/utils/path.ts`](https://github.com/bhouston/pixijs/blob/183c3e0e1ffee9571f763274138ef460ab506761/src/utils/path.ts#L11) and rerun `rts check -p .configs/tsconfig.build.json`.
+
+```ts
+/**
+ * @ensures query: !result.includes('?')
+ * @ensures hash: !result.includes('#')
+ * @ensures same: implies(!url.includes('?') && !url.includes('#'), result === url)
+ */
+```
+
+Negating the first postcondition of each of these five contracts produced five postcondition failures.
+
+### Original PixiJS study
 
 [PixiJS](https://github.com/pixijs/pixijs/tree/v8.24.0) v8.24.0 has 2,763 functions and methods in 544 files. **94 of them verify with a contract**, in one check of the whole project with its own `.configs/tsconfig.build.json`. [The fork](https://github.com/bhouston/pixijs/tree/acc8a084a122a866e7587d2238c2a27b624e4542) adds contracts and number types. No function with a contract was changed, but all 94 need corrections in other code: without them, type errors there stop the whole check.
 
@@ -148,9 +203,13 @@ The first row is large because PixiJS builds on a few classes with many subclass
 
 ## Hono
 
+The [four additions](https://github.com/bhouston/hono/commit/17e1b1ebce97ee85de3e28adf07ada033fdc4200) verify. `dirname` returns an empty string for paths without separators. `endsWithWildcard` checks the final key of a nonempty array. `signalToText` handles strings, booleans, `null` and `undefined`. `colorStatus` returns the plain status when color is off, and chooses the expected color for 2xx through 5xx responses. The diagnostic for the side-effect import remains.
+
+### Original Hono study
+
 [Hono](https://github.com/honojs/hono/tree/v5.0.5) v5.0.5 has 567 functions and methods in 117 files. **28 of them verify with a contract**, in one check of the whole project with its own `tsconfig.build.json`. [The fork](https://github.com/bhouston/hono/tree/19841abf21abec173c6eb0bbfccc675586bec1f7) adds only contracts and number types.
 
-The check still ends with one error, which is not about a contract: `timing.ts` has an import without a name, `import '../../context'`, and RattleScript does not support that.
+The original check also reported an unsupported import in `timing.ts`, `import '../../context'`.
 
 We tested each contract in two ways, and nothing wrong was verified:
 
@@ -185,6 +244,10 @@ Two more functions pass the built-in checks without a contract of their own. The
 Each function is counted once, under the first message that really stops it; messages inside the function come before those in its helpers. A function can have more than one cause, so removing a cause does not always make its functions pass.
 
 ## Recharts
+
+The [29 additional contracts](https://github.com/bhouston/recharts/commit/7067d34ebfce78a56688d1c08e9386fa4ab27f72) bring the count on original code to 139. They cover coordinates, rectangle dimensions, tooltip interactions and fields of chart state. On the earlier fork, 0.0.18 flags two clauses in `addToTreemapNodeIndex` and `addToSunburstNodeIndex`. They test whether `activeTooltipIndexSoFar` is `undefined`, but a default argument replaces `undefined` with the empty string before the contract runs. [Removing the unreachable clauses](https://github.com/bhouston/recharts/commit/3c0db5b891281920155fd53b689d0825da5582f3) restores both proofs.
+
+### Original Recharts study
 
 [Recharts](https://github.com/recharts/recharts/tree/v3.11.3) v3.11.3 has 1,167 functions and methods in 241 files. **134 of them verify with a contract**, 110 with their original code and 24 after a change, in one check of the whole project with its own `tsconfig.json`. The contracts and the changes are in [a fork](https://github.com/bhouston/recharts/tree/5ab5fe44f29bf12af45b7663ee3dbf1cf85a0df9). The tests of Recharts give the same result before and after the changes, which are small:
 
