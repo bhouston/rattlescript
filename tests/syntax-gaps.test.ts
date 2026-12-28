@@ -238,6 +238,24 @@ test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', 
   });
 });
 
+test.each(['min', 'max'])('points out the unsupported spread in Math.%s', async (method) => {
+  const report = await check(
+    `
+    /** @ensures values.length !== 0 || !result */
+    export function usable(values: readonly number[]): boolean {
+      if (values.length === 0) return false;
+      return Math.${method}(${method === 'max' ? '1, ' : ''}...values) > 0;
+    }`,
+    'mixed',
+  );
+  expect(report).toEqual({
+    verified: [],
+    messages: [
+      `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
+    ],
+  });
+});
+
 test('binary64 Math.min and Math.max order zeros and propagate NaN', async () => {
   expect(
     await check(
