@@ -32,6 +32,25 @@ const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
     ? checker.getShorthandAssignmentValueSymbol(name.parent)
     : checker.getSymbolAtLocation(name);
 
+/** A property that a literal supplies, also when a pattern reads it. */
+function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
+  const property = fieldRead(value, checker)?.symbol?.valueDeclaration;
+  if (property && ts.isPropertyAssignment(property)) return property.initializer;
+  if (property && ts.isShorthandPropertyAssignment(property)) return property.name;
+}
+
+/** The stored values of a literal, without the keys or the bodies of methods. */
+const contents = (value: ts.ObjectLiteralExpression) =>
+  value.properties.flatMap((p) =>
+    ts.isPropertyAssignment(p)
+      ? p.initializer
+      : ts.isShorthandPropertyAssignment(p)
+        ? p.name
+        : ts.isSpreadAssignment(p)
+          ? p.expression
+          : [],
+  );
+
 /** The expressions that can give a value its result, also through a variable without a type. */
 function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
   if (seen.has(value)) return [];
@@ -58,10 +77,8 @@ function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<t
     if (item && !variable.initializer) return [value, ...inner(item)];
   }
   // `const o = { n: q.n }; o.n`
-  const property = fieldRead(value, checker)?.symbol?.valueDeclaration;
-  if (property && ts.isPropertyAssignment(property)) return [value, ...inner(property.initializer)];
-  if (property && ts.isShorthandPropertyAssignment(property)) return [value, ...inner(property.name)];
-  return [value];
+  const property = literalProperty(value, checker);
+  return property ? [value, ...inner(property)] : [value];
 }
 
 // Operators that can give one of their values, or a text that contains it.
@@ -95,18 +112,7 @@ function results(
   if (ts.isAwaitExpression(value)) return as({ defined, awaited: true }, value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
   if (ts.isArrayLiteralExpression(value)) return within(...value.elements);
-  if (ts.isObjectLiteralExpression(value))
-    return within(
-      ...value.properties.flatMap((p) =>
-        ts.isPropertyAssignment(p)
-          ? p.initializer
-          : ts.isShorthandPropertyAssignment(p)
-            ? p.name
-            : ts.isSpreadAssignment(p)
-              ? p.expression
-              : [],
-      ),
-    );
+  if (ts.isObjectLiteralExpression(value)) return within(...contents(value));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
     if (!passing.has(operator)) return [];
@@ -117,6 +123,11 @@ function results(
   }
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
+  const property = literalProperty(value, checker);
+  if (property) return inner(property);
+  // A declared result type hides the initializer of a property in `make().n`.
+  const object = fieldRead(value, checker)?.object;
+  if (object && ts.isCallExpression(object)) return [{ value, defined, awaited }, ...within(object)];
   return [{ value, defined, awaited }];
 }
 
@@ -283,9 +294,14 @@ export function unsetField(
 }
 
 /** Why a value can be undefined because it comes from a field without a value. */
-function unsetSource(value: ts.Expression, context: Context): string | undefined {
+function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
   const { checker, passed } = context;
-  for (const read of sources(value, checker)) {
+  for (const read of sources(value, checker, seen)) {
+    if (ts.isObjectLiteralExpression(read))
+      for (const item of contents(read)) {
+        const nested = unsetSource(item, context, seen);
+        if (nested) return nested;
+      }
     const name = ts.isIdentifier(read) && nameSymbol(read, checker);
     const field = fieldRead(read, checker);
     const found = (name && passed.get(name)) || (field && unsetField(field, read, context));
