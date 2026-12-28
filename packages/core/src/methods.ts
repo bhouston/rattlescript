@@ -1286,7 +1286,12 @@ export class Methods {
       .flatMap(fieldChanges)
       .filter(({ node }) => counts(node))
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
-      .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
+      .filter(({ key, node }) => {
+        if (!replaces(node)) return false;
+        if (ts.isElementAccessExpression(node) && ts.isNumericLiteral(node.argumentExpression))
+          return node.argumentExpression.text === field;
+        return key === undefined || key === field;
+      })
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
       .filter(({ object, node }) => this.mayBe(object, cls, node));
     if (!changes.length) return cls;

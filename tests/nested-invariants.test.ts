@@ -700,6 +700,7 @@ export function share(h: Holder, l: List) { ${call.replace('VALUE', value)}; }
       ['a copy in the class', 'take(l: List) { this.xs = [...l.a]; }\n', ''],
       ['a new array elsewhere', '', 'export function f(h: Holder) { h.xs = [3]; }'],
       ['a value at a calculated index', '', 'export function f(r: number[], i: number) { r[i] = 1; }'],
+      ['a literal index on a copy', '', 'export function f(xs: number[]) { const r = xs.slice(); r[0] = 1; }'],
       [
         'a field of a class that is not checked',
         '',

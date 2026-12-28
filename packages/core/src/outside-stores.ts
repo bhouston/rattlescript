@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
-import { classesOf, classStandIns, misplaced, typeAt } from './class-types.js';
+import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
@@ -332,17 +332,44 @@ export function outsideStores(
       else found.set(from, new Set([to]));
     };
     const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => convert(typeOf(value), to, found);
-    /** `list.forEach(low)` gives `low` objects of the type that the list has, whatever its own parameter says. */
+    // Match the fields of an argument or a holder of callbacks. An array passes its elements.
+    const members = (from: ts.Type, to: ts.Type, pair: (a: ts.Type, b: ts.Type) => void) => {
+      if (from === to || !(from.flags & ts.TypeFlags.Object) || !(to.flags & ts.TypeFlags.Object)) return;
+      const item = from.getNumberIndexType();
+      const other = item && to.getNumberIndexType();
+      if (item && other) pair(item, other);
+      for (const member of to.getProperties()) {
+        if (!member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)) continue;
+        const value = from.getProperty(member.name);
+        if (value && value !== member) pair(checker.getTypeOfSymbol(value), checker.getTypeOfSymbol(member));
+      }
+    };
+    const asDictionary = (from: ts.Type, to: ts.Type) => {
+      if (narrow(to) && shaped(constraint(from))) convert(constraint(from), to, shapes);
+    };
+    const pass = (from: ts.Type, to: ts.Type) => {
+      asDictionary(from, to);
+      members(from, to, asDictionary);
+    };
+    /** A callback takes the arguments of its declared signature and gives its result to the caller. */
+    const signatures = (own: ts.Type, expected: ts.Type) => {
+      if (own === expected) return;
+      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct])
+        for (const taken of checker.getSignaturesOfType(own, kind))
+          for (const type of partsOf(expected))
+            for (const given of checker.getSignaturesOfType(type, kind)) {
+              if (taken === given) continue;
+              for (let i = 0; i < Math.max(taken.parameters.length, given.parameters.length); i++) {
+                const from = parameterAt(given, i, checker);
+                const to = parameterAt(taken, i, checker);
+                if (from && to) pass(from, to);
+              }
+              pass(taken.getReturnType(), given.getReturnType());
+            }
+    };
     const callback = (own: ts.Type, expected: ts.Type) => {
-      const taken = own.getCallSignatures().flatMap(({ parameters }) => [parameters]);
-      if (!taken.length) return;
-      for (const { parameters } of partsOf(expected).flatMap((type) => type.getCallSignatures()))
-        for (const [i, parameter] of parameters.entries())
-          for (const { [i]: other } of taken) {
-            const to = other && checker.getTypeOfSymbol(other);
-            const from = to && narrow(to) && constraint(checker.getTypeOfSymbol(parameter));
-            if (from && shaped(from)) convert(from, to, shapes);
-          }
+      signatures(own, expected);
+      for (const type of partsOf(expected)) members(own, type, signatures);
     };
     /** A cast can also give the parts of a value another type. On the left of an assignment it runs backwards. */
     const cast = (from: ts.Type, to: ts.Type) => {
@@ -426,12 +453,17 @@ export function outsideStores(
               : expected,
           );
         }
-        const to = passes(node) && !literal(node) && checker.getContextualType(node);
+        const context = passes(node) && checker.getContextualType(node);
+        const to = context && !literal(node) && context;
         if (to && shaped(typeOf(node)) && (narrow(to) || (shaped(to) && !classOf(to) && !classOf(typeOf(node)))))
           add(node, to, shapes);
         // The object of `Object.assign(counter, { label })` can have a type that needs a label, which no class has.
         if (to && typeOf(node).isIntersection()) add(node, checker.getNonNullableType(to));
-        if (to) callback(typeOf(node), to);
+        // A literal is fresh, but a callback in it can still receive an existing object.
+        if (context) callback(typeOf(node), context);
+        if (ts.isClassLike(node))
+          for (const clause of node.heritageClauses ?? [])
+            for (const base of clause.types) callback(typeOf(node), typeOf(base));
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(file, visit);
