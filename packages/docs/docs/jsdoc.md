@@ -32,6 +32,16 @@ rts check discount.js
 
 Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
 
+## Avoid test theater
+
+**What wrong answer would still pass?** In the discount example, a function that always charges full price satisfies the range check. The promise that a coupon can make the purchase free gives a reviewer a reason to reject that implementation. Ben Houston calls the habit of testing what the code happens to do [test theater](https://ben3d.ca/blog/the-rise-of-test-theater).
+
+When adding contracts to existing code, follow a failing input back to its source. Before adding an `@requires`, find where each caller establishes it. Pay particular attention to configuration, network data and files outside the [checked project](tsconfig.md). A JSDoc comment cannot reject a bad value at runtime.
+
+For example, a reconnect helper can prove that its next delay stays below a configured maximum. In [axios-eventsource](https://github.com/bhouston/axios-eventsource/pull/89), the client used a server's `retry: 5000` value directly for the first wait, even when the maximum was 100 ms. The helper ran **after** that wait. Reviewing its precondition exposed the bug. A regression test checked that the next request happened at 100 ms and that the cap still held after a successful reconnect.
+
+When you see a surprising value such as `NaN`, decide what the API should do with it. If the value is invalid, test that the public entry point rejects it or applies the documented default. If it is valid, specify the expected result. Adding an exception to `@ensures` just to make the example pass leaves callers unprotected.
+
 ## Check a TypeScript function
 
 In TypeScript, the signature supplies the types of the parameters and of `result`. You can omit `@param` and `@returns`. The contract lines are those of the JavaScript version. Save this as `discount.ts`.
