@@ -573,3 +573,32 @@ test('an array that a generic function made of a nullable value can be searched'
   expect(messages.filter((message) => message !== 'Postcondition failed')).toEqual([]);
   expect(verified).toEqual(['one', ...claims.flatMap((_, k) => (holds[k] ? ['f' + k] : []))]);
 });
+
+test('a generic local keeps the assigned value, including undefined', async () => {
+  const run = (claim: string) =>
+    check(`/** @ensures ${claim} */
+    export function f<T>(x: T): T { let y: T; y = x; return y; }`);
+  expect(await run('Object.is(result, x)')).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await run('result !== undefined')).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  expect(await run('result === x')).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('a conditional generic assignment may leave the local undefined', async () => {
+  const result = await check(`/** @ensures Object.is(result, x) */
+    export function f<T>(x: T, b: boolean): T { let y: T; if (b) y = x; return y; }`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages.join(' ')).toContain('used before being assigned');
+});
+
+test('an explicitly optional generic local can be reset after a direct assignment', async () => {
+  const result = await check(`/** @ensures result === undefined */
+    export function f<T>(x: T): T | undefined { let y: T | undefined; y = x; y = undefined; return y; }`);
+  expect(result).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test('a definite assignment assertion cannot turn a skipped store into a value of T', async () => {
+  const result = await check(`/** @ensures Object.is(result, x) */
+    export function f<T>(x: T, b: boolean): T { let y!: T; if (b) y = x; return y; }`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages.join(' ')).toContain('undefined');
+});
