@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
+import { watch } from '../playground/watch.js';
 import { presets } from '../playground/presets.js';
 import styles from './playground.module.css';
 
@@ -147,14 +148,14 @@ export default function Playground() {
   const [unavailable, setUnavailable] = useState();
   const [run, setRun] = useState({ status: 'idle' });
   const [notice, setNotice] = useState('');
-  const worker = useRef();
+  const cancelWorker = useRef();
   const solver = useRef();
   const editor = useRef();
   const busy = run.status === 'loading' || run.status === 'checking';
 
   function stop() {
-    worker.current?.terminate();
-    worker.current = undefined;
+    cancelWorker.current?.();
+    cancelWorker.current = undefined;
   }
 
   function edit(next, index = '') {
@@ -190,25 +191,30 @@ export default function Playground() {
     setRun(solver.current ? { status: 'checking' } : { status: 'loading', loaded: 0 });
     // Use a new worker for each check. Z3 keeps state between queries, so reuse
     // could give a different counterexample from a fresh CLI run.
-    const current = new Worker(base + 'worker.js');
-    worker.current = current;
-    const fail = (message) => {
+    try {
+      const current = new Worker(base + 'worker.js');
+      cancelWorker.current = watch(
+        current,
+        (data) => {
+          if (data.type === 'progress') setRun({ status: 'loading', loaded: data.loaded, total: data.total });
+          else if (data.type === 'ready') {
+            solver.current = data.solver;
+            setRun({ status: 'checking' });
+          } else {
+            cancelWorker.current = undefined;
+            setRun({ status: 'done', source, ...data });
+          }
+        },
+        (message) => {
+          cancelWorker.current = undefined;
+          setRun({ status: 'error', message });
+        },
+      );
+      current.postMessage({ name: 'playground.' + language, source, solver: solver.current });
+    } catch (error) {
       stop();
-      setRun({ status: 'error', message });
-    };
-    current.addEventListener('error', (event) => fail(event.message || 'The verifier could not be loaded.'));
-    current.addEventListener('message', ({ data }) => {
-      if (data.type === 'progress') setRun({ status: 'loading', loaded: data.loaded, total: data.total });
-      else if (data.type === 'ready') {
-        solver.current = data.solver;
-        setRun({ status: 'checking' });
-      } else if (data.type === 'error') fail(data.message);
-      else {
-        stop();
-        setRun({ status: 'done', source, ...data });
-      }
-    });
-    current.postMessage({ name: 'playground.' + language, source, solver: solver.current });
+      setRun({ status: 'error', message: error.message });
+    }
   }
 
   function cancel() {
