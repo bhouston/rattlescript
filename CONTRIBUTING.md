@@ -53,7 +53,7 @@ Improving the message for unsupported syntax is a good way in. It touches one li
 
 To choose your own, write a function you would like to check, run `pnpm vsc check` on it and look for a message that does not tell you what to do next.
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) before a larger change. It follows one function from source text to diagnostic and lists the places to edit for a new syntax form, contract pack or diagnostic. [PLAN.md](PLAN.md) lists what is planned.
+Before a larger change, read [The pipeline in code](packages/docs/docs/internals/pipeline.md), which follows one function from source text to diagnostic. [Change the verifier](packages/docs/docs/internals/changing-the-verifier.md) lists the places to edit for a new syntax form, contract pack or diagnostic, and the [source map](packages/docs/docs/internals/source-map.md) says what each module does. A new file in `packages/core/src` needs an entry there. [PLAN.md](PLAN.md) lists what is planned.
 
 ## Open a pull request
 

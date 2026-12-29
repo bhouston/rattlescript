@@ -136,6 +136,18 @@ module.exports = {
         'contracts',
       ],
     },
-    { type: 'category', label: 'How it works', items: ['verification'] },
+    {
+      type: 'category',
+      label: 'How it works',
+      items: [
+        'verification',
+        {
+          type: 'category',
+          label: 'Internals',
+          link: { type: 'doc', id: 'internals/index' },
+          items: ['internals/pipeline', 'internals/source-map', 'internals/changing-the-verifier'],
+        },
+      ],
+    },
   ],
 };

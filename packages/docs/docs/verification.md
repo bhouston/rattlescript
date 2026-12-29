@@ -1,6 +1,6 @@
 # How verification works
 
-This page explains what a passing check means, how VerifyScript reaches that result, what it checks and what you still have to trust.
+This page explains what a passing check means, how VerifyScript reaches that result, what it checks and what you still have to trust. For the intermediate language, the solver queries and proof replay, see [VerifyScript internals](internals/index.md).
 
 ## What a passing check means
 
