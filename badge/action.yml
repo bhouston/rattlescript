@@ -4,6 +4,12 @@ inputs:
   coverage:
     description: Numeric coverage output of the VerifyScript check
     required: true
+  label:
+    description: Text on the left of the badge, in letters, digits and spaces
+    default: VerifyScript verified
+  file:
+    description: Name of the SVG file on the verifyscript-badges branch
+    default: verified.svg
   token:
     description: Repository token with contents write access
     default: ${{ github.token }}

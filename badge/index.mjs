@@ -8,13 +8,15 @@ const {
   GITHUB_REPOSITORY,
   GITHUB_API_URL,
   INPUT_COVERAGE,
+  INPUT_LABEL,
+  INPUT_FILE,
   INPUT_TOKEN,
 } = process.env;
 const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
 if (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== 'refs/heads/' + event.repository.default_branch || event.deleted)
   throw new Error('Publish only on pushes to the default branch');
 
-await publish(INPUT_COVERAGE, async (path, method = 'GET', body) => {
+const request = async (path, method = 'GET', body) => {
   const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/${path}`, {
     method,
     headers: { Authorization: 'Bearer ' + INPUT_TOKEN, 'Content-Type': 'application/json' },
@@ -26,4 +28,5 @@ await publish(INPUT_COVERAGE, async (path, method = 'GET', body) => {
       `GitHub returned ${response.status} for ${method} ${path}. Check contents write access and branch rules.`,
     );
   return response.json();
-});
+};
+await publish(INPUT_COVERAGE, request, INPUT_LABEL, INPUT_FILE);
