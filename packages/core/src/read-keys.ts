@@ -6,7 +6,7 @@ import { platformFile } from './library.js';
 import { implementation, resolveSymbol, valueSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
 import { hasNoGetter } from './property-origin.js';
-import { schemaCall } from './schema-calls.js';
+import { freshSchemaObject } from './schema-providers.js';
 import { namesOf } from './scopes.js';
 import { returnType } from './signature-types.js';
 import { topLevel } from './untrusted.js';
@@ -229,8 +229,7 @@ export function givesElement(
       return !fixed || !root.initializer || isElement(root.initializer);
     }
     if (!ts.isCallExpression(value)) return false;
-    // Zod parses a supported object into a new object, never an element of an existing array.
-    if (schemaCall(value, checker)?.method === 'parse') return false;
+    if (freshSchemaObject(value, checker)) return false;
     const target = called(value, checker);
     return !target?.body || givesElement(target, checker, seen);
   };

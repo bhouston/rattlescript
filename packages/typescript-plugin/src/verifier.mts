@@ -48,6 +48,7 @@ const settings = new Set([
   'numericMode',
   'isolated',
   'approvedContracts',
+  'schemaPlugins',
   'requirePostconditions',
   'requireCertificates',
   'inlineCalls',

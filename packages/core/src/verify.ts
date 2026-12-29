@@ -101,6 +101,8 @@ export interface Options {
    * source file with `@trusted`. An empty list trusts none.
    */
   approvedContracts?: string[];
+  /** Bundled schema readers. Both are enabled by default. An empty list disables both. */
+  schemaPlugins?: readonly ('zod' | 'effect')[];
   /**
    * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
    * except for top-level functions with readonly array parameters or results, which use `mixed`. So do those that
@@ -306,6 +308,7 @@ export function createVerificationSession() {
         requirePostconditions: config.requirePostconditions,
         compilerOptions: { ...config.compilerOptions },
         approvedContracts: config.approvedContracts?.slice(),
+        schemaPlugins: config.schemaPlugins?.slice(),
       };
       // They only decide what is proved, so a new file keeps the proofs.
       const otherFiles = config.otherFiles?.slice();

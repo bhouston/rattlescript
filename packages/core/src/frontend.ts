@@ -280,8 +280,8 @@ import {
   schemaPart,
   schemaTypeName,
   unnamedParse,
-} from './zod-schemas.js';
-import { parsed, readCondition } from './zod-parses.js';
+} from './schemas.js';
+import { parsed, readCondition } from './schema-parses.js';
 import {
   afterBlocks,
   afterStatement,

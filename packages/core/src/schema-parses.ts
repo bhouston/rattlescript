@@ -6,7 +6,7 @@ import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';
 import { explain } from './records.js';
 import { fail, location } from './unsupported.js';
-import { inputsIn, isParse, parseCall, readParse, type ReadCondition } from './zod-schemas.js';
+import { inputsIn, isParse, parseCall, readParse, type ReadCondition } from './schemas.js';
 
 /** Reads the condition of a schema as the callback of `every` is read, where only expressions without effects count. */
 export const readCondition =
@@ -68,8 +68,8 @@ export function parsed(
     { kind: 'const', name: '#input:' + name, expr: input.expr, loc },
     { kind: 'const', name: accepted, expr: { ...run, spec: { ...run.spec, throws: true } }, loc },
   ];
-  const safe = method.startsWith('safe');
-  const value = safe ? name + '.data' : name;
+  const safe = found.result;
+  const value = safe ? name + '.' + safe.value : name;
   // Each input is any value of its type. All arrays of one array of objects have one length.
   const lengths = new Map<string, Expr>();
   for (const { name: own, sort, when } of inputsIn(value, part)) {
@@ -103,16 +103,13 @@ export function parsed(
     });
     return { path: { name, sort: part.sort, ...(part.array && { array: true }) }, made };
   }
-  scope.set(name + '.success', 'boolean');
-  made.push({ kind: 'const', name: name + '.success', expr: holds, loc });
+  scope.set(name + '.' + safe.tag, 'boolean');
+  made.push({ kind: 'const', name: name + '.' + safe.tag, expr: holds, loc });
   const shape: Shape = [
-    { name: 'success', sort: 'boolean', tag: true },
-    { name: 'data', ...part, when: { tag: 'success', sort: 'boolean', values: 'true' } },
+    { name: safe.tag, sort: 'boolean', tag: true },
+    { name: safe.value, ...part, when: { tag: safe.tag, sort: 'boolean', values: 'true' } },
   ];
-  explain(
-    shape,
-    new Map([['error', 'Only success and data of a safeParse result can be read. Nothing is known of error']]),
-  );
+  explain(shape, new Map([[safe.error, safe.reason]]));
   return { path: { name, sort: shape }, made };
 }
 

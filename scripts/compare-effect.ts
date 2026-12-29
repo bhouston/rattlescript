@@ -4,16 +4,16 @@
 //   pnpm exec tsx scripts/compare-effect.ts 3.22.6 3.23  versions that start with one of these
 //
 // It downloads each version from npm and exits with 1 if a version that the checker reads gives a value against a fact,
-// or if it lacks a rule. It also exits with 1 if npm has a newer version than packages/core/src/schema-parts.ts names.
+// or if it lacks a rule. It also exits with 1 if npm has a newer version than packages/core/src/schema-plugins/effect.ts names.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compared } from '../packages/core/src/schema-parts.js';
+import { effect } from '../packages/core/src/schema-plugins/effect.js';
 import { differences, forms, outputs, rules, type Library } from '../tests/effect-rules.js';
 
-const { from, to } = compared.effect!['3']!;
+const { from, to } = effect.versions['3']!;
 const wanted = process.argv.slice(2);
 const listed = JSON.parse(
   execFileSync('npm', ['view', 'effect', 'versions', '--json'], { encoding: 'utf8' }),
