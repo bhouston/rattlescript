@@ -1,17 +1,14 @@
 diff --git a/src/maths/shapes/RoundedRectangle.ts b/src/maths/shapes/RoundedRectangle.ts
-index d3a6616..724973c 100644
+index d3a6616..4bfb8ec 100644
 --- a/src/maths/shapes/RoundedRectangle.ts
 +++ b/src/maths/shapes/RoundedRectangle.ts
-@@ -4,6 +4,13 @@ import { Rectangle } from './Rectangle';
+@@ -4,6 +4,10 @@ import { Rectangle } from './Rectangle';
  import type { ShapePrimitive } from './ShapePrimitive';
  import type { float64 } from '@verifyscript/core';
  
 +/**
 + * @requires Number.isFinite(pX) && Number.isFinite(pY) && Number.isFinite(cornerX) && Number.isFinite(cornerY)
-+ * @snapshot dx = pX - cornerX
-+ * @snapshot dy = pY - cornerY
-+ * @snapshot distance = Math.sqrt(dx * dx + dy * dy)
-+ * @ensures result === (distance >= radius - strokeWidthInner && distance <= radius + strokeWidthOuter)
++ * @ensures result === (Math.sqrt((pX - cornerX) * (pX - cornerX) + (pY - cornerY) * (pY - cornerY)) >= radius - strokeWidthInner && Math.sqrt((pX - cornerX) * (pX - cornerX) + (pY - cornerY) * (pY - cornerY)) <= radius + strokeWidthOuter)
 + */
  const isCornerWithinStroke = (
      pX: number,
