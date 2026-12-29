@@ -63,13 +63,14 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.split(/pattern/)[k]`                          | Read like a split with a string. The same patterns as `replace`, without `^` or `$`.                                                 |
 | `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                    |
 | `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                          |
+| `const it = s.matchAll(/pattern/g)`              | `it.next()` gives the matches in order. See [read each match](#read-each-match).                                                     |
 
 **Details**
 
 - Numeric arguments must be safe integers.
 - The separator of `split` must be a string literal or a [regular expression](#replace-and-split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` with a string literal as its value counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
-- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too.
+- Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize` and `localeCompare`. `toString(radix)` and `x?.toString()` are rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
 
@@ -204,7 +205,7 @@ Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
 - Backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`.
-- A regular expression stored in a local variable, `exec`, `matchAll` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- A regular expression stored in a local variable, `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 - In a JSDoc contract, a pattern with a backslash, a brace, a quote, `@` or an unbalanced bracket. TypeScript and `.vts` contracts accept any supported pattern.
 
 ### Name a regular expression
@@ -244,6 +245,27 @@ export function path(url: string): string {
 - The index is exact for the patterns that [`replace`](#replace-and-split-with-a-regular-expression) takes. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
 - `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`. The array that it returns is unsupported.
 - Both ignore the `g` flag, and need a regular expression as the argument, not a string.
+
+### Read each match
+
+`const it = s.matchAll(/pattern/g)` gives an iterator. Each `it.next()` reads the next match, from left to right and without overlaps:
+
+```ts
+/** @ensures (result === 0) === !text.includes('`') */
+export function firstRun(text: string): number {
+  const it = text.matchAll(/`+/g);
+  const run = it.next();
+  return run.done ? 0 : run.value[0].length;
+}
+```
+
+The matches are exact, so a run that ``/`+/g`` finds is as long as it can be. After the last match, `done` stays true.
+
+- The pattern is a literal in the call, with the `g` flag. It is one that [`replace`](#replace-and-split-with-a-regular-expression) takes, without `^` or `$`, and cannot match an empty string. Without the `g` flag, `matchAll` throws.
+- The iterator is a `const` that only `it.next()` uses, outside nested functions. Passing it, copying its name, spreading it and `for...of` are unsupported.
+- `it.next()` is the value of a `const`, a statement, or a part of a `return`, an assignment or the test of an `if` that always runs. It is unsupported in `try`, in an argument, in a loop test and to the right of `&&` or `||`.
+- Of a result `m`, code can read `m.done`, `m.value[0]` and `m.value?.[0]`. The verifier proves that there is a match for `m.value[0]`. Groups and `m.value.index` are unsupported.
+- A loop can read an iterator, but a contract cannot name the text that is left, so the loop needs a bound of its own, such as a counter.
 
 ### Replace and split with a regular expression
 

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { always } from './evaluation-order.js';
 import { assign } from './lower-locals.js';
 import { executable, type Lowering } from './lowering.js';
 import { compoundOperator } from './scalar.js';
@@ -12,22 +13,6 @@ const isUpdate = (node: ts.Node): node is Update =>
   (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
   !!compoundOperator(node.operator) &&
   ts.isIdentifier(node.operand);
-
-/** Whether a statement that evaluates a node always does so, exactly once. */
-function always(node: ts.Node, statement: ts.Statement): boolean {
-  const { parent } = node;
-  if (parent === statement) return true;
-  if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.right === node &&
-    ['&&', '||', '??', '&&=', '||=', '??='].includes(parent.operatorToken.getText())
-  )
-    return false;
-  // A call can be a contract, which does not run, or have a callback. `?.` can skip what follows it.
-  if (ts.isCallLikeExpression(parent) || ts.isFunctionLike(parent) || ts.isOptionalChain(parent)) return false;
-  return always(parent, statement);
-}
 
 /**
  * The `++` and `--` in the indexes of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so

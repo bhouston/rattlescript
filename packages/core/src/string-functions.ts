@@ -201,7 +201,7 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
   return count;
 }
 
-/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it. */
+/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it and the match is empty. */
 export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
   const { start, end, runs, lead, pivot, tail, uniquePrefix } = parseMatch(literal);
   const none = ctx.String.val('');
@@ -213,7 +213,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
   if (start && end) {
     const found = matching(s, runsRegex(runs));
-    return { found, before: ctx.If(found, none, s), after: none };
+    return { found, before: ctx.If(found, none, s), match: ctx.If(found, s, none), after: none };
   }
   if (uniquePrefix) {
     const pattern = runsRegex(runs);
@@ -222,7 +222,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const after = part('after');
     assume(s.eq(match.concat(after)));
     assume(ctx.If(found, matching(match, pattern), after.eq(none)));
-    return { found, before: ctx.If(found, none, s), after };
+    return { found, before: ctx.If(found, none, s), match: ctx.If(found, match, none), after };
   }
   const before = part('before');
   if (end) {
@@ -233,7 +233,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     // Every other pattern at the end has one place where it can start.
     const [only, second] = runs;
     if (only && !second) assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
-    return { found, before, after: none };
+    return { found, before, match, after: none };
   }
   const fixed: Regex = { kind: 'seq', items: pivot.map(one) };
   const first = lead && part('lead');
@@ -261,7 +261,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const next = join([...rest.slice(k + 1), after]);
     assume(found.implies(full(rest[k]!, run).or(matching(next, one(run.units), anything).not())));
   }
-  return { found, before, after };
+  return { found, before, match: join([...(first ? [first] : []), middle, ...rest]), after };
 }
 
 /** The index of the first match for a pattern of which only the matching strings are known. */
