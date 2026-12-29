@@ -27,6 +27,9 @@ jobs:
 
   checks:
     needs: guard
+    # The badge job in ci.yml asks for this and is skipped here. The other jobs only read.
+    permissions:
+      contents: write
     uses: ./.github/workflows/ci.yml
 
   release:
