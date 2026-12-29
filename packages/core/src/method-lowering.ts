@@ -1756,6 +1756,9 @@ function lowerWith(
       const index = fixed(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
       const { elements: type, items, field: arrayField } = object.object ?? {};
+      const binding =
+        !arrayField && type && ts.isIdentifier(node.expression) && localDeclaration(node.expression, checker);
+      const parameter = binding && ts.isParameter(binding);
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
       const dynamic =
         index === undefined &&
@@ -1763,10 +1766,16 @@ function lowerWith(
         !code &&
         object.object?.array &&
         !inLoop(node) &&
-        arrayField?.owner &&
-        methods.fieldTypeNode(arrayField.owner, arrayField.key) &&
+        (arrayField?.owner ? methods.fieldTypeNode(arrayField.owner, arrayField.key) : parameter) &&
         ts.isIdentifier(node.argumentExpression) &&
         scope.get(lowering.irName(node.argumentExpression)) === 'number';
+      if (dynamic && parameter && width === undefined)
+        fail(
+          node,
+          'A variable index into an object array parameter needs @requires ' +
+            node.expression.getText() +
+            '.length === N',
+        );
       if (!dynamic && (width === undefined || index === undefined || !validMatrixIndex(index, width)))
         return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
