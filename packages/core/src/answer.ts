@@ -1,5 +1,7 @@
-import { numericSample, sampleSeed } from './numeric-samples.js';
 import { captureInputs, replayArrays, replayWitnesses } from './replay-arrays.js';
+import { numericSample } from './numeric-samples.js';
+import { sampleSeed } from './generated-inputs.js';
+import { recordSample } from './record-samples.js';
 import {
   Z3_decl_kind as Op,
   type Arith,
@@ -557,8 +559,36 @@ export class Answering {
             unit.release();
           }
         };
+        let structured = false;
         const sample = async (random: boolean) => {
           if (problem.sets || tape || requireCertificates || q.kind !== 'postcondition' || q.expectSat) return false;
+          const input = recordSample(fn, random);
+          if (input) {
+            // Keep the original terms and quantifiers. A sample can add
+            // constraints to find a model, never remove premises or prove a goal.
+            const facts = [...solver.assertions(), q.formula];
+            const bind = (term: AnyTerm | Coll, value: number) => {
+              if (term.sort === 'float64') facts.push(term.z.eq(this.ctx.Float.val(value, this.ctx.Float.sort64())));
+              else if (term.sort === 'number' || term.sort === 'bigint') {
+                facts.push(term.z.eq(value));
+                if (term.negativeZero) facts.push(term.negativeZero.not());
+              } else return false;
+              return true;
+            };
+            for (const [i, { name }] of fn.params.entries()) {
+              const values = input.arrays.get(name);
+              if (values) {
+                const column = problem.arrays.get(name);
+                if (!column) return false;
+                facts.push(column.length.eq(values.length));
+                for (const [k, x] of values.entries()) if (!bind(column.read(this.ctx.Int.val(k)), x)) return false;
+              } else if (!bind(args[i]!, input.scalars.get(name)!)) return false;
+            }
+            const originalLimit = limit;
+            structured = (await search(facts, resourceLimits.sample)) === 'sat';
+            limit = originalLimit;
+            return structured;
+          }
           const values = numericSample(fn, random);
           if (!values) return false;
           const chosen: [Z3Expr, Z3Expr][] = [];
@@ -1140,11 +1170,13 @@ export class Answering {
               model?.release();
             }
           };
-          if (sampled)
+          if (sampled || structured)
             return {
               ...failure(q, q.message),
               ...inSource(shown),
-              hint: 'Found by numeric sampling with seed ' + sampleSeed,
+              hint:
+                (structured ? 'Found by record sampling with seed ' : 'Found by numeric sampling with seed ') +
+                sampleSeed,
             };
           this.simplify = simplify;
           return { ...failure(q, q.message + this.foldHint(q)), ...inSource(shown) };
