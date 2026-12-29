@@ -26,7 +26,7 @@ Every project got the same steps, on a branch `rattlescript-contracts` of a fork
 
 1. **Add the number types.** The package `@verifyscript/core` gives types such as `float64` and `int`, which replace `number` where a contract needs them.
 2. **Write a contract** in the JSDoc comment above a function, one function at a time.
-3. **Run `verifyscript check -p`** with the `tsconfig.json` that the project already has. Without a list of files, it checks the functions with contracts and what their proofs use.
+3. **Run `vsc check -p`** with the `tsconfig.json` that the project already has. Without a list of files, it checks the functions with contracts and what their proofs use.
 4. **Change code only where nothing else works,** keep the behavior, and count those functions apart.
 
 To repeat the check of date-fns, use the same revision of the fork.
@@ -76,7 +76,7 @@ export function getDaysInMonth(date: DateArg<Date> & {}, options?: GetDaysInMont
 **The result.** We temporarily raised the lower bound in the fork from 1 to 28 and checked the file again.
 
 ```console
-$ verifyscript check pkgs/core/src/getDaysInMonth/index.ts
+$ vsc check pkgs/core/src/getDaysInMonth/index.ts
 pkgs/core/src/getDaysInMonth/index.ts:30:20  Inconclusive solver result for unproved postcondition. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help [range]
   30 |  * @ensures range: Number.isNaN(result) || (Number.isInteger(result) && result >= 28 && result <= 31)
      |                    ^

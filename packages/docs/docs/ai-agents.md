@@ -64,7 +64,7 @@ This verifies too. The contract copies the mistake, so it cannot catch it. `--re
 ## Review the contract
 
 ```sh
-verifyscript check --isolated --review pages.js
+vsc check --isolated --review pages.js
 ```
 
 `--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
@@ -87,7 +87,7 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
-3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs, [`verifyscript replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
+3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
 4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
 5. **Review the contract** once it verifies, with `--review`. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs. Compare any [suggested guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations) with the original request before adopting them.
 6. **Report** what was promised, what callers must provide, and what was not checked.
@@ -101,12 +101,12 @@ mkdir -p .claude/skills/verifyscript
 curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md
 ```
 
-For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `verifyscript` command [installed](tutorial.md#1-install).
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `vsc` command [installed](tutorial.md#1-install).
 
 ## Read the JSON report
 
 ```sh
-verifyscript check --isolated --json pages.js
+vsc check --isolated --json pages.js
 ```
 
 `--isolated` checks only functions with contracts, which is what you want in [existing files](supported.md#default-and-isolated-mode). A failure looks like this:

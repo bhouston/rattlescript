@@ -1,15 +1,17 @@
 # CLI guide
 
-Three `verifyscript` commands read your code without running it. The others run a counterexample or a fixture that you write.
+Run `vsc checkout.js` to check a file. This is shorthand for `vsc check checkout.js`. Run `vsc` with no files to check the nearest TypeScript project.
 
-| Command                                                                 | What it does                                                               | Runs your code |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
-| [`verifyscript check`](cli/verifyscript-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
-| [`verifyscript build`](cli/verifyscript-build.md)                       | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
-| [`verifyscript replay`](cli/verifyscript-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
-| [`verifyscript suggest`](cli/verifyscript-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
-| [`verifyscript explore-aliases`](cli/verifyscript-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
-| [`verifyscript explore-numerics`](cli/verifyscript-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
+Three `vsc` commands read your code without running it. The others run a counterexample or a fixture that you write.
+
+| Command                                               | What it does                                                               | Runs your code |
+| ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
+| [`vsc check`](cli/vsc-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
+| [`vsc build`](cli/vsc-build.md)                       | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`vsc replay`](cli/vsc-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
+| [`vsc suggest`](cli/vsc-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
+| [`vsc explore-aliases`](cli/vsc-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
+| [`vsc explore-numerics`](cli/vsc-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
 
 Each link opens the full list of flags, which is generated from the program. [Install the CLI](tutorial.md#1-install) first.
 
@@ -20,7 +22,7 @@ Each link opens the full list of flags, which is generated from the program. [In
 Checks contracts and built-in rules. A failure can include a concrete input or an abstract model. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) for the status of each clause, including any the checker could not reach.
 
 ```sh
-verifyscript check search.js
+vsc check search.js
 ```
 
 [search.js](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) is a binary search from the repository that you can download.
@@ -32,14 +34,14 @@ verifyscript check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
-To add a loop invariant without editing a TypeScript function, use `verifyscript check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `verifyscript check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
+To add a loop invariant without editing a TypeScript function, use `vsc check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `vsc check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
 
 ### build
 
 Checks `.vts` modules and writes a `.js` and a `.d.ts` file for each one.
 
 ```sh
-verifyscript build samples.vts
+vsc build samples.vts
 ```
 
 [samples.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) is in the repository too.
@@ -61,7 +63,7 @@ export function average(total: bigint, count: bigint): bigint {
 ```
 
 ```console
-$ verifyscript suggest average.ts
+$ vsc suggest average.ts
 average.ts:2:10  average: Division by zero
   2 |   return total / count;
     |          ^
@@ -70,9 +72,9 @@ average.ts:2:10  average: Division by zero
 1 suggestions, 0 not checked
 ```
 
-Use `verifyscript suggest --ensures bounds.ts` for independently checked postconditions or `verifyscript suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
+Use `vsc suggest --ensures bounds.ts` for independently checked postconditions or `vsc suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
 
-`suggest` needs at least one file. It writes nothing to disk. A later `verifyscript check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
+`suggest` needs at least one file. It writes nothing to disk. A later `vsc check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
 
 ### Exit codes
 
@@ -84,7 +86,7 @@ Use `verifyscript suggest --ensures bounds.ts` for independently checked postcon
 
 ## Replay a counterexample
 
-**Use `verifyscript replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `verifyscript check` never runs it.
+**Use `vsc replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `vsc check` never runs it.
 
 ```ts title="next.ts"
 /** @ensures grows: result > x */
@@ -93,7 +95,7 @@ export function next(x: bigint): bigint {
 }
 ```
 
-Run `verifyscript replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
+Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
 
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
 - `confirmed` means the same clause failed at runtime. `not-reproduced` means the result met that clause. An abstract model can supply concrete input values even if its intermediate state is unreachable.
@@ -111,7 +113,7 @@ A verifier diagnostic still gives exit code 1 for every replay outcome. A succes
 Calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output, which goes wrong if both are one object.
 
 ```sh
-verifyscript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
+vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
 node --test regression.mjs
 ```
 
@@ -122,7 +124,7 @@ The repository has a complete fixture in `packages/three/scripts/box3-aliases.mj
 Tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
 
 ```sh
-verifyscript explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
+vsc explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
 node --test repro.mjs
 ```
 

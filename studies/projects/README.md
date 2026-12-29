@@ -1,6 +1,6 @@
 # Contracts one function at a time in five projects
 
-This study adds one contract at a time to code that was not written for a verifier, and runs `verifyscript check` with the project's own `tsconfig.json`. [date-fns.json](date-fns.json) and [es-toolkit.json](es-toolkit.json) cover whole projects. The [results for all five projects](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
+This study adds one contract at a time to code that was not written for a verifier, and runs `vsc check` with the project's own `tsconfig.json`. [date-fns.json](date-fns.json) and [es-toolkit.json](es-toolkit.json) cover whole projects. The [results for all five projects](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
 
 ## Projects
 

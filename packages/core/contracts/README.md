@@ -14,7 +14,7 @@ Install the CLI with `npm install -g verifyscript`. The `node` pack also needs
 `npm install --save-dev @types/node` in your project.
 
 ```sh
-verifyscript check --lib es2022,dom --types node webgpu.vts buffer.vts
+vsc check --lib es2022,dom --types node webgpu.vts buffer.vts
 ```
 
 ```ts
@@ -69,7 +69,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-verifyscript check --lib es2022,dom draw.vts webgpu.vts
+vsc check --lib es2022,dom draw.vts webgpu.vts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and

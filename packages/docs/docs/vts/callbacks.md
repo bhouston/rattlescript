@@ -55,7 +55,7 @@ export function demo(): bigint {
 }
 ```
 
-Run `verifyscript check twice.ts`. The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Both calls together increase the input by at least four. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
+Run `vsc check twice.ts`. The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Both calls together increase the input by at least four. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
 
 At each call to `twice`, the checker proves the supplied function keeps the guarantee across the whole domain of `Step`. For example, adding `/** @requires k > 0n */` to `addTen` fails at the argument even though `demo` passes one. The type promises that zero is also accepted. Parameter names may differ.
 

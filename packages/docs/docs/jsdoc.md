@@ -2,7 +2,7 @@
 
 Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
-The commands below use the `verifyscript` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
+The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
 The first two sections check one function, in JavaScript and in TypeScript. [Tag lookup](#tag-lookup) lists every tag in one table.
 
@@ -27,7 +27,7 @@ export function discount(price, coupon) {
 ```
 
 ```sh
-verifyscript check discount.js
+vsc check discount.js
 ```
 
 Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
@@ -60,10 +60,10 @@ export function discount(price: bigint, coupon: bigint): bigint {
 ```
 
 ```sh
-verifyscript check discount.ts
+vsc check discount.ts
 ```
 
-When you name a file, `verifyscript check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
+When you name a file, `vsc check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
 
 Here is a second function. Save it as `change.ts`.
 
@@ -79,7 +79,7 @@ export function change(paid: bigint, price: bigint): bigint {
 ```
 
 ```sh
-verifyscript check change.ts
+vsc check change.ts
 ```
 
 The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. VerifyScript reports the failure at the expression in the comment.
@@ -167,7 +167,7 @@ export function lookup(samples, index) {
 ```
 
 ```sh
-verifyscript check discount.js lookup.js
+vsc check discount.js lookup.js
 ```
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.vts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported/values.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
@@ -176,7 +176,7 @@ Contract tags can contain string, template and regular expression literals on on
 
 ## Loop over an array
 
-A [counted `for` loop or `for...of`](vts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `verifyscript check count.js`.
+A [counted `for` loop or `for...of`](vts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `vsc check count.js`.
 
 ```js
 /**
@@ -370,7 +370,7 @@ export function increment(x: int): int {
 ```
 
 ```sh
-verifyscript check increment.ts
+vsc check increment.ts
 ```
 
 You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
@@ -388,7 +388,7 @@ Remove the `requires` line and the check reports `Unsafe integer arithmetic` at 
 A proof covers only the calls that VerifyScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, write a checked copy of the file from [Check a discount](#check-a-discount):
 
 ```sh
-verifyscript build --checked-exports --outDir checked discount.js
+vsc build --checked-exports --outDir checked discount.js
 ```
 
 The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.

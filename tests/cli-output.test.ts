@@ -238,7 +238,7 @@ test('the action passes inputs as data and keeps the exit status', () => {
   // Stand in for npm, since the package is not published yet.
   for (const [path, body] of [
     [join(temp, 'npm'), 'printf "npm:%s\\n" "$@"'],
-    [join(bin, 'verifyscript'), 'printf "verifyscript:%s\\n" "$@"; exit 1'],
+    [join(bin, 'vsc'), 'printf "vsc:%s\\n" "$@"; exit 1'],
   ] as const) {
     writeFileSync(path, '#!/bin/sh\n' + body + '\n');
     chmodSync(path, 0o755);
@@ -262,7 +262,7 @@ test('the action passes inputs as data and keeps the exit status', () => {
   expect(result.status, result.stderr).toBe(1);
   expect(existsSync(join(work, 'pwned'))).toBe(false);
   expect(result.stdout).toContain('npm:verifyscript@1.2.3; touch pwned\n');
-  const args = [...result.stdout.matchAll(/^verifyscript:(.*)$/gm)].map(([, value]) => value);
+  const args = [...result.stdout.matchAll(/^vsc:(.*)$/gm)].map(([, value]) => value);
   expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--lib', 'es2022,*', '`touch', 'pwned`']);
   expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
   expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);

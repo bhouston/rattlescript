@@ -1,11 +1,11 @@
 ---
 name: verifyscript
-description: Write and check contracts on JavaScript or TypeScript functions with VerifyScript (the `verifyscript` command). Use when a project has verifyscript or @requires/@ensures JSDoc tags, when asked to verify a function or set up verification in GitHub Actions, or when writing small pure logic such as ranges, indices, rounding or money where edge cases matter.
+description: Write and check contracts on JavaScript or TypeScript functions with VerifyScript (the `vsc` command). Use when a project has verifyscript or @requires/@ensures JSDoc tags, when asked to verify a function or set up verification in GitHub Actions, or when writing small pure logic such as ranges, indices, rounding or money where edge cases matter.
 ---
 
 # VerifyScript
 
-VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. It is experimental. If the `verifyscript` command is missing, install it with `npm install -g verifyscript`, or use `npx verifyscript` if the project already depends on that package.
+VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. It is experimental. If the `vsc` command is missing, install it with `npm install -g verifyscript`, or use `npx verifyscript` if the project already depends on that package.
 
 ```js
 /**
@@ -33,9 +33,9 @@ Trace each precondition back to where the input enters the program, including un
 
 1. Pick small synchronous functions that compute a value. Put logic that is mixed with I/O in its own function first.
 2. Derive the contract from the request, API documentation and caller needs. Flag any ambiguity in the expected behavior.
-3. Run `verifyscript check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
+3. Run `vsc check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
 4. Investigate surprising behavior even if the check passes. For a confirmed bug, capture a failing regression test and fix the cause when in scope. Otherwise report the reproducer.
-5. Run `verifyscript check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
+5. Run `vsc check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
 6. Rerun verification on the final code and run the project's tests.
 7. Report the guarantee in plain words and give expected and actual behavior for confirmed bugs. Distinguish solver counterexamples from bugs found by inspecting callers or running tests. Include unresolved risks, unchecked code and who guarantees each `@requires`.
 
@@ -68,7 +68,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - One expression per tag. `result` is the return value. Name a clause with `@ensures name: expression`.
 - `implies(a, b)` for conditional promises. `xs.every((x) => ...)` and `xs.some((x) => ...)` over arrays.
 - Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`. A scalar can include `null` or `undefined`, as in `int | null`. Compare it or use `??` before you use the value.
-- Try `verifyscript suggest --loops file.ts` for checked invariants and measures. For named top-level TypeScript functions with `for` or `while` loops, `verifyscript check file.ts --init-proof file.proof.json` writes a template. Check the completed file with `verifyscript check file.ts --proof file.proof.json`.
+- Try `vsc suggest --loops file.ts` for checked invariants and measures. For named top-level TypeScript functions with `for` or `while` loops, `vsc check file.ts --init-proof file.proof.json` writes a template. Check the completed file with `vsc check file.ts --proof file.proof.json`.
 - For `Unsupported loop`, write a `/** ... */` comment with `@invariant expression` and `@decreases expression` tags on its own line directly before the loop. `/** @assert expression */` on its own line before a statement, or before the closing brace of a block, states a fact that must hold there. Do not import `invariant` or `assert`.
 - For an `Inconclusive solver result` that needs a fact with a proof of its own, state a lemma: a top-level `function` with `@lemma` alone on a line of its comment, `@requires`, `@ensures`, a `void` result and the proof as its body. It can call itself with `@decreases`. Use it with `/** @lemma name(a, b) */` on its own line before a statement. Use it only in proof comments. Class methods cannot use lemmas. With `--isolated`, functions can use lemmas declared in the same file.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
@@ -76,9 +76,9 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Use `?.` for supported reads such as `s?.length` or a field of a nullable record. In function bodies, `flatMap` supports fixed-length array literals and splitting on a nonempty string literal. A split can produce empty parts.
 - Not supported: arrays of objects in class methods, most library calls, `Promise.race`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
-- Use `verifyscript replay file.ts` only on trusted code. It runs the module and dependencies with your permissions and can confirm scalar counterexamples for synchronous exports.
-- `verifyscript check --clause-coverage file.ts` separates proved clauses from assumptions and unchecked promises. `--require-clause-coverage` enforces proof coverage in CI.
-- `verifyscript check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
+- Use `vsc replay file.ts` only on trusted code. It runs the module and dependencies with your permissions and can confirm scalar counterexamples for synchronous exports.
+- `vsc check --clause-coverage file.ts` separates proved clauses from assumptions and unchecked promises. `--require-clause-coverage` enforces proof coverage in CI.
+- `vsc check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 
 ## Run in GitHub Actions
 

@@ -10,9 +10,9 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 ## Default and isolated mode
 
-- **For an existing JavaScript file,** start with `verifyscript check --isolated file.js`. It ignores functions without contracts.
-- **For a new module, or TypeScript,** use `verifyscript check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `verifyscript check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
+- **For an existing JavaScript file,** start with `vsc check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
 The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 

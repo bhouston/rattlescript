@@ -1,6 +1,6 @@
 # See failures in your editor
 
-A plugin for the TypeScript language service shows each failed contract at its position in `.ts` and `.js` files, with the counterexample in the message. It checks what is in the editor, saved or not. It gives the same results as the `verifyscript check` command, so run [a first check on the command line](tutorial.md) before you set it up.
+A plugin for the TypeScript language service shows each failed contract at its position in `.ts` and `.js` files, with the counterexample in the message. It checks what is in the editor, saved or not. It gives the same results as the `vsc check` command, so run [a first check on the command line](tutorial.md) before you set it up.
 
 ## Set it up
 
@@ -67,23 +67,23 @@ Check these in order.
 2. **The TypeScript server has restarted.** Run **TypeScript: Restart TS Server** after each change of the setup.
 3. **The editor runs `tsserver` and can find the plugin.** In VS Code, set `js/ts.tsserver.pluginPaths` or use the workspace version of TypeScript 5 or 6, as in [Set it up](#set-it-up). The language server of TypeScript 7 loads no plugins.
 4. **The file has a contract.** A file without contracts is not checked, and `.vts` files are not shown.
-5. **The command agrees.** Run `verifyscript check abs.ts`. If it reports the failure and the editor does not, read the log of the TypeScript server. In VS Code, run **TypeScript: Open TS Server log**. Messages from the check are there.
+5. **The command agrees.** Run `vsc check abs.ts`. If it reports the failure and the editor does not, read the log of the TypeScript server. In VS Code, run **TypeScript: Open TS Server log**. Messages from the check are there.
 6. **The plugin has not stopped.** If the process of the check fails three times in a row, the plugin stops until you restart the TypeScript server.
 
 ## What it reports
 
-The plugin gives the results of [`verifyscript check abs.ts`](tsconfig.md#which-files-are-checked) for each open file, with the same `tsconfig.json`. A file without contracts is not checked.
+The plugin gives the results of [`vsc check abs.ts`](tsconfig.md#which-files-are-checked) for each open file, with the same `tsconfig.json`. A file without contracts is not checked.
 
 | Severity | Meaning                                                                                                                                                                                                                                                     |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Error    | A failure with a [counterexample or solver model](diagnostics.md#read-a-model), a type error under strict settings, or any problem in a declaration with a contract or outside of functions                                                                 |
 | Warning  | A problem without a model in a function that has no contract, such as an unsupported form. Also a problem in an imported file, which can keep functions in this one from being checked, and a check that could not run. These are on the first line of code |
 
-`verifyscript check` fails for warnings too. An edit removes the results of the whole project until they are computed again, so a position never belongs to an older version of the file.
+`vsc check` fails for warnings too. An edit removes the results of the whole project until they are computed again, so a position never belongs to an older version of the file.
 
 ## Match the options of your command
 
-If you run `verifyscript check` with options, set the same ones in the plugin entry.
+If you run `vsc check` with options, set the same ones in the plugin entry.
 
 ```json
 { "name": "@verifyscript/typescript-plugin", "numericMode": "float64", "requirePostconditions": true }
@@ -102,8 +102,8 @@ Set `lib` and `types` in `compilerOptions`.
 
 ## Limits
 
-- `.vts` files are not shown. Use `verifyscript check --watch` for them.
+- `.vts` files are not shown. Use `vsc check --watch` for them.
 - The check runs in a process of its own for each open project, and never runs your code. The process can use 1 GB of memory. The editor stays responsive during a slow proof, and the next edit cancels it.
-- A check of one file stops after five minutes. Run `verifyscript check` for such a file.
+- A check of one file stops after five minutes. Run `vsc check` for such a file.
 - If the process fails three times in a row, the plugin stops until you restart the TypeScript server.
 - Messages from the process are in the log of the TypeScript server. In VS Code, run **TypeScript: Open TS Server log**.

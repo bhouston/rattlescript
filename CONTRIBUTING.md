@@ -19,13 +19,13 @@ The submodule is a fork of Three.js that some tests read. You can skip it if you
 Check that the verifier runs, first on a correct program and then on one with a bug:
 
 ```sh
-pnpm verifyscript check examples/discount.js
-pnpm verifyscript check examples/failing/clamp.ts
+pnpm vsc check examples/discount.js
+pnpm vsc check examples/failing/clamp.ts
 ```
 
 The second command reports `Postcondition failed` with a counterexample and exits with an error.
 
-`pnpm verifyscript` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
+`pnpm vsc` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
 
 ```sh
 pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
@@ -54,7 +54,7 @@ Improving the message for unsupported syntax is a good way in. It touches one li
 
 3. Run the test again. It passes.
 
-To choose your own, write a function you would like to check, run `pnpm verifyscript check` on it and look for a message that does not tell you what to do next.
+To choose your own, write a function you would like to check, run `pnpm vsc check` on it and look for a message that does not tell you what to do next.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before a larger change. It follows one function from source text to diagnostic and lists the places to edit for a new syntax form, contract pack or diagnostic. [PLAN.md](PLAN.md) lists what is planned.
 

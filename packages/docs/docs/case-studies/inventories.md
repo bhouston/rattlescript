@@ -72,7 +72,7 @@ Many contracts state only part of the result. In 10 functions, such as `escapeRe
 
 ### PixiJS study annotations
 
-Apply the [annotations for these five helpers](https://github.com/bhouston/verifyscript/blob/main/studies/projects/pixijs.patch) to the [PixiJS fork](https://github.com/bhouston/pixijs/tree/183c3e0e1ffee9571f763274138ef460ab506761). From the fork root, run `git apply /path/to/pixijs.patch` and then `verifyscript check -p .configs/tsconfig.build.json`. The check reports the replacement of `containsRect` and two side-effect imports in `math-extras/util.ts`.
+Apply the [annotations for these five helpers](https://github.com/bhouston/verifyscript/blob/main/studies/projects/pixijs.patch) to the [PixiJS fork](https://github.com/bhouston/pixijs/tree/183c3e0e1ffee9571f763274138ef460ab506761). From the fork root, run `git apply /path/to/pixijs.patch` and then `vsc check -p .configs/tsconfig.build.json`. The check reports the replacement of `containsRect` and two side-effect imports in `math-extras/util.ts`.
 
 | Function               | What the contract checks                                                                                         |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -177,7 +177,7 @@ To avoid picking only code that works, we chose twelve functions from three npm 
 
 The [selection protocol](https://github.com/bhouston/verifyscript/blob/main/studies/libraries/PLAN.md) explains how we chose the sample. Twelve functions are too few to estimate whole-package coverage.
 
-To reproduce the results, copy [the twelve excerpts](https://github.com/bhouston/verifyscript/tree/main/studies/libraries/samples) to a new directory. Keep their executable code intact. Make these four changes to comments and run `verifyscript check *.js` there.
+To reproduce the results, copy [the twelve excerpts](https://github.com/bhouston/verifyscript/tree/main/studies/libraries/samples) to a new directory. Keep their executable code intact. Make these four changes to comments and run `vsc check *.js` there.
 
 **`min` and `max`.** In `min.js`, replace the two contract tags below the types and put the second comment immediately before the `for` loop. The minimum must be a lower bound and must occur in the array. The loop proves both facts for the prefix it has visited.
 

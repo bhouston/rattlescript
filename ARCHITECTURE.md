@@ -9,7 +9,7 @@ This document is for people about to read or change `packages/core/src`. For wha
 | Path                                                         | Contents                                                                                                        |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | [packages/core](packages/core/src)                           | The verifier, the `.vts` compiler and the contract packs                                                        |
-| [packages/cli](packages/cli/src)                             | The `verifyscript` command. It parses options, calls core and prints the report                                 |
+| [packages/cli](packages/cli/src)                             | The `vsc` command. It parses options, calls core and prints the report                                          |
 | [packages/typescript-plugin](packages/typescript-plugin/src) | Shows the results in editors. `index.ts` runs in `tsserver` and `verifier.mts` calls core in a separate process |
 | [packages/docs](packages/docs/docs)                          | The documentation site                                                                                          |
 | [packages/three](packages/three)                             | A private package that checks a contract-annotated fork of Three.js                                             |
@@ -37,7 +37,7 @@ export function clamp(x, low, high) {
 ```
 
 ```console
-$ pnpm verifyscript check clamp.js
+$ pnpm vsc check clamp.js
 clamp.js:7:22  Postcondition failed [inRange]
   7 |  * @ensures inRange: low <= result && result <= high
     |                      ^
@@ -95,7 +95,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 | Missing return              | Can execution reach the end of the body without returning?            | `unsat` |
 | Postcondition failed        | Can a permitted input return a value outside `low <= result <= high`? | `sat`   |
 
-The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm verifyscript check --trace-solver clamp.js` to see each attempt as JSON on stderr.
+The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm vsc check --trace-solver clamp.js` to see each attempt as JSON on stderr.
 
 At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A `throw` ends the path without a result, so the caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them, and `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns. Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method. `attempt` joins them for the `catch` and the `finally` block. At the root of a method, the class invariants must hold on each of them. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns, and in a method each field that the loop or a method called in it can write, in every object. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
 
@@ -111,7 +111,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
-For `verifyscript build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+For `vsc build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
 
 ## Module groups
 
@@ -147,7 +147,7 @@ VerifyScript has no verified backend and no proof that its translation is correc
 - **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
 - **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For `Schema.parse`, it assumes that Zod enforces the rules of the schema as `zod-schemas.ts` reads them.
 - **Proof reuse.** A verification session trusts the comparison in [incremental.ts](packages/core/src/incremental.ts) when it reuses a result.
-- **Output and runtime.** For `verifyscript build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
+- **Output and runtime.** For `vsc build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
 - **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
 
 The following can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.

@@ -19,7 +19,7 @@ The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.
 
 - **Contracts.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
-- **The check.** `verifyscript check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
+- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
@@ -66,7 +66,7 @@ return this.delta(target).multiplyScalar(t).add(this.start);
 ```
 
 ```console
-$ pnpm verifyscript check --isolated --float64 build/three/math/Line3.js
+$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:160:14  Postcondition failed
   160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
       | 	            ^
@@ -112,7 +112,7 @@ this.end.copy(end);
 ```
 
 ```console
-$ pnpm verifyscript check --isolated --float64 build/three/math/Line3.js
+$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:55:14  Postcondition failed
   55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
      | 	            ^
@@ -159,7 +159,7 @@ console.log(m.elements[0], m.determinant()); // undefined NaN
 **The error.** VerifyScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
 
 ```console
-$ pnpm verifyscript check --isolated --float64 build/three/math/Matrix3.js
+$ pnpm vsc check --isolated --float64 build/three/math/Matrix3.js
 build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
   114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
       | 		          ^
@@ -198,7 +198,7 @@ function euclideanModulo(n, m) {
 ```
 
 ```sh
-pnpm verifyscript check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
+pnpm vsc check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
   build/three/nodes/core/Node.js build/three/renderers/common/nodes/NodeManager.js
 ```
 
@@ -275,7 +275,7 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 
-To try shared objects at runtime on your own code, `verifyscript explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
+To try shared objects at runtime on your own code, `vsc explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
 ## Run it yourself
 
@@ -285,7 +285,7 @@ From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/mai
 git submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
 pnpm build
-pnpm verifyscript check --isolated --float64 submodules/three.js/src/math/Line3.js
+pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
 ```
 
 It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.

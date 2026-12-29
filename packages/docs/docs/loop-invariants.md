@@ -9,7 +9,7 @@ A loop invariant is a fact that is true before a loop and after every iteration.
 
 ## Start without one
 
-A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `verifyscript check count.js`.
+A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `vsc check count.js`.
 
 ```js
 /**
@@ -154,12 +154,12 @@ export function advance(n: int): int {
 }
 ```
 
-Run `verifyscript check search.ts --init-proof search.proof.json`. This writes a new template and exits without checking. It refuses to overwrite a file.
+Run `vsc check search.ts --init-proof search.proof.json`. This writes a new template and exits without checking. It refuses to overwrite a file.
 
-In the entry for `advance`, set `invariants` to `["0 <= i && i <= n"]` and `decreases` to `"n - i"`. Keep the generated function name and fingerprint. Now run `verifyscript check search.ts --proof search.proof.json`. The checker reads the clauses in the scope of the loop and applies the same obligations as for inline JSDoc. Try changing the measure to `"n"`. The measure stays constant through an iteration, so the checker points to the loop and the proof entry.
+In the entry for `advance`, set `invariants` to `["0 <= i && i <= n"]` and `decreases` to `"n - i"`. Keep the generated function name and fingerprint. Now run `vsc check search.ts --proof search.proof.json`. The checker reads the clauses in the scope of the loop and applies the same obligations as for inline JSDoc. Try changing the measure to `"n"`. The measure stays constant through an iteration, so the checker points to the loop and the proof entry.
 
 - Each template names its source relative to the JSON file. It covers `while` and ordinary `for` loops in named top-level TypeScript function declarations. Each hint must be a single expression on one line. Comments, strings and additional tags are rejected.
-- You can remove entries you do not need. Supply at least one invariant or measure. The source is checked in full, including functions without a proof entry. Plain `verifyscript check` ignores proof files unless you pass `--proof`.
+- You can remove entries you do not need. Supply at least one invariant or measure. The source is checked in full, including functions without a proof entry. Plain `vsc check` ignores proof files unless you pass `--proof`.
 - Formatting changes preserve the loop fingerprint. If you rename a variable in the loop or change its body, generate a fresh template at a new path and review the hints. Two structurally identical loops in the same function are ambiguous. Use inline annotations for those loops.
 
 The Node API provides `createLoopProof(sourcePath, proofPath)` to return a template and `verifyWithLoopProof(sourcePath, proofPath)` to read the saved proof and return a verification report.

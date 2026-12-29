@@ -4,7 +4,7 @@
 
 ## Guard a part that can be missing
 
-Save this as `params.ts` and run `verifyscript check params.ts`. The `if` is the guard: the code adds the part only where there is one.
+Save this as `params.ts` and run `vsc check params.ts`. The `if` is the guard: the code adds the part only where there is one.
 
 ```ts
 /** @ensures sourceUrl.includes('?') || result === targetUrl */
@@ -42,7 +42,7 @@ export function truncate(label, width) {
 ```
 
 ```sh
-verifyscript check truncate.js
+vsc check truncate.js
 ```
 
 String parameters, locals, results and literals work in TypeScript, JSDoc and `.vts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.vts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.

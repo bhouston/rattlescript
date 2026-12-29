@@ -356,7 +356,7 @@ test('a project counts the files that it leaves out, also those that import a li
   });
 });
 
-test('contracts that `verifyscript build` wrote are read in a project', async () => {
+test('contracts that `vsc build` wrote are read in a project', async () => {
   const dir = project({
     'lib/package.json': manifest({ version: '2.0.0', type: 'module', exports: { '.': './build/pick.js' } }),
     'lib/tsconfig.json': config({}, { include: ['*'] }),

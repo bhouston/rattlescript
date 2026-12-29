@@ -57,7 +57,7 @@ VerifyScript assumes that this package keeps its promise. The checker proves eac
 Use `--approved-contracts` to choose which declarations to trust. It names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
 
 ```sh
-verifyscript check --approved-contracts es,acme boxes.ts
+vsc check --approved-contracts es,acme boxes.ts
 ```
 
 Using a function of any other package is an error:
@@ -132,7 +132,7 @@ declare module 'acme' {
 }
 ```
 
-The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `verifyscript check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package. [What is supported](#what-is-supported) lists what such a declaration can contain.
+The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `vsc check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package. [What is supported](#what-is-supported) lists what such a declaration can contain.
 
 Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
 
@@ -352,7 +352,7 @@ To give the users of your package contracts, put them in its type declarations. 
 
 A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
 
-- `verifyscript build` writes the contracts of a `.vts` module into its `.d.ts` file. See [`.vts` modules](vts.md).
+- `vsc build` writes the contracts of a `.vts` module into its `.d.ts` file. See [`.vts` modules](vts.md).
 - `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
@@ -414,7 +414,7 @@ export function startTime(start: number): number {
 
 A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
 
-**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`verifyscript build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
 
 You trust the same things as for a [package function](#contracts-of-packages):
 
@@ -518,8 +518,8 @@ Like type declarations in DefinitelyTyped, [contract packs](https://github.com/b
 The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line. These commands use two of the examples linked below:
 
 ```sh
-verifyscript check --lib es2022,dom --types node webgpu.vts buffer.vts
-verifyscript build --lib es2022,dom --types node --outDir build webgpu.vts buffer.vts
+vsc check --lib es2022,dom --types node webgpu.vts buffer.vts
+vsc build --lib es2022,dom --types node --outDir build webgpu.vts buffer.vts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
@@ -530,7 +530,7 @@ verifyscript build --lib es2022,dom --types node --outDir build webgpu.vts buffe
 
 [Method contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/verifyscript/blob/main/examples/platform/draw.vts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
-For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `verifyscript check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
+For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `vsc check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
 
 ```ts
 interface Sensor {
@@ -565,7 +565,7 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-verifyscript check --assumptions --types node buffer.vts
+vsc check --assumptions --types node buffer.vts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@verifyscript/core` for the same data in memory.

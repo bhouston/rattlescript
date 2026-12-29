@@ -172,9 +172,7 @@ function projectHint(config: string) {
     ['*/tsconfig.json', '*/*/tsconfig.json'],
     3,
   );
-  const example = candidate
-    ? ' For example, verifyscript check --project ' + relative(process.cwd(), dirname(candidate))
-    : '';
+  const example = candidate ? ' For example, vsc check --project ' + relative(process.cwd(), dirname(candidate)) : '';
   return '\nUse --project to select a package folder or tsconfig.json.' + example;
 }
 

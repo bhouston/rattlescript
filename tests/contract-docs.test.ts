@@ -144,7 +144,7 @@ async function native(source: string, options: CompileOptions = {}) {
 const load = (javascript: string) =>
   import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
 
-// What `verifyscript check` cannot prove about the emitted JavaScript, and why.
+// What `vsc check` cannot prove about the emitted JavaScript, and why.
 const unproved: Record<string, RegExp | string[]> = {
   // Loop and reduce invariants are proof steps and do not appear in the output.
   arrays: /^Inductive|^Reduce|invariant|Conversion/i,

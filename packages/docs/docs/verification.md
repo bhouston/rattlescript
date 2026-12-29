@@ -8,9 +8,9 @@ The function met its stated guarantees for every permitted input, in the verifie
 
 Four things limit what that tells you:
 
-- **Only what the contract states.** A function with no postconditions can pass the built-in checks without establishing its intended result. Try [`verifyscript check --review`](ai-agents.md#review-the-contract) to see whether a simpler, wrong answer would also pass.
+- **Only what the contract states.** A function with no postconditions can pass the built-in checks without establishing its intended result. Try [`vsc check --review`](ai-agents.md#review-the-contract) to see whether a simpler, wrong answer would also pass.
 - **Normal returns.** Postconditions are checked for every normal return. The JSON report lists [possible throws](supported/statements.md#functions-that-throw) under `mayThrow`. It can miss a `ReferenceError` during module initialization. For example, if `f` calls `h` and top-level code calls `f(1n)` before `const h = (x: bigint) => x` runs, `f` throws. If `f` is async, its promise rejects. Move the call below the declaration of `h`. A contract cannot say when a function throws, or what holds then. Stack, time and memory limits are outside the model.
-- **Assumptions.** Contracts of packages, of the built-in contract packs and of functions with `@trusted` are assumed and not checked. So are the points under [what you still have to trust](#what-you-still-have-to-trust). Run `verifyscript check --assumptions` to list the declarations that a proof can depend on.
+- **Assumptions.** Contracts of packages, of the built-in contract packs and of functions with `@trusted` are assumed and not checked. So are the points under [what you still have to trust](#what-you-still-have-to-trust). Run `vsc check --assumptions` to list the declarations that a proof can depend on.
 - **Callers that are not checked.** Contracts in comments add no checks at run time. Code that VerifyScript does not check can pass any value, so it must pass arguments of the declared types that satisfy each `@requires`. Test input from users, files and the network, or let [`--checked-exports`](jsdoc.md#check-calls-at-run-time) write a copy with runtime checks.
 
 ## What is checked
@@ -74,7 +74,7 @@ The same goes for a subclass that overrides a method in a file that is not read,
 
 ### Hidden writes to a field
 
-An `@invariant` and a field with a type such as `uint8` hold only if no other code gives the field a wrong value. `verifyscript check` looks for such writes in the code that it reads and does not check, such as the value of a constant, a `static` method and, in a check without files, a [function without a contract](tsconfig.md#which-files-are-checked). The methods that rely on the field are then errors. It finds a write by its type, and assumes that there is none of these:
+An `@invariant` and a field with a type such as `uint8` hold only if no other code gives the field a wrong value. `vsc check` looks for such writes in the code that it reads and does not check, such as the value of a constant, a `static` method and, in a check without files, a [function without a contract](tsconfig.md#which-files-are-checked). The methods that rely on the field are then errors. It finds a write by its type, and assumes that there is none of these:
 
 - **A getter hidden behind a plain object type.** For example, `const shape: { size: number } = shop.stock` can hide a getter for `size`, including the one on a `Set` or `Map`. Passing `shape` to a method that expects a class with a data field can make a proof assume that `size` stays the same when the underlying object changes. The same risk applies to an interface, a function result or an element of an array of these shapes.
 - **A write through an untyped JavaScript parameter.** In `function put(c) { c.xs = new Fake(); }`, the type `any` can hide the class whose array field is replaced. Give the parameter its class with `@param {C} c`.
@@ -123,7 +123,7 @@ For the detailed comparison and executable examples, see the [Rattle capability 
 
 ## Explore aliases at runtime
 
-Run `verifyscript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
+Run `vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs` only on **trusted code**. The command imports and executes the fixture in Node. See `packages/three/scripts/box3-aliases.mjs` for a complete example. The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. Replay with `node --test regression.mjs`. Keep the fixture alongside its generated tests.
 
 Export synchronous functions from the fixture. Return a new deterministic graph of named receiver and argument roots from `create()`. Put inputs before output targets. Supply a pure boolean `requires(roots)` for disjointness, input ranges and other preconditions, including any JSDoc restrictions. Use `snapshot(roots)` to copy relevant entry values, `invoke(roots)` to call the implementation and `check(before, roots, result)` to return one boolean property. Exceptions abort the run.
 

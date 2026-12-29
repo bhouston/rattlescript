@@ -1,6 +1,6 @@
 # Numeric modes
 
-In JavaScript, `x + 1 > x` is not always true. Save this as `next.js` and run `verifyscript check next.js`. The check fails.
+In JavaScript, `x + 1 > x` is not always true. Save this as `next.js` and run `vsc check next.js`. The check fails.
 
 ```js
 /**
@@ -90,7 +90,7 @@ pick.ts:6:13  Conversion to int requires a safe integer
 
 If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
 
-To find the numbers that have no numeric type yet, run `verifyscript check --warn-number-types`:
+To find the numbers that have no numeric type yet, run `vsc check --warn-number-types`:
 
 ```text
 pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
@@ -130,7 +130,7 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Save it as `samples.vts` and run `verifyscript build samples.vts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) sums binary64 values using an integer loop counter and termination measure.
+Save it as `samples.vts` and run `vsc build samples.vts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) sums binary64 values using an integer loop counter and termination measure.
 
 | Declaration | What VerifyScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -166,7 +166,7 @@ For an expression such as `Math.round(seconds) % 60`, the checker first proves t
 
 Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
 
-The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) you can download and check with `verifyscript check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) you can download and check with `vsc check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 ### 32-bit operators
 
@@ -228,7 +228,7 @@ Native modules have the three type names in scope. In TypeScript, import them wi
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Save this as `sample.js` and run `verifyscript check sample.js`.
+Use the short names directly in JSDoc. Save this as `sample.js` and run `vsc check sample.js`.
 
 ```js
 /**
@@ -307,7 +307,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 
 Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
 
-Save the next example as `clamp-unit.vts` and run `verifyscript check clamp-unit.vts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+Save the next example as `clamp-unit.vts` and run `vsc check clamp-unit.vts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.

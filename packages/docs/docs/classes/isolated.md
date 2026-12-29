@@ -5,13 +5,13 @@ sidebar_label: 'Isolated checks'
 
 # Isolated checks of class methods
 
-`verifyscript check --isolated` checks only the annotated functions and methods of a JavaScript file. This page covers read-only methods, branches and loops in a method, named entry values, and tests for the fields that a proof assumes. The first example of a method that changes fields is in [check class methods in isolation](../classes.md#check-class-methods-in-isolation).
+`vsc check --isolated` checks only the annotated functions and methods of a JavaScript file. This page covers read-only methods, branches and loops in a method, named entry values, and tests for the fields that a proof assumes. The first example of a method that changes fields is in [check class methods in isolation](../classes.md#check-class-methods-in-isolation).
 
 This page belongs to the guide to [class methods](../classes.md), which starts with a first example.
 
 ## Check a read-only method
 
-Use `verifyscript check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
+Use `vsc check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
 /** @typedef {{ x: number }} Point */

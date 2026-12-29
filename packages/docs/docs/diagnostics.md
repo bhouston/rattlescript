@@ -22,7 +22,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```sh
-verifyscript check checkout.js
+vsc checkout.js
 ```
 
 ```text
@@ -138,7 +138,7 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 
 ## Find clauses that did not get a proof
 
-A safe division can still give a wrong answer. Save this as `quotient.ts` and run `verifyscript check --clause-coverage quotient.ts`.
+A safe division can still give a wrong answer. Save this as `quotient.ts` and run `vsc check --clause-coverage quotient.ts`.
 
 ```ts
 /**
@@ -159,12 +159,12 @@ Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(file
 - `proved` and `refuted` describe a clause under the verifier's model. An earlier clause may pass in a function that fails later. Use the overall result to decide whether the function verified.
 - `inconclusive` means the solver could not establish the clause. `unsupported` identifies a translation problem. `unchecked` means a check was missing or verification stopped early. `unreachable` means every checked path to that clause was ruled out.
 
-Use `verifyscript check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
+Use `vsc check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
 
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-verifyscript check --review scan.vts first.vts
+vsc check --review scan.vts first.vts
 ```
 
 Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/scan.vts) and [first.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
@@ -195,7 +195,7 @@ export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
 ```
 
 ```sh
-verifyscript check --gen-tests clamp.test.mjs clamp.ts
+vsc check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 
@@ -207,7 +207,7 @@ Both the API and `--gen-tests --json` include a `generation` object with `genera
 
 ## Suggest a first contract
 
-`verifyscript suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
+`vsc suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
 
 ```ts title="average.ts"
 export function average(total: bigint, count: bigint): bigint {
@@ -216,7 +216,7 @@ export function average(total: bigint, count: bigint): bigint {
 ```
 
 ```console
-$ verifyscript suggest average.ts
+$ vsc suggest average.ts
 average.ts:2:10  average: Division by zero
   2 |   return total / count;
     |          ^
@@ -238,7 +238,7 @@ A suggestion describes what the code does, not what it should do, so it is a pro
 
 The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
-The default mode skips functions that already have a contract, class methods and `.vts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `verifyscript check`, and `--json` prints the report.
+The default mode skips functions that already have a contract, class methods and `.vts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `vsc check`, and `--json` prints the report.
 
 The API is `suggestContracts(paths, options)`. Each suggestion has `kind` (`failure` or `guard`), the function `name`, the location, `message`, and `requires` when there is a precondition to propose.
 
@@ -253,7 +253,7 @@ for (const { name, line, message, requires } of suggestions) {
 
 ## Suggest postconditions and loop annotations
 
-Use `verifyscript suggest --ensures bounds.ts` to check possible return guarantees. This mode looks for a top-level function with an `if` comparing two `bigint` or two `number` parameters and two paths that return those parameters. It reads TypeScript types or JSDoc.
+Use `vsc suggest --ensures bounds.ts` to check possible return guarantees. This mode looks for a top-level function with an `if` comparing two `bigint` or two `number` parameters and two paths that return those parameters. It reads TypeScript types or JSDoc.
 
 ```ts title="bounds.ts"
 export function floorAt(x: bigint, low: bigint): bigint {
@@ -264,7 +264,7 @@ export function floorAt(x: bigint, low: bigint): bigint {
 
 The checker proves `@ensures result >= low` and `@ensures x < low || result === x` independently. With `number` instead of `bigint`, NaN can refute both. A suggestion can be proved, refuted, inconclusive or unsupported. Review the domain and any counterexample before copying a clause into your contract.
 
-Use `verifyscript suggest --loops scan.ts` to see inferred bounds and measures for `while` and `for` loops in top-level functions, including those with existing preconditions.
+Use `vsc suggest --loops scan.ts` to see inferred bounds and measures for `while` and `for` loops in top-level functions, including those with existing preconditions.
 
 ```ts title="scan.ts"
 /** @requires n >= 0n */

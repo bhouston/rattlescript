@@ -794,7 +794,7 @@ test('the report counts the contracts that depend on each type error', async () 
   expect((await check({ 'use.ts': one })).errors).toBeUndefined();
 });
 
-test('verifyscript check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
+test('vsc check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {
     const { stdout, stderr, status } = spawnSync(

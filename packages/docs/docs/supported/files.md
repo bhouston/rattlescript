@@ -71,7 +71,7 @@ export default function unit(x: number): number {
 
 Other module systems are not modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
 
-`verifyscript build` compiles only `.vts` files, unless you ask for [runtime checks](../jsdoc.md#check-calls-at-run-time). Use `tsc` to compile TypeScript.
+`vsc build` compiles only `.vts` files, unless you ask for [runtime checks](../jsdoc.md#check-calls-at-run-time). Use `tsc` to compile TypeScript.
 
 ## JSX
 

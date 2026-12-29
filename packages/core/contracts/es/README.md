@@ -3,7 +3,7 @@
 The [ES pack](index.d.ts) is always loaded. It describes the supported JavaScript built-ins.
 
 ```sh
-verifyscript check es.vts pixel.vts
+vsc check es.vts pixel.vts
 ```
 
 The [audio example](../../../../examples/platform/es.vts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak. The [date example](../../../../examples/platform/dates.vts) turns a weekday into a Monday-first column.

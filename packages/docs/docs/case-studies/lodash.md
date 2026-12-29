@@ -201,7 +201,7 @@ function lastIndexOf(array, value, fromIndex) {
 **The error.**
 
 ```console
-$ verifyscript check -p rattlescript.tsconfig.json
+$ vsc check -p rattlescript.tsconfig.json
 lastIndexOf.js:52:7  Precondition failed calling strictLastIndexOf
   52 |     ? strictLastIndexOf(array, value, index)
      |       ^

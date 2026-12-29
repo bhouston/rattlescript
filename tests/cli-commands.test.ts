@@ -16,7 +16,7 @@ extendMatchers();
 
 // Exercise the same parser and handlers without starting a solver process per invocation.
 const cli = commandLine({
-  command: ['verifyscript'],
+  command: ['vsc'],
   async run({ command, io }) {
     const exitCode = process.exitCode;
     const log = vi.spyOn(console, 'log').mockImplementation((...args) => io.stdout.write(format(...args) + '\n'));
@@ -34,6 +34,19 @@ const cli = commandLine({
 });
 
 const refund = 'examples/refund.js';
+
+test('defaults to check for files and check options', async () => {
+  const explicit = await cli.run(['check', refund, '--json']);
+  expect(explicit).toSucceed();
+  for (const args of [
+    [refund, '--json'],
+    ['--json', refund],
+  ]) {
+    const result = await cli.run(args);
+    expect(result).toSucceed();
+    expect(result.json()).toEqual(explicit.json());
+  }
+});
 
 test('reports proof inputs, goals and alternative returns', async () => {
   const assumptions = await cli.run(['check', refund, '--assumptions', '--approved-contracts', 'none']);
@@ -236,7 +249,7 @@ test('writes an OpenCLI document for the registered commands', async () => {
   await dir.create();
   const file = join(dir.path, 'spec.json');
   expect(await cli.run(['__opencli', '--out', file])).toSucceed();
-  expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('verifyscript check');
+  expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('vsc check');
 });
 
 test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests only on failure', async (name) => {
