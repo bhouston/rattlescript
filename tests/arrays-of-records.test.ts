@@ -452,6 +452,54 @@ test('a counterexample shows what is read of a long array with a range for each 
   expect(report.diagnostics[0]!.counterexample).not.toHaveProperty('ns[2]');
 });
 
+test('a long array with a uint8 field shows the two elements and their shared identity', async () => {
+  const report = await check(`type Entry = { readonly n: string; readonly k: uint8 };
+export function apart(xs: readonly Entry[]): boolean {
+  requires(xs.length > 9);
+  ensures((r: boolean) => r);
+  return xs[0] !== xs[1];
+}`);
+  expect(report.diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      counterexample: {
+        'xs[0].n': expect.any(String),
+        'xs[0].k': expect.any(String),
+        'xs[1].n': expect.any(String),
+        'xs[1].k': expect.any(String),
+        'xs[0] === xs[1]': 'true',
+        $result: 'false',
+      },
+    },
+  ]);
+  const model = report.diagnostics[0]!.counterexample!;
+  expect(Number(model['xs.length'])).toBeGreaterThan(9);
+  expect(model['xs[0].n']).toBe(model['xs[1].n']);
+  expect(model['xs[0].k']).toBe(model['xs[1].k']);
+});
+
+test('an optional object parameter reads the fallback element only when absent', async () => {
+  const report = await check(`type Entry = { readonly n: string; readonly k: uint8 };
+export function pick(xs: readonly Entry[], hit?: Entry): Entry {
+  requires(hit !== undefined || xs.length > 0);
+  ensures((r: Entry) => hit !== undefined ? r.k === hit.k : r === xs[0]);
+  return hit ?? xs[0];
+}
+export function alwaysFirst(xs: readonly Entry[], hit?: Entry): Entry {
+  requires(xs.length > 0);
+  ensures((r: Entry) => r.k === xs[0].k);
+  return hit ?? xs[0];
+}
+export function unchecked(xs: readonly Entry[], hit?: Entry): Entry {
+  return hit ?? xs[0];
+}`);
+  expect(report.verified).toContain('pick');
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed' },
+    { message: 'Array index out of bounds' },
+  ]);
+});
+
 test('a counterexample with elements that no objects can be is a solver model', async () => {
   const report = await check(`interface A { readonly a: int }
 export function apart(xs: readonly S[], zs: readonly A[]): boolean {
