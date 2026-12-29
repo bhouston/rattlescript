@@ -340,6 +340,36 @@ export function one(): int { return pick(some()); }`,
   expect(diagnostics[0]).not.toHaveProperty('counterexample');
 });
 
+test('a missing argument can witness a guard but cannot bypass a precondition', async () => {
+  const file = join(directory, 'guard.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result */
+export function guard(x: any): boolean {
+  if (x == null) return true;
+  if (x.length === 1) throw new Error();
+  return true;
+}
+/** @requires x != null
+ * @ensures result */
+export function required(x: any): boolean {
+  if (x.length === 1) throw new Error();
+  return true;
+}`,
+  );
+  const events: QueryTiming[] = [];
+  const { verified, diagnostics } = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(diagnostics).toEqual([]);
+  expect(verified).toEqual(['guard', 'required']);
+  const returns = events.filter((event) => event.message.startsWith('Every permitted input throws'));
+  expect(returns.find((event) => event.functionName === 'guard')).toMatchObject({ strategy: 'sample', outcome: 'sat' });
+  expect(returns.find((event) => event.functionName === 'required')).toMatchObject({
+    strategy: 'sample',
+    outcome: 'unsat',
+  });
+  expect(returns.findLast((event) => event.functionName === 'required')?.outcome).toBe('sat');
+});
+
 test('an impossible contract is found if that takes millions of steps', async () => {
   const file = join(directory, 'impossible.ts');
   writeFileSync(
