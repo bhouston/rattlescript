@@ -454,11 +454,14 @@ export function tagWarnings(source: ts.SourceFile) {
         line: line + 1,
         column: character + 1,
         tag: name,
-        message: colon
-          ? lower === name
-            ? `Remove the colon after @${name}`
-            : `Use lowercase @${lower} without a colon instead of @${name}:`
-          : `Use lowercase @${lower} instead of @${name}`,
+        message:
+          lower === 'fixedxyz'
+            ? 'Use @fixed x y z instead of @' + name + (colon ? ':' : '')
+            : colon
+              ? lower === name
+                ? `Remove the colon after @${name}`
+                : `Use lowercase @${lower} without a colon instead of @${name}:`
+              : `Use lowercase @${lower} instead of @${name}`,
       });
     }
     ts.forEachChild(node, visit);
