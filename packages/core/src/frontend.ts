@@ -1776,8 +1776,8 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   if (library && !library.approves(file))
     fail(node, `the contracts of ${relative(process.cwd(), file)} are not approved`);
   for (const parameter of ts.getEffectiveTypeParameterDeclarations(node))
-    if (!isDate(checker.getTypeAtLocation(parameter)))
-      fail(parameter, 'only type parameters with a constraint such as D extends Date are supported');
+    if (parameter.constraint && !isDate(checker.getTypeAtLocation(parameter)))
+      fail(parameter, 'only unconstrained type parameters and constraints such as D extends Date are supported');
   const signature = checker.getSignatureFromDeclaration(node);
   if (signature && checker.getTypePredicateOfSignature(signature))
     fail(node, 'type predicates are unsupported. Return a boolean instead');
@@ -2591,7 +2591,7 @@ export function lower(
             ? resultFields(object)
             : missing
               ? [{ name: presenceOf(''), sort: missing }]
-              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail);
+              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable

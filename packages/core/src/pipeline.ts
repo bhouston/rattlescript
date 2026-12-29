@@ -1243,6 +1243,7 @@ function emitOutputs(
     const result = guardExports(output.javascript, functions, parsed, postconditions);
     output.javascript = result.javascript;
     output.arrayScans = result.scans;
+    if (result.trustedTests.length) output.trustedTests = result.trustedTests;
     diagnostics.push(...result.diagnostics);
   };
   const written = groups.flatMap((group) => group.files).filter((path) => !native.has(path));

@@ -308,14 +308,67 @@ export const guardName = (node: ts.Node): ts.Identifier | undefined =>
 
 const quantified = (e: Expr): boolean => e.kind === 'quantifier' || children(e).some(quantified);
 
+// Source expressions, so every call can get fresh objects. The same guards
+// as the checked export filter the candidates before the function runs.
+function samples(sort: Param['sort'] | Shape, array = false): string[] {
+  if (array || (typeof sort === 'string' && isArray(sort))) {
+    const item = typeof sort === 'string' && isArray(sort) ? elementSort(sort) : sort;
+    return ['[]', ...samples(item).map((value) => `[${value}]`)];
+  }
+  if (typeof sort !== 'string') {
+    const fields = sort.map((field) => samples(field.sort, field.array));
+    return Array.from(
+      { length: Math.max(1, ...fields.map((f) => f.length)) },
+      (_, i) =>
+        `{${sort.map(({ name }, j) => `[${JSON.stringify(name)}]: ${fields[j]![i % fields[j]!.length]}`).join(', ')}}`,
+    );
+  }
+  if (isNullable(sort))
+    return sort
+      .split('|')
+      .flatMap((part) => (part === 'null' || part === 'undefined' ? [part] : samples(part as Param['sort'])));
+  const numbers = [
+    '0',
+    '-0',
+    '1',
+    '-1',
+    '0.5',
+    '-0.5',
+    'NaN',
+    'Infinity',
+    '-Infinity',
+    '9e15',
+    'Number.MIN_VALUE',
+    'Number.MAX_VALUE',
+    'Number.MAX_SAFE_INTEGER',
+    'Number.MIN_SAFE_INTEGER',
+  ];
+  if (sort === 'number' || sort === 'float64' || sort === 'float32') return numbers;
+  if (sort === 'string') return ['""', '"a"', '"0"', '"1970-01-01"'];
+  if (sort === 'boolean') return ['true', 'false'];
+  if (sort === 'bigint') return ['0n', '1n', '-1n'];
+  return [
+    ...numbers,
+    ...samples('string'),
+    ...samples('boolean'),
+    ...samples('bigint'),
+    'null',
+    'undefined',
+    'new Date(0)',
+    'new Date(NaN)',
+    '{}',
+    '[]',
+  ];
+}
+
 // The functions that a module exports, also through `export { f as g }` and `export default f`.
 function exportedFunctions(source: ts.SourceFile) {
-  const names = new Set(
-    source.statements.flatMap((s) => {
-      if (ts.isExportAssignment(s)) return ts.isIdentifier(s.expression) ? s.expression.text : [];
+  const names = new Map(
+    source.statements.flatMap((s): [string, string][] => {
+      if (ts.isExportAssignment(s)) return ts.isIdentifier(s.expression) ? [[s.expression.text, 'default']] : [];
       if (!ts.isExportDeclaration(s) || s.moduleSpecifier || !s.exportClause || !ts.isNamedExports(s.exportClause))
         return [];
-      return s.exportClause.elements.map((e) => (e.propertyName ?? e.name).text);
+      return s.exportClause.elements.map((e) => [(e.propertyName ?? e.name).text, e.name.text]);
     }),
   );
   return source.statements
@@ -326,8 +379,10 @@ function exportedFunctions(source: ts.SourceFile) {
       const fn = ts.isFunctionDeclaration(node) ? node : inertArrowBinding(node) ? node.initializer : undefined;
       const name = fn && (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
       if (!name || !fn.body) return [];
-      const exported = ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export;
-      return exported || names.has(name) ? [{ name, parameters: fn.parameters, body: fn.body }] : [];
+      const flags = ts.getCombinedModifierFlags(node);
+      const exported =
+        flags & ts.ModifierFlags.Default ? 'default' : flags & ts.ModifierFlags.Export ? name : names.get(name);
+      return exported !== undefined ? [{ name, exported, parameters: fn.parameters, body: fn.body }] : [];
     });
 }
 
@@ -342,13 +397,14 @@ export function guardExports(
   const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const diagnostics: Diagnostic[] = [];
   const scans: string[] = [];
+  const trustedTests: { name: string; guard: string; samples: string[][] }[] = [];
   let output = '';
   let cursor = 0;
   const insert = (at: number, text: string) => {
     output += javascript.slice(cursor, at) + text;
     cursor = at;
   };
-  for (const { name, parameters, body } of exportedFunctions(source)) {
+  for (const { name, exported, parameters, body } of exportedFunctions(source)) {
     const fn = functions.find((f) => declaredName(f.name) === name);
     // A function with a parameter of type never is not checked.
     if (!fn) continue;
@@ -454,6 +510,25 @@ export function guardExports(
     for (const p of values)
       scans.push(...('array' in p ? [p.name] : arraysIn(p.name, p.sort)).map((path) => name + '.' + path));
 
+    if (postconditions && fn.trusted) {
+      trustedTests.push({
+        name: exported,
+        guard: `(${inputs.join(', ')}) => {
+    ${checks.join('\n    ')}
+  }`,
+        samples: inputs.map((input) => {
+          const p = values.find((v) => v.name === input)!;
+          const candidates = samples(p.sort, 'array' in p);
+          if (maps.includes(input))
+            return [
+              'new Map()',
+              ...candidates.slice(1).map((value) => `new Map(${value}.map(({key,value})=>[key,value]))`),
+            ];
+          if (sets.includes(input)) return candidates.map((value) => `new Set(${value})`);
+          return candidates;
+        }),
+      });
+    }
     const concise = !ts.isBlock(body);
     const start = body.getStart() + (concise ? 0 : 1);
     const end = body.end - (concise ? 0 : 1);
@@ -511,5 +586,5 @@ export function guardExports(
     );
     insert(end, concise ? ');\n}' : '})());\n');
   }
-  return { javascript: output + javascript.slice(cursor), diagnostics, scans };
+  return { javascript: output + javascript.slice(cursor), diagnostics, scans, trustedTests };
 }
