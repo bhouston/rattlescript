@@ -36,6 +36,10 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
+## Copy or map with Array.from
+
+For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, just as in `map`. For example, `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
+
 ## Build an array with push
 
 A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.vts), `range` states the length and contents built so far as loop invariants.

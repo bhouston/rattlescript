@@ -56,7 +56,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { splitArray } from './lower-strings.js';
+import { mappedMatchLengths, splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
@@ -374,6 +374,7 @@ export function iterate(
 ) {
   const { mutable } = lowering;
   const loc = location(node);
+  const from = method === 'map' && isArrayFrom(node, lowering.checker);
   if (/^find(?:Last)?$/.test(method) && !lowering.nullable)
     fail(node, `Array ${method} is unsupported in a method. Use ${method}Index and an indexed read`);
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
@@ -381,10 +382,10 @@ export function iterate(
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
     fail(node, unsupportedMethod(method));
-  const arrow = callbackArgument(lowering, node.arguments[0], scope);
+  const arrow = callbackArgument(lowering, node.arguments[from ? 1 : 0], scope);
   if (
     node.typeArguments ||
-    node.arguments.length !== 1 ||
+    node.arguments.length !== (from ? 2 : 1) ||
     !arrow ||
     !ts.isArrowFunction(arrow) ||
     arrow.modifiers?.length ||
@@ -398,7 +399,7 @@ export function iterate(
     );
   const body = arrow.body;
   const inner = new Map(scope);
-  const array = (node.expression as ts.PropertyAccessExpression).expression;
+  const array = from ? node.arguments[0]! : (node.expression as ts.PropertyAccessExpression).expression;
   const { element, position, enter, check } = visited(
     lowering,
     array,
@@ -902,6 +903,23 @@ export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choic
       node.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
     !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
+/** Only the standard static method has Array.from's iteration and allocation semantics. */
+export function isArrayFrom(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || ts.isOptionalChain(node))
+    return false;
+  const { expression: owner, name } = node.expression;
+  if (name.text !== 'from' || !ts.isIdentifier(owner) || owner.text !== 'Array') return false;
+  const declarations = checker.getSymbolAtLocation(name)?.declarations;
+  return (
+    builtIn(checker.getSymbolAtLocation(owner)?.valueDeclaration) &&
+    !!declarations?.length &&
+    declarations.every(builtIn)
+  );
+}
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -961,6 +979,27 @@ export function arrayValue(
     if (!sort) return fail(node, 'Annotate the element type of an empty array literal');
     const converted = values.map((v, i) => convert(v, elementSort(sort), node.elements[i]!));
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
+  } else if (isArrayFrom(node, lowering.checker)) {
+    const [input, mapper, extra] = node.arguments;
+    if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
+      return fail(node, 'Expected Array.from(xs) or Array.from(xs, (x, i) => e) without a thisArg');
+    result = mappedMatchLengths(lowering, node, scope, mode, target);
+    if (!result) {
+      // Dense arrays with the standard iterator yield each element once. Strings, for example,
+      // iterate by code point, so an arbitrary iterable's length is not a count of its values.
+      const { checker } = lowering;
+      const message = 'Array.from needs a dense array of scalars with the standard iterator';
+      if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
+      const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
+      const sort = source && scope.get(source.name);
+      if (!source || source.records || !isArray(sort)) return fail(input, message);
+      const { name } = source;
+      if (!mapper) result = { sort, expr: { kind: 'slice', loc, name } };
+      else {
+        const mapped = iterate(lowering, node, scope, mode, name, sort, 'map', target && elementSort(target));
+        result = { sort: mapped.sort!, expr: mapped.expr };
+      }
+    }
   } else if (
     ts.isCallExpression(node) &&
     !lowering.chains(node) &&
@@ -1031,7 +1070,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

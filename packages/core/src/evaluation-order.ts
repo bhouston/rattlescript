@@ -1,4 +1,4 @@
-import type ts from 'typescript';
+import ts from 'typescript';
 import { arrayName, byPlace, children, type Expr } from './ir.js';
 import { location } from './unsupported.js';
 
@@ -8,7 +8,8 @@ import { location } from './unsupported.js';
  * the lengths of two strings that exist are far below the limit that the engine assumes.
  */
 const informs = (e: Expr): boolean =>
-  ['call', 'external', 'increase', 'string', 'parts', 'join', 'joined'].includes(e.kind) || children(e).some(informs);
+  ['call', 'external', 'increase', 'string', 'parts', 'matchLengths', 'join', 'joined'].includes(e.kind) ||
+  children(e).some(informs);
 
 /** Whether an expression has no check and no call. It lists what is safe, so a new kind of expression is not. */
 const unchecked = (e: Expr): boolean =>
@@ -61,4 +62,20 @@ export function canRunFirst(
     return reached && children(e).every(keeps);
   };
   return result.every(keeps);
+}
+
+/** Whether a statement that evaluates a node always does so, exactly once. */
+export function always(node: ts.Node, statement: ts.Statement): boolean {
+  const { parent } = node;
+  if (parent === statement) return true;
+  if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.right === node &&
+    ['&&', '||', '??', '&&=', '||=', '??='].includes(parent.operatorToken.getText())
+  )
+    return false;
+  // A call can be a contract, which does not run, or have a callback. `?.` can skip what follows it.
+  if (ts.isCallLikeExpression(parent) || ts.isFunctionLike(parent) || ts.isOptionalChain(parent)) return false;
+  return always(parent, statement);
 }

@@ -145,18 +145,27 @@ test.each(patterns)('the facts about /%s/ have one solution, the match in Node.j
           : ['before', ...(lead ? ['lead'] : []), 'pivot', ...tail.map((_, k) => 'tail' + k), 'after'];
   const facts: Term<boolean>[] = [];
   const terms = firstMatch(context, subject, literal, (fact) => facts.push(term(fact)));
+  const steps = new Map<string, string[]>();
   for (const s of words('abc', 5)) {
     const found = new RegExp(pattern).exec(s);
-    const wanted = found ? [true, s.slice(0, found.index), s.slice(found.index + found[0].length)] : [false, s, ''];
+    const wanted = found
+      ? [true, s.slice(0, found.index), found[0], s.slice(found.index + found[0].length)]
+      : [false, s, '', ''];
     const values = solution(
       s,
       names.map((name) => `${name} ${literal}`),
       facts,
     );
-    expect(
-      [terms.found, terms.before, terms.after].map((z) => term<unknown>(z)(values)),
-      s,
-    ).toEqual(wanted);
+    const cut = [terms.found, terms.before, terms.match, terms.after].map((z) => term<unknown>(z)(values));
+    expect(cut, s).toEqual(wanted);
+    steps.set(s, cut.slice(2) as string[]);
+  }
+  // `it.next()` of a `matchAll` takes the first match of what the last one left, until there is none.
+  if (start || end) return;
+  for (const s of steps.keys()) {
+    const read: string[] = [];
+    for (let [match, rest] = steps.get(s)!; match; [match, rest] = steps.get(rest!)!) read.push(match);
+    expect(read, s).toEqual(Array.from(s.matchAll(new RegExp(pattern, 'g')), ([match]) => match));
   }
 });
 
@@ -386,3 +395,38 @@ test('agrees with Node.js on random inputs', async () => {
   const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(right);
 }, 300_000);
+
+test('matchAll saves the original string and keeps the cursors and previous results independent', async () => {
+  const report = await check(`
+    /** @ensures result */
+    function cursors(skip: boolean): boolean {
+      let source = 'abaaa';
+      const left = source.matchAll(/a+/g);
+      const right = source.matchAll(/a+/g);
+      source = 'b';
+      if (skip) left.next();
+      const first = right.next();
+      const selected = left.next();
+      const last = right.next();
+      return !first.done && !selected.done && !last.done &&
+        first.value[0] === 'a' && selected.value[0] === (skip ? 'aaa' : 'a') && last.value[0] === 'aaa';
+    }
+  `);
+  expect(report).toEqual({ verified: ['cursors'], messages: [] });
+}, 60_000);
+
+test('matchAll refuses a method with a user-defined overload', async () => {
+  const report = await check(`
+    export {};
+    declare global {
+      interface String { matchAll(pattern: RegExp): RegExpStringIterator<RegExpExecArray>; }
+    }
+    /** @ensures result === value.includes('a') */
+    function anyRun(value: string): boolean {
+      const it = value.matchAll(/a+/g);
+      return !it.next().done;
+    }
+  `);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain('depends on the overload of matchAll');
+});

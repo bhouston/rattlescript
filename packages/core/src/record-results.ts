@@ -22,6 +22,7 @@ import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
   arrayValue,
+  isArrayFrom,
   dropsMissing,
   isChoice,
   isNewArray,
@@ -1031,7 +1032,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;
   const { checker } = lowering;
-  if (isObjectKeys(node, checker)) return true;
+  if (isObjectKeys(node, checker) || isArrayFrom(node, checker)) return true;
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
