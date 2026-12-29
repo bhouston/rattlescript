@@ -49,6 +49,43 @@ export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
   return ts.isTypeOfExpression(value) ? { operand: value.expression, name: '#typeof:' + d.pos } : undefined;
 }
 
+/**
+ * TypeScript does not narrow x in `const t = typeof x; if (t === 'string') Number(x)`.
+ * Use the comparison as a hint to prove the current operand primitive. The saved type
+ * describes the old value, so the engine must still rule out objects and symbols.
+ */
+export function guardedPrimitive(arg: ts.Expression, checker: ts.TypeChecker): boolean {
+  const value = inner(arg);
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = checker.getSymbolAtLocation(value);
+  if (!symbol) return false;
+  const matches = (question: ts.Expression, answer: ts.Expression) => {
+    if (!ts.isStringLiteral(answer) || !['string', 'boolean', 'number', 'bigint', 'undefined'].includes(answer.text))
+      return false;
+    const stored = storedTypeof(question, checker);
+    return !!stored && checker.getSymbolAtLocation(inner(stored.operand)) === symbol;
+  };
+  for (let at: ts.Node = arg; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
+    const parent = at.parent;
+    if (!ts.isIfStatement(parent) && !ts.isConditionalExpression(parent)) continue;
+    const test = inner(ts.isIfStatement(parent) ? parent.expression : parent.condition);
+    if (!ts.isBinaryExpression(test) || !/^[!=]==?$/.test(test.operatorToken.getText())) continue;
+    const yes = test.operatorToken.getText()[0] === '=';
+    const branch = ts.isIfStatement(parent)
+      ? yes
+        ? parent.thenStatement
+        : parent.elseStatement
+      : yes
+        ? parent.whenTrue
+        : parent.whenFalse;
+    if (at !== branch) continue;
+    const left = inner(test.left);
+    const right = inner(test.right);
+    if (matches(left, right) || matches(right, left)) return true;
+  }
+  return false;
+}
+
 /** `const type = typeof x`. Only a comparison can use the name, so it gets no sort in the scope. */
 export function typeofLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const stored = lowering.nullable && ts.isIdentifier(d.name) && storedTypeof(d.name, lowering.checker);

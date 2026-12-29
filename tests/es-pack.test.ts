@@ -425,12 +425,12 @@ test('contracts hold for the host on boundary and random inputs', () => {
 test('an integer guard and bounds narrow a calculated number to a byte', async () => {
   const file = join(dir, 'parsed-byte.ts');
   const guard = '!Number.isInteger(n) || n < 0 || n > 255';
-  const check = async (condition: string) => {
+  const check = async (condition: string, source = 'parseInt(s, 10)') => {
     writeFileSync(
       file,
       `import type { uint8 } from '@verifyscript/core';
       export function narrow(s: string): uint8 {
-        const n = parseInt(s, 10);
+        const n = ${source};
         if (${condition}) return 0;
         const b: uint8 = n;
         return b;
@@ -438,9 +438,11 @@ test('an integer guard and bounds narrow a calculated number to a byte', async (
     );
     return verify([file]);
   };
-  const report = await check(guard);
-  expect(report.diagnostics).toEqual([]);
-  expect(report.verified).toEqual(['narrow']);
+  for (const source of ['parseInt(s, 10)', 'parseFloat(s)', 'Number(s)', 'Math.random() * 300']) {
+    const report = await check(guard, source);
+    expect(report.diagnostics, source).toEqual([]);
+    expect(report.verified).toEqual(['narrow']);
+  }
   for (const condition of ['n < 0 || n > 255', guard.replace('255', '256'), guard.replace('< 0', '< -1')]) {
     expect((await check(condition)).verified).toEqual([]);
   }
@@ -461,4 +463,37 @@ test('Number conversion of primitive unions cannot throw', async () => {
   const report = await verify([file]);
   expect(report.diagnostics).toEqual([]);
   expect(report.mayThrow ?? []).toEqual([]);
+});
+
+test('a saved typeof guard can prove Number cannot run user code or throw', async () => {
+  const file = join(dir, 'guarded-number.ts');
+  writeFileSync(
+    file,
+    `/** @ensures true */
+    export function guarded(x: unknown): number {
+      const t = typeof x;
+      if (t === 'string') return Number(x);
+      return 0;
+    }
+    /** @ensures true */
+    export function other(x: unknown): number {
+      const t = typeof x;
+      return 'string' !== t ? 0 : Number(x);
+    }`,
+  );
+  const report = await verify([file]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['guarded', 'other']);
+  expect(report.mayThrow ?? []).toEqual([]);
+  writeFileSync(
+    file,
+    `/** @ensures true */
+    export function stale(x: unknown, y: unknown): number {
+      const t = typeof x;
+      x = y;
+      if (t === 'string') return Number(x);
+      return 0;
+    }`,
+  );
+  expect((await verify([file])).verified).toEqual([]);
 });
