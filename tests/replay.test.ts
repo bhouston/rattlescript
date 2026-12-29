@@ -149,7 +149,7 @@ test('preserves nonfinite and bigint fields and rejects incomplete or ambiguous 
   writeFileSync(
     file,
     `type Item = { x: number; y: number; z: bigint; label: string };
-/** @requires items.length === 1 && Number.isNaN(items[0].x) && items[0].y === Infinity && items[0].z === 9007199254740993n && items[0].label === "quote\\\""
+/** @requires items.length === 1 && Number.isNaN(items[0].x) && items[0].y === Infinity && items[0].z === 9007199254740993n && items[0].label === "quote\\""
  * @ensures result !== 9007199254740993n */
 export function big(items: Item[]): bigint { return items[0].z; }
 /** @requires items.length > 99
