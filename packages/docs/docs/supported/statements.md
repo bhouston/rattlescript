@@ -10,7 +10,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | Feature                             | Status      | Notes                                                                                                                                                                                                                               |
 | ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                                                                                                                             |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
+| `for`, `for...of`, `while`, `do`    | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                                        |
 | `++` and `--` as values             | Partial     | [At the start of a `while` condition](../vts/loops.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](../vts/loops.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
 | `x = v` as a value                  | Partial     | [Where the statement always runs it](#assignments-as-values), as in `Number.isFinite(x = +x)`.                                                                                                                                      |
@@ -23,13 +23,13 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
 | Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
-| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                                                                                                                      |
+| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and `x ** 2`.                                                                                                                                                        |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
 
 ## Values as conditions
 
-A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`, in `if`, `while`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks.
+A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`, in `if`, `while`, `do`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks.
 
 ```ts
 /** @ensures result === (s === undefined || s === '' ? 0 : s.length) */
@@ -262,7 +262,8 @@ export function latest(): number {
 **Limits.**
 
 - In the initializer of a constant, the operands must come from its own file.
-- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 2` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- In a function, `x ** 2` is a number from 0 to `Infinity`, or NaN for NaN. [Its exact value is unknown](../numbers.md#supported-operations).
 - In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 
 ## Variables declared with `var`

@@ -1129,27 +1129,14 @@ function lowerWith(
     return [declaration, checker] as const;
   }
 
-  /** A checked getter may compute a local before returning. Keep direct expansion for single expressions.
+  /** A checked getter may compute local constants before returning. Keep direct expansion for single expressions.
    * The separate proof of the getter checks the field types and postcondition. Only allow plain field
-   * reads here, so that obtaining the local cannot run another getter or change the receiver. */
+   * reads and earlier locals here, so that no step can run another getter or change the receiver. */
   function localGetter(getter: ts.GetAccessorDeclaration, type: ClassRef): boolean {
     const lines = getter.body?.statements;
-    if (!lines || lines.length !== 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
+    if (!lines || lines.length < 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
       return false;
-    const [first, last] = lines;
-    if (!first || !ts.isVariableStatement(first) || !(first.declarationList.flags & ts.NodeFlags.Const)) return false;
-    const [local] = first.declarationList.declarations;
-    if (
-      first.declarationList.declarations.length !== 1 ||
-      !local?.initializer ||
-      !ts.isIdentifier(local.name) ||
-      !last ||
-      !ts.isReturnStatement(last) ||
-      !last.expression ||
-      !ts.isIdentifier(last.expression) ||
-      last.expression.text !== local.name.text
-    )
-      return false;
+    const locals = new Set<string>();
     const pure = (expr: ts.Expression): boolean => {
       if (ts.isParenthesizedExpression(expr)) return pure(expr.expression);
       if (ts.isBinaryExpression(expr))
@@ -1161,9 +1148,20 @@ function lowerWith(
         );
       if (ts.isPropertyAccessExpression(expr) && expr.expression.kind === ts.SyntaxKind.ThisKeyword)
         return !expr.questionDotToken && !methods.accessor(type, expr.name.text);
+      if (ts.isIdentifier(expr)) return locals.has(expr.text);
       return ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr);
     };
-    return pure(local.initializer) && some(local.initializer, (node) => node.kind === ts.SyntaxKind.ThisKeyword);
+    return (
+      lines.every((line, i) => {
+        if (i === lines.length - 1) return ts.isReturnStatement(line) && !!line.expression && pure(line.expression);
+        if (!ts.isVariableStatement(line) || !(line.declarationList.flags & ts.NodeFlags.Const)) return false;
+        return line.declarationList.declarations.every(({ name, initializer }) => {
+          if (!ts.isIdentifier(name) || !initializer || !pure(initializer)) return false;
+          locals.add(name.text);
+          return true;
+        });
+      }) && some(getter.body!, (node) => node.kind === ts.SyntaxKind.ThisKeyword)
+    );
   }
 
   function lowerCallable(

@@ -2,6 +2,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { anything } from './declared-sorts.js';
 import { markers } from './emit.js';
 import {
   builtIn,
@@ -14,7 +15,7 @@ import {
   ownPackage,
 } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { annotate } from './jsdoc.js';
+import { annotate, withoutExamples } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { hasContractTag } from './contract-expression.js';
@@ -145,7 +146,8 @@ const describe = (errors: readonly ts.Diagnostic[]) =>
  */
 export function hasContract(file: string): boolean {
   if (file.endsWith('.vts')) return true;
-  const text = ts.sys.readFile(file) ?? '';
+  const written = ts.sys.readFile(file) ?? '';
+  const text = withoutExamples(ts.createSourceFile(file, written, ts.ScriptTarget.ES2022, true)) ?? written;
   // A misspelled or misplaced tag also counts, so that it is reported.
   if (annotate(file, text)) return true;
   if (!/@(?:verifyscript|snapshot|reads|writes|preserves|requires|ensures|invariant)\b/.test(text)) return false;
@@ -441,6 +443,26 @@ export function aliasProblem(
 const implicitMethods = new Set(['next', 'return', 'throw', 'then']);
 
 /**
+ * Whether an added overload is `isArray(x: any): x is readonly unknown[]`, or the same with elements of type any. The
+ * built-in function decides that for every value, and this declaration says nothing else about the elements.
+ */
+function weakerArrayTest(node: ts.Declaration, checker: ts.TypeChecker): boolean {
+  if (!ts.isMethodSignature(node) || node.name.getText() !== 'isArray') return false;
+  if (node.questionToken || node.typeParameters || node.parameters.length !== 1) return false;
+  const [value] = node.parameters;
+  const { type } = node;
+  if (!value?.type || value.dotDotDotToken || value.questionToken || !type || !ts.isTypePredicateNode(type))
+    return false;
+  if (type.assertsModifier || !type.type || type.parameterName.getText() !== value.name.getText()) return false;
+  const array = checker.getTypeFromTypeNode(type.type);
+  return (
+    anything(checker.getTypeFromTypeNode(value.type)) &&
+    checker.isArrayType(array) &&
+    checker.getTypeArguments(array as ts.TypeReference).every(anything)
+  );
+}
+
+/**
  * Find declarations that change what the checker assumes about the platform or about this package.
  * TypeScript merges global declarations, and a later one can take precedence. An added overload of a
  * method that no contract pack describes goes to `overloads`, because only its uses are affected.
@@ -489,6 +511,7 @@ export function redeclarations(
     symbol.members?.forEach((member) => {
       if (member.flags & ts.SymbolFlags.TypeParameter || !member.declarations?.some(standard)) return;
       for (const node of member.declarations.filter(foreign)) {
+        if (symbol.name === 'ArrayConstructor' && weakerArrayTest(node, checker)) continue;
         const overload =
           member.flags & ts.SymbolFlags.Method &&
           ts.isMethodSignature(node) &&

@@ -398,7 +398,7 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
-  /** An immediately awaited local has no independent promise value in the IR. */
+  /** The call that each `await` of a local promise waits for. The promise has no value of its own in the IR. */
   readonly localAwaits = new Map<ts.Expression, ts.CallExpression>();
   /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
   readonly started = new Map<ts.Node, Use>();
@@ -1046,7 +1046,8 @@ export class Lowering {
     const integer = sortParts(value.sort).base === 'number';
     refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope, true));
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
+    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+      return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }
 

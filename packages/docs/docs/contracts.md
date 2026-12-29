@@ -64,7 +64,7 @@ declare module 'acme' {
 - The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `vsc check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it.
 - As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package.
 - [What is supported](#what-is-supported) lists what such a declaration can contain.
-- Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
+- With `node` in `types`, `existsSync` from `node:fs` has [a contract](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import). The other functions of Node.js modules have none, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
 
 ### Limit what is trusted
 

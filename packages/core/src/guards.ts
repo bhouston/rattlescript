@@ -83,6 +83,8 @@ function predicate(e: Expr): string | undefined {
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
       return written(e.name);
+    case 'array':
+      return e.of || e.name.includes('[]') ? undefined : written(e.name);
     case 'length':
       return written(arrayName(e.name)) + '.length';
     case 'count': {

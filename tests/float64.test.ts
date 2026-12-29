@@ -188,7 +188,7 @@ test('explicit safe-integer and float64 modes differ on NaN and fractional liter
 });
 
 test.each([
-  ['function f(x:number):number {return x%3;}', /remainder/],
+  ['function f(x:number):number {return x%-3;}', /remainder/],
   ['function f(x:number):number {return Math.clz32(x);}', /Math.clz32/],
   ['function f(x:readonly number[]):number {return x[0];}', /Array parameters/],
   ['function f(x:DataView):number {return x.byteLength;}', /Library object/],

@@ -40,8 +40,10 @@ export function nullable(base: Sort | undefined, nil: { null: boolean; undefined
   if (base === 'unknown') return base;
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
+export const numberFormats = ['toFixed', 'toExponential', 'toPrecision'] as const;
 export type StringMethod =
-  | 'toFixed'
+  // args[0] is the number, and args[1] the digits. Only toFixed always has it.
+  | (typeof numberFormats)[number]
   | 'length'
   | 'index'
   | 'charAt'
@@ -534,7 +536,8 @@ export type Stmt = {
       /** The candidates about an array that the loop fills, which get fewer solver steps. */
       filled?: Set<Expr>;
     }
-  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // `loops` marks the test at the end of a `do` loop.
+  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[]; loops?: true }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
   | { kind: 'throw'; values: Expr[] }
   // The caught value is unknown. A rethrow is a `throw` without values.
@@ -726,6 +729,11 @@ export interface Fn {
   collectionResult?: 'Map' | 'Set';
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
+  /**
+   * The same type, but a return gives a parameter itself, so the caller can have this array already. Callers never take
+   * it for a new one. See `returnsInput`.
+   */
+  sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each

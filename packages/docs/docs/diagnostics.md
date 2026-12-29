@@ -232,7 +232,7 @@ export function scan(n: bigint): bigint {
 }
 ```
 
-`vsc suggest --loops scan.ts` suggests `@invariant 0n <= i && i <= n` and `@decreases n - i`. Insert both in one JSDoc block immediately before the loop. This mode reads `while` and `for` loops in top-level functions, including those with existing preconditions. It only shows a group of clauses when the function verifies with them. Some inferred facts use internal values that cannot be written as source expressions and are omitted.
+`vsc suggest --loops scan.ts` suggests `@invariant 0n <= i && i <= n` and `@decreases n - i`. Insert both in one JSDoc block immediately before the loop. This mode reads `while`, `do` and `for` loops in top-level functions, including those with existing preconditions. It only shows a group of clauses when the function verifies with them. Some inferred facts use internal values that cannot be written as source expressions and are omitted.
 
 Add `--json` or call `suggestAnnotations(paths, { ensures: true, loops: true })` from `@verifyscript/core` to read the source positions, domains, statuses and groups of clauses. The original files stay unchanged.
 

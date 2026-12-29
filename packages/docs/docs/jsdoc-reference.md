@@ -30,6 +30,7 @@ Save this as `lookup.js` and run `vsc lookup.js`. The name `selected` identifies
 | -------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@requires amount >= 0n`   | Function or method                                | Each [checked caller](jsdoc.md#check-calls-at-run-time) must establish the condition. The body can assume it.                                                                               |
 | `@ensures result <= limit` | Function or method                                | Every normal return must satisfy the condition. Use `result` for the returned value. A [named clause](diagnostics.md#name-individual-guarantees) can start with a label such as `bounded:`. |
+| `@snapshot dx = x - y`     | Function or method                                | Give a [scalar entry value](jsdoc.md#name-an-entry-value) a name for later snapshots and postconditions. [Methods](classes/isolated.md#name-an-entry-value) can also read fields.           |
 | `@numeric int`             | Function or method                                | Treat plain `number` values as safe integers. Use `@numeric float64` for floating-point arithmetic. [Explicit numeric types](numbers.md#mix-integers-and-floats) take precedence.           |
 | `@pure test`               | Function taking a callback named `test`           | The [callback](supported/functions.md#function-parameters) must return normally, have no side effects and give the same result for the same inputs.                                         |
 | `@fresh`                   | Top-level function returning a `Date`             | Each [returned date](supported/dates.md#return-a-new-date) must be newly allocated and held only by the caller. Returning a date supplied by the caller violates this guarantee.            |
@@ -92,13 +93,12 @@ export function countTo(n) {
 
 ## Classes and fields
 
-| Tag and example                   | Where it goes         | Meaning                                                                                                                                                                                                                    |
-| --------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@invariant this.lo <= this.hi`   | On a class            | In an [ordinary module](classes.md#check-a-class-in-an-ordinary-module), initialization must establish the condition and methods must preserve it. [Isolated mode](classes.md#choose-a-checking-mode) assumes it on entry. |
-| `@snapshot sum = this.x + this.y` | On an instance method | Give a [scalar entry value](classes/isolated.md#name-an-entry-value) a name for later snapshots and postconditions.                                                                                                        |
-| `@reads this.x, other.y`          | On a method           | Limit which numeric fields the method can read through the listed paths. Use `@reads none` to forbid reads.                                                                                                                |
-| `@writes this.x, this.y`          | On a method           | Limit which numeric fields the method can write. Use `@writes none` to forbid writes.                                                                                                                                      |
-| `@preserves this.x`               | On a method           | [Forbid writes to that location](classes/aliasing-and-calls.md#protect-live-inputs-across-calls), even through a different reference or if the original value is restored.                                                 |
+| Tag and example                 | Where it goes | Meaning                                                                                                                                                                                                                    |
+| ------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@invariant this.lo <= this.hi` | On a class    | In an [ordinary module](classes.md#check-a-class-in-an-ordinary-module), initialization must establish the condition and methods must preserve it. [Isolated mode](classes.md#choose-a-checking-mode) assumes it on entry. |
+| `@reads this.x, other.y`        | On a method   | Limit which numeric fields the method can read through the listed paths. Use `@reads none` to forbid reads.                                                                                                                |
+| `@writes this.x, this.y`        | On a method   | Limit which numeric fields the method can write. Use `@writes none` to forbid writes.                                                                                                                                      |
+| `@preserves this.x`             | On a method   | [Forbid writes to that location](classes/aliasing-and-calls.md#protect-live-inputs-across-calls), even through a different reference or if the original value is restored.                                                 |
 
 Omitting `@reads` or `@writes` leaves that kind of access unrestricted. [Field permissions](classes/aliasing-and-calls.md#limit-field-access-and-notification-writes) follow the reference used for access. For example, `@writes target.x` allows a write through `target`. To protect `this.x`, the contract below also excludes the case where `target` is `this`.
 
@@ -171,7 +171,7 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 | `@typedef {0 \| 1} Bit`                     | Name a type for reuse in other annotations.                                |
 | `@import { int } from '@verifyscript/core'` | Import a type without a runtime dependency on the module.                  |
 
-Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
+Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
 
 You may see `@structural` in generated code. VerifyScript adds it internally when translating TypeScript object shapes for the class checker. In source, declare the interface or object type directly.
 
@@ -181,3 +181,4 @@ You may see `@structural` in generated code. VerifyScript adds it internally whe
 - Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon directly after the tag produces a warning.
 - A named clause has a colon after its name, as in `@ensures positive: result > 0`. A failure then prints [`Postcondition failed [positive]`](diagnostics.md#name-individual-guarantees).
 - A likely misspelling at the start of a JSDoc line, such as `@ensure`, `@Requires` or `@invariants`, is an error. Unrelated custom tags remain available.
+- To mention a tag in the text of a comment, put it in a code span such as `` `@lemma name(a, b)` `` or in a fenced example. It then states nothing. A code span has to end on its line and every fence needs its closing one. Otherwise the tag counts as a real one, as it does anywhere in the text of a contract tag.

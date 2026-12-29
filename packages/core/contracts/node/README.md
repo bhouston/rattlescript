@@ -56,6 +56,42 @@ result in a local to refer to it more than once.
   byte from 0 through 255 for these searches to avoid implicit
   truncation, and an optional start offset. There is no guarantee relating a search result to byte contents.
 
+## Functions that you import
+
+```ts
+import fs from 'node:fs';
+
+/** @ensures result === 0 || result === 1 */
+export function count(path: string): number {
+  return fs.existsSync(path) ? 1 : 0;
+}
+```
+
+| Function                                                                               | Argument | Contract                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`existsSync`](https://nodejs.org/api/fs.html#fsexistssyncpath) from `node:fs` or `fs` | A string | Any boolean. Two calls are unrelated, because the file can appear or disappear between them. A result of `true` says nothing about a later `statSync` or `readdirSync`, which need [contracts of your own](https://verifyscript.org/docs/contracts#where-contracts-come-from) and can throw. |
+
+A declaration of the project, as in `declare module 'node:fs'`, takes the place of this contract.
+
+A function such as [`net.createConnection`](https://nodejs.org/api/net.html#netcreateconnectionport-host-connectlistener)
+returns before anything has happened and reports the outcome through events. No contract
+can describe that. Put the socket, its listeners and the timer in an async function that
+returns the outcome, and mark it with `@trusted`. Its callers are checked for every outcome
+that its contract allows.
+
+```ts
+/**
+ * @trusted
+ * @ensures true
+ */
+function connect(port: number, host: string, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection(port, host);
+    // ...
+  });
+}
+```
+
 ## Files, streams and sockets
 
 The [progress example](../../../../examples/platform/progress.vts) combines

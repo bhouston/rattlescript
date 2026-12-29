@@ -1209,7 +1209,7 @@ test.each([
   [
     'the promise of Promise.all',
     wrap('const q = Promise.all([p]); return 1;'),
-    'A local promise needs a direct async call in a const and one await in the next statement',
+    'A local promise needs a direct async call in a const and one await in the same block',
   ],
   ...['allSettled', 'race', 'any'].map(
     (name) =>
@@ -1317,7 +1317,7 @@ test.each([
   [
     'a promise in a local used twice',
     one + wrap('const q = one(); await q; return await q;', 'x: number'),
-    'A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const q = await ...',
+    'A local promise needs a direct async call in a const and one await in the same block. Only constants computed from numbers, bigints, booleans and strings can be between them, and then the arguments have to be such values too. Read the value with await, as in const q = await ...',
   ],
   ['a promise as a value', wrap('return p === p ? 1 : 1;'), 'p is a promise. Read its value with await p'],
   [
@@ -2158,6 +2158,107 @@ export async function wait(x: bigint): Promise<bigint> {
   expect((await check(example.replace('step(x);', 'step(x + 1n);'))).messages).toContain('Postcondition failed');
   for (const code of ['return p;', 'return x;', 'await null; return await p;'])
     expect((await check(example.replace('return await p;', code))).messages[0]).toContain('A local promise needs');
+});
+
+const gap = `
+let shared = 0n;
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function step(x: bigint): Promise<bigint> { return x; }
+/** @requires x >= 0n
+ * @ensures result */
+export async function wait(x: bigint, o: { x: bigint }): Promise<boolean> {
+  let i = x;
+  const p = step(x);
+  const before = x;
+  const value = await p;
+  return value === before;
+}`;
+
+test('constants of scalars can be between a call and its await', async () => {
+  const verified = ['step', 'wait'];
+  expect(await check(gap)).toMatchObject({ verified, messages: [] });
+  for (const between of [
+    'const before = i;',
+    'const twice = x * 2n, before = twice - x;',
+    'const big = x > 5n && !(x === 7n); const before = big ? x : i;',
+  ])
+    expect(await check(gap.replace('const before = x;', between))).toMatchObject({ verified, messages: [] });
+  const swapped = gap.replace('const p = step(x);\n  const before = x;', 'const before = x;\n  const p = step(x);');
+  expect(await check(swapped)).toMatchObject({ verified, messages: [] });
+  expect((await check(gap.replace('step(x);', 'step(-1n);'))).messages).toEqual(['Precondition failed calling step']);
+  const wrong = gap.replace('step(x);', 'step(x + 1n);');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+  expect(await run(wrong, 'wait').wait(1n, { x: 1n })).toBe(false);
+});
+
+test.each([
+  ['a write to the argument', 'step(i)', 'i++; const before = i;', false],
+  ['a write in an initializer', 'step(i)', 'const before = ++i;', false],
+  ['a field', 'step(x)', 'const before = o.x;', false],
+  ['a variable of the module', 'step(x)', 'const before = shared;', false],
+  ['a call', 'step(x)', 'const before = BigInt(1);', true],
+  ['a division that can throw', 'step(x)', 'const before = x / x;', true],
+  ['a second suspension', 'step(x)', 'const before = x; await null;', true],
+  ['an alias of the promise', 'step(x)', 'const before = x; const q = p;', true],
+  ['a closure with the promise', 'step(x)', 'const before = x; const q = () => p;', true],
+  ['a return without the await', 'step(x)', 'const before = x; if (x > 5n) return true;', true],
+  ['an argument from a field', 'step(o.x)', 'const before = x;', false],
+  ['an argument with an effect', 'step(i++)', 'const before = i;', false],
+  ['an argument declared later', 'step(y)', 'const y = x; const before = x;', undefined],
+])('%s is unsupported between a call and its await', async (_, call, between, value) => {
+  const source = gap.replace('step(x);', `${call};`).replace('const before = x;', between);
+  const report = await check(source);
+  expect(report.verified).not.toContain('wait');
+  expect(report.messages.join()).toContain(
+    value === undefined ? 'used before its declaration' : 'A local promise needs',
+  );
+  const result = run(source, 'wait').wait(1n, { x: 2n });
+  if (value === undefined) await expect(result).rejects.toThrow(ReferenceError);
+  else expect(await result).toBe(value);
+});
+
+test('a call does not get the value of a constant declared after it in a JavaScript file', async () => {
+  const source = `
+/** @param {bigint} x
+ * @returns {Promise<bigint>}
+ * @ensures result === x */
+export async function step(x) { return x; }
+/** @param {bigint} x
+ * @returns {Promise<bigint>}
+ * @ensures result === x */
+export async function wait(x) {
+  const p = step(y);
+  const y = x;
+  return await p;
+}`;
+  const report = await check(source, 'js');
+  expect(report.verified).not.toContain('wait');
+  await expect(run(source, 'wait').wait(1n)).rejects.toThrow(ReferenceError);
+  expect(report.messages.join()).toMatch(/A local promise needs|used before its declaration/);
+});
+
+test('a rejection after other constants reaches the catch around the await', async () => {
+  const example = `
+/** @ensures result === x */
+export async function step(x: bigint): Promise<bigint> {
+  if (x < 0n) throw new Error('negative');
+  return x;
+}
+/** @ensures result */
+export async function wait(o: { x: bigint }): Promise<boolean> {
+  const before = o.x;
+  try {
+    const p = step(before);
+    const same = before;
+    const value = await p;
+    return value === same;
+  } catch { return true; }
+}`;
+  expect((await check(example)).messages).toEqual([]);
+  expect((await check(example.replace('return true;', 'return false;'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(example.replace('=== same', '=== o.x'))).messages).toEqual(['Postcondition failed']);
+  expect(await run(example, 'wait').wait({ x: -1n })).toBe(true);
 });
 
 test('an immediately awaited rejection reaches catch and a fulfilled call forgets shared fields', async () => {

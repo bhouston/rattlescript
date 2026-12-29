@@ -195,7 +195,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     // Fold invariants open an arrow block: `(acc, x, i) => { invariant e; return ...; }`.
     const fold = first.text === 'invariant' && tokens[i - 1]?.text === '{' && tokens[i - 2]?.text === '=>';
     const assertion = first.text === 'assert' || fold;
-    const loop = !fold && (first.text === 'invariant' || (first.text === 'decreases' && tokens[i - 1]?.text === ')'));
+    const loop =
+      !fold &&
+      (first.text === 'invariant' || (first.text === 'decreases' && [')', 'do'].includes(tokens[i - 1]?.text)));
     let resultType = tokens[i - 1]?.text;
     // Copy inline readonly result types into the generated ensures parameter.
     let record = false;
@@ -243,8 +245,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }
-    if (loop && tokens[i - 1]?.text !== ')')
-      return error(first.start, 'Expected a loop invariant after while (...) or for (...)');
+    if (loop && ![')', 'do'].includes(tokens[i - 1]?.text))
+      return error(first.start, 'Expected a loop invariant after while (...), for (...) or do');
     const labels = new Set<string>();
     let opening = assertion ? '' : '{ ';
     do {

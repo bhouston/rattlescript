@@ -42,8 +42,8 @@ test.each([
     'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
   [
-    fn('number', 'number', 'result === old(x)', 'return x;'),
-    'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter',
+    fn('readonly number[]', 'number', 'result === old(x.length)', 'return x.length;'),
+    'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
     fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
@@ -52,7 +52,10 @@ test.each([
     ),
     'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
   ],
-  [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
+  [
+    fn('number', 'number', 'result === x', 'do { return x; } while (true);'),
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+  ],
 ])('explains unsupported input %#', async (code, message) => {
   const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);

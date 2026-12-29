@@ -193,7 +193,7 @@ Change the measure to `"n"`, and the checker points to the loop and the proof en
 
 Details:
 
-- A template covers `while` and ordinary `for` loops in named top-level TypeScript function declarations, and names its source relative to the JSON file.
+- A template covers `while`, `do` and ordinary `for` loops in named top-level TypeScript function declarations, and names its source relative to the JSON file.
 - Each hint is a single expression on one line. Comments, strings and additional tags are rejected.
 - Supply at least one invariant or measure per entry, and remove entries you do not need. The source is still checked in full.
 - `--init-proof` refuses to overwrite a file, and plain `vsc check` ignores proof files unless you pass `--proof`.
@@ -209,8 +209,9 @@ Details:
 | Which loops need no annotations?                        | [Infer bounds and progress](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan)       |
 | What does `while (++i < n)` mean for an invariant?      | [Update the counter in the condition](vts/loops.md#update-the-counter-in-the-condition)       |
 | What must hold at `break` and `continue`?               | [Leave or skip an iteration](vts/loops.md#leave-or-skip-an-iteration-with-break-and-continue) |
+| Where is the invariant of a `do` loop checked?          | [Run the body first](vts/loops.md#run-the-body-first-with-do-and-while)                       |
 | How do I loop over a `Map` or `Set`?                    | [Visit a local Map or Set](vts/collections.md#visit-a-local-map-or-set)                       |
 | How do I write a loop in a class method?                | [Class methods](classes.md)                                                                   |
 | How do I write the clauses in a `.vts` module?          | [Loop proofs](vts/loops.md)                                                                   |
 
-Labeled loops and `do` loops are unsupported.
+Labeled loops are unsupported.

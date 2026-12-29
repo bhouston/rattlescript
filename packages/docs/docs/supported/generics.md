@@ -62,6 +62,7 @@ export function indexByKey<T extends { readonly key: string }>(items: readonly T
 
 - **Fields.** The field is a property of type `number`, `int`, `float64`, `bigint`, `boolean`, `string` or the type parameter itself, in an object type or an interface. It does not have to be `readonly`.
 - **Optional fields.** A scalar field may be optional. For `T extends { readonly id?: string }`, use `x.id ?? ''` in both code and contracts. A missing field and an explicit `undefined` give the same value.
+- **Patterns.** `const { id = '' } = x` reads the fields that it names, also with another name as in `{ id: key }`. A default is a literal and replaces only `undefined`, so an empty string stays.
 - **Reads.** Read it by name, as in `x.key` or `items[i].key`, in code and in contracts. The receiver must not be `null` or `undefined` there.
 - **What a proof knows.** It knows the type of the field, and that the same value has the same field. Two objects with equal fields are still two values, and a field of type `number` can be `NaN`.
 - **Callers.** A caller passes a value of a type parameter of its own, or [an object](#objects-for-a-type-parameter). Declare the field with the same type in both constraints: a proof does not connect an `int` field with a `number` field of the same name.
@@ -71,7 +72,7 @@ export function indexByKey<T extends { readonly key: string }>(items: readonly T
 - A literal type such as `'a' | 'b'` is not assumed for a field: test the value before you rely on it.
 - The proof assumes that a present field is an own data property of the declared type that does not change during the call, as for a [record parameter](../vts/records.md#pass-a-record).
 - A function with a type parameter cannot [change an object](../vts/records.md#change-a-record) or call a function that does, and a function parameter with [`@pure`](functions.md#function-parameters) changes nothing.
-- Unsupported are optional fields named on `Object.prototype`, fields with an object, an array, another type parameter or a type such as `uint8`, methods, accessors, members of a class, `x['key']`, patterns such as `const { key } = x`, a constraint that is a union, reading a field in a class method, a call that gives the type parameter a string, and `--checked-exports` for a function whose proof can use such a field. Declare the parameter with the [record type](../vts/records.md#pass-a-record) itself for these.
+- Unsupported are optional fields named on `Object.prototype`, fields with an object, an array, another type parameter or a type such as `uint8`, methods, accessors, members of a class, `x['key']`, patterns in a parameter or a loop, patterns with a rest element, a nested pattern, a computed key or a type, a constraint that is a union, reading a field in a class method, a call that gives the type parameter a string, and `--checked-exports` for a function whose proof can use such a field. Declare the parameter with the [record type](../vts/records.md#pass-a-record) itself for these.
 
 ## Objects for a type parameter
 

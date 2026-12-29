@@ -1418,7 +1418,7 @@ test('other uses of parseAsync have a message', async () => {
     ['S.parseAsync(x); return true;', 'S.parseAsync gives a promise. Read its value with await S.parseAsync(x)'],
     [
       'const p = S.parseAsync(x); return true;',
-      'A local promise needs a direct async call in a const and one await in the next statement',
+      'A local promise needs a direct async call in a const and one await in the same block',
     ],
     ['const [p] = await Promise.all([S.parseAsync(x)]); return true;', 'S.parseAsync gives a promise'],
     ['return (await S.parseAsync(x)).q >= 0;', 'Give the value a name first'],

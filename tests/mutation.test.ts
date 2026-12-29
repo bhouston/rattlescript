@@ -72,7 +72,8 @@ test.each([
   ['@ensures true', 'this.x = s; const p = 2;'],
   ['@ensures true', 'this.x = s; const s = 2;'],
   ['@ensures true', 'this.x = s; const Math = 2;'],
-  ['@ensures true', 'this.x = s; this.x %= 2;'],
+  ['@ensures true', 'this.x = s; this.x %= s;'],
+  ['@ensures Object.is(this.x, s)', 'this.x = s; this.x %= 2;'],
   ['@ensures true', 'this.x = s; this.y = ;'],
   ['@ensures old(s) === s', 'this.x = s;'],
   ['@ensures old(this.x, p.x) === s', 'this.x = s;'],
@@ -86,6 +87,11 @@ test.each([
   const report = await check(contract, body);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('checks a remainder assigned to a field', async () => {
+  const report = await check('@ensures Object.is(this.x, s % 2)', 'this.x = s; this.x %= 2;');
+  expect(report).toEqual({ verified: ['Vector.update'], diagnostics: [] });
 });
 
 test('a write to an object of a type that is no class can reach the receiver', async () => {

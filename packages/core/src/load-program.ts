@@ -6,6 +6,7 @@ import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
   ambientContracts,
+  ambientModule,
   approvals,
   contractFiles,
   type Libraries,
@@ -24,7 +25,7 @@ import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, contractSpelling, tagWarnings, type Rejection } from './jsdoc.js';
+import { annotate, contractSpelling, tagWarnings, withoutExamples, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -63,6 +64,13 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
+  mayWrite: (
+    file: ts.SourceFile,
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: 'foreign' | 'accessors' | 'redefined',
+  ) => boolean;
   /** The classes in other files that override a member of a class. */
   overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, as the names in the program say. */
@@ -104,6 +112,17 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
         ? entryOnly
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
+}
+
+/** The file as every check reads it, without the contract tags that its comments only show. */
+function hideExamples<T extends ts.SourceFile | undefined>(
+  file: T,
+  format: ts.ScriptTarget | ts.CreateSourceFileOptions,
+) {
+  const text = file && withoutExamples(file);
+  if (!file || text === undefined) return file;
+  const { scriptKind } = file as ts.SourceFile & { scriptKind: ts.ScriptKind };
+  return ts.createSourceFile(file.fileName, text, format, true, scriptKind);
 }
 
 const mixedClass = (node: ts.ClassDeclaration): Diagnostic => {
@@ -256,7 +275,9 @@ function rewriteProgram(
         path,
         dirname(path) === libraryFolder || bundled.includes(path)
           ? librarySources([languageVersion, impliedNodeFormat, path].join('\n'), source)
-          : source(),
+          : definitions.includes(path)
+            ? source()
+            : hideExamples(source(), parsing),
       );
     }
     return parsedFiles.get(path);
@@ -350,6 +371,7 @@ function rewriteProgram(
     classes?.overridden,
     classes?.mayDerive,
     classes?.indirectStores,
+    classes?.mayWrite,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -380,15 +402,16 @@ function rewriteProgram(
       // declarations used to map method diagnostics back to the source.
       const loaded =
         proposal !== undefined && path === inputs.proposed
-          ? ts.createSourceFile(path, proposal, format, true)
+          ? hideExamples(ts.createSourceFile(path, proposal, format, true), format)
           : read(path, format, ...args);
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () =>
-          packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
-        );
+        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () => {
+          const pack = packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary)));
+          return pack.statements.some(ambientModule) ? annotateDeclarations(pack, format) : pack;
+        });
       }
       if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
         spelling.set(path, tagWarnings(loaded));

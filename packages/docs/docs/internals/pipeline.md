@@ -59,7 +59,11 @@ export function clamp(x, low, high) {
 
 The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
+**`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
+
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
+
+**Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
 
 **Other inputs** give the same `Parsed` shape:
 
@@ -72,7 +76,7 @@ The real insertion is on one line, the original comment stays in place, and an i
 `loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error.
 
 - **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them.
-- **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project.
+- **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A function of `@types/node` gets the contract that the Node pack declares for it in a module such as `verifyscript:fs`, and keeps its type.
 - **Hidden errors.** A comment such as `@ts-ignore` can hide a wrong type. `untrustedStatements` in [untrusted.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/untrusted.ts) finds every top-level statement that depends on one.
 - **Trusted declarations.** `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
@@ -120,6 +124,9 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
+- `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
+- A pass that another one follows must preserve the invariants and decrease the measure. Under `while (true)` the measure must be at or above zero there. Any other loop checks that at the start of each pass.
+
 **Repeated attempts.** `solveAlone` can check one function more than once:
 
 - `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.
@@ -145,6 +152,8 @@ For `startsWith` and `endsWith`, the engine can use the count of a repeated lite
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
+
+A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 
 **Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs.
 

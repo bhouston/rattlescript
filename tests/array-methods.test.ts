@@ -174,6 +174,59 @@ test.each([
   expect(report).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
 
+test('Array.isArray on an array asks only whether the value is there', async () => {
+  const report = await check(`type P = { readonly x: number };
+/** @ensures result === xs.length */
+export function own(xs: number[]): number { if (!Array.isArray(xs)) return -1; return xs.length; }
+/** @ensures result === (xs === undefined ? 0 : xs.length) */
+export function optional(xs?: readonly number[]): number { return Array.isArray(xs) ? xs.length : 0; }
+/** @ensures result === ps.length */
+export function records(ps: readonly P[]): number { if (!Array.isArray(ps)) return -1; return ps.length; }
+/** @ensures result === 1 */
+export function wrong(xs?: readonly number[]): number { return Array.isArray(xs) ? 1 : 0; }`);
+  expect(report).toEqual({ verified: ['own', 'optional', 'records'], messages: ['Postcondition failed'] });
+  // A Set is no array.
+  const set = await check('export function f(xs: ReadonlySet<number>): boolean { return Array.isArray(xs); }');
+  expect(set.verified).toEqual([]);
+});
+
+// JavaScript cuts off the fraction of a position and takes 0 for NaN.
+test('slice with positions that need not be integers', async () => {
+  const claim = (name: string, when: string, then: string, to = '') => `/** @ensures implies(${when}, ${then}) */
+export function ${name}(xs: readonly number[], a: number, b: number): readonly number[] { return xs.slice(a${to}); }\n`;
+  const cases: [number, number, number][] = [
+    [0, 0, -1],
+    [3, 0, 2],
+    [3, 1, 1],
+    [3, 1.5, 9],
+    [3, -1.5, 2],
+    [3, -2, -2],
+    [3, 2, 0],
+    [3, NaN, 0.5],
+    [3, 0, Infinity],
+    [3, -Infinity, 1],
+  ];
+  const report = await check(
+    cases
+      .map(([length, a, b], i) => {
+        const kept = Array(length)
+          .fill(7)
+          .slice(a, b + 1).length;
+        const when = `xs.length === ${length} && Object.is(a, ${a}) && Object.is(b, ${b})`;
+        return claim('f' + i, when, `result.length === ${kept}`, ', b + 1');
+      })
+      .join('') +
+      claim('any', 'a >= 0 && a < xs.length', 'result.length > 0') +
+      claim('all', 'a > -1 && a < 1', 'result.length === xs.length'),
+  );
+  expect(report).toEqual({ verified: [...cases.map((_, i) => 'f' + i), 'any', 'all'], messages: [] });
+  const wrong = await check(
+    claim('early', 'a <= xs.length', 'result.length > 0') +
+      claim('late', 'xs.length === 3 && a === -1.5', 'result.length === 2'),
+  );
+  expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed', 'Postcondition failed'] });
+}, 120_000);
+
 test.each([
   ['xs.includes(1, 1)', 'boolean', 'Expected includes(value) on an array with one argument'],
   ['xs.indexOf(1, 1)', 'int', 'Expected indexOf(value) on an array with one argument'],

@@ -138,7 +138,8 @@ test.each([
   ['another statement', count('/** @invariant k === 0n */\n  k = 0n;'), `6:7 Expected @invariant ${own} a loop`],
   ['two comments', count('/** @invariant 0n <= i */\n' + proof), `6:7 Expected @invariant ${own} a loop`],
   ['a label', count(proof + ' outer:'), `6:7 Expected @invariant ${own} a loop`],
-  ['a do loop', count(proof, 'do { i++; k++; } while (i !== n);'), 'Unsupported statement: DoStatement'],
+  // For n = 0n the first pass goes past the limit.
+  ['a do loop', count(proof, 'do { i++; k++; } while (i !== n);'), '6:18 Loop invariant not preserved'],
   [
     'a side effect',
     count('/** @invariant i++ >= 0n */'),
