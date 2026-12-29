@@ -3146,8 +3146,13 @@ class Execution {
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
-            const value = floatingLiteral(x);
+            const value = floatingLiteral(x) ?? (x.kind === 'unary' && x.op === '-' ? fp.constant(t.z) : undefined);
             if (t.integer) return fp.part(t.integer.z);
+            // ±2^53 itself is representable. It can be a summand but
+            // cannot serve as a safe comparison bound: 2^53 + 1 rounds
+            // back to 2^53. Only compare a sum to a safe integer below.
+            if ((e.op === '+' || e.op === '-') && value !== undefined && Math.abs(value) === 2 ** 53)
+              return fp.part(this.ctx.Int.val(BigInt(value)));
             return Number.isSafeInteger(value) ? fp.part(this.ctx.Int.val(value!)) : undefined;
           };
           const [leftPart, rightPart] = [integerPart(a, e.left), integerPart(b, e.right)];
@@ -5673,8 +5678,8 @@ async function solveAlone(
           if (fn.trusted || (fn.expanded && !fn.growthObligation && !fn.callbackObligations)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
-          // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
-          // certificate covers no float64. The limit of a length comes first, because it can keep the integer.
+          // An integer that can leave the safe range is a float64. Its callers use that version too. A recorded
+          // proof must keep the original lowering. The limit of a length comes first, because it can keep the integer.
           const wide =
             diagnostic?.kind === 'overflow' &&
             !tape &&
