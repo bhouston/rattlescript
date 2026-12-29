@@ -3669,6 +3669,28 @@ class Execution {
           return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
+        if (e.spread) {
+          const array = this.arrayValue(e.spread, env, path);
+          const remaining = 9 - terms.length;
+          this.queries.push({
+            loc: e.spread.loc,
+            message: 'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
+            formula: path.and(array.length.gt(remaining)),
+          });
+          // Repeating the first input has no effect, even for NaN and signed zeros.
+          // Guard every symbolic slot with the length and reuse the ordinary max fold.
+          const seed = terms[0]!;
+          for (let i = 0; i < remaining; ++i) {
+            const item = array.read(this.ctx.Int.val(i));
+            if (item.sort !== 'number' && item.sort !== 'float64')
+              throw new Unsupported(loc, 'Expected numeric elements');
+            const value =
+              seed.sort === 'float64' && item.sort === 'number'
+                ? fp.floating(fp.promote(item.z, item.negativeZero))
+                : item;
+            terms.push(select<Term>(this.ctx, array.length.gt(i), value, seed, loc));
+          }
+        }
         if (terms[0]?.sort === 'float64') {
           const args = terms.map((term) => {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');

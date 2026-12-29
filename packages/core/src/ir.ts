@@ -253,7 +253,7 @@ export type Expr = { loc: Location } & (
   // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
   // of a constant initialized with one.
   // `Number` of a bigint and `BigInt` of a number are methods here too.
-  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
+  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean; spread?: Expr }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr; contract?: CallbackContract }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
@@ -380,6 +380,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.spread && { spread: f(e.spread) }) };
     case 'string':
     case 'sequence':
     case 'apply':

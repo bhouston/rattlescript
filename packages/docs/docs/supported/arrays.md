@@ -24,6 +24,22 @@ In a top-level TypeScript function, an assignment such as `a[i] = value` can upd
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                      |
 | Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                |
 
+## Spread into Math.max
+
+In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
+
+```ts
+/**
+ * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
+ * @ensures result >= 0
+ */
+function maximum(xs: readonly number[]): number {
+  return Math.max(0, ...xs);
+}
+```
+
+The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
+
 ## Element reads
 
 A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]` or `xs[i] ?? fallback` admits a missing scalar element, and a `const` can hold the read until this test.
