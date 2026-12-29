@@ -13,6 +13,13 @@ export { suggestContracts, type ContractSuggestion, type ContractSuggestionRepor
 export type { FieldAccess, Permissions } from './field-access.js';
 export type { Support, Premise } from './premises.js';
 export type { Location } from './ir.js';
+export {
+  findCommandCounterexample,
+  replayCommands,
+  type CommandModel,
+  type CommandOptions,
+  type CommandReplay,
+} from './model-commands.js';
 export type { TrustedDeclaration } from './assumptions.js';
 export { hasContract, loadProject, type Project, type ProjectSettings } from './project.js';
 export { verifyWithReplay, type ReplayObservation, type ReplayReport } from './replay.js';
