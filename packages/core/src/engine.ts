@@ -4565,7 +4565,15 @@ class Execution {
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
-      throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
+      throw new Unsupported(
+        loc,
+        'Recursion through ' +
+          declaredName(fn.name) +
+          ' is unsupported' +
+          (fn.name.endsWith(' (body)')
+            ? '. Use a loop, or compute the new value in a helper that takes only the field value'
+            : ''),
+      );
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
     const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.

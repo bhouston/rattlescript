@@ -343,18 +343,33 @@ export function wrong(a: Account): void
   expect(built.outputs[0]!.declarations).not.toMatch(/function old/);
 });
 
+test('a named arrow writes through literal keys and its callers see the effects', async () => {
+  const source = `type A = { owner: { value: bigint } };
+/** @ensures a.owner.value === old(a.owner.value) + 1n */
+export const inc = (a: A): void => { a['owner']['value']++; };
+/** @ensures a.owner.value === old(a.owner.value) */
+export function wrong(a: A): void { inc(a); }`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['inc']);
+  const a = { owner: { value: 1n } };
+  (await load(source)).wrong(a);
+  expect(a.owner.value).toBe(2n);
+});
+
 test('a function in another file changes the object', async () => {
   const first = save(`export type Account = { value: bigint };
 /** @ensures a.value === old(a.value) * 2n */
 export function double(a: Account): void { a.value *= 2n; }`);
   const name = first.slice(first.lastIndexOf('/') + 1, -3);
   const second = save(`import { double, type Account } from './${name}.js';
+import * as accounts from './${name}.js';
 /** @requires a.value === 2n
  * @ensures a.value === 8n */
-export function twice(a: Account): void { double(a); double(a); }
+export function twice(a: Account): void { double(a); accounts.double(a); }
 /** @requires a.value === 2n
  * @ensures a.value === 4n */
-export function wrong(a: Account): void { double(a); double(a); }`);
+export function wrong(a: Account): void { double(a); accounts.double(a); }`);
   const report = await verify([second]);
   expect(report.verified).toEqual(['twice', 'double']);
   expect(messages(report)).toEqual(['Postcondition failed']);
@@ -427,7 +442,7 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['a new object', 'export function f(): void { inc({ value: 0n }); }', 'inc can change this object'],
   ['one of two objects', 'export function f(a: Account, b: Account, c: boolean): void { inc(c ? a : b); }', 'inc can'],
-  ['a write by key', "export function f(a: Account): void { a['value'] = 1n; }", 'is changed here'],
+  ['a write by key', "export function f(a: Account): void { const k = 'value'; a[k] = 1n; }", 'literal field name'],
   ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
   [
     'a write in an expression',
@@ -457,7 +472,7 @@ const rejected: [name: string, body: string, message: string][] = [
     'class Box { size = 1; }\nexport function f(b: Box): void { b.size = 2; }',
     'Box is a class, and only its methods can change an instance',
   ],
-  ['an arrow function', 'export const f = (a: Account): void => { a.value = 1n; };', 'is changed here'],
+
   [
     'a write in a callback',
     'export function f(a: Account, xs: bigint[]): void { xs.forEach((x) => { a.value += x; }); }',

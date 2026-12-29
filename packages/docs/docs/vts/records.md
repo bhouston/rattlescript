@@ -218,7 +218,7 @@ export function shown(rows: readonly Item[]): number {
 
 ### Change a record
 
-A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+A top-level function can assign to the fields of an object parameter. A top-level arrow can too, as in `const clear = (a: Account): void => { a["value"] = 0n; };`. Write the types on the arrow and use a block for the body. Move a nested function or function expression that writes to a top-level declaration. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
 
 ```ts
 type Account = { value: bigint };
@@ -241,18 +241,18 @@ export function bump(a: Account): void {
 
 Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
 
-A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+A caller sees what the function does, also through a namespace import as in `accounts.bump(a)`. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
 
 These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
 
 - The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.vts` file. `old` works only in `@ensures`.
 - A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
 - A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
-- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- Write `a.x = v`, `a["x"] = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. Replace destructuring assignments and `Object.assign` with individual writes. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
 - The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
 - An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](../classes.md).
-- The functions cannot call themselves or each other in a cycle.
-- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- The functions cannot call themselves or each other in a cycle. Use a loop or move the recursion to a function that computes a new value.
+- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone. If the loop is in a callee that only gets `a`, move the calculation into a helper that takes and returns the field value, and assign the result to `a.value`.
 - `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
 
 As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
