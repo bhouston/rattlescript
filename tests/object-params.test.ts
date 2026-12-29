@@ -91,7 +91,7 @@ test('a function parameter could change the object', async () => {
 
 const changed = 'is changed here, but a checked function can only read it';
 test.each([
-  ['an assignment by key', "s['v'] = 1n; return s.v;", changed],
+  ['an assignment by calculated key', "const k = 'v'; s[k] = 1n; return s.v;", changed],
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
   ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
