@@ -758,6 +758,8 @@ class Execution {
   private quantifierDepth = 0;
   /** Set for a call that `Promise.all` starts. In a callback, `made` has the results, of which the facts hold. */
   private starting?: { name?: string; made?: ArrayValue; facts: Bool[] };
+  /** The values that the generator being checked gives. No `finally` runs before its consumer has one. */
+  private readonly yielded: Exit[] = [];
   /** The variables of the quantifiers and callbacks around the expression. */
   private bounds: Arith[] = [];
   private quantifiers = 0;
@@ -4786,6 +4788,13 @@ class Execution {
       const value = erased ? this.unexecuted(evaluate) : evaluate();
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
+      if (stmt.kind === 'yield') {
+        // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
+        const given = this.ctx.Bool.const('yield' + this.fresh++);
+        this.yielded.push({ path: path.and(given), result: value, env: new Map(env), loc: stmt.loc });
+        path = path.and(given.not());
+        continue;
+      }
       if (stmt.kind === 'return') {
         const [arrays, fields] = [true, false].map((array) =>
           stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
@@ -5160,6 +5169,7 @@ class Execution {
     const inline =
       call &&
       !fn.expanded &&
+      !fn.generator &&
       (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
@@ -5167,7 +5177,10 @@ class Execution {
     // An expanded trusted method has the same field effects as a call through an override contract.
     const methodContract = fn.relies ?? (fn.expanded && fn.trusted);
     const summary =
-      call && (methodContract || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
+      call &&
+      (methodContract ||
+        fn.generator ||
+        (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -5303,6 +5316,8 @@ class Execution {
       ? undefined
       : new Map(fn.body.flatMap((s) => (s.early ? [[s, reached.get(s.early.after!) ?? entry]] : [])));
     const fallthrough = this.executingIn(fn, () => this.block(fn.body, inner, path, exits));
+    // The contract of a generator says nothing about its end. A call never runs its body.
+    if (fn.generator) exits.splice(0, exits.length, ...this.yielded.splice(0));
     this.early = early;
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
@@ -5359,7 +5374,9 @@ class Execution {
     if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
-        message: 'Every permitted input throws, so the postconditions say nothing',
+        message: fn.generator
+          ? 'No permitted input yields a value, so the postconditions say nothing'
+          : 'Every permitted input throws, so the postconditions say nothing',
         formula: path,
         expectSat: true,
         optional: true,

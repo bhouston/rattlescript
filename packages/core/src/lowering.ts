@@ -407,7 +407,7 @@ export class Lowering {
   readonly newArrays = new Set<string>();
   /** The call that each `await` of a local promise waits for. The promise has no value of its own in the IR. */
   readonly localAwaits = new Map<ts.Expression, ts.CallExpression>();
-  /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
+  /** The calls and promises that a `Promise.all` or a `for await` waits for, with what it does with each value. */
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
   bucket?: ts.Identifier;
@@ -975,6 +975,11 @@ export class Lowering {
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
+    if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))
+      fail(
+        node,
+        `${node.getText()} is an async generator. Read its values with for await (const item of ${node.getText()}(...))`,
+      );
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
     return signature;
   }
