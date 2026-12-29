@@ -107,18 +107,19 @@ The report reads as follows:
 
 ## 6. Strengthen the contract
 
-`--review` asks whether a much simpler function would also pass.
+`--review` asks whether the contract allows two different results for one input, and whether a much simpler function would also pass.
 
 ```text
 $ vsc check --review pages.js
-✓ pageCount
+✓ pageCount   loose
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
-  pageCount: return items — allowed (differs from implementation)
-4 alternative returns checked
+    items = 0, perPage = 1 allows both 0 and 1
+    return items is allowed
+1 verified: 1 loose
 1 verified, 0 diagnostics
 ```
 
-A function that returns `items`, one page per item, satisfies the contract. Add a second promise below the first: if there is a last page, the pages before it must not already hold everything.
+For an empty list, the contract allows no page and one page. A function that returns `items`, one page per item, satisfies it too. Add a second promise below the first: if there is a last page, the pages before it must not already hold everything.
 
 ```text
  * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
@@ -141,13 +142,13 @@ return Math.ceil(items / perPage);
 
 ```text
 $ vsc check --review pages.js
-✓ pageCount
+✓ pageCount   exact
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
-4 alternative returns checked
+1 verified: 1 exact
 1 verified, 0 diagnostics
 ```
 
-Both promises hold for every permitted `items` and `perPage`, and none of the simple replacements pass. The review tries only a few replacements, so a clean review does not prove a contract complete.
+Both promises hold for every permitted `items` and `perPage`, and `exact` says that no other result satisfies them. Whether they state the right rule is still for you to decide. See [how to read the review](ai-agents.md#review-the-contract).
 
 While you edit, `vsc check --watch pages.js` checks again after each save, or [set up your editor](editor.md) to see failures as you type.
 
@@ -226,7 +227,7 @@ The repository also has an action that installs the CLI, runs the check and repo
     minimum-coverage: 80
 ```
 
-The action writes a job summary and four outputs, which you read as `${{ steps.verify.outputs.coverage }}`, for example.
+The action writes a job summary and these outputs, which you read as `${{ steps.verify.outputs.coverage }}`, for example.
 
 | Output     | Meaning                                                                                       |
 | ---------- | --------------------------------------------------------------------------------------------- |
@@ -234,6 +235,8 @@ The action writes a job summary and four outputs, which you read as `${{ steps.v
 | `verified` | The subset that passed. A function can pass built-in checks without an explicit postcondition |
 | `trusted`  | Functions whose contracts were assumed                                                        |
 | `coverage` | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
+
+With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status.
 
 Details:
 

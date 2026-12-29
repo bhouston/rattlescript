@@ -97,6 +97,7 @@ test('skips contract review on synthetic isolated method results', async () => {
     verified: ['A.get'],
     diagnostics: [],
     review: [],
+    strength: [{ file: path, name: 'A.get', status: 'unsupported', restated: false, preconditions: 0 }],
   });
 });
 

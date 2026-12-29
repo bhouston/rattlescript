@@ -29,6 +29,7 @@ import {
   strip,
   type Inner,
 } from './inner-functions.js';
+import { isVoidZero } from './scopes.js';
 
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
@@ -645,7 +646,8 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     ts.isNoSubstitutionTemplateLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword ||
-    node.kind === ts.SyntaxKind.NullKeyword
+    node.kind === ts.SyntaxKind.NullKeyword ||
+    isVoidZero(node)
   )
     return;
   if (ts.isIdentifier(node)) {

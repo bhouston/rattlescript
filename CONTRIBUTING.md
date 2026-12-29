@@ -71,7 +71,7 @@ pnpm check:core
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). On every push to `main`, [CI](.github/workflows/ci.yml) measures coverage and updates the badge in the README. It reports coverage below the thresholds without failing.
+Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Add `--ref <branch>` to measure a branch.
 
 Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 

@@ -8,7 +8,7 @@ The function met its stated guarantees for every permitted input, in the verifie
 
 Four things limit what that tells you:
 
-- **Only what the contract states.** A function with no postconditions can pass the built-in checks without establishing its intended result. Try [`vsc check --review`](ai-agents.md#review-the-contract) to see whether a simpler, wrong answer would also pass.
+- **Only what the contract states.** A function with no postconditions can pass the built-in checks without establishing its intended result. Try [`vsc check --review`](ai-agents.md#review-the-contract) to see whether the contract allows more than one result.
 - **Normal returns.** Postconditions are checked for every normal return. A contract cannot say when a function throws, or what holds then. The JSON report lists [possible throws](supported/statements.md#functions-that-throw) under `mayThrow`. For an [async function](supported/async.md), the postconditions describe the value that its promise is fulfilled with, and a rejection is a throw. VerifyScript does not check cancellation, or that a promise ever settles. Stack, time and memory limits are outside the model.
 - **Assumptions.** Contracts of packages, of the built-in contract packs and of functions with `@trusted` are assumed and not checked. So are the points under [what you still have to trust](#what-you-still-have-to-trust). Run `vsc check --assumptions` to list the declarations that a proof can depend on.
 - **Callers that are not checked.** Contracts in comments add no checks at run time. Code that VerifyScript does not check must pass arguments of the declared types that satisfy each `@requires`. Test input from users, files and the network, or let [`--checked-exports`](jsdoc.md#check-calls-at-run-time) write a copy with runtime checks.
@@ -30,7 +30,7 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 
 | Area           | Checked                                                                                                      | Details                                                            |
 | -------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Functions      | Named functions, top-level `const` arrows, async functions, parameter defaults, recursion                    | [Functions](supported/functions.md), [async](supported/async.md)   |
+| Functions      | Named functions, top-level arrow functions, async functions, parameter defaults, recursion                   | [Functions](supported/functions.md), [async](supported/async.md)   |
 | Statements     | `const`, `let`, `var`, assignments, branches, ternaries, short-circuit logic, `throw`, `try`                 | [Statements](supported/statements.md)                              |
 | Loops          | `while`, counted `for`, `for...of` over a readonly array, unlabeled `break` and `continue`                   | [Loops](vts/loops.md)                                              |
 | Numbers        | `number` with fractions, infinities, NaN and both signed zeros; `int` for safe integers; `bigint`            | [Numbers](numbers.md)                                              |
@@ -45,7 +45,7 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 **How unsupported code is reported**
 
 - Unsupported syntax inside one function is reported at that function, and the other functions in the module are still checked. A caller that relies on the unsupported function, including any member of its mutual recursion group, is rejected.
-- Named top-level `const` arrows, [rejected methods](classes/rejected.md#when-a-method-is-rejected), classes with methods but without contracts, namespaces and statements are reported individually in the same way.
+- Named top-level arrow functions, [rejected methods](classes/rejected.md#when-a-method-is-rejected), classes with methods but without contracts, namespaces and statements are reported individually in the same way.
 - Top-level values, types and enums that no checked function uses are [not reported](supported/files.md#code-that-is-not-checked).
 - Unsupported imports, refinement aliases, duplicate functions, `eval`, TypeScript errors, parse and JSDoc errors reject the whole module and every module connected to it by relative imports. So do unsupported declarations in a `.vts` file.
 - `--fail-fast` on `check` or `build`, or `{ failFast: true }` in the API, rejects the whole module at the first unsupported function.

@@ -13,6 +13,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                                        |
 | `++` and `--` as values             | Partial     | [At the start of a `while` condition](../vts/loops.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](../vts/loops.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
+| `x = v` as a value                  | Partial     | [Where the statement always runs it](#assignments-as-values), as in `Number.isFinite(x = +x)`.                                                                                                                                      |
 | `break`, `continue`                 | Supported   | [Labels](older-javascript.md#labels-and-the-comma-operator) are rejected.                                                                                                                                                           |
 | `for...in`                          | Unsupported | [On purpose](older-javascript.md#for-in). Use `for...of` over [`Object.keys(o)`](../vts/records.md#visit-the-keys-of-an-object) or a readonly array, or a counted loop.                                                             |
 | `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](../classes.md#check-class-methods-in-isolation).                                                                                                            |
@@ -20,7 +21,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                                                 |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](../tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
-| Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                                                                                                                         |
+| Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                                                                                                                      |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
@@ -45,12 +46,12 @@ export function limit(n: number): number {
 - `a && b` and `a || b` give one of the operands. With operands of different types, such as a string and a number, the value is a [union](values.md#unions-of-scalar-types) of both.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type.
-- A [record parameter that can be missing](../vts/records.md#pass-a-record-that-can-be-missing) works as a condition if no string, number or `false` fits its type.
+- The name of a record, such as a parameter, works as a condition if no string, number or `false` fits its type. It is always true, unless the record [can be missing](../vts/records.md#pass-a-record-that-can-be-missing). So `p && p.x` has the value `p.x` for a record that is always there, and `p == null` is false.
 
 **Limits.**
 
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
-- Other records, objects, values of a [type parameter](generics.md) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
+- A record in a field that cannot be missing, as in `if (p.inner)`, other objects, values of a [type parameter](generics.md) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 - `xs || other` with an array, `Map` or `Set` is rejected.
 - `n && 1` with `n: number` can be `NaN`, although TypeScript gives it the type `0 | 1`. It is accepted in calculations, where a `number` is wanted, and as an argument or a result of type [`0 | 1`](values.md#literal-types), where the proof has to exclude `NaN`. Elsewhere it is an error, as in an assignment. With `n: int` there is no `NaN`. The same goes for a left operand of a [type parameter](generics.md) or of a type such as `Uppercase<string>`.
 
@@ -219,6 +220,30 @@ A statement such as `console.warn('Invalid count', count)` checks each argument.
 - Printing an object can run user code, so pass the fields you need.
 - The verifier assumes the standard host console. Output may throw and does not change program values.
 - Isolated JavaScript includes the logging declarations. In a TypeScript project, include the platform types that declare the console.
+
+## Assignments as values
+
+An assignment to a `let` local or a parameter can be part of a larger expression.
+
+```js
+/**
+ * @param {float64} value
+ * @returns {float64}
+ * @ensures Number.isFinite(result)
+ */
+export function finite(value) {
+  return Number.isFinite((value = +value)) ? value : 0;
+}
+```
+
+It is checked as `value = +value` before the statement, so everything after it reads the new value. In `@ensures`, a parameter still means the value that the caller passed.
+
+**Limits.**
+
+- The assignment has to be in a `return`, an expression statement, an `if` condition or the first variable of a declaration, and the statement always has to run it. In the right operand of `&&`, `||` or `??`, a branch of `?:`, a loop condition, a callback or a contract, it is rejected.
+- Whatever JavaScript evaluates before it in the statement can only be a name or a constant, and cannot read the variable. So `f(x, x = 1)` and `g() + (x = 1)` are rejected.
+- The value is a string, a number, a boolean, another scalar or a `Date`. An array, an object, a `Map` or a `Set` needs a statement of its own, with the [rules for its type](../vts/collections.md).
+- Elsewhere, write the assignment in its own statement. `++` and compound assignments such as `+=` have [their own places](../vts/loops.md#update-a-counter-in-an-index).
 
 ## Powers of constants
 

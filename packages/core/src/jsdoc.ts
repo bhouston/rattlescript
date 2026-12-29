@@ -38,7 +38,7 @@ import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
-import { constArrow, implementation, overloaded } from './module-scope.js';
+import { boundArrow, implementation, overloaded } from './module-scope.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
@@ -176,7 +176,7 @@ function trustedProblems(source: ts.SourceFile, reject: (offset: number, message
     ts.isClassDeclaration(s) && s.name ? s.members.filter(ts.isMethodDeclaration) : [s],
   );
   for (const node of candidates) {
-    const fn = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) ? node : constArrow(node)?.fn;
+    const fn = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) ? node : boundArrow(node)?.fn;
     if (!fn || !trustedBody(node)) continue;
     const tags = ts.getJSDocTags(node);
     const own = tags.filter(({ tagName }) => tagName.text === 'trusted').map((tag) => tag.getStart());
@@ -481,7 +481,7 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
   if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
   let chars: string[] | undefined;
   for (const statement of source.statements) {
-    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !constArrow(statement)) continue;
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
     for (const tag of ts.getJSDocTags(statement)) {
       const word = tag.tagName;
       if (!/^(?:requires|ensures)$/i.test(word.text)) continue;
@@ -655,7 +655,7 @@ export function annotate(
   }
   if (!unbound.size) return rejected();
   const functions = source.statements.flatMap((node): Contracted[] => {
-    const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (constArrow(node) ?? {});
+    const { name, fn } = ts.isFunctionDeclaration(node) ? { name: node.name, fn: node } : (boundArrow(node) ?? {});
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
   for (const { node, fn } of functions) {

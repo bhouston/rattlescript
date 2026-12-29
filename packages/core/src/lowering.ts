@@ -5,6 +5,7 @@ import {
   declared,
   generic,
   allKinds,
+  canBeFalse,
   isAny,
   literalValues,
   nilOf,
@@ -36,13 +37,14 @@ import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
 import { bindings, parameterKey, presentType, whenThere } from './records.js';
-import { listedValues } from './string-tokens.js';
+import { booleanOrLiterals, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 import { isAsync, resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
+import { isVoidZero } from './scopes.js';
 
 /**
  * What surrounds an expression, which decides what the expression may contain. A nested expression
@@ -92,17 +94,25 @@ export interface Use {
 }
 
 /**
- * Whether an expression names an array, a Map or a Set. It is true as a condition and equals neither null nor undefined.
- * A record is left out, because TypeScript accepts the false value '' for a type such as { length: number }.
+ * Whether an expression names an array, a Map, a Set or a record that is always there. It equals neither null nor
+ * undefined, and it is true as a condition. With `condition`, a record needs a type that no false value has.
  */
-export function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
-  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope);
+export function neverMissing(lowering: Lowering, node: ts.Expression, scope: Scope, condition = false): boolean {
+  if (ts.isParenthesizedExpression(node)) return neverMissing(lowering, node.expression, scope, condition);
   if (!ts.isIdentifier(node)) return false;
   const { checker, recordParams } = lowering;
   const nil = nilOf(checker.getTypeAtLocation(node));
   if (nil.null || nil.undefined || lowering.missing(node)) return false;
   const sort = scope.get(lowering.nameOf(node));
-  return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
+  if (isArray(sort) || isCollection(sort)) return true;
+  const symbol = checker.getSymbolAtLocation(node)!;
+  const path = recordParams.get(symbol);
+  if (!path || path.array) return !!path;
+  // The checker can have narrowed the type here. An element can be outside its array.
+  const type = checker.getTypeOfSymbol(symbol);
+  const missing = nilOf(type);
+  if (path.nil || path.optional || path.when || path.index || missing.null || missing.undefined) return false;
+  return typeof path.sort !== 'string' && !(condition && canBeFalse(type, checker));
 }
 
 /** Evaluate a value that `body` uses several times once. */
@@ -115,14 +125,15 @@ export function once(lowering: Lowering, value: Typed, body: (value: Typed) => T
   return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
-/** Whether a name is the global undefined, which has no declaration. */
+/** Whether an expression is `void 0` or the global undefined, which has no declaration. */
 export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
   ts.isParenthesizedExpression(node)
     ? isUndefined(lowering, node.expression, scope)
-    : ts.isIdentifier(node) &&
-      node.text === 'undefined' &&
-      !lowering.checker.getSymbolAtLocation(node)?.declarations?.length &&
-      !scope.has('#undefined');
+    : isVoidZero(node) ||
+      (ts.isIdentifier(node) &&
+        node.text === 'undefined' &&
+        !lowering.checker.getSymbolAtLocation(node)?.declarations?.length &&
+        !scope.has('#undefined'));
 
 /** Whether a call stands for a clause in a comment or a .vts file, which runs no code. */
 export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__verifyscript_');
@@ -971,7 +982,7 @@ export class Lowering {
     const array = arrayType(type, this.checker);
     const numericType =
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
-      (this.fn.heap ? listedValues(type) : this.listed(type, isArray(sort)));
+      (this.fn.heap ? (listedValues(type) ?? booleanOrLiterals(type)) : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
         numericType,
@@ -1033,7 +1044,7 @@ export class Lowering {
         'TypeScript finds that no value can get here, which the checker does not prove. If that is right, write a throw here',
       );
     const integer = sortParts(value.sort).base === 'number';
-    refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope));
+    refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope, true));
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;

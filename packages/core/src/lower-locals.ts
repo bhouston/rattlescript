@@ -318,6 +318,7 @@ export function assign(
     let rhs: ts.Expression = assignment;
     while (
       ts.isBinaryExpression(rhs) &&
+      !lowering.updates.has(rhs) &&
       rhs.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       ts.isIdentifier(rhs.left) &&
       lowering.unset.has(lowering.irName(rhs.left))

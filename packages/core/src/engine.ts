@@ -16,7 +16,8 @@ import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
 import { LoopLimits } from './loop-limits.js';
-import { reviewFunction, type ReviewCase } from './review.js';
+import { contractStrength, reviewFunction, type Review } from './review.js';
+import type { ContractSummary } from './verify.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
@@ -697,6 +698,7 @@ class Execution {
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
   /** Whether this is the test of a loop. */
@@ -809,12 +811,20 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort)) return this.symbol(this.termSort(sort), name);
+          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm;
+          return term as NullableTerm | UnknownTerm;
         },
         same: (a, b) => {
+          // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.
+          if (a.sort === 'unknown' && b.sort === 'unknown')
+            return this.ctx.And(
+              a.tag.eq(b.tag),
+              a.identity!.eq(b.identity!),
+              ...Object.entries(a.views).map(([tag, view]) => same(view, b.views[tag]!)),
+            );
+          if (a.sort === 'unknown' || b.sort === 'unknown') throw new Error('Incompatible field types');
           if (a.sort !== 'nullable' && b.sort !== 'nullable') return same(a, b);
           if (a.sort !== 'nullable' || b.sort !== 'nullable' || a.type !== b.type || !a.value || !b.value)
             throw new Error('Incompatible field types');
@@ -832,7 +842,7 @@ class Execution {
             if (field.arrayLength) facts.push(minusZero(value).not());
           }
           const loc = { file: '', line: 0, column: 0 };
-          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
+          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
@@ -3304,6 +3314,15 @@ class Execution {
             return bool(e.op === '===' ? rest.zeroCondition : rest.zeroCondition.not());
           const own = equalsSource(e.op, a, b);
           if (own) return bool(own);
+          if (e.op === '===' || e.op === '!==' || e.op === 'is') {
+            const [value, literal] = fp.constant(b.z) === 0 ? [a.z, b.z] : [b.z, a.z];
+            const known = fp.constant(literal) === 0 ? fp.zeroTest(value, this.zeroTests.inputs) : undefined;
+            if (known && e.op === 'is') {
+              const minus = Object.is(fp.constant(literal), -0);
+              this.zeroTests.tests.push([a.z.eq(b.z), minus ? known.minus : known.zero.and(known.minus.not())]);
+            } else if (known)
+              this.zeroTests.tests.push([value.isZero(), known.zero], [fp.compare('===', a.z, b.z)!, known.zero]);
+          }
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
           if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
@@ -4471,7 +4490,7 @@ class Execution {
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
-        if (map?.sort !== 'field' || value.sort === 'unknown' || !this.fits(value, field.sort))
+        if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
@@ -5451,6 +5470,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      zeroTests,
       universals,
       free,
       parsed,
@@ -5470,6 +5490,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      zeroTests,
       relaxFacts: this.relaxFacts,
       limits,
       eager: this.eager && limits.length > 0,
@@ -5708,7 +5729,7 @@ async function solveAlone(
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
-    review?: ReviewCase[];
+    review?: Review & { summarize: (fn: Fn) => ContractSummary };
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
@@ -5742,6 +5763,8 @@ async function solveAlone(
     houdini?: boolean,
     items?: ProofGoal[],
     proof?: ProofTape,
+    /** Assume that each clause has a value, and prove only the postcondition. */
+    defined = false,
   ) => {
     let execution: Execution | undefined;
     let answering: Answering | undefined;
@@ -5762,6 +5785,11 @@ async function solveAlone(
       execution.integers.allowed = integers;
       settings.clauseGoals?.delete(fn);
       const problem = execution.build(fn, !!items, usesWords(fn));
+      if (defined)
+        problem.queries = problem.queries.flatMap((q) => {
+          if (!('formula' in q) || q.kind === 'postcondition') return q;
+          return q.expectSat ? [] : { assume: q.formula.not() };
+        });
       settings.clauseGoals?.set(
         fn,
         problem.queries.flatMap((q) => ('coverage' in q && q.coverage ? [q.coverage.goal] : [])),
@@ -6047,29 +6075,36 @@ async function solveAlone(
   );
   const kept = new Set(functions.flatMap(({ name, overrides }) => (overrides ? name : [])));
   report.verified = report.verified.filter((name) => !kept.has(name) && !broken.includes(name));
-  if (review && !report.diagnostics.length) {
+  if (review) {
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
+    const reported = new Set(report.verified);
     for (const fn of functions) {
+      if (fn.trusted) continue;
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
-      if (
-        fn.trusted ||
-        fn.relies ||
-        fn.overrides ||
-        raises.has(fn.name) ||
-        (options.methodNames && declaredName(fn.name).includes('$'))
-      )
-        continue;
+      const covered =
+        !fn.relies &&
+        !fn.overrides &&
+        !raises.has(fn.name) &&
+        !(options.methodNames && declaredName(fn.name).includes('$'));
       limits = limited.has(fn.name) ? limited : undefined;
-      const cases = await reviewFunction(fn, async (variant) => {
+      const check = async (variant: Fn, uniqueness = false) => {
         try {
-          return await either(async () => (await execute(variant, options)).diagnostic);
+          simplify = undefined;
+          const failure = await either(
+            async () => (await execute(variant, options, false, undefined, undefined, uniqueness)).diagnostic,
+          );
+          return failure && uniqueness ? await simplest(failure) : failure;
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
         }
-      });
-      review.push(...cases);
+      };
+      if (covered && !report.diagnostics.length) review.cases.push(...(await reviewFunction(fn, check)));
+      if (!reported.has(fn.name)) continue;
+      const { strength, cases } = await contractStrength(fn, review.summarize(fn), covered, check, review.changes);
+      review.strength.push(strength);
+      review.cases.push(...cases);
     }
   }
   return report;

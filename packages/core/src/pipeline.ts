@@ -43,7 +43,7 @@ import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
-import type { ReviewCase } from './review.js';
+import type { Review } from './review.js';
 import {
   declaredName,
   displayName,
@@ -53,7 +53,7 @@ import {
   type Location,
   type ProofDiagnostic,
 } from './ir.js';
-import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
+import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, ContractSummary, Evidence, Options, Output } from './verify.js';
 
@@ -64,7 +64,7 @@ interface Collectors {
   clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
-  review?: ReviewCase[];
+  review?: Review;
   assumptions?: Assumptions[];
   evidence?: Evidence[];
   replay?: Map<Diagnostic, ReturnType<typeof replayPlan>>;
@@ -276,7 +276,7 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
 // comment declares counts for the whole file.
 function functionOf(source: ts.SourceFile, position: number) {
   const found = source.statements.find((s) => s.pos <= position && position < s.end);
-  if (!found || !(ts.isFunctionDeclaration(found) || constArrow(found))) return;
+  if (!found || !(ts.isFunctionDeclaration(found) || boundArrow(found))) return;
   const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
   const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
   return position >= (doc ?? found).getStart() && !declares ? found : undefined;
@@ -474,7 +474,7 @@ function stoppedFunctions(
     const source = rejected ?? program.getSourceFile(file);
     if (!source) return [];
     return source.statements.flatMap((node) => {
-      const name = ts.isFunctionDeclaration(node) ? node.body && node.name : constArrow(node)?.name;
+      const name = ts.isFunctionDeclaration(node) ? node.body && node.name : boundArrow(node)?.name;
       if (!name || !(hasContractTag(node) || (!rejected && contracted(node, checker)))) return [];
       const at = { ...location(name), file };
       const [first, last] = [node.getStart(source, true), node.end].map(
@@ -740,7 +740,7 @@ async function checkGroup(
   config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides).length);
   const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
-    review,
+    review: review && { ...review, summarize },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,
@@ -1542,7 +1542,7 @@ export async function analyze(
   const tags = found.tagWarnings;
   if (!checked) return { verified, diagnostics, ...stopped, ...(tags.length && { warnings: tags }), outputs: [] };
   const { loaded } = checked;
-  for (const item of review ?? [])
+  for (const item of review ? [...review.cases, ...review.strength] : [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
   const patched = new Set(checked.groups.flatMap(({ patchedClasses }) => patchedClasses));
   const files = checked.groups.flatMap((group) => group.files);

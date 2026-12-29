@@ -337,7 +337,12 @@ test('contracts on the type, let and satisfies', async () => {
   const record =
     '/** @ensures result > x */\ntype G = (x: bigint) => bigint;\nexport type F = (x: bigint, g?: G) => bigint;';
   expect((await check(f('F'), 'ts', record)).verified).toEqual(['f']);
-  expect((await check(`export let f: (x: bigint) => bigint = (x) => x;${beside}`)).verified).toEqual(['g']);
+  const mutable = `/** @ensures result === x */\nexport let f: (x: bigint) => bigint = (x) => x;${beside}`;
+  expect(await check(mutable)).toEqual(ok('f', 'g'));
+  expect((await check(mutable.replace('result === x', 'result > x'))).messages).toEqual(['Postcondition failed']);
+  const replaced = await check(`${mutable}\nexport function set(): void { f = (x) => x + 1n; }`);
+  expect(replaced.verified).toEqual(['g']);
+  expect(replaced.messages).toContainEqual(expect.stringContaining('The top-level let f is assigned again'));
   const satisfies = `/** @satisfies {(x: bigint) => bigint} */\nexport const f = (x) => x;${beside}`;
   expect(await check(satisfies.replace('g(): bigint', 'g()'), 'js')).toEqual({
     verified: ['g'],

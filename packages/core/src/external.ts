@@ -6,6 +6,7 @@ import { convert, scalar, type Typed } from './scalar.js';
 import type { ArraySort, Expr, Location, Sort } from './ir.js';
 import type { Library } from './library.js';
 import type { TrustedDeclaration } from './assumptions.js';
+import { isVoidZero } from './scopes.js';
 
 export interface ExternalMethod {
   name: string;
@@ -97,8 +98,7 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
       if (
         ts.isBinaryExpression(node) &&
         /^[!=]==$/.test(node.operatorToken.getText()) &&
-        ts.isIdentifier(node.right) &&
-        node.right.text === 'undefined'
+        (isVoidZero(node.right) || (ts.isIdentifier(node.right) && node.right.text === 'undefined'))
       ) {
         const key = ts.isIdentifier(node.left) ? node.left.text : '';
         if (!params.some((p) => p.name === key && p.optional))

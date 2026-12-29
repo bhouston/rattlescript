@@ -1,0 +1,92 @@
+name: coverage
+
+# Run by hand. Runs the whole test suite with coverage and fails below the thresholds in vitest.config.ts.
+# On the default branch it also publishes the badge.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Tests run about a third slower with coverage, so they get twice the time.
+      # The thresholds apply to the merged report, not to a single shard.
+      - run: >-
+          pnpm exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default --reporter=github-actions --reporter=blob
+          --testTimeout=120000 --coverage --coverage.reporter=json-summary
+          --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blob-${{ matrix.shard }}
+          path: .vitest/blob/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  report:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lines: ${{ steps.summary.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: blob-*
+          path: .vitest/blob/
+          merge-multiple: true
+      - run: pnpm exec vitest run --merge-reports --coverage
+      - id: summary
+        if: ${{ !cancelled() }}
+        run: |
+          jq -er '.total | "lines=\(.lines.pct)"' coverage/coverage-summary.json >> "$GITHUB_OUTPUT"
+          jq -r '.total | "### Test coverage\n\n| Lines | Statements | Functions | Branches |\n|---|---|---|---|\n| \(.lines.pct)% | \(.statements.pct)% | \(.functions.pct)% | \(.branches.pct)% |"' coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: coverage/lcov-report/
+
+  # Shows the measured value even when it is below the thresholds. A failed test leaves the previous badge in place.
+  badge:
+    needs: report
+    if: ${{ !cancelled() && needs.report.outputs.lines && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    # The self-verification workflow updates the same branch.
+    concurrency:
+      group: publish-badge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: badge
+      - uses: ./badge
+        with:
+          coverage: ${{ needs.report.outputs.lines }}
+          label: Test line coverage
+          file: coverage.svg

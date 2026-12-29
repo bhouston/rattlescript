@@ -92,14 +92,14 @@ import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
 import { whenThere, fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
-import { isGlobal } from './scopes.js';
+import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
-import { checkStringField, listedValues, stringDefault } from './string-tokens.js';
+import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { validLoopCount, validMatrixIndex } from './verified-es.js';
@@ -565,6 +565,8 @@ function lowerWith(
     if (node.kind === ts.SyntaxKind.BigIntKeyword) return { sort: 'bigint' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
+    const mixed = booleanOrLiterals(node);
+    if (mixed) return { sort: 'unknown', refinement: mixed };
     const element = numberElement(node);
     if (element) return numberArray(element, node);
     // The name of a class that is not found can be that of a number, or of another type with null.
@@ -1526,7 +1528,7 @@ function lowerWith(
           ? 'number'
           : returnsVoid || fields
             ? 'boolean'
-            : returned && !missing && result?.sort !== 'object'
+            : returned && !missing && result?.sort !== 'object' && result?.sort !== 'unknown'
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
       ...(fields && { fields }),
@@ -2328,7 +2330,8 @@ function lowerWith(
     const nullLocals = new Set<ts.Symbol>();
     const isNullLocal = (node: ts.Node) => ts.isIdentifier(node) && nullLocals.has(checker.getSymbolAtLocation(node)!);
     const isUndefined = (node: ts.Node) =>
-      ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length;
+      isVoidZero(node) ||
+      (ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length);
 
     /**
      * Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value.
@@ -2336,7 +2339,7 @@ function lowerWith(
      */
     function compareUndefined(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean | undefined {
       if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope, mode);
-      if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.right)) return;
+      if (!ts.isBinaryExpression(node)) return;
       const { left, operatorToken, right } = node;
       if (!isUndefined(right)) return;
       if (lowering.missing(left)) return;
@@ -2795,7 +2798,10 @@ function lowerWith(
         const { name } = param;
         const arg = supplied?.[i];
         const initializer = defaultOf(target, param);
-        const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
+        const omitted =
+          !arg ||
+          isVoidZero(arg) ||
+          (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
         const nil = !initializer && annotated(target, param)?.declared?.nil;
         if (omitted && (optionalScalar(param) || nil === 'undefined')) return { omitted };
         const written =
@@ -3163,7 +3169,8 @@ function lowerWith(
       }
       for (const { key, declared, id } of places.toReversed()) {
         statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
-        const domain = declared.refinement && numericRefinement(declared.refinement, '#stored' + id, loc, false);
+        const { sort, refinement } = declared;
+        const domain = refinement && numericRefinement(refinement, '#stored' + id, loc, false, sort);
         if (domain) statements.push({ kind: 'assert', expr: domain, refinement: declared.refinement!, loc });
         statements.push({ kind: 'write', object: name(id, '#owner'), field: key, value: name(id, '#stored'), loc });
       }

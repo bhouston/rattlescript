@@ -14,7 +14,7 @@ import type ts from 'typescript';
 import { declarationFile, javascriptFile } from './extensions.js';
 import { analyze } from './pipeline.js';
 import type { GoalEvidence } from './answer.js';
-import type { ReviewCase } from './review.js';
+import type { ContractStrength, Review, ReviewCase } from './review.js';
 import type { Location, ProofDiagnostic, Report } from './ir.js';
 export type { GoalEvidence } from './answer.js';
 /** Proof inputs and successful solver queries for one verified function. */
@@ -23,7 +23,7 @@ export type Evidence = Assumptions & {
   goals: GoalEvidence[];
 };
 export type { Assumptions } from './assumptions.js';
-export type { ReviewCase } from './review.js';
+export type { ContractStrength, ReviewCase } from './review.js';
 export type { Diagnostic, Report } from './ir.js';
 
 /** One attempt to resolve a proof query, reported through Options.onQuery. */
@@ -332,20 +332,34 @@ export function createVerificationSession() {
 export interface ReviewReport extends Report {
   /** One outcome per candidate replacement tried. */
   review: ReviewCase[];
+  /** Whether the contract of each verified function determines its result. */
+  strength: ContractStrength[];
+}
+
+/** Settings of {@link reviewContracts}. */
+export interface ReviewOptions {
+  /** Also make up to 20 small changes, one at a time, to each body whose contract is not exact. */
+  changes?: boolean;
 }
 
 /**
- * Look for alternative return values that satisfy the same guarantees.
+ * Measure how much each verified contract says about the result, and look for alternative return values that satisfy
+ * the same guarantees.
  *
  * @param paths - Source files accepted by {@link verify}.
  * @param config - Verification settings.
- * @returns The verification report and a `review` array of {@link ReviewCase} results.
- * An allowed replacement can reveal a missing guarantee. The candidate set is finite.
+ * @param options - What else to try.
+ * @returns The verification report, a `review` array of {@link ReviewCase} results and a {@link ContractStrength} for
+ * each verified function. An allowed replacement can reveal a missing guarantee. The candidate set is finite.
  */
-export async function reviewContracts(paths: string[], config: Options = {}): Promise<ReviewReport> {
-  const review: ReviewCase[] = [];
+export async function reviewContracts(
+  paths: string[],
+  config: Options = {},
+  { changes }: ReviewOptions = {},
+): Promise<ReviewReport> {
+  const review: Review = { cases: [], strength: [], changes };
   const { outputs: _, ...report } = await analyze(paths, false, config, { review });
-  return { ...report, review };
+  return { ...report, review: review.cases, strength: review.strength };
 }
 
 /** Result of {@link verifyWithTests}. */

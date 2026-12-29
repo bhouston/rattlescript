@@ -43,7 +43,7 @@ This page says what each package and each module of the verifier does, and where
 | Classes and methods        | `isolated`, `methods`, `accessors`, `ts-classes`, `field-access`, `scratch`, `null-guard`, `component-switch`, `notifications`, `string-tokens`, `method-lowering`, `method-source`, `class-types`, `subclasses`         | Resolve the classes, fields and methods of a file, and lower a method with the objects it uses                            |
 | Output                     | `emit`, `contract-docs`, `guards`                                                                                                                                                                                        | Compiled modules with their contracts, and runtime guards                                                                 |
 | Runtime property tests     | `generated-inputs`, `model-commands`, `promise-order`                                                                                                                                                                    | Generate inputs, compare a model to an implementation and replay controlled promise orders in trusted tests               |
-| Tools on top of a check    | `replay`, `replay-shrink`, `regression`, `method-replay`, `review`, `properties`, `suggest-annotations`, `suggest-contracts`, `loop-proof`                                                                               | Replay counterexamples, generate tests, review and suggest contracts, and check loop proofs from a separate file          |
+| Tools on top of a check    | `replay`, `replay-shrink`, `regression`, `method-replay`, `review`, `properties`, `suggest-annotations`, `suggest-contracts`, `loop-proof`                                                                               | Replay counterexamples, generate tests, measure and suggest contracts, and check loop proofs from a separate file         |
 | Separate checkers          | `bounds`, `typed-view`                                                                                                                                                                                                   | Self-contained APIs that do not use the pipeline                                                                          |
 | Checked helpers            | `verified-*`, `self-*`                                                                                                                                                                                                   | Small production helpers whose contracts VerifyScript checks in CI, and the types that this check needs                   |
 
@@ -53,21 +53,22 @@ The [contract packs](https://github.com/bhouston/verifyscript/tree/main/packages
 
 Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each function, which lowers the contract and the body. `statement` and `expression` lower the simple forms and pass every other form to the module of its feature:
 
-| Module                           | What it lowers                                                                 |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `lower-loops`                    | Loops                                                                          |
-| `lower-switch`                   | `switch`                                                                       |
-| `lower-locals`                   | Declarations and assignments                                                   |
-| `lower-arrays`                   | Arrays and their callbacks                                                     |
-| `lower-collections`              | `Map` and `Set`                                                                |
-| `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                               |
-| `lower-records`, `lower-objects` | Records, and objects of a library                                              |
-| `lower-matches`                  | The iterator of `matchAll`, as the text that it has not searched yet           |
-| `lower-dates`                    | `Date`                                                                         |
-| `lower-calls`                    | Calls                                                                          |
-| `lower-await`                    | Async functions. A promise parameter is a function without arguments in the IR |
-| `lower-unknown`                  | `typeof`, `instanceof` and casts                                               |
-| `local-functions`                | A function inside a function, or one that a call passes                        |
+| Module                           | What it lowers                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------ |
+| `lower-loops`                    | Loops                                                                                |
+| `lower-switch`                   | `switch`                                                                             |
+| `lower-locals`                   | Declarations and assignments                                                         |
+| `lower-updates`                  | `++`, `--` and assignments used as values, which run before or after their statement |
+| `lower-arrays`                   | Arrays and their callbacks                                                           |
+| `lower-collections`              | `Map` and `Set`                                                                      |
+| `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                                     |
+| `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
+| `lower-matches`                  | The iterator of `matchAll`, as the text that it has not searched yet                 |
+| `lower-dates`                    | `Date`                                                                               |
+| `lower-calls`                    | Calls                                                                                |
+| `lower-await`                    | Async functions. A promise parameter is a function without arguments in the IR       |
+| `lower-unknown`                  | `typeof`, `instanceof` and casts                                                     |
+| `local-functions`                | A function inside a function, or one that a call passes                              |
 
 These functions take the `Lowering` of the current function, defined in `lowering.ts`. It holds the names, locals and other state that the features share, and they lower a nested expression through it. A `Mode` passed with each expression says whether it is in a contract, an assertion, a loop test, a quantifier or an array callback, and so what it may contain.
 
@@ -82,6 +83,8 @@ In `engine.ts`, start at `solve` near the end, then read `build`, `invoke`, `blo
 | Can be missing   | `Nullable`, as in `number\|null` | A `NullableTerm`: a flag for `null`, a flag for `undefined`, and the value                                                  |
 | `unknown`, `any` | `unknown`                        | An `UnknownTerm`: the number of its type, one view for each scalar type, and an identity for symbols, functions and objects |
 | A type parameter | `Generic`, as in `<T>`           | Integer codes that are equal exactly when `Object.is` holds. Nothing converts to or from them                               |
+
+**Unions of scalars.** A type such as `string | number` or `boolean | 'auto'` has the sort `unknown` too, and its `refinement` lists the members. A field of an object can hold a union of booleans and string literals (`booleanOrLiterals` in `string-tokens.ts`).
 
 **Missing values.** `expr` rejects a `NullableTerm`, so a form that does not handle one cannot read its value by mistake. A `convert` to the plain sort proves that the value is there. A nullable field of an object has the same states, but the heap holds only plain values, so `method-lowering.ts` keeps them in a hidden integer field beside the value.
 

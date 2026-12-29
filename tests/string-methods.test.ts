@@ -456,6 +456,73 @@ export function url(id) {
   );
 });
 
+test('an encoded space is %20, which a replacement can turn into a plus sign', async () => {
+  const source = (body: string, ensures: string) =>
+    file(`
+/** @param {string} val
+ * @returns {string}
+ * @ensures ${ensures} */
+export function encode(val) { return encodeURIComponent(val)${body}; }`);
+  const plus = ".replace(/%20/g, '+')";
+  // buildURL of Axios replaces other escapes first, which are not in the escape of a space.
+  for (const body of [plus, `.replace(/%3A/gi, ':').replace(/%24/g, '$')${plus}`]) {
+    const right = await verify([source(body, 'implies(val === " ", result === "+")')]);
+    expect(right).toMatchObject({ verified: ['encode'], diagnostics: [], mayThrow: ['encode'] });
+    const wrong = await verify([source(body, 'implies(val === " ", result === "++")')]);
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.diagnostics).toMatchObject([
+      { message: 'Postcondition failed', line: 4, counterexample: { val: '" "', $result: '"+"' } },
+    ]);
+  }
+  // The escapes of longer texts are not known.
+  const other = await verify([source(plus, 'val === " " || result !== "+"')]);
+  expect(other).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+}, 300_000);
+
+// As for the methods above: the value from Node is proved if the model fixes it, and its negation never is.
+test('the model of encodeURIComponent agrees with Node', async () => {
+  const inputs = [
+    '',
+    ' ',
+    '   ',
+    'a b  c',
+    " -_.!~*'()",
+    '%20',
+    ' %20',
+    '+',
+    ' + ',
+    '%',
+    '"',
+    '\0',
+    '\x7f',
+    '\x80',
+    'é',
+    '\ud83d\ude00 ',
+  ];
+  const thrown = ['\ud83d', ' \ude00', '\ude00\ud83d '];
+  const lines: string[] = [];
+  const proved: string[] = [];
+  const body = "encodeURIComponent(s).replace(/%20/g, '+')";
+  for (const [k, s] of [...inputs, ...thrown].entries()) {
+    const add = (name: string, post: string) =>
+      lines.push(`/** @requires s === ${JSON.stringify(s)}\n * @ensures ${post} */
+export function ${name}${k}(s: string): string { try { return ${body}; } catch { return 'thrown'; } }`);
+    if (thrown.includes(s)) {
+      expect(() => encodeURIComponent(s)).toThrow(URIError);
+      add('wrong', "result !== 'thrown'");
+      continue;
+    }
+    const value = JSON.stringify(encodeURIComponent(s).replaceAll('%20', '+'));
+    add('wrong', `result !== ${value}`);
+    if (!/^([\w.!~*'()-]*|[\0-\x7f])$/.test(s)) continue;
+    add('right', `result === ${value} || result === 'thrown'`);
+    proved.push('right' + k);
+  }
+  const report = await check(lines.join('\n'));
+  expect(report.verified).toEqual(proved);
+  expect(new Set(report.messages)).toEqual(new Set(['Postcondition failed']));
+}, 300_000);
+
 test('an encoder can throw and a catch path needs to meet the postcondition too', async () => {
   const report = await check(`
 /** @ensures !result.includes('#') */

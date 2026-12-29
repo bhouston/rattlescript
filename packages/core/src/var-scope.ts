@@ -1,7 +1,9 @@
+import { basename } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile, relativePath } from './extensions.js';
 import { isNative } from './syntax.js';
-import { fail, findJsx } from './unsupported.js';
+import { bindingsOf, namesOf } from './scopes.js';
+import { fail, findJsx, location } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
 const contracts = '@verifyscript/core';
@@ -134,12 +136,12 @@ const emitted = (d: ts.Declaration) =>
 /**
  * Whether a file is an ES module in every environment. The checker reads each file as one, so TypeScript does not
  * say, and the rewritten contracts import `@verifyscript/core`. In TypeScript, this counts only imports and exports
- * that no compiler leaves out.
+ * that no compiler leaves out. A JavaScript file needs no checker.
  */
-export function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
+export function isModule(file: ts.SourceFile, checker: ts.TypeChecker | undefined) {
   if (/\.m[jt]s$/.test(file.fileName)) return true;
   const typed = !javascriptFile.test(file.fileName);
-  const value = (name: ts.Node) => ts.isIdentifier(name) && declarationsOf(name, checker).some(emitted);
+  const value = (name: ts.Node) => ts.isIdentifier(name) && declarationsOf(name, checker!).some(emitted);
   return file.statements.some((node) => {
     if (ts.isImportDeclaration(node))
       return (node.moduleSpecifier as ts.StringLiteral).text !== contracts && !(typed && node.importClause);
@@ -150,7 +152,7 @@ export function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
       return (
         own &&
         names.some(
-          (name) => !name.isTypeOnly && checker.getExportSpecifierLocalTargetSymbol(name)?.declarations?.some(emitted),
+          (name) => !name.isTypeOnly && checker!.getExportSpecifierLocalTargetSymbol(name)?.declarations?.some(emitted),
         )
       );
     }
@@ -164,6 +166,23 @@ export function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {
       )
     );
   });
+}
+
+/**
+ * Why a top-level `let` could get another value. An importer cannot assign to it, so in a module only the code of its own
+ * file can. A JavaScript file needs no checker, as in an isolated check.
+ */
+export function letProblem(d: ts.VariableDeclaration & { name: ts.Identifier }, checker?: ts.TypeChecker) {
+  const file = d.getSourceFile();
+  const { text } = d.name;
+  const constant = 'Declare it with const';
+  if (!isModule(file, checker))
+    return `A file whose JavaScript has no import or export can run as a script, where other code can change the top-level let ${text}. ${constant}`;
+  const names = namesOf(file);
+  const write = names.get(text)!.find((use) => assigned(use) && bindingsOf(use).includes(d.name));
+  if (write)
+    return `The top-level let ${text} is assigned again at ${basename(file.fileName)}:${location(write).line}, so it can be another function. Remove the assignment and declare it with const`;
+  return names.has('eval') ? `eval could assign to the top-level let ${text}. ${constant}` : undefined;
 }
 
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */

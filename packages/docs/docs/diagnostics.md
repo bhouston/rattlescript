@@ -274,25 +274,36 @@ Use `vsc check --require-clause-coverage` in CI to fail if any proof clause lack
 - The checker makes extra queries to identify guards that cannot hold. If it cannot decide reachability, a proved conditional guarantee remains proved.
 - Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(files, options)` from `@verifyscript/core`. Each entry gives the declaration, source span, kind, optional label, status and individual checks in execution order.
 
-## Check whether a contract permits a simpler implementation
+## Check whether a contract permits another result
 
-`vsc check --review` tries to replace each verified function body with a trivial one and reports the replacements that the contract still allows.
+`vsc check --review` reports whether each verified contract determines the result. It also tries to replace each function body with a trivial one and reports the replacements that the contract still allows.
 
 ```sh
 vsc check --review scan.vts first.vts
 ```
 
-Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/scan.vts) and [first.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+Download [scan.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/scan.vts) and [first.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts) to try this. Both searches verify. `findNonzero` is `loose`: it could always return `items.length`, even when a match exists. `firstNonzero` is `exact`, because it also specifies what must hold before the result. A loose contract is a reason to review it. A deliberately weak contract can be useful.
 
-**Details**
+**Contract strength**
+
+- The solver looks for one permitted input and two different results that both satisfy every `@ensures` clause. If there are none, the contract is `exact`. The function body plays no part in this. A result for which a clause has no value, such as an index out of bounds, does not count.
+- Two NaNs count as the same result, and so do both zeros.
+- An exact contract can state the wrong rule, or permit very few inputs. The report shows the number of preconditions below the status.
+- `repeats the body` means that a clause has the form `result === E`, where `E` is the returned expression. Names of local constants and the choice between `if` and `?:` make no difference.
+- An example marked `may be abstract` depends on something that the solver knows only through a contract, so real code may not reach it.
+
+**Replacements**
 
 - The candidates are a constant (zero or one, false or true, `""` or `"a"`), a parameter of the result type, or an array length for an integer result.
 - The checker checks every original guarantee on a candidate, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`.
+- `--review-changes` also makes up to 20 small changes, one at a time, to each body whose contract is loose or inconclusive: another comparison, `+` for `-`, a constant plus one, a swapped or dropped branch, or two swapped parameters of one type. It covers bodies with only constants, branches and returns. The count of rejected changes leaves out those that never change the result.
+
+**Scope**
+
 - The review checks return values only. It never executes application code.
-- Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure, functions that [may throw](supported/statements.md#functions-that-throw) and isolated methods or specialized projections with synthetic names.
-- Passing this finite set of checks cannot establish that a specification is complete.
+- Functions with an object, array or no result, functions that change an object or [may throw](supported/statements.md#functions-that-throw), functions with a recursion measure, async functions, methods, specifications and lemmas are `unsupported`.
 - Use `--review` separately from `build` and `--gen-tests`. It does not change the normal verification exit code.
-- `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` lists every case in `review`: `allowed` (with a model where results differ, which may be abstract), `equivalent` (equality proved), `rejected` (the candidate failed verification) or `inconclusive`. The CLI highlights allowed and inconclusive cases.
+- `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` lists the status, example and preconditions of each function in `strength`. It lists every replacement in `review`: `allowed` (with a model where results differ, which may be abstract), `equivalent` (equality proved), `rejected` (the candidate failed verification) or `inconclusive`. The CLI shows allowed and inconclusive cases.
 
 ## Suggest independent properties
 

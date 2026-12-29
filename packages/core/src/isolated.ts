@@ -21,7 +21,7 @@ import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } fro
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
-import { constArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
@@ -537,7 +537,6 @@ function project(
     const fn = arrow ?? (statement as ts.FunctionDeclaration);
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
-    // A const arrow cannot be reassigned or redeclared.
     if (ts.isFunctionDeclaration(statement)) stable(statement);
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
@@ -556,7 +555,7 @@ function project(
   function contracts(node: ts.Node, checked = false) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
     if (tags.length || checked) for (const tag of bodyTags(node)) unbound.delete(tag.getStart());
-    const name = ts.isVariableStatement(node) ? constArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
+    const name = ts.isVariableStatement(node) ? boundArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
     if (name) isolatedTags.set(name.text, tags);
     if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
       const prefix = ts.isGetAccessorDeclaration(node) ? 'get$' : ts.isSetAccessorDeclaration(node) ? 'set$' : '';
@@ -573,9 +572,9 @@ function project(
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
-    const arrow = constArrow(statement)?.fn;
+    const arrow = boundArrow(statement)?.fn;
     const cls = ts.isClassDeclaration(statement) ? statement : undefined;
-    const name = constArrow(statement)?.name ?? (ts.isFunctionDeclaration(statement) ? statement.name : cls?.name);
+    const name = boundArrow(statement)?.name ?? (ts.isFunctionDeclaration(statement) ? statement.name : cls?.name);
     if (name && untrusted.has(name.text)) {
       for (const node of [statement, ...(cls?.members ?? [])]) contracts(node);
       continue;
@@ -585,6 +584,9 @@ function project(
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
       try {
+        // The projection leaves out the other code of the file, so look for its assignments here.
+        const unstable = arrow && unstableArrow(arrow.parent);
+        if (unstable) fail(name!, unstable);
         if (ts.isFunctionDeclaration(statement) && objects?.has(statement)) {
           const jsx = findJsx(statement);
           if (jsx) fail(jsx, jsxUnsupported);

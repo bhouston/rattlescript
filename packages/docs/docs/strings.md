@@ -367,7 +367,20 @@ export function label(n: int): string {
 
 ## Encode a URI component
 
-`encodeURIComponent(value)` accepts one string. The verifier knows that the result contains no raw query delimiters such as `&`, `=` or `#`, has at least the input length, and equals the input if every character can be left unescaped. It does not compute the exact percent escapes. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
+`encodeURIComponent(value)` accepts one string. The verifier knows that the result contains no raw query delimiters such as `&`, `=` or `#`, has at least the input length, and equals the input if every character can be left unescaped. The escape of a single ASCII character is exact:
+
+```js
+/**
+ * @param {string} value
+ * @returns {string}
+ * @ensures implies(value === ' ', result === '+')
+ */
+export function encode(value) {
+  return encodeURIComponent(value).replace(/%20/g, '+');
+}
+```
+
+For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
 
 ## The longest string
 

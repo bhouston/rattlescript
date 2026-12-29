@@ -12,6 +12,7 @@ import {
   type Regex,
   type Run,
 } from './regex.js';
+import { stringLiteral } from './terms.js';
 
 // String methods that Z3 lacks. Each is an uninterpreted function with facts about this one application, so equal
 // arguments give equal results. Every fact holds for every string, so it can be assumed on every path.
@@ -53,13 +54,20 @@ export function trimmed(ctx: Context, s: Seq, method: keyof typeof isTrimmed, as
 
 /**
  * ECMA-262 encodeURIComponent. A normal return has only the unescaped characters and percent escapes.
- * The model allows extra results, including malformed escapes, but fixes unescaped inputs.
+ * The model allows extra results, including malformed escapes, but fixes unescaped inputs
+ * and single ASCII characters.
  */
 export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq {
   const result = declare(ctx, 'encodeURIComponent')(source);
   const safe = "/^[A-Za-z0-9_.!~*'()-]*$/";
   assume(matches(result, "/^[A-Za-z0-9_.!~*'()%-]*$/"));
   assume(matches(source, safe).implies(result.eq(source)));
+  // The escape of any longer text with replaceAll costs the solver far more, also in proofs that need none of it.
+  for (let code = 0; code < 0x80; code++) {
+    const unit = String.fromCharCode(code);
+    const escaped = encodeURIComponent(unit);
+    if (escaped !== unit) assume(source.eq(stringLiteral(ctx, unit)).implies(result.eq(stringLiteral(ctx, escaped))));
+  }
   assume(result.length().ge(source.length()));
   return result;
 }

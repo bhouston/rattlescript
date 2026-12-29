@@ -58,11 +58,23 @@ The input bound leaves room for the initial zero. The verifier tracks the first 
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]` or `xs[i] ?? fallback` admits a missing scalar element, and a `const` can hold the read until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element, and a `const` can hold the read until this test.
+
+```ts
+/** @ensures result === (n === 1 ? 'st' : 'th') */
+export function suffix(n: number): string {
+  const labels = ['th', 'st'];
+  return labels[n] || labels[0];
+}
+```
 
 **Limits.**
 
 - Negative and fractional indices give `undefined`.
+- `||` also takes the fallback for an element that is `''`, `0`, `NaN` or `0n`.
+- `flags[i] || other` with boolean elements is a test, so the index must be in bounds. Write `flags[i] ?? false` if the element can be missing.
+- The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
+- In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
 ## Array results
