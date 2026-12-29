@@ -169,7 +169,7 @@ function known(s: string): s is 'a' { return true; }
 export function a(s: string): number { return known(s) ? f(s) : 0; }`,
     );
     expect(strings.verified).toEqual([]);
-    expect(strings.messages[0]).toContain(unproved);
+    expect(strings.messages[0]).toBe('Return type invariant failed: s is "a"');
   });
   test.each([
     ['find', 'const n = xs.find((x): x is 0 | 1 => x > 5); return n === undefined ? 10 : points(n);'],

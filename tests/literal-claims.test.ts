@@ -283,6 +283,10 @@ export function f(r) { return record(${value}); }
   expect(messages).toEqual(message ? [expect.stringContaining(message)] : []);
 });
 
+const proved = `
+/** @param {unknown} v
+ * @returns {v is 'up' | 'down'} */
+function listed(v) { return v === 'up' || v === 'down'; }`;
 function generate(seed: number) {
   let state = seed;
   const next = (n: number) => {
@@ -316,6 +320,7 @@ function generate(seed: number) {
       () => `${x} === ${pick([first, second])}`,
       () => `typeof ${x} === '${base}'`,
       () => `${pick(['', '!'])}lies(${x})`,
+      () => `${pick(['', '!'])}${name === 'mode' ? 'listed' : 'lies'}(${x})`,
     ])();
   };
   const local = next(2)
@@ -344,7 +349,7 @@ function generate(seed: number) {
   if (${guard(names)}) { return ${pick([name, 'own'])}(${argument}); }
   }
   return 0;`,
-    helpers: `
+    helpers: `${name === 'mode' ? proved : ''}
 /** @param {${type}} v
  * @returns {number}
  * @ensures result >= 0 */
@@ -411,4 +416,101 @@ export function f${i}(x) {
   });
   expect(wrong).toEqual([]);
   expect(verified.filter((name) => name.startsWith('f')).length).toBeGreaterThan(programs / 10);
+});
+
+const anchors = "type TextAnchor = 'start' | 'middle' | 'end' | 'inherit';\n";
+const isAnchor = (test: string, clause = 'true', type = 'string | undefined') => `
+/** @ensures ${clause} */
+export function isAnchor(value: ${type}): value is TextAnchor { return ${test}; }`;
+const three = "value === 'start' || value === 'middle' || value === 'end'";
+const four = `${three} || value === 'inherit'`;
+
+test('proves a type predicate that lists strings, and callers rely on it in both branches', async () => {
+  const text = `${anchors}${isAnchor(four, `result === (${four})`)}
+export function plain(value: unknown): value is TextAnchor { return ${four}; }
+/** @ensures true */
+export const arrow = (value: any): value is 'x|y' => value === 'x|y';
+/** @ensures result === (value === undefined ? 'start' : value) */
+export function anchor(value: TextAnchor | undefined): TextAnchor { return isAnchor(value) ? value : 'start'; }
+/** @ensures value === 'left' ? result === 'left' : result === 'no' */
+export function rest(value: TextAnchor | 'left'): 'left' | 'no' { return isAnchor(value) ? 'no' : value; }
+/** @ensures result === undefined || !(${four.replaceAll('value', 'result')}) */
+export function outside(value: string | undefined): string | undefined {
+  if (!plain(value)) return value;
+  return undefined;
+}
+/** @ensures result === (x === 'x|y' ? 'x|y' : '') */
+export function any(x: any): string { return arrow(x) ? x : ''; }
+/** @ensures result === 1 || result === 0 */
+export function thrown(value: string): number { return checked(value) ? 1 : 0; }
+/** @ensures true */
+export function checked(value: string): value is 'a' { if (value !== 'a') throw new Error(value); return true; }
+function isDir(s: string): s is 'up' | 'down' { return s === 'up' || s === 'down'; }
+function inferred(s: string) { return s === 'up' || s === 'down'; }
+/** @ensures result >= 0 */
+export function known(s: string): number { return isDir(s) ? mode(s) : inferred(s) ? mode(s) : 0; }`;
+  const names = ['isAnchor', 'plain', 'arrow', 'anchor', 'rest', 'outside', 'any', 'checked', 'thrown'];
+  const { verified, messages } = await check(text);
+  expect({ verified: verified.toSorted(), messages }).toEqual({
+    verified: [...names, 'isDir', 'inferred', 'known'].toSorted(),
+    messages: [],
+  });
+  const js = `/**
+ * @param {string | undefined} value
+ * @returns {value is 'start' | 'end'}
+ */
+export function isEnd(value) { return value === 'start' || value === 'end'; }`;
+  expect(await check(js, '.js')).toEqual({ verified: ['isEnd'], messages: [] });
+  expect((await check(js.replace(" || value === 'end'", ''), '.js')).messages).toEqual([
+    'Return type invariant failed: value is "end"|"start"',
+  ]);
+});
+
+test.each([
+  [three, 'inherit', false],
+  [`${four} || value === 'left'`, 'left', true],
+  [`value !== undefined && (${four})  || value === undefined`, undefined, true],
+  ["value !== undefined && value.trim() === 'start'", /start/, true],
+])('rejects a type predicate whose body is %s', async (body, value, result) => {
+  const { verified, diagnostics } = await verify([
+    fixture(`${anchors}${isAnchor(body)}
+/** @ensures true */
+export function use(value: string): TextAnchor { return isAnchor(value) ? value : 'start'; }`),
+  ]);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(
+      /^(?:Return type invariant failed: value is "end"\|"inherit"\|"middle"\|"start"|Unverified callee isAnchor)$/,
+    ),
+    expect.stringMatching(
+      /^(?:Return type invariant failed: value is "end"\|"inherit"\|"middle"\|"start"|Unverified callee isAnchor)$/,
+    ),
+  ]);
+  const { counterexample } = diagnostics.find((d) => d.message.startsWith('Return'))!;
+  expect(counterexample!.$result).toBe(String(result));
+  if (value instanceof RegExp) expect(counterexample!.value).toMatch(value);
+  else expect(counterexample!.value).toBe(value === undefined ? 'undefined' : JSON.stringify(value));
+});
+
+const returnBoolean = 'The checker cannot prove that the value has this type. Return a boolean instead';
+test.each([
+  ["export function g(x: string = 'a'): x is 'a' { return x === 'a'; }", returnBoolean],
+  ["export function g(x: string): asserts x is 'a' { if (x !== 'a') throw new Error(x); }", returnBoolean],
+  ['export function g(x: number): x is 0 | 1 { return x === 0 || x === 1; }', returnBoolean],
+  ["export function g(x: string | undefined): x is 'a' | undefined { return !x || x === 'a'; }", returnBoolean],
+  ["export function g(x: string): x is `#${string}` { return x[0] === '#'; }", returnBoolean],
+  ["export function g<T extends string>(x: T): x is T & 'a' { return x === 'a'; }", returnBoolean],
+  ["export function g(x: string): boolean { const f = (y: string): y is 'a' => true; return f(x); }", returnBoolean],
+  [
+    "export function g(x: string): x is 'a';\nexport function g(x: string): boolean;\nexport function g(x: string): boolean { return true; }",
+    returnBoolean,
+  ],
+  [
+    "/** @trusted\n * @ensures true */\nexport function g(x: string): x is 'a' { return true; }",
+    'type predicates are unsupported',
+  ],
+])('rejects the type predicate in %s', async (text, message) => {
+  const { verified, messages } = await check(text);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
 });

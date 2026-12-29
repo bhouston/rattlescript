@@ -59,7 +59,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A type predicate such as `x is number` is checked in the same way.
-- A predicate that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
+- A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
 
@@ -156,12 +156,14 @@ export function step(d: Dir): number {
 - The same holds for an alias, a JSDoc type, `keyof typeof table`, the constraint of a type parameter, a field of a record parameter and the elements of an array parameter. `null` and `undefined` can join the union.
 - A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
 - For a package function, a call proves the types of the parameters and assumes the type of the result.
+- A type predicate of a top-level function can list strings, as in `(value: string | undefined): value is 'start' | 'end'`. The check proves that the result is `true` for exactly these arguments, also without an `@ensures`. Callers can rely on it in both branches.
 - With [`--checked-exports`](../jsdoc.md#check-calls-at-run-time), an exported function tests the values.
 
 **Limits.**
 
 - `-0` has the type `0`, and `NaN` has no literal type.
 - The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
+- A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
 
 ## Unions of scalar types
@@ -232,9 +234,9 @@ export function toCount(value: any): number {
 
 - **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
+- **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Comparisons.** Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - **Conditions.** `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
-- **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Conversions.** `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#conversions-of-a-value-of-any-type) the value.
 - **Classes.** `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`.
 - **`x.length`** works if `x` is neither `null` nor `undefined`. The result is a value of any type again, because an object such as `{ length: -5 }` can have any value there. For a string it is the length, and for a number, a bigint, a boolean and a symbol it is `undefined`. After a test such as `Number.isSafeInteger(x.length)`, write `x.length as number` in a contract, or keep the length in a `const` and test that.

@@ -141,7 +141,6 @@ export function f(xs: readonly number[]): boolean {
   for (const jump of ['break;', 'continue;']) expect((await check(every(jump))).verified).toEqual(['f']);
 });
 
-const cast = 'The checker cannot prove that the value has this type';
 const constant = 'A case needs a constant, such as a literal. Use if and else for other conditions';
 test.each([
   ['(n: number, m: number): number', 'switch (n) { case m: return 1; default: return 0; }', constant],
@@ -162,7 +161,7 @@ test.each([
   [
     '(d: string): number',
     "if (isDir(d)) { switch (d) { case 'up': return 1; case 'down': return 2; } } return 3;",
-    cast,
+    'Return type invariant failed: x is "down"|"up"',
   ],
 ])('rejects f%s { %s }', async (signature, body, message) => {
   const { verified, messages } = await check(`${types}
