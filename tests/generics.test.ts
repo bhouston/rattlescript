@@ -300,7 +300,6 @@ test.each([
   ['<T>(x: T): boolean', "return typeof x === 'string';", 'typeof is unsupported on a value of the type parameter T'],
   ['<T>(x: T): boolean', "return x === 'a';", 'Expected <T>, got string. A value of a type parameter'],
   ['<U, T extends U>(x: T, y: U): boolean', 'return x === y;', 'Expected <T>, got <U>'],
-  ['<T extends { readonly id?: number }>(x: T): number', 'return x.id ?? 0;', 'because it can be missing'],
   ['<T extends { m(): number }>(x: T): number', 'return x.m();', 'Declare the parameter with an object type'],
   ['<T>(x: T | string): boolean', 'return x === null;', 'can only be joined with null or undefined'],
   ['<T, K extends keyof T>(x: T, k: K): T[K]', 'return x[k];', 'Expected bigint, number, boolean or string'],

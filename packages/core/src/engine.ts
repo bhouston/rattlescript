@@ -3855,6 +3855,17 @@ class Execution {
       }
       case 'apply': {
         const args = e.args.map((x) => evaluate(x));
+        // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
+        if (e.name.startsWith('.') && isNullable(e.sort)) {
+          const missing = this.apply({ ...e, name: '.?' + e.name, sort: 'boolean' }, args);
+          return {
+            sort: 'nullable',
+            type: e.sort,
+            null: this.ctx.Bool.val(false),
+            undefined: missing.z as Bool,
+            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args),
+          };
+        }
         const given = this.passed(e);
         if (!given) return this.apply(e, args);
         return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);

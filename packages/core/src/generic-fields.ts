@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { scalarSort, type Policy } from './declared-sorts.js';
+import { scalarAnnotation, scalarSort, type Policy } from './declared-sorts.js';
 import { recordFields, recordSort, type TypeArguments } from './generics.js';
 import {
   declaredName,
@@ -7,6 +7,7 @@ import {
   identities,
   isGeneric,
   isNullable,
+  nullable,
   sortParts,
   type Expr,
   type Shape,
@@ -21,7 +22,7 @@ import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const wayOut = (parameter: string) =>
-  `Declare it in the constraint as a required field of type number, int, bigint, boolean or string, as in ${parameter} extends { readonly id: number }`;
+  `Declare it in the constraint as a field of type number, int, bigint, boolean or string, as in ${parameter} extends { readonly id: number }`;
 
 /**
  * The sort of a field that the constraint of a type parameter declares, or why a function cannot read it. The value
@@ -44,8 +45,9 @@ function fieldSort(
     return refuse(
       'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments',
     );
-  if (property.flags & ts.SymbolFlags.Optional) return refuse('it can be missing');
-  const annotation = numericAnnotationName(declaration.type, checker);
+  const optional = !!(property.flags & ts.SymbolFlags.Optional);
+  if (optional && name in Object.prototype) return refuse('an absent field can read a member of Object.prototype');
+  const annotation = numericAnnotationName(scalarAnnotation(declaration.type), checker);
   // Nothing says that every value has the narrower type, as for the result of a function parameter.
   if (annotation && annotation !== 'int' && annotation !== 'float64')
     return refuse(`the type ${annotation} is unsupported there`);
@@ -57,9 +59,17 @@ function fieldSort(
   if (members.some((t) => t.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.ESSymbolLike)))
     return refuse(`its type ${checker.typeToString(type)} is not a scalar`);
   const sort = scalarSort(type, declaration, declaration.type, checker, policy);
-  if (sort === 'unknown' || sort === 'object' || sort === 'float32' || isNullable(sort))
+  const { base, null: admitsNull } = sortParts(sort);
+  if (
+    !base ||
+    base === 'unknown' ||
+    base === 'object' ||
+    base === 'float32' ||
+    admitsNull ||
+    (optional ? isGeneric(base) : isNullable(sort))
+  )
     return refuse(`a value of the type ${sort} is unsupported there`);
-  return sort;
+  return optional ? nullable(base, { null: false, undefined: true }) : sort;
 }
 
 /**
@@ -143,8 +153,9 @@ export function checkFieldConstraints(
         continue;
       }
       // Only an integer is more than what TypeScript checks for the argument.
-      if (read !== 'number') continue;
-      if (!passed || sortOf(passed, property.name, caller.policy) !== 'number')
+      if (read !== 'number' && read !== 'number|undefined') continue;
+      const held = passed && sortOf(passed, property.name, caller.policy);
+      if (held !== 'number' && held !== read)
         fail(
           node,
           `The type parameter ${declared.name.text} of ${callee.name} declares the field ${property.name} as an integer, but the constraint of ${parameterName(base)} does not. Declare ${property.name} as int there too`,

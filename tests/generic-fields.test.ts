@@ -194,6 +194,27 @@ test('a value that can be null has no field', async () => {
   expect(await check(code('x !== null'))).toMatchObject({ verified: ['f'], messages: '' });
 });
 
+test('optional fields can be guarded in code and contracts', async () => {
+  const source = (fallback: string) =>
+    fn(
+      "result === (x.id ?? '')",
+      `f<T extends { readonly id?: string }>(x: T): string { return x.id ?? '${fallback}'; }`,
+    );
+  expect(await check(source(''))).toMatchObject({ verified: ['f'], messages: '' });
+  expect(await check(source('other'))).toMatchObject({ verified: [], messages: 'Postcondition failed' });
+  const read = run(source(''));
+  for (const x of [{}, { id: undefined }, { id: '' }, { id: 'value' }]) expect(read(x)).toBe(x.id ?? '');
+  expect(run(source('other'))({})).toBe('other');
+});
+
+test('an optional number can be read after a test', async () => {
+  const code = fn(
+    'Object.is(result, x.id ?? 0)',
+    'f<T extends { readonly id?: number | undefined }>(x: T): number { return x.id === undefined ? 0 : x.id; }',
+  );
+  expect(await check(code)).toMatchObject({ verified: ['f'], messages: '' });
+});
+
 test('a literal type of a field is not assumed', async () => {
   const { verified, messages } = await check(
     fn(
@@ -208,13 +229,13 @@ test('a literal type of a field is not assumed', async () => {
 const mapped =
   'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments';
 const because = (field: string, why: string) =>
-  `Cannot read ${field} of a value of the type parameter T, because ${why}. Declare it in the constraint as a required field of type number, int, bigint, boolean or string, as in T extends { readonly id: number }`;
+  `Cannot read ${field} of a value of the type parameter T, because ${why}. Declare it in the constraint as a field of type number, int, bigint, boolean or string, as in T extends { readonly id: number }`;
 
 test.each([
   [
-    'an optional field',
-    'f<T extends { readonly id?: number }>(x: T): number { return x.id ?? 0; }',
-    because('id', 'it can be missing'),
+    'an optional inherited name',
+    'f<T extends { readonly toString?: string }>(x: T): string { return x.toString ?? ""; }',
+    because('toString', 'an absent field can read a member of Object.prototype'),
   ],
   [
     'a nested object',
