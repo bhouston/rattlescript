@@ -23,7 +23,7 @@ import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractT
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { bindingsFrom, bindingsOf } from './scopes.js';
+import { bindingOf, bindingsFrom, bindingsOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -250,6 +250,53 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
 
 // What a regular expression matches is decided by its `exec`.
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
+
+/** Functions that need the same object state and imported bodies as methods, including their callers. */
+function objectFunctions(source: ts.SourceFile) {
+  const selected = new Set<ts.FunctionDeclaration>();
+  const callers = new Map<ts.FunctionDeclaration, ts.FunctionDeclaration[]>();
+  const classes = new Set<string>();
+  const localImport = (node: ts.ImportDeclaration | ts.JSDocImportTag) =>
+    ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('.');
+  function remember(node: ts.ImportDeclaration | ts.JSDocImportTag) {
+    if (!localImport(node)) return;
+    const names = node.importClause?.namedBindings;
+    if (names && ts.isNamedImports(names)) for (const item of names.elements) classes.add(item.name.text);
+  }
+  for (const stmt of [...source.statements, source.endOfFileToken]) {
+    if (ts.isClassDeclaration(stmt) && stmt.name) classes.add(stmt.name.text);
+    if (ts.isImportDeclaration(stmt)) remember(stmt);
+    for (const doc of stmt.getChildren(source).filter(ts.isJSDoc))
+      for (const tag of doc.tags ?? []) if (ts.isJSDocImportTag(tag)) remember(tag);
+  }
+  if (!classes.size) return selected;
+  for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
+    if (!fn.body || !fn.name || trustedBody(fn)) continue;
+    function signature(node: ts.Node) {
+      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText())) selected.add(fn);
+      ts.forEachChild(node, signature);
+    }
+    for (const type of [...fn.parameters.map((p) => ts.getJSDocType(p)), ts.getJSDocReturnType(fn)])
+      if (type) signature(type);
+    function visit(node: ts.Node) {
+      if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
+        const target = bindingOf(node.expression)?.parent;
+        if (target && ts.isFunctionDeclaration(target) && target.parent === source)
+          callers.set(target, [...(callers.get(target) ?? []), fn]);
+        if (
+          target &&
+          (ts.isClassDeclaration(target) ||
+            (ts.isImportSpecifier(target) && localImport(target.parent.parent.parent as ts.ImportDeclaration)))
+        )
+          selected.add(fn);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(fn);
+  }
+  for (const fn of selected) for (const caller of callers.get(fn) ?? []) selected.add(caller);
+  return selected;
+}
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
 // property of that name may have replaced it on a built-in prototype.
@@ -522,6 +569,7 @@ function project(
     return tags;
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
+  const objects = classesOnly ? undefined : objectFunctions(source);
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
@@ -537,7 +585,14 @@ function project(
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
       try {
-        functions.push({ statement, pieces: functionPieces(statement, arrow) });
+        if (ts.isFunctionDeclaration(statement) && objects?.has(statement)) {
+          const jsx = findJsx(statement);
+          if (jsx) fail(jsx, jsxUnsupported);
+          checkNumericBindings(source.fileName, statement.getFullText(), [source], packTypes);
+          const result = lowerMethod(source, statement.name!.text, methodSources, direct, undefined, !float64);
+          checkNumericBindings(source.fileName, result.texts.join('\n'), [source, ...direct.sources()], packTypes);
+          lowered.push(result);
+        } else functions.push({ statement, pieces: functionPieces(statement, arrow) });
       } catch (e) {
         leaveOut(statement, e);
       }
@@ -643,7 +698,7 @@ function project(
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
-        if (tags.length) compare(statement, statement.name, method);
+        if (tags.length && !isStaticMember(method)) compare(statement, statement.name, method);
       } catch (e) {
         leaveOut(method, e, tags.length ? '' : unkept);
       }

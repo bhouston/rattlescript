@@ -16,6 +16,7 @@ import {
   packageRecord,
   pairShape,
   patternInputs,
+  parameterKey,
   patternShape,
   reading,
   readableField,
@@ -107,7 +108,7 @@ import {
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
-import { namesOf } from './scopes.js';
+import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
   collectionRead,
@@ -236,6 +237,7 @@ import {
   changedCollection,
   collectionParameter,
   mapShape,
+  rangedSet,
   setSort,
   type Policy,
 } from './declared-sorts.js';
@@ -243,6 +245,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
+  arrayOf,
   children,
   declaredName,
   elementSort,
@@ -258,7 +261,7 @@ import {
   statements,
 } from './ir.js';
 import type { CallbackContract, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
-import { libraryTypes, platformFile, type Libraries } from './library.js';
+import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -1356,6 +1359,53 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       const { expr } = lowering.expression(use, scope, contract, { lemma: true });
       return [{ kind: 'lemma', expr, loc }];
     }
+    const access = call.expression;
+    if (
+      ts.isPropertyAccessExpression(access) &&
+      ts.isIdentifier(access.expression) &&
+      access.expression.text === 'console'
+    ) {
+      const method = access.name.text;
+      // The separate method checker reads the original file without the projection's globals.
+      const implicit =
+        lowering.policy.method && !checker.getSymbolAtLocation(access.expression) && isGlobal(access.expression);
+      if (
+        (!implicit && !platformGlobal(access.expression, checker)) ||
+        ts.isOptionalChain(call) ||
+        !['log', 'info', 'warn', 'error', 'debug'].includes(method) ||
+        lowering.fn.lemma ||
+        lowering.fn.spec
+      )
+        fail(call, 'Use a direct call of the global console.log, info, warn, error or debug in executable code');
+      // Formatting an object can invoke user code. Evaluate every scalar argument,
+      // even though no contract can observe the text that the host writes.
+      const values = call.arguments.map((arg) => {
+        const value = lowering.expression(arg, scope, executable);
+        if (!['string', 'number', 'float64', 'float32', 'boolean', 'bigint', 'null', 'undefined'].includes(value.sort))
+          fail(arg, 'Pass a primitive value to console.' + method + '. Printing an object can run user code');
+        return value;
+      });
+      const name = 'console.' + method;
+      return [
+        {
+          kind: 'external',
+          receiver: 'console',
+          loc,
+          args: values.map((v) => v.expr),
+          spec: {
+            name,
+            params: values.map(({ sort }, i) => ({ name: 'arg' + i, sort })),
+            fields: new Set(),
+            float64: lowering.float64,
+            sort: 'void',
+            requires: [],
+            ensures: [],
+            throws: true,
+            declaration: { ...loc, name, declaration: name + ' writes output without changing program values' },
+          },
+        },
+      ];
+    }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
@@ -1685,7 +1735,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   for (const [i, parameter] of declaration.parameters.entries())
     if (isDestructured(parameter)) {
-      const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
+      const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
@@ -1980,6 +2030,17 @@ function arrayLikeShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
 }
 
 const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
+/** Infer only a plain scalar array. Tuples, refinements and type parameters need their declarations. */
+function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy) {
+  if (result.aliasSymbol || !checker.isArrayType(result) || checker.isTupleType(result)) return;
+  const element = checker.getIndexTypeOfType(result, ts.IndexKind.Number);
+  if (!element || element.aliasSymbol) return;
+  if (element === checker.getNumberType()) return arrayOf(policy.defaultSort);
+  if (element === checker.getStringType()) return arrayOf('string');
+  if (element === checker.getBooleanType()) return arrayOf('boolean');
+  if (element === checker.getBigIntType()) return arrayOf('bigint');
+}
+
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2527,13 +2588,13 @@ export function lower(
               );
             for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
               if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
-            records.push({ name: name.getText(), sort: shape });
-            // Two empty patterns bind nothing, but calls find the fields by the text.
-            for (const text of [name.getText(), ...boundNames(name).map((id) => id.text)]) {
+            const key = parameterKey(param);
+            records.push({ name: key, sort: shape });
+            for (const text of [key, ...boundNames(name).map((id) => id.text)]) {
               if (taken.has(text)) fail(param, 'Duplicate parameter');
               taken.add(text);
             }
-            params.push(...patternInputs(name, shape));
+            params.push(...patternInputs(name, shape, key));
             continue;
           }
           const id = parameterName(param, true).text;
@@ -2636,7 +2697,9 @@ export function lower(
           const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
           const array = missing ? presentType(type, checker) : type;
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
-          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
+          const checked = !external && !trusted && !callback && !proofOnly(node);
+          const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
+          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy, checked);
           const element = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
             element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))
@@ -2668,7 +2731,9 @@ export function lower(
             missing && !shape && !elements && !maybe
               ? list?.array
                 ? arraysOf(id, list.sort)[0]!.sort
-                : (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
+                : (rangedInput?.sort ??
+                  setSort(array, checker, general) ??
+                  arraySort(array, checker, general, 'parameter'))
               : undefined;
           const sort = nullable('boolean', nil) as Nullable;
           const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
@@ -2700,7 +2765,7 @@ export function lower(
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);
-            const annotated = optionalSort ?? parameterSort(param, checker, general, true);
+            const annotated = rangedInput?.sort ?? optionalSort ?? parameterSort(param, checker, general, true);
             if (omitted && !optionalSort && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
             // The domain of NormalizedFloat is stated in binary64.
             const integer =
@@ -2724,8 +2789,14 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(own))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            const set = setSort(array, checker, general);
-            params.push({ ...behind, name: id, sort: own, ...(set && { set: true as const }) });
+            const set = rangedInput?.sort ?? setSort(array, checker, general);
+            params.push({
+              ...behind,
+              name: id,
+              sort: own,
+              ...(rangedInput && { refinement: rangedInput.refinement }),
+              ...(set && { set: true as const }),
+            });
           }
         }
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
@@ -2788,7 +2859,9 @@ export function lower(
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
-          : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
+          : plain && !written && !external && !givesPromise(node)
+            ? inferredArray(result, checker, numericPolicy)
+            : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');

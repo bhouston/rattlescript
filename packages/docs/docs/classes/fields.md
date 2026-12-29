@@ -21,6 +21,10 @@ A method can store an object in a field and state which object the field holds. 
 
 The field type is never inferred, and `null`, `undefined` and nullable types are unsupported. The checker rejects a field that shares its name with an accessor or method of the class or of a base class, and a base class it cannot resolve. A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them. As with numeric fields, the assumption report lists the field as a writable own data property.
 
+A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`. A contract can check that the replacement is fresh with `@ensures this.attributes !== old(this.attributes)`. This checks identity only. Reading and writing entries by key and looping over the keys remain unsupported.
+
+The check of other stores to a field recognizes `if (Array.isArray(index)) { ... } else { this.index = index; }` for a parameter such as `Array<number> | Attribute`. The assignment must be the first statement of the `else` arm. The checker rejects reassignment of the parameter, a shadowed `Array`, or writes that could replace `Array.isArray`, including computed writes.
+
 ## Keep a Map or a Set in a field
 
 A field can hold a `Map`, `Set`, `WeakMap` or `WeakSet`. Declare its type where the constructor creates it:
@@ -75,6 +79,10 @@ Unsupported here are:
 - The `size` of an object without a known class in a method that changes a map in a field, because the object can be that map. Declare the type of the object as a class or a map
 - A field for a `Map` where a file of the check, also one that no import connects with the class, has a class or a value that TypeScript accepts as a `Map` but that has another type, such as `class Quiet extends Map` or a package value of such a class. Its methods could do something else. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts too, and so does code that replaces a method, such as `m.set = f` or `Object.defineProperty(m, 'set', { value: f })`. The same holds for the other collections. With `--isolated`, only a class whose `extends` names `Map` is found, directly or through a variable of its file such as `const { Map: Base } = globalThis`, and a method that the checked file replaces
 
+## Read a scalar array field
+
+A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type or return a copy such as `this.xs.slice()`. The method can replace the field with an empty array using `this.xs = []`. Later reads follow the new value, while `old(this.xs.length)` still measures the original array. Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
+
 ## Read an array of objects in a method
 
 A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](../vts/collections.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`. For another form, such as `[...this.items]`, use a function.
@@ -103,7 +111,7 @@ export class Cart {
 }
 ```
 
-- Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. Objects of a class need `Array<Item>`, and a method reads those only at a constant index below a stated length.
+- Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. Objects of a class need `Array<Item>`. In a field declared as `Array<Item>` or `Array<number>`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. Different positions can hold the same object. A method and its callees cannot mix these reads with fixed indices or writes to array cells. Fixed indices still need a stated length. An object array parameter such as `@param {Array<Point>} points` also supports an integer variable with a stated length such as `@requires points.length === 3`. Prove bounds for each index. When copying points, require distinct destination objects and exclude aliases that would overwrite a later input. Inputs can share a reference.
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object. Move the change to a method without the array.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class declaration at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements. VerifyScript does not look for such a class in imported files, inside a function or in a class expression, nor for a getter in an object literal.
 - Another method cannot call or override a method that reads the elements or has such an array as a parameter. A method or getter that uses only the length of the field has no such limit.
@@ -169,7 +177,7 @@ The existing `@requires this.listener === null` precondition still specializes a
 
 ## Model receiver state
 
-- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. For a numeric type, such as `float64` or `uint8`, declare a class for the object.
+- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. A property can also use `float64`, as in `@type {{x: float64, y: number}}`. For a range such as `uint8`, declare a class for the object.
 - A method can write to the elements of a parameter such as `@param {Array<uint8>} a` at a constant index below a stated length. `Array<number>` and all numeric types work, and each write must fit the type. For a type other than `number`, the method must write to the array itself too, not only a method that it calls. In a field, use `Array<number>` or `Array<float64>`.
 - Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
 - A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private constant with `/** @fixed x y z */` to model its fields as the literal constructor arguments. Name one field per constructor argument. `@fixedXYZ` is a legacy alias for `@fixed x y z`. The checker requires a class without `extends` whose constructor body is exactly `this.x = x; this.y = y; this.z = z;` for the named fields and parameters, in order. Other members must be methods or static blocks that only set boolean prototype flags. Elsewhere in the module, the constant may only appear inside a function, as a field read such as `X.x` or as an argument to a method of `this` or of a `this` field. A method that receives the constant must not mutate or keep it. Verified call paths check this, but other callers rely on it as a trusted obligation.

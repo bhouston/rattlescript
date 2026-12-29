@@ -262,7 +262,7 @@ Both signs of zero are allowed. An input type is an assumption at entry and an o
 
 Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions. When the checker cannot enforce a range on a local array or object, it rejects the annotation. Examples include `const xs: uint8[] = []` and an alias such as `const color: { readonly r: uint8 } = input`. Use `int[]` or `{ r: int }` and check the range where you need it. The verifier still checks a range declared on a parameter or result.
 
-The keys and values of a `Map` or `Set` cannot have a type with a range, such as `ReadonlyMap<string, uint8>`. Declare `int` or `number`, and test the value where the range matters.
+A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry. Checked exports also test the entries at run time. For mutable collections, declare `int` or `number` and test the value where the range matters.
 
 ### Class methods and editors
 

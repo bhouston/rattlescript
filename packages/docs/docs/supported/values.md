@@ -239,7 +239,7 @@ export function css(value: string | bigint): string {
 - The type is a precondition, like a [literal type](#literal-types): the body relies on it, and a caller proves that the argument has one of the listed types or values. A result, a declared local, each assignment to one and an argument for a record field are proved too.
 - The value can be used like one [of any type](#values-of-any-type). `typeof`, `===`, `??`, conditions and text need no test. A test can also leave some of the types, as in ``if (typeof x === 'number') return 'n'; return `${x}`;`` with `x: string | number | null`. For arithmetic, `<`, properties and methods, test the type first. `x!` proves that `x` is neither `null` nor `undefined`.
 - `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union.
-- If a loop assigns a local, write what is known of its type after the loop, as in `@invariant typeof v === 'number'`.
+- For a local such as `let v: string | number = 0`, the verifier tries to prove that the type stays the same on every iteration. If it needs help, write an invariant such as `@invariant typeof v === 'number'`.
 - `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - A default value works if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.

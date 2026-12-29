@@ -701,7 +701,13 @@ export const existing = ({ name, sort, nil, index }: RecordPath, loc: Location) 
  * Let a name, or the names in an object pattern, stand for a record or parts of it. No checked function changes a
  * record, so a read through the name later gives the same value. The index must keep its value too.
  */
-export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordPath, scope: Scope): void {
+export function bindPath(
+  lowering: Lowering,
+  name: ts.BindingName,
+  path: RecordPath,
+  scope: Scope,
+  defaults?: Stmt[],
+): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
     // Each read of an entry gives a new array, so a name for one could be compared with another.
@@ -727,7 +733,7 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
   for (const element of name.elements) {
     if (
       element.dotDotDotToken ||
-      element.initializer ||
+      (element.initializer && !defaults) ||
       (element.propertyName && !ts.isIdentifier(element.propertyName))
     )
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
@@ -744,7 +750,52 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
     }
     if (field.nil && !ts.isIdentifier(element.name))
       fail(element, `${field.name} can be null or undefined. Give it a name and test it first`);
-    bindPath(lowering, element.name, fieldOf(path, field), scope);
+    const part = fieldOf(path, field);
+    const fallback = element.initializer;
+    if (!fallback || !defaults) {
+      bindPath(lowering, element.name, part, scope, defaults);
+      continue;
+    }
+    if (
+      !ts.isIdentifier(element.name) ||
+      typeof part.sort !== 'string' ||
+      part.array ||
+      !(
+        ts.isNumericLiteral(fallback) ||
+        ts.isBigIntLiteral(fallback) ||
+        ts.isStringLiteral(fallback) ||
+        fallback.kind === ts.SyntaxKind.TrueKeyword ||
+        fallback.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return fail(element, 'Use a literal default for a scalar field');
+    const { base, null: admitsNull, undefined: optional } = sortParts(part.sort);
+    if (!base || !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base))
+      return fail(element, 'Use a literal default for a scalar field');
+    const loc = location(element);
+    const sort = nullable(base, { null: admitsNull, undefined: false });
+    const yes = lowering.expected(fallback, scope, executable, sort);
+    const expr = readField(lowering, part, loc);
+    const local = lowering.introduce(element.name, scope);
+    scope.set(local, sort);
+    // The default replaces only undefined. A present null remains null.
+    const test: Expr =
+      base === 'unknown'
+        ? { kind: 'test', test: 'typeof', of: 'undefined', operand: expr, loc }
+        : {
+            kind: 'binary',
+            op: '===',
+            left: expr,
+            right: { kind: 'literal', value: undefined, loc },
+            loc,
+          };
+    const given = narrowTo({ sort: part.sort, expr }, sort);
+    defaults.push({
+      kind: 'const',
+      name: local,
+      loc,
+      expr: optional || base === 'unknown' ? { kind: 'conditional', test, yes, else: given.expr, loc } : expr,
+    });
   }
 }
 
@@ -783,8 +834,15 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       const expr = checked(lowering.freshCallbackBinding(), made, test, onlyIf(path.name, when), at);
       return [{ kind: 'const', name: '#checked', expr, loc: at }];
     }
-    bindPath(lowering, d.name, path, scope);
-    return reached(lowering, path, at, !pattern).map((expr) => ({ kind: 'const', name: '#checked', expr, loc: at }));
+    const defaults: Stmt[] = [];
+    bindPath(lowering, d.name, path, scope, defaults);
+    const checks = reached(lowering, path, at, !pattern).map((expr) => ({
+      kind: 'const' as const,
+      name: '#checked',
+      expr,
+      loc: at,
+    }));
+    return [...checks, ...defaults];
   }
   const { index: expr } = path;
   // The variables in the index can change while the name is in use.

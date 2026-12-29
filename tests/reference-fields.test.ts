@@ -347,3 +347,181 @@ test('a subclass can construct another instance through explicit or implicit sup
   const missing = await check(code.replace('new Derived(3)', 'new Derived()'));
   expect(missing.diagnostics[0]?.message).toContain('Expected every argument of Derived');
 });
+
+test('a void entry point checks the effects and preconditions of a nested mutating call', async () => {
+  const source = `
+class Vector {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /** @param {Vector} v */
+  copy(v) { this.x = v.x; return this; }
+}
+class Ray {
+  constructor() {
+    /** @type {Vector} */
+    this.origin = new Vector();
+    /** @type {Vector} */
+    this.direction = new Vector();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @requires this.origin !== this.direction
+   * @ensures Object.is(this.origin.x, old(origin.x)) */
+  set(origin, direction) {
+    this.origin.copy(origin);
+    this.direction.copy(direction);
+    return this;
+  }
+}
+export class Raycaster {
+  constructor() {
+    /** @type {Ray} */
+    this.ray = new Ray();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @returns {void}
+   * @requires this.ray.origin !== this.ray.direction
+   * @ensures Object.is(this.ray.origin.x, old(origin.x)) */
+  set(origin, direction) { this.ray.set(origin, direction); }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Ray.set', 'Raycaster.set'], diagnostics: [] });
+  for (const change of ['', 'this.ray.set(direction, origin);']) {
+    const report = await check(source.replace('this.ray.set(origin, direction);', change));
+    expect(report.verified).toEqual(['Ray.set']);
+    expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+  }
+  const unchecked = await check(source.replace('@requires this.ray.origin !== this.ray.direction', ''));
+  expect(unchecked.verified).toEqual(['Ray.set']);
+  expect(unchecked.diagnostics[0]?.message).toContain('Precondition failed calling Ray.set');
+});
+
+const geometry = `class Attribute {
+  constructor() { this.id = 0; }
+}
+class Geometry {
+  constructor() {
+    /** @type {?Attribute} */
+    this.index = null;
+    /** @type {Object<string, Attribute>} */
+    this.attributes = {};
+  }
+  /** @param {Array<number>|Attribute} index */
+  setIndex(index) {
+    if (Array.isArray(index)) {
+      this.index = new Attribute();
+    } else {
+      this.index = index;
+    }
+  }
+  /** @param {Geometry} other
+    * @ensures result === this
+    * @ensures this.index === other.index */
+  copy(other) { this.index = other.index; return this; }
+}`;
+
+test('a non-array branch stores the class member of a union', async () => {
+  expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
+  for (const bad of [
+    geometry.replace('Array.isArray(index)', 'Array.isArray([])'),
+    geometry.replace('Array.isArray(index)', '!Array.isArray(index)'),
+    geometry.replace('this.index = index;', 'index = []; this.index = index;'),
+    geometry.replace('setIndex(index)', 'setIndex(index, Array)'),
+    geometry + ' Array.isArray = () => false;',
+    geometry + ' const test = "isArray"; Array[test] = () => false;',
+    geometry + ' Object.defineProperty(Array, "isArray", {value: () => false});',
+    geometry.replace('Array<number>|Attribute', 'Array<number>|Attribute|string'),
+    geometry.replace('this.index = index;', 'this.index = new Attribute(); this.index = index;'),
+    geometry.replace('new Attribute();', 'index;'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
+});
+
+test('a dictionary field can be reset to a fresh empty object', async () => {
+  const reset = geometry
+    .replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;')
+    .replace(
+      '@ensures result === this',
+      '@ensures this.attributes !== old(this.attributes)\n    * @ensures result === this',
+    );
+  expect(await check(reset)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
+  expect((await check(reset.replace('this.attributes = {}; this.index', 'this.index'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  for (const bad of [
+    reset.replace('this.attributes = {}; this.index', 'this.attributes = { a: sideEffect() }; this.index'),
+    reset.replace('this.attributes = {}; this.index', 'this.attributes += {}; this.index'),
+    reset.replace('this.attributes = {}; this.index', 'this.attributes = {}; this.attributes.a.id = 1; this.index'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
+});
+
+test('a derived geometry sees the replacement made by its base class', async () => {
+  const source =
+    geometry.replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;') +
+    `class Derived extends Geometry {
+      /** @param {Derived} source
+       * @ensures result === this
+       * @ensures this.attributes !== old(source.attributes)
+       * @ensures this.attributes !== old(this.attributes) */
+      copy(source) { super.copy(source); return this; }
+    }`;
+  const tested = await check(source);
+  expect(tested.diagnostics).toEqual([]);
+  expect(tested.verified).toContain('Derived.copy');
+  expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
+});
+
+test('a nested void call preserves all six input coordinates unless a source aliases an earlier destination', async () => {
+  const coordinates = ['x', 'y', 'z'];
+  const claims = ['origin', 'direction'].flatMap((name) =>
+    coordinates.map((key) => `@ensures Object.is(this.ray.${name}.${key},old(${name}.${key}))`),
+  );
+  const source = `
+class Vector {
+  constructor() { this.x = 0; this.y = 0; this.z = 0; }
+  /** @param {Vector} p */
+  copy(p) { this.x = p.x; this.y = p.y; this.z = p.z; return this; }
+}
+class Ray {
+  constructor() {
+    /** @type {Vector} */
+    this.origin = new Vector();
+    /** @type {Vector} */
+    this.direction = new Vector();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @requires this.origin !== this.direction */
+  set(origin,direction) {
+    this.origin.copy(origin);
+    this.direction.copy(direction);
+    return this;
+  }
+}
+export class Raycaster {
+  constructor() {
+    /** @type {Ray} */
+    this.ray = new Ray();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @returns {void}
+   * @requires this.ray.origin !== this.ray.direction
+   * @requires this.ray.origin !== direction
+   * ${claims.join('\n   * ')} */
+  set(origin,direction) { this.ray.set(origin,direction); }
+}`;
+  const report = await check(source);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('Raycaster.set');
+  for (const bad of [
+    source.replace('@requires this.ray.origin !== direction', ''),
+    source.replace('this.z = p.z;', 'this.z = p.y;'),
+    source.replace('this.direction.copy(direction);', ''),
+    source.replace('this.ray.set(origin,direction)', 'this.ray.set(direction,origin)'),
+  ])
+    expect((await check(bad)).diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+});

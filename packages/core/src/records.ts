@@ -543,6 +543,31 @@ export const recordShape = (
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
 
+/** Inspect each instantiated arm of a generic union with explicit object members.
+ * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
+ */
+export function genericUnionShapes(
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around?: Reading,
+): Shape[] | undefined {
+  if (!ts.isTypeReferenceNode(type) || !type.typeArguments?.length) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (!given.isUnion()) return;
+  const alias = given.aliasSymbol?.declarations?.[0];
+  if (
+    !alias ||
+    !ts.isTypeAliasDeclaration(alias) ||
+    !alias.typeParameters ||
+    !ts.isUnionTypeNode(alias.type) ||
+    !alias.type.types.every(ts.isTypeLiteralNode)
+  )
+    return;
+  const shapes = given.types.map((t) => shapeOf(typeMembers(t, type, [type], checker), type, checker, policy, around));
+  return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
+}
+
 function shapeOf(
   found: Members | undefined,
   type: ts.TypeNode,
@@ -1150,6 +1175,15 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
+export function parameterKey(param: ts.ParameterDeclaration): string {
+  const text = param.name.getText();
+  if (!ts.isObjectBindingPattern(param.name)) return text;
+  const list = param.parent.parameters;
+  const index = list.indexOf(param);
+  return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
+}
+
 /**
  * The inputs of a destructured parameter, in the order of the shape. A field without a name in the pattern, which only
  * a package function has, takes its path.
@@ -1240,7 +1274,20 @@ export function elementShape(
 export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
+  // The library's Readonly distributes over unions and leaves each field's declared
+  // numeric type intact. Keep the wrapper for a single record to preserve readonly.
+  let alias = aliased(type, checker);
+  if (
+    !alias &&
+    ts.isTypeReferenceNode(type) &&
+    type.typeArguments?.length === 1 &&
+    checker.getTypeFromTypeNode(type).isUnion()
+  ) {
+    const symbol = checker.getSymbolAtLocation(type.typeName);
+    const declaration = symbol?.declarations?.[0];
+    if (symbol?.name === 'Readonly' && declaration && platformFile(declaration.getSourceFile()))
+      alias = type.typeArguments[0];
+  }
   const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }

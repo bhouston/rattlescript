@@ -200,7 +200,7 @@ For a generic function such as `gen<T>(f: (k: T) => number, x: T)`, a callback t
 
 The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and a result that has to be an `int` must be a safe integer for every argument. In the same way `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 
-Anything else is rejected: a call, also of `Math` and of a checked function, a read of a field, of a `Map` or a `Set`, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions. A function type with an array argument or without a result cannot be passed, and neither can a promise.
+A passed function can call `Math.abs`, `Math.sign`, `Math.min` and `Math.max` on its scalar expressions. The checker rejects other calls including checked functions, a read of a field, of a `Map` or a `Set`, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions. A function type with an array argument or without a result cannot be passed, and neither can a promise.
 
 ## Functions inside functions
 

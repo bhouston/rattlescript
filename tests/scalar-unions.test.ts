@@ -410,7 +410,13 @@ test('an invariant keeps the type of a local that a loop assigns', async () => {
   return v;
 }`;
   expect(await check(text("/** @invariant typeof v === 'number' */"))).toEqual({ verified: ['f'], messages: [] });
-  expect(await check(text(''))).toEqual({ verified: [], messages: ['v can be something other than number'] });
+  expect(await check(text(''))).toEqual({ verified: ['f'], messages: [] });
+  for (const wrong of [text('').replace('= 0;', "= 'empty';"), text('').replace('v = x;', "v = x < 0 ? 'bad' : x;")]) {
+    const result = await check(
+      "/** @ensures typeof result === 'number' */\n" + wrong.replace('): number {', '): string | number {'),
+    );
+    expect(result).toEqual({ verified: [], messages: [expect.stringContaining('Postcondition failed')] });
+  }
 });
 
 test('a class method cannot take one', async () => {

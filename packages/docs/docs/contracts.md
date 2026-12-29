@@ -333,13 +333,15 @@ The module can also come from `effect/Schema`, as in `import * as Schema from 'e
 | `Schema.Union(A, B)` with scalars                                                         | `x` meets the rules of a member. Test `typeof x` to use the rules of one kind.                     |
 | `Schema.Struct({ ... })` inside an object                                                 | The facts of its fields.                                                                           |
 
+`Schema.Int` gives the same safe integer check as `int()`, and `Schema.Positive` gives `x > 0`. A scalar from `Schema.NullOr(S)` is either `null` or a value of `S`. Each element of `Schema.NonEmptyArray(S)` meets the rules of `S`, and the length is at least one.
+
 `Schema.filter` after a `Struct` gives a [condition between its fields](#conditions-between-fields), as in `.pipe(Schema.filter((o) => o.min <= o.max))`. After a scalar it is accepted and gives no fact.
 
 The rules stand in `.pipe(...)`, and all of them hold together. A rule whose limit is not a literal gives no fact. A rule and `.annotations(...)` can have a `title`, a `description`, an `identifier` and a `message`, each with a text.
 
 Everything else is an error where a function uses that field, and the message names the part:
 
-- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
+- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.suspend`.
 - **Other annotations.** With `decodingFallback`, `Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) })` accepts 0 and gives -5.
 - **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, a mutable decoder binding or an imported decoder.
 - **`Schema.Literal(0)`,** because Effect accepts `-0` for it.

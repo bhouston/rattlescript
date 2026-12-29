@@ -37,7 +37,11 @@ class Scene {
 }`;
 
 test('checks a translation on a data descriptor against literal axis coordinates', async () => {
-  expect(await check(source)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
+  expect(await check(source)).toMatchObject({
+    warnings: [{ tag: 'fixedXYZ', message: 'Use @fixed x y z instead of @fixedXYZ' }],
+    verified: ['Scene.translate'],
+    diagnostics: [],
+  });
   const bad = await check(source.replace('1,0,0', '0,1,0'));
   expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
 });
@@ -98,7 +102,11 @@ test('accepts @fixed reads, prototype flags and defaults that follow the obligat
   const ok = source
     .replace('constructor(x,y,z)', 'static { this.prototype.isPosition = true; }\n  constructor(x = 0,y = 0,z = 0)')
     .replace('class Scene', 'function size(){return {X: X.x + X.y}.X;}\nclass Scene');
-  expect(await check(ok)).toEqual({ verified: ['Scene.translate'], diagnostics: [] });
+  expect(await check(ok)).toMatchObject({
+    warnings: [{ tag: 'fixedXYZ', message: 'Use @fixed x y z instead of @fixedXYZ' }],
+    verified: ['Scene.translate'],
+    diagnostics: [],
+  });
 });
 
 test.each([

@@ -9,6 +9,26 @@ sidebar_label: 'Isolated checks'
 
 This page belongs to the guide to [class methods](../classes.md), which starts with a first example.
 
+## Check a function with a class argument
+
+In isolated JavaScript, a top-level function can take an instance of a class from the file or a relative module. Use a named import or an `@import` comment for the class. A direct call to a named function imported from a relative JavaScript file runs the helper body, including its preconditions. For example, given a class `Point` with a numeric field `x` and a helper `clampX(x)` that returns `Math.min(x, 4)`, check this function with `--isolated --float64`.
+
+```js
+/** @import { Point } from './point.js' */
+import { clampX } from './point.js';
+
+/** @param {Point} p
+ * @returns {number}
+ * @ensures Object.is(result, Math.min(p.x, 4)) */
+export function readX(p) {
+  return clampX(p.x);
+}
+```
+
+These functions and their direct callers follow the rules of methods. Two parameters can be the same object. Use `@requires a !== b` to rule this out. An assignment changes the object of the caller, and `old(p.x)` names a field on entry. State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
+
+The helper must be a synchronous function declaration with an available body. A helper without a contract can leave a required numeric parameter unannotated. Each call must supply a number in that case. Recursive, generic, async and trusted helpers are unsupported here. As for methods, assume the module has loaded and the objects and functions have the declared meaning.
+
 ## Check a read-only method
 
 Use `vsc check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
@@ -29,7 +49,7 @@ class Box {
 }
 ```
 
-VerifyScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. VerifyScript checks the classes it can find, as described in [getters and replaced methods](accessors.md#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+VerifyScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. VerifyScript checks the classes it can find, as described in [getters and replaced methods](accessors.md#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. A synchronous method can also call a [setter or a static method of its class](accessors.md#call-a-setter-or-a-static-method). Optional chaining is unsupported.
 
 ## Branches and loops in a method
 
