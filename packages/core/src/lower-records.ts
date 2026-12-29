@@ -998,20 +998,19 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   missing(id, field, checker);
 }
 
-export const dataFields = (literal: ts.ObjectLiteralExpression) =>
-  literal.properties.map((p): [name: string, value: ts.Expression] => {
-    if (
-      (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
-      !ts.isIdentifier(p.name) ||
-      // The object would inherit from the value.
-      p.name.text === '__proto__'
-    )
-      return fail(
-        p,
-        'Expected a named data field, as in { x: p.x }. Spread, methods and computed names are unsupported',
-      );
-    return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
-  });
+const returnedSpread = (node: ts.ObjectLiteralExpression) =>
+  ts.isReturnStatement(node.parent) && node.properties.some(ts.isSpreadAssignment);
+const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Expression] => {
+  if (
+    (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
+    !ts.isIdentifier(p.name) ||
+    // The object would inherit from the value.
+    p.name.text === '__proto__'
+  )
+    return fail(p, 'Expected a named data field, as in { x: p.x }. Spread, methods and computed names are unsupported');
+  return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
+};
+export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
 
 /** The values in a new array with a fixed length, by index. */
 const pairValues = (literal: ts.ArrayLiteralExpression) =>
@@ -1132,7 +1131,10 @@ export function checkFields(
     // An object that fits some members of a union has the tag of one of them, so the others are never read.
     const members = objects(want);
     const fitting = members.filter((to) => checker.isTypeAssignableTo(given, to));
-    for (const [name, value] of dataFields(node))
+    const explicit = returnedSpread(node)
+      ? node.properties.filter((p) => !ts.isSpreadAssignment(p)).map(namedField)
+      : dataFields(node);
+    for (const [name, value] of explicit)
       for (const to of fitting.length ? fitting : members) {
         const field = checker.getPropertyOfType(to, name);
         if (field) visit(value, checker.getTypeOfSymbol(field), path + name + '.');
@@ -1412,6 +1414,49 @@ export function recordArgument(
         ? 'Expected a new array such as [a, b], or the name of a parameter or a result with a fixed length'
         : 'Expected a record parameter or a fresh record literal',
     );
+  if (ts.isObjectLiteralExpression(arg) && returnedSpread(arg)) {
+    // Restrict copies to complete, flat parameter records. A narrower
+    // structural type could hide another field which the spread overwrites.
+    const values = new Map<string, Expr>();
+    const flat = (fields: Shape) =>
+      fields.every((f) => typeof f.sort === 'string' && !f.optional && !f.when && !f.array && !f.nil);
+    for (const p of arg.properties) {
+      if (ts.isSpreadAssignment(p)) {
+        const id = p.expression;
+        const symbol = ts.isIdentifier(id) && lowering.checker.getSymbolAtLocation(id);
+        const source = symbol && lowering.recordParams.get(symbol);
+        const fields = source && source.sort;
+        if (
+          !source ||
+          !fields ||
+          !symbol.valueDeclaration ||
+          !ts.isParameter(symbol.valueDeclaration) ||
+          source.array ||
+          source.nil ||
+          source.index ||
+          typeof fields === 'string' ||
+          !flat(fields) ||
+          !flat(all) ||
+          !all.every((f) => fields.some((g) => g.name === f.name))
+        )
+          fail(p, 'Spread a record parameter with all the required scalar result fields');
+        lowering.fn.spread = location(p);
+        for (const field of shape) {
+          const prior = values.get(field.name);
+          if (prior) unread.push(prior);
+          values.set(field.name, scalar(source, field.name, field.sort as Sort));
+        }
+      } else {
+        const [name, value] = namedField(p);
+        const field = shape.find((f) => f.name === name);
+        if (!field || typeof field.sort !== 'string' || field.array) fail(p, 'Expected a scalar result field');
+        const prior = values.get(name);
+        if (prior) unread.push(prior);
+        values.set(name, convert(lowering.expression(value, scope, mode), field.sort, value));
+      }
+    }
+    return shape.map((f) => values.get(f.name)!);
+  }
   const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
   if (pair && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
