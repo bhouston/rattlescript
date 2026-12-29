@@ -1505,6 +1505,7 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
   const visit = (e: Expr): void => {
     if (e.kind === 'convert' && e.target === 'number') value(e.operand, e.loc);
     if ((e.kind === 'binary' && wordOperators.includes(e.op)) || (e.kind === 'unary' && e.op === '~')) value(e, e.loc);
+    if (e.kind === 'math' && e.method === 'imul') value(e, e.loc);
     children(e).forEach(visit);
   };
   for (const s of statements(body)) {

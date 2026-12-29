@@ -267,7 +267,7 @@ const wordOperands =
 // The result has a numeral of this many bits. A variable count would need 2 ** n, which the solver cannot relate to n.
 const maxShift = 1024n;
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
-function word(expr: Expr, floating: boolean): Typed {
+export function word(expr: Expr, floating: boolean): Typed {
   if (!floating) return { sort: 'number', expr };
   return { sort: 'float64', expr: { loc: expr.loc, kind: 'convert', target: 'float64', operand: expr } };
 }

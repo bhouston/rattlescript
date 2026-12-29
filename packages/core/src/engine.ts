@@ -3688,6 +3688,13 @@ class Execution {
           return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
+        if (e.method === 'imul') {
+          const [a, b] = terms;
+          if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
+            throw new Unsupported(loc, 'Math.imul requires numbers');
+          if (this.words || a.sort === 'float64' || b.sort === 'float64')
+            return fromBits(toWord(a).mul(toWord(b)), 'int32');
+        }
         if (terms[0]?.sort === 'float64') {
           const args = terms.map((term) => {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
@@ -3763,7 +3770,6 @@ class Execution {
             z = args.reduce((x, y) => choose(x.gt(y), x, y));
             break;
           case 'imul':
-            if (this.words) return fromBits(toWord(integers[0]!).mul(toWord(integers[1]!)), 'int32');
             // Shift before taking the modulus to produce a signed 32-bit result.
             z = a
               .mul(b)

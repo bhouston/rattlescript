@@ -35,7 +35,7 @@ With `--safe-integer`, VerifyScript assumes every `number` input is a safe integ
 | `Math.min`, `Math.max`                                        | Minimum or maximum of one or more safe integers                          |
 | `Math.abs`, `Math.sign`                                       | Absolute value and sign                                                  |
 | `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`         | Identity on integers                                                     |
-| `Math.imul`                                                   | Low 32 bits of the product interpreted as a signed integer               |
+| `Math.imul`                                                   | Low 32 bits of the product of any numbers, as a signed integer           |
 | `Math.clz32`                                                  | Leading zero bits in the low 32 bits, including 32 for zero              |
 
 The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` are also modeled without this pack. These expressions work in contracts. VerifyScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.

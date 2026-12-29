@@ -206,7 +206,7 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
  function a(Math:number):number{return Math.PI;}
  function b(Math:number):number{return Math.log(1);}
  function c():number{return Math.log();}
- function d():number{return Math.imul(1.5,2);}
+ function d():number{return Math.clz32(1.5);}
  function e():void{requires(Math.log(1)>0);}
  function f(m:Math):void{}
  `,
@@ -221,7 +221,7 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
     'Expected the global Math object',
     'Expected the global Math object',
     'Invalid argument count for Math.log',
-    'Unsupported float64 Math.imul',
+    'Unsupported float64 Math.clz32',
     'External methods are only supported in executable code',
   ]);
 });
