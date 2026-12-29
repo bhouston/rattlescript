@@ -27,13 +27,25 @@ type Coded = { code: 0; zero: bigint } | { code: 1; one: 0 | 1 } | { code: 2; li
 type Clash = { kind: 'a'; v: bigint } | { kind: 'b'; v: string };
 `;
 
+test('Readonly distributes over tagged members and preserves numeric bounds', async () => {
+  const code = (bound: number) => `type Frozen = Readonly<Figure>;
+/** @ensures result <= ${bound} */
+export function size(f: Frozen): number { return f.type === 'circle' ? f.r : 0; }`;
+  expect(await check(code(255))).toEqual({ verified: ['size'], messages: [] });
+  expect((await check(code(254))).messages).toEqual(['Postcondition failed']);
+  const shadow =
+    `type Readonly<T> = {type: 'circle'; r: number} | {type:'other'};
+  ` + code(255);
+  expect((await check(shadow)).verified).toEqual([]);
+});
+
 test.each([
   [
     's: Shape',
     "switch (s.kind) { case 'square': return s.side; default: return 7n; }",
     "s.kind === 'square' ? s.side : 7n",
   ],
-  ['s: Shape', "if (s.kind === 'none') return 7n; return s.side;", "s.kind === 'square' ? s.side : 7n"],
+  ['s: Readonly<Shape>', "if (s.kind === 'none') return 7n; return s.side;", "s.kind === 'square' ? s.side : 7n"],
   [
     's: Shape',
     "const kind = s.kind; if (kind === 'square') return s.side; return 7n;",
@@ -343,10 +355,6 @@ test.each([
   ["(s: { kind?: 'a'; x: bigint } | { kind: 'b' }): bigint { return 0n; }", tag],
   ['(s: { kind: string; x: bigint } | { kind: "b" }): bigint { return 0n; }', tag],
   ['(s: Shape | string | null): bigint { return 0n; }', 'Expected bigint, number, boolean or string'],
-  [
-    '(s: Readonly<Shape>): bigint { return 0n; }',
-    'An alias with type arguments, such as Readonly<Shape>, is unsupported',
-  ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', 'Pass a record directly to a verified function'],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],

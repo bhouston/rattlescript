@@ -1208,7 +1208,20 @@ export function elementShape(
 export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
+  // The library's Readonly distributes over unions and leaves each field's declared
+  // numeric type intact. Keep the wrapper for a single record to preserve readonly.
+  let alias = aliased(type, checker);
+  if (
+    !alias &&
+    ts.isTypeReferenceNode(type) &&
+    type.typeArguments?.length === 1 &&
+    checker.getTypeFromTypeNode(type).isUnion()
+  ) {
+    const symbol = checker.getSymbolAtLocation(type.typeName);
+    const declaration = symbol?.declarations?.[0];
+    if (symbol?.name === 'Readonly' && declaration && platformFile(declaration.getSourceFile()))
+      alias = type.typeArguments[0];
+  }
   const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }
