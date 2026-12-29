@@ -410,3 +410,51 @@ export function grows(x:number):number { return x/0.5; }`,
   expect(report.verified).toEqual(['correct']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
+
+test('guarded binary64 hue and power in isolated mode', async () => {
+  const file = join(directory, 'guarded.js');
+  const hue = `/** @param {number} p
+ * @param {number} q
+ * @param {number} t
+ * @returns {number}
+ * @ensures implies(t < 0 && t + 1 >= 2 / 3, Object.is(result, p))
+ */
+export function hue2rgb(p, q, t) {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}`;
+  const power = `export class Light {
+  constructor() { this.intensity=1; }
+  /** @param {number} power
+   * @ensures implies(power >= 0, 0 <= this.intensity && this.intensity <= power)
+   */
+  set power(power) { this.intensity = power / Math.PI; }
+}`;
+  const run = async (code: string, queryResourceLimit?: number) => {
+    writeFileSync(file, code);
+    const events: QueryTiming[] = [];
+    const report = await verify([file], {
+      isolated: true,
+      numericMode: 'float64',
+      queryResourceLimit,
+      onQuery: (e) => events.push(e),
+    });
+    return { ...report, steps: events.reduce((total, e) => total + e.resources, 0) };
+  };
+  // With z3-solver 5.5.0 these cost about 390k and 8k steps respectively.
+  for (const code of [hue, power]) {
+    const { verified, diagnostics, steps } = await run(code);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toHaveLength(1);
+    expect(steps).toBeLessThan(1_000_000);
+  }
+  for (const code of [power.replace('/ Math.PI', '* Math.PI'), hue.replace('if (t < 0) t += 1;', '')]) {
+    const { diagnostics } = await run(code, 250_000);
+    expect(diagnostics[0]?.message).toBe('Postcondition failed');
+    expect(diagnostics[0]?.counterexample).toBeDefined();
+  }
+});

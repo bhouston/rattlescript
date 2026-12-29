@@ -752,6 +752,17 @@ export class Answering {
           for (const chosen of [absent, ...allButOne, mixed])
             if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
               status = 'sat';
+          // A unit input cannot enter a branch guarded by a strict
+          // fraction, and equal inputs can hide a difference. Try distinct
+          // signed powers of two, keeping the original argument equalities.
+          if (status === 'unknown' && args.length > 1) {
+            const dyadic = args.flatMap((arg, i): [Z3Expr, Z3Expr][] =>
+              arg.sort === 'float64' && this.ctx.isConst(arg.z)
+                ? [[arg.z, this.ctx.Float.val(-((-0.5) ** i), this.ctx.Float.sort64())]]
+                : [],
+            );
+            if (dyadic.length > 1 && (await search(withValues(dyadic), fresh)) === 'sat') status = 'sat';
+          }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
