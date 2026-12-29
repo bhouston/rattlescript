@@ -809,7 +809,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
   const ofParameter = genericField(lowering, node, scope, mode);
-  if (ofParameter) return ofParameter;
+  if (ofParameter) return narrowed(lowering, node, ofParameter, mode);
   // Read one scalar from a trusted result in place. Keep the call on its original path,
   // including the right of ??, so neither throws nor preconditions are hoisted.
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isCallExpression(node.expression)) {
