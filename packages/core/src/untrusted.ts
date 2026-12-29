@@ -568,8 +568,8 @@ export function numericConstructor(member: ts.ConstructorDeclaration) {
   );
 }
 
-// A direct getter for a numeric parameter property uses only that
-// parameter's declared type. Its postcondition must name the same field.
+// The getter and its postcondition may read different numeric parameter
+// properties. Let the verifier check equality even if another type conflicts.
 export function numericGetters(cls: ts.ClassDeclaration): boolean {
   const ctor = cls.members.find(ts.isConstructorDeclaration);
   if (
@@ -603,12 +603,10 @@ export function numericGetters(cls: ts.ClassDeclaration): boolean {
       )
         return false;
       const tags = ts.getJSDocTags(member);
-      return (
-        tags.length === 1 &&
-        tags[0]!.tagName.text === 'ensures' &&
-        typeof tags[0]!.comment === 'string' &&
-        tags[0]!.comment.trim() === 'result === this.' + read.name.text
-      );
+      const tag = tags[0];
+      if (tags.length !== 1 || tag?.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+      const clause = tag.comment.trim();
+      return ctor.parameters.some((p) => clause === 'result === this.' + p.name.getText());
     })
   );
 }

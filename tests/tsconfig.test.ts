@@ -1374,7 +1374,7 @@ test('a numeric getter can ignore a conflict behind a context that stores the re
     export class Surface {
       readonly #context = new Context(this);
       ${extra}
-      constructor(public width = 300) {}
+      constructor(public width = 300, public height = 150) {}
       /** @ensures result === this.width */
       get clientWidth(): ${type} { return ${value}; }
       getContext(id: 'gpu'): Context;
@@ -1386,6 +1386,7 @@ test('a numeric getter can ignore a conflict behind a context that stores the re
       { numericMode: 'safe-integer' },
     );
   expect(await run('this.width')).toEqual({ verified: ['Surface.get.clientWidth'], messages: [] });
+  expect((await run('this.height')).messages.join()).toContain('Postcondition failed');
   expect((await run('this.#context.limits?.max ?? 0')).messages.join()).toContain('TS2717');
   expect((await run('this.width', 'copy = this.clientWidth;')).messages.join()).toContain('read before');
   expect((await run('this.width', '', 'Limits["max"]')).messages.join()).toContain('TS2717');
