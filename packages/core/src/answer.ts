@@ -823,6 +823,27 @@ export class Answering {
               Object.entries(counterexample).map(([name, value]) => [written(name), value]),
             );
             if (cells.size) replayArrays.set(model, cells);
+            // Only synthetic alias flags can mean two object parameters are identical.
+            // A real field may also have a name such as alias.a.b.
+            if (
+              !q.hint &&
+              q.kind === 'postcondition' &&
+              problem.firstAlias !== undefined &&
+              !fn.params.some((p) => p.name === 'this' || p.name === 'alias')
+            ) {
+              for (const { name } of fn.params.slice(problem.firstAlias)) {
+                if (counterexample[name] !== 'true') continue;
+                const parts = name.split('.');
+                if (parts.length !== 3) continue;
+                const [, a, b] = parts;
+                if (![a, b].every((id) => fn.params.some((p) => p.name === id && p.sort === 'object'))) continue;
+                return {
+                  ...rest,
+                  counterexample: model,
+                  hint: `The model uses the same object for ${a} and ${b}. Handle that case, or write @requires !Object.is(${a}, ${b}) if callers always pass distinct objects`,
+                };
+              }
+            }
             return { ...rest, counterexample: model };
           };
           const describe = (model: Model) => {

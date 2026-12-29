@@ -138,7 +138,7 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
   /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
   irrelevant?: string[];
-  /** What to change when only unusual floating-point values fail, or a narrower type that helps. */
+  /** What to check for a possible alias, unusual floating-point values or a narrower type. */
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
@@ -503,7 +503,9 @@ export type Stmt = {
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
   // Without a value, the field gets an unknown one.
-  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
+  // For a direct scalar store through an object parameter, the owner temporary
+  // always names that same parameter throughout a loop.
+  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr; objectParameter?: string }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';

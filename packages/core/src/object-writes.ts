@@ -34,6 +34,7 @@ import {
   resultAnnotation,
   waitsToStore,
 } from './lower-await.js';
+import { builtIn } from './extensions.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
 import { handedOver } from './read-keys.js';
@@ -164,7 +165,22 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
           fromParameter(node.expression.expression, fn, checker)
         )
           return true;
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.getText() === 'Object.assign' &&
+          node.arguments[0] &&
+          fromParameter(node.arguments[0], fn, checker)
+        )
+          return true;
         const target = written(node);
+        if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
+          return some(
+            target,
+            (part) =>
+              (ts.isPropertyAccessExpression(part) || ts.isElementAccessExpression(part)) &&
+              fromParameter(part.expression, fn, checker),
+          );
         return (
           !!target &&
           (ts.isPropertyAccessExpression(target) ||
@@ -210,7 +226,10 @@ export class ObjectWrites {
   /** The fields in use. */
   private readonly heap: HeapField[] = [];
   /** The type of each field name that a parameter of these functions declares. */
-  private readonly declared = new Map<string, Pick<Shape[number], 'refinement'> & { sort: Sort }>();
+  private readonly declared = new Map<
+    string,
+    { type: Pick<Shape[number], 'refinement'> & { sort: Sort }; parameter: string }
+  >();
   /** The copies that the calls run, to add to the signatures once every function has one. */
   readonly bodies: Signature[] = [];
   private readonly copyErrors = new Map<string, string>();
@@ -269,7 +288,10 @@ export class ObjectWrites {
     let sharedArrays = async;
     for (const param of node.parameters) {
       if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
-        fail(param, 'A function that takes an object which can change supports only simple required parameters');
+        fail(
+          param,
+          'A function that takes an object which can change supports only simple required parameters. Name each parameter and pass it explicitly',
+        );
       const id = param.name.text;
       const promise = promiseType(param, checker, policy);
       if (promise) {
@@ -384,7 +406,19 @@ export class ObjectWrites {
   /** The fields of an object parameter. */
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
-    const shape = recordShape(annotation, this.checker, policy, { ...reading(), arrays: true });
+    const shape = recordShape(annotation, this.checker, policy, {
+      ...reading(),
+      arrays: true,
+      unions: (node) => {
+        const field = this.checker.getTypeFromTypeNode(node);
+        if (field.isUnion() && field.types.every((t) => t.flags & ts.TypeFlags.Object))
+          fail(
+            node,
+            'A field of an object that can change cannot hold a tagged union. Pass the tag and the scalar fields the function needs separately',
+          );
+        return undefined;
+      },
+    });
     if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
     this.oneType(at, shape);
     arrayFields(at, this.heap, shape);
@@ -407,12 +441,21 @@ export class ObjectWrites {
         (of.sort === 'object'
           ? 'an object'
           : (of.refinement ?? { number: 'int', float64: 'number' }[of.sort as string] ?? of.sort)) +
-        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement' && key !== 'children')
+        (of.array ? '[]' : '') +
+        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement' && key !== 'children' && key !== 'array')
           ? ' in an optional field or a union'
           : '');
-      const declared = this.declared.get(name);
-      if (!declared) this.declared.set(name, type);
-      else if (JSON.stringify(declared) !== JSON.stringify(type)) {
+      const first = this.declared.get(name);
+      if (!first) {
+        let parameter = '';
+        if (ts.isParameter(at)) {
+          const fn = at.parent;
+          const label = ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent.name : fn.name;
+          parameter = ` (parameter ${at.name.getText()}${label ? ' of ' + label.getText() : ''})`;
+        }
+        this.declared.set(name, { type, parameter });
+      } else if (JSON.stringify(first.type) !== JSON.stringify(type)) {
+        const declared = first.type;
         if (type.sort === 'object' && declared.sort === 'object')
           fail(
             at,
@@ -420,7 +463,7 @@ export class ObjectWrites {
           );
         fail(
           at,
-          `The field ${name} is ${text(type)} here and ${text(declared)} in another object that can change. Two such objects can be the same one, so give the fields one type or different names`,
+          `The field ${name} is ${text(type)} here and ${text(declared)} in another object that can change${first.parameter}. Two such objects can be the same one, so give the fields one type or different names`,
         );
       }
       if (nested) this.oneType(at, nested);
@@ -535,6 +578,24 @@ export class ObjectWrites {
       statement = false,
     ): Typed | undefined => {
       const passed = node.arguments.filter((arg) => isReference(lowering, arg, scope));
+      // Types with different required fields can describe the same object. Object.is
+      // expresses identity even when TypeScript rejects a direct comparison as TS2367.
+      if (
+        passed.length === 2 &&
+        node.arguments.length === 2 &&
+        !node.questionDotToken &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        !node.expression.questionDotToken &&
+        node.expression.getText() === 'Object.is' &&
+        !mode.quantified &&
+        !mode.inCallback
+      ) {
+        if (!builtIn(checker.getSymbolAtLocation(node.expression.expression)?.valueDeclaration))
+          fail(node, 'Expected the global Object object');
+        const left = object(lowering, passed[0]!, scope, mode).value.expr;
+        const right = object(lowering, passed[1]!, scope, mode).value.expr;
+        return { sort: 'boolean', expr: { kind: 'binary', op: '===', left, right, loc: location(node) } };
+      }
       const callee = calleeOf(node, checker);
       if (
         ts.isPropertyAccessExpression(node.expression) &&
@@ -700,11 +761,30 @@ export class ObjectWrites {
       }
       if (waitsToStore(update)) lowering.updates.delete(update.right);
       const domain = field.refinement && numericRefinement(field.refinement, '#stored' + id, loc, false, field.sort);
+      // A fixed parameter cannot be rebound or shadowed. A path through a field or
+      // a local created in the loop can lead to a different object on the next iteration.
+      const binding =
+        ts.isIdentifier(target.expression) && checker.getSymbolAtLocation(target.expression)?.valueDeclaration;
+      const direct =
+        !field.shape &&
+        binding &&
+        ts.isParameter(binding) &&
+        binding.parent === lowering.declaration &&
+        owner.expr.kind === 'var' &&
+        !owner.expr.guard &&
+        owner.expr.name;
       const writes: Stmt[] = [
         ...before,
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(domain ? [{ kind: 'assert', expr: domain, refinement: field.refinement!, loc } as Stmt] : []),
-        { kind: 'write', object: name('#owner'), field: key, value: name('#stored'), loc },
+        {
+          kind: 'write',
+          object: name('#owner'),
+          field: key,
+          value: name('#stored'),
+          loc,
+          ...(direct && { objectParameter: direct }),
+        },
       ];
       // Assignment expressions yield the stored scalar. A call on the right
       // can replace the path to its owner, so reading the field again is wrong.
