@@ -39,29 +39,29 @@ const studies = [
   [
     'Three.js',
     'threejs',
-    '898 of 3,909',
+    '908 of 3,909',
     'Storing the midpoint of a line in its own start point gave the wrong point. Aliasing broke 41 methods.',
   ],
   ['lodash', 'lodash', '108 of 478', 'lastIndexOf returned an index outside the array.'],
   [
     'date-fns',
     'date-fns',
-    '139 of 360',
+    '142 of 360',
     'A calendar day skipped by a time zone broke 14 functions, and duration formatting lost weeks.',
   ],
   [
     'PixiJS',
     'pixijs',
-    '103 of 2,763',
+    '105 of 2,763',
     'An empty rectangle passed containment checks, and a dot in a query string changed the asset format.',
   ],
   [
     'Recharts',
     'recharts',
-    '172 of 1,167',
+    '173 of 1,167',
     'Interpolation missed its endpoint, and a zoom window could fall below its minimum width.',
   ],
-  ['zstdify', 'zstdify', '9 of 172', 'A request for a dictionary of at most 64 bytes could return 256.'],
+  ['zstdify', 'zstdify', '11 of 172', 'A request for a dictionary of at most 64 bytes could return 256.'],
 ];
 
 const comparedTools = [
@@ -136,26 +136,28 @@ const comparison = [
 const openIssues = {
   'Proofs checked without the solver': [503, 'Rounded arithmetic'],
   'Infers loop invariants': [997, 'Exact array sums'],
-  'Reads Zod and Effect 3 schemas': [1392, 'Nullable records in arrays'],
+  'Reads Zod and Effect 3 schemas': [1404, 'Direct safeParse array reads'],
   'Handwritten lemmas': [993, 'Lemmas in methods'],
-  'null and undefined': [1390, 'Array element aliases'],
+  'null and undefined': [1408, 'Partial null filtering'],
   'Arrays of objects': [598, 'Nested array reads'],
-  'Generic functions': [1391, 'Optional fields'],
+  'Generic functions': [1409, 'Destructured fields'],
   'Closures and function parameters': [491, 'Writes to captured variables'],
   Classes: [782, 'Trusted methods'],
-  await: [1397, 'Local promises'],
+  await: [1407, 'Delayed awaits'],
 };
 
 const verifiedExamples = {
+  JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
+  'Floating-point rounding': ['Small-angle bounds', '/docs/numbers#small-angles-on-a-known-runtime'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
   'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
-  'Reads Zod and Effect 3 schemas': ['Zod safeParse', '/docs/contracts#zod-schemas'],
+  'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
-  'null and undefined': ['Nullable fields', '/docs/supported/values'],
-  'Generic functions': ['Typed callbacks', '/docs/supported/functions'],
+  'null and undefined': ['Nullable array elements', '/docs/supported/values#missing-elements-and-fields'],
+  'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
   'Writes to object parameters': ['Async writes', '/docs/supported/async'],
-  Classes: ['Async methods', '/docs/classes/rules#async-methods'],
-  await: ['Promise.all', '/docs/supported/async#promiseall'],
+  Classes: ['Getter contracts', '/docs/classes/accessors'],
+  await: ['Local promises', '/docs/supported/async#promises-and-await'],
 };
 
 // A different shape for each answer, so the table does not depend on colour alone.
@@ -257,7 +259,7 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We added contracts to 20 projects and verified 1,764 functions and methods. Writing the contracts exposed
+            We added contracts to 20 projects and verified 1,818 functions and methods. Writing the contracts exposed
             bugs in code that is tested and widely used.
           </p>
           <table className={styles.studies}>
@@ -344,6 +346,16 @@ export default function Home() {
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
             and source. Each partial VerifyScript rating links to an open issue with an example of what is missing.
+          </p>
+          <p>
+            VerifyScript can check{' '}
+            <Link to="/docs/supported/async#bounded-async-iteration">bounded async iteration</Link>, relate{' '}
+            <Link to="/docs/supported/dates#read-a-date">UTC getters</Link> to known timestamps and prove the exact
+            digits of{' '}
+            <Link to="/docs/strings#convert-integers-to-strings">
+              <code>toFixed</code>
+            </Link>{' '}
+            for constant inputs and precision.
           </p>
           <p>
             Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
