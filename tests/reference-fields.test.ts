@@ -277,3 +277,73 @@ test('a store in a branch keeps the old reference on the other path', async () =
   expect(await set('a : old(this.options)')).toEqual([]);
   expect(await set('old(this.options) : a')).toEqual(['Postcondition failed']);
 });
+
+test('typed mixer, frustum and audio output getters preserve object identity', async () => {
+  const source = `/// <reference lib="dom" />
+class AnimationMixer {}
+class Frustum {}
+class AnimationAction {
+  /** @param {AnimationMixer} mixer */
+  constructor(mixer) {
+    /** @type {AnimationMixer} */
+    this._mixer = mixer;
+  }
+  /** @return {AnimationMixer}
+   * @ensures result === this._mixer */
+  getMixer() { return this._mixer; }
+}
+class LightShadow {
+  constructor() {
+    /** @type {Frustum} */
+    this._frustum = new Frustum();
+  }
+  /** @return {Frustum}
+   * @ensures result === this._frustum */
+  getFrustum() { return this._frustum; }
+}
+class Audio {
+  /** @param {AudioContext} context */
+  constructor(context) {
+    /** @type {GainNode} */
+    this.gain = context.createGain();
+  }
+  /** @return {GainNode}
+   * @ensures result === this.gain */
+  getOutput() { return this.gain; }
+}`;
+  expect(await check(source)).toEqual({
+    verified: ['AnimationAction.getMixer', 'LightShadow.getFrustum', 'Audio.getOutput'],
+    diagnostics: [],
+  });
+  const wrong = await check(source.replaceAll('result === this.', 'result !== this.'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
+});
+
+test('a subclass can construct another instance through explicit or implicit super', async () => {
+  const code = `class Base {
+    /** @param {number} x */
+    constructor(x) {
+      /** @type {number} */
+      this.x = x;
+    }
+  }
+  class Derived extends Base {
+    /** @return {Derived}
+     * @ensures result.x === 3 */
+    another() { return new Derived(3); }
+  }
+  class Final extends Derived {
+    constructor() {
+      super(5);
+      /** @type {number} */
+      this.y = 1;
+    }
+    /** @return {Final}
+     * @ensures result.x === 5 && result.y === 1 */
+    next() { return new Final(); }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Derived.another', 'Final.next'], diagnostics: [] });
+  const missing = await check(code.replace('new Derived(3)', 'new Derived()'));
+  expect(missing.diagnostics[0]?.message).toContain('Expected every argument of Derived');
+});

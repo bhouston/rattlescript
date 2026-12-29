@@ -454,3 +454,38 @@ test('read-only scalar fields of unrelated classes can have the same name', asyn
   const write = await check(source.replace('return this.points', 'this.points = true; return this.points'));
   expect(write.diagnostics[0]?.message).toContain('Conflicting declared types');
 });
+
+test('getters return update tokens and a nullable build stage', async () => {
+  const source = `const Update = { NONE: 'none' };
+class Node {
+  constructor() {
+    /** @type {string} */
+    this.updateType = Update.NONE;
+    /** @type {string} */
+    this.updateBeforeType = Update.NONE;
+  }
+  /** @param {NodeFrame} [frame]
+   * @return {string}
+   * @ensures result === this.updateType */
+  getUpdateType(/* frame */) { return this.updateType; }
+  /** @return {string}
+   * @ensures result === this.updateBeforeType */
+  getUpdateBeforeType() { return this.updateBeforeType; }
+}
+class NodeBuilder {
+  constructor() {
+    /** @type {?('setup'|'analyze'|'generate')} */
+    this.buildStage = null;
+  }
+  /** @return {?('setup'|'analyze'|'generate')}
+   * @ensures result === this.buildStage */
+  getBuildStage() { return this.buildStage; }
+}`;
+  expect(await check(source)).toEqual({
+    verified: ['Node.getUpdateType', 'Node.getUpdateBeforeType', 'NodeBuilder.getBuildStage'],
+    diagnostics: [],
+  });
+  const wrong = await check(source.replaceAll('result === this.', 'result !== this.'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
+});

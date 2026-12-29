@@ -1041,6 +1041,27 @@ export class Methods {
     return m;
   }
 
+  /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
+   * An implicit derived constructor forwards all the arguments. It can also
+   * install fields, so skip it only when it has no instance fields of its own.
+   */
+  forwardedConstructor(type: ClassRef): ClassRef {
+    const declared = this.resolve(type, true);
+    if (declared.members.some(ts.isConstructorDeclaration)) return type;
+    for (const cls of this.chain(declared)) {
+      if (cls.members.some(ts.isConstructorDeclaration)) {
+        if (!cls.name) break;
+        const base = { file: cls.getSourceFile(), name: cls.name.text };
+        // Apply the same override visibility and invariant checks as when passing a subclass to a base method.
+        if (this.derives(type, base)) return base;
+        break;
+      }
+      if (cls.members.some((m) => (ts.isPropertyDeclaration(m) || ts.isAccessor(m)) && !isStaticMember(m))) break;
+    }
+    // Leave other forms to creator(), which gives a diagnostic for each.
+    return type;
+  }
+
   // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
   // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
   creator(type: ClassRef, inherited: boolean) {
