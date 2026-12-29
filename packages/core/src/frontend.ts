@@ -284,6 +284,7 @@ import { parsed, readCondition } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
+  asyncIterableType,
   awaited,
   checkAsync,
   checkNarrow,
@@ -2652,7 +2653,9 @@ export function lower(
           }
           const called = trusted
             ? undefined
-            : (promiseType(param, checker, general) ?? functionType(param, checker, general));
+            : (promiseType(param, checker, general) ??
+              asyncIterableType(param, checker, general) ??
+              functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
             functions[id] = called;

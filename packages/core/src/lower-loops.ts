@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
 import type { Expr, Scalar, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
@@ -222,6 +223,7 @@ function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string,
 // counter k from 0 to xs.length. `for (const [i, x] of xs.entries())` names k.
 export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
   const source = node.expression;
+  if (node.awaitModifier) return forAwait(lowering, node, scope);
   // The empty fallback runs no iterations. A named Set parameter
   // retains its identity and its elements on the other branch.
   if (
@@ -240,6 +242,59 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     }
   }
   return iterateOver(lowering, node, scope, source);
+}
+
+/**
+ * Read the first result before testing the loop. Every back edge, including continue, waits for another.
+ * The consumer proves its own bound. The iterator can finish, reject or yield an arbitrary value at every step.
+ */
+function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
+  const list = node.initializer;
+  const source = node.expression;
+  const type = ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
+  const binding = ts.isVariableDeclarationList(list) && list.declarations[0]?.name;
+  if (
+    !type ||
+    !type.asyncIterable ||
+    !ts.isVariableDeclarationList(list) ||
+    (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    list.declarations.length !== 1 ||
+    !binding ||
+    !ts.isIdentifier(binding)
+  )
+    return fail(node, 'Write for await (const item of events) with an AsyncIterable<T> parameter');
+  const loc = location(node);
+  const more = '#more' + node.pos;
+  const test: Expr = { kind: 'var', name: more, loc };
+  const fresh = (sort: Sort): Expr => ({
+    kind: 'apply',
+    name: '#iterator' + node.pos,
+    sort,
+    args: [],
+    fresh: true,
+    loc,
+  });
+  const wait = (): Stmt[] => [
+    ...afterWait(lowering, loc),
+    { kind: 'if', test: fresh('boolean'), yes: [{ kind: 'throw', values: [], loc }], else: [], loc },
+  ];
+  const next = (kind: 'let' | 'assign'): Stmt[] => [...wait(), { kind, name: more, expr: fresh('boolean'), loc }];
+  const head = (inner: Scope): Stmt[] => {
+    const name = lowering.introduce(binding, inner);
+    inner.set(name, type.sort);
+    return [{ kind: 'const', name, expr: fresh(type.sort), loc: location(binding) }];
+  };
+  const body = loop(lowering, node, scope, test, head, next('assign'));
+  // Early exit awaits iterator.return() if present, which can itself reject. A done result needs no close.
+  return [
+    ...next('let'),
+    {
+      kind: 'try',
+      body,
+      loc,
+      finally: [{ kind: 'if', test, yes: wait(), else: [], loc }],
+    },
+  ];
 }
 
 function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, iterable: ts.Expression): Stmt[] {

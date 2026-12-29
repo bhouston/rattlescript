@@ -41,8 +41,32 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
 - Rejected are a local promise that escapes or is left unobserved, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
 - Loops need a measure as in any function. VerifyScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
-- Not checked: async functions inside a function, async generators, `for await`, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
+- Not checked: async functions inside a function, async generators, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
 - [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
+
+## Bounded async iteration
+
+Use a required `AsyncIterable<T>` parameter with `number`, `bigint`, `boolean` or `string` elements. The consumer needs a bound even if the producer promises to finish. Here the loop processes at most three events.
+
+```ts
+/** @ensures result >= 0n */
+export async function collect(events: AsyncIterable<bigint>): Promise<bigint> {
+  let total = 0n;
+  let left = 3n;
+  /** @invariant total >= 0n && left >= 0n
+   * @decreases left */
+  for await (const event of events) {
+    left--;
+    if (event > 0n) total += event;
+    if (left <= 0n) break;
+  }
+  return total;
+}
+```
+
+Each request can reject, finish or yield any scalar of the declared type. Each wait forgets shared fields and elements, including the first request and the one that reports completion. A `continue` requests another value. A `break` or early return can await cleanup and see another rejection. As with direct awaits, progress assumes that each awaited operation eventually settles.
+
+This checks the consumer alone. Calls to a function taking an iterator, a nested async reconnect handler and the body of an async generator such as `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md) remain unsupported.
 
 ## Promise.all
 

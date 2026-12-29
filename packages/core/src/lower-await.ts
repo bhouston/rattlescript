@@ -121,6 +121,46 @@ export function promiseType(
   return { params: [], sort, promise: true };
 }
 
+/** Only the standard AsyncIterable<T> protocol supplies a stream. No generator implementation is assumed. */
+function asyncElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const type = parameterType(param, checker);
+  const symbol = checker.getTypeAtLocation(param).getSymbol();
+  if (
+    symbol?.name === 'AsyncIterable' &&
+    symbol.declarations?.length &&
+    symbol.declarations.every(builtIn) &&
+    type &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    checker.getSymbolAtLocation(type.typeName) === symbol &&
+    type.typeArguments?.length === 1
+  )
+    return type.typeArguments[0];
+}
+
+export function asyncIterableType(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): FunctionType | undefined {
+  if (!isAsync(param.parent)) return;
+  const element = asyncElement(param, checker);
+  if (!element) return;
+  if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
+    fail(param, 'Write a required parameter such as events: AsyncIterable<bigint>');
+  if (
+    ![
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.StringKeyword,
+    ].includes(element.kind)
+  )
+    fail(element, 'An async iterator must yield number, bigint, boolean or string');
+  const sort = scalarSort(checker.getTypeFromTypeNode(element), param, element, checker, policy);
+  return { params: [], sort, asyncIterable: true };
+}
+
 const collections = ['Array', 'ReadonlyArray', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet'];
 
 /**
@@ -143,11 +183,19 @@ function isPlain(type: ts.Type): boolean {
 const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
   node.parameters.filter((p) => {
     const type = checker.getTypeAtLocation(p);
-    return ts.isIdentifier(p.name) && !immutable(type) && !fulfilled(type, checker) && !unreadInstance(p, checker);
+    return (
+      ts.isIdentifier(p.name) &&
+      !immutable(type) &&
+      !fulfilled(type, checker) &&
+      !asyncElement(p, checker) &&
+      !unreadInstance(p, checker)
+    );
   });
 
+const suspension = (node: ts.Node) => ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
+
 /** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
-const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isAwaitExpression): ts.Node | undefined =>
+const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = suspension): ts.Node | undefined =>
   is(node) && node.pos >= start
     ? node
     : ts.isFunctionLike(node)
@@ -156,7 +204,7 @@ const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isA
 
 /** An `await`, or a `Promise.all` that the function returns, whose calls can change an object while others start. */
 const startsOrWaits = (node: ts.Node) =>
-  ts.isAwaitExpression(node) ||
+  suspension(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
 /**
@@ -250,7 +298,14 @@ export function checkAsync(
       const unknown = !!(type.flags & ts.TypeFlags.Unknown);
       if (
         !immutable(type) &&
-        !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type) || unreadInstance(param, checker)))
+        !(
+          id === param.name &&
+          (unknown ||
+            fulfilled(type, checker) ||
+            asyncElement(param, checker) ||
+            isPlain(type) ||
+            unreadInstance(param, checker))
+        )
       )
         fail(
           param,
@@ -259,8 +314,11 @@ export function checkAsync(
     }
   const held = method ? ['the fields of any object'] : shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
-    if (ts.isForOfStatement(n) && n.awaitModifier)
-      fail(n, 'for await is unsupported. Write a loop that reads each value with await');
+    if (ts.isForOfStatement(n) && n.awaitModifier) {
+      const source = ts.isIdentifier(n.expression) && checker.getSymbolAtLocation(n.expression)?.valueDeclaration;
+      if (!source || !ts.isParameter(source) || source.parent !== node || !asyncElement(source, checker))
+        fail(n, 'for await is unsupported here. Iterate over an AsyncIterable<T> parameter');
+    }
     if (n !== node && isAsync(n))
       fail(
         n,
@@ -276,7 +334,7 @@ export function checkAsync(
         n,
         `Other code can change ${held.join(' and ')} during this await, so it has to be a statement of its own, a value that a name gets, or the value after return. Give the value a name first, as in const value = ${n.getText()}`,
       );
-    if (held.length && ts.isForOfStatement(n) && waits(n.statement)) {
+    if (held.length && ts.isForOfStatement(n) && !n.awaitModifier && waits(n.statement)) {
       let from = n.expression;
       if (ts.isCallExpression(from) && ts.isPropertyAccessExpression(from.expression))
         from = from.expression.expression;

@@ -2177,3 +2177,90 @@ export async function wait(o: { x: bigint }): Promise<boolean> {
   expect((await check(source.replace('=== before', '=== o.x'))).messages).toContain('Postcondition failed');
   expect(await run(source, 'wait').wait({ x: -1n })).toBe(true);
 });
+
+const bounded = `
+/** @ensures result >= 0n */
+export async function collect(events: AsyncIterable<bigint>): Promise<bigint> {
+  let total = 0n;
+  let left = 3n;
+  /** @invariant total >= 0n && left >= 0n
+   * @decreases left */
+  for await (const event of events) {
+    left--;
+    if (event > 0n) total += event;
+    if (left <= 0n) break;
+  }
+  return total;
+}`;
+
+test('for await checks the consumer bound and invariant even if the source never ends', async () => {
+  expect(await check(bounded)).toMatchObject({ verified: ['collect'], messages: [], mayThrow: ['collect'] });
+  const wrong = bounded.replace('+= event', '-= event');
+  expect((await check(wrong)).messages.join()).toContain('Loop invariant not preserved');
+  expect((await check(bounded.replace('left--;', ''))).messages.join()).toContain(
+    'Loop measure did not strictly decrease',
+  );
+  let closed = false;
+  async function* values() {
+    try {
+      yield 3n;
+      yield -1n;
+      yield 4n;
+      throw new Error('one read too many');
+    } finally {
+      closed = true;
+    }
+  }
+  expect(await run(bounded, 'collect').collect(values())).toBe(7n);
+  expect(closed).toBe(true);
+  expect(await run(wrong, 'collect').collect(values())).toBe(-7n);
+});
+
+test('for await handles rejection of next and of close after break', async () => {
+  const caught = bounded
+    .replace('  let total', '  try { let total')
+    .replace('return total;', 'return total; } catch { return 0n; }');
+  expect((await check(caught)).messages).toEqual([]);
+  const wrong = caught.replace('return 0n;', 'return -1n;');
+  expect((await check(wrong)).messages).toContain('Postcondition failed');
+  async function* rejected(close: boolean) {
+    try {
+      if (close) {
+        yield 1n;
+        yield 2n;
+        yield 3n;
+      }
+    } finally {
+      await Promise.reject(new Error('rejected'));
+    }
+  }
+  const { collect } = run(wrong, 'collect');
+  expect(await collect(rejected(false))).toBe(-1n);
+  expect(await collect(rejected(true))).toBe(-1n);
+});
+
+test('for await forgets shared state before the first body and on completion', async () => {
+  const stale = `
+/** @ensures result */
+export async function same(events: AsyncIterable<bigint>, o: { id: bigint }): Promise<boolean> {
+  const before = o.id;
+  /** @invariant true
+   * @decreases 1n */
+  for await (const event of events) {
+    if (event > 0n) return before === o.id;
+    break;
+  }
+  return true;
+}`;
+  expect((await check(stale)).messages).toContain('Postcondition failed');
+  expect(
+    (await check(stale.replace('return before === o.id;', 'break;').replace('return true;', 'return before === o.id;')))
+      .messages,
+  ).toContain('Postcondition failed');
+  const o = { id: 1n };
+  async function* events() {
+    o.id++;
+    yield 1n;
+  }
+  expect(await run(stale, 'same').same(events(), o)).toBe(false);
+});
