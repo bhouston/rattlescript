@@ -145,9 +145,18 @@ test('isolated failures identify the original method contract and field values',
   });
 });
 
+test('isolated checks verify static methods and report a false contract at its JSDoc location', async () => {
+  const code = 'class C {\n/** @ensures true */ static f() { return 1; } }';
+  expect(await verify([fixture(code)], isolated)).toEqual({ verified: ['C.f'], diagnostics: [] });
+  const path = fixture(code.replace('true', 'result === 2'));
+  const report = await verify([path], isolated);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]).toMatchObject({ file: path, line: 2, column: 14, message: 'Postcondition failed' });
+});
+
 test.each([
   'class C { /** @ensures true */ f() { return this?.x; } }',
-  'class C { /** @ensures true */ static f() { return 1; } }',
+  'class C { /** @ensures true */ static f() { return 1; } static f() { return 2; } }',
   'class C { /** @ensures true */ f() { return 1; } f() { return 2; } }',
   'class C { /** @ensures true */ f() { return this.x + this$x; } }',
   'class C { /** @ensures true */ f() { return this.x + missing; } }',
