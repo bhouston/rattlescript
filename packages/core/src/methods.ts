@@ -32,7 +32,7 @@ import {
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { declaredType, stringFields } from './string-tokens.js';
+import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
@@ -2684,7 +2684,7 @@ export class Methods {
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        const type = declaredType(s);
+        const type = constructorFieldType(m, s);
         if (type) return type;
       }
     }

@@ -2372,7 +2372,7 @@ export function g() {
  this.e = v; }
 /** @ensures result <= 0 || result >= 0 || result !== result */
  f() { return this.e; } }`,
-    message: 'Field e holds v, which is not a number. Declare its type',
+    message: 'Expected string, got float64',
   },
   {
     name: 'late str',

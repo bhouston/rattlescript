@@ -379,7 +379,12 @@ function stringType(type: ts.Type): boolean {
 // Allow only methods declared exclusively in the standard library.
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (callee.name.text !== 'toFixed' && (callee.name.text !== 'toString' || args.length)) return false;
+  if (
+    callee.name.text !== 'toFixed' &&
+    (callee.name.text !== 'toString' || args.length) &&
+    !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
+  )
+    return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
   return !!found?.length && found.every(builtIn);
 }

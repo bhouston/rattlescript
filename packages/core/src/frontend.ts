@@ -85,6 +85,7 @@ import {
   narrowTo,
   nothing,
   neverMissing,
+  once,
   postcondition,
   parameterName,
   plainName,
@@ -413,6 +414,74 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
   const type = nilOf(found);
   const admits = { null: nil.null && type.null, undefined: nil.undefined && (type.undefined || hidden) };
   return base ? narrowTo(value, nullable(base, admits), message) : value;
+}
+
+// Keep the ordinary bounds obligation unless this use (or a use of the inferred const)
+// explicitly handles absence. TypeScript normally types xs[i] as the element type.
+function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope);
+  if (ts.isBinaryExpression(parent)) {
+    if (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return parent.left === node;
+    return (
+      /^[!=]==?$/.test(parent.operatorToken.getText()) &&
+      isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope)
+    );
+  }
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (
+    !ts.isVariableDeclaration(parent) ||
+    !ts.isIdentifier(parent.name) ||
+    !ts.isVariableDeclarationList(parent.parent) ||
+    !(parent.parent.flags & ts.NodeFlags.Const)
+  )
+    return false;
+  const type = parent.type ?? ts.getJSDocType(parent);
+  if (type && !nilOf(lowering.checker.getTypeFromTypeNode(type)).undefined) return false;
+  const symbol = lowering.checker.getSymbolAtLocation(parent.name);
+  return (
+    !!symbol &&
+    (namesOf(node.getSourceFile()).get(parent.name.text) ?? []).some(
+      (use) =>
+        use.pos > parent.end &&
+        lowering.checker.getSymbolAtLocation(use) === symbol &&
+        testsMissingIndex(lowering, use, scope),
+    )
+  );
+}
+
+function optionalIndex(
+  lowering: Lowering,
+  node: ts.ElementAccessExpression,
+  name: string,
+  element: Sort,
+  scope: Scope,
+  mode: Mode,
+): Typed {
+  const loc = location(node);
+  const { base, ...nil } = sortParts(element);
+  const sort = nullable(base, { ...nil, undefined: true });
+  const argument = lowering.expression(node.argumentExpression, scope, mode);
+  return once(lowering, argument, (value) => {
+    const index = convert(value, 'number', node.argumentExpression);
+    const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+    const lower = binary('<=', { kind: 'literal', value: 0, loc }, index);
+    const upper = binary('<', index, { kind: 'length', name, loc });
+    const inside = binary('&&', lower, upper);
+    const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value.expr], loc };
+    const test = value.sort === 'number' ? inside : binary('&&', whole, inside);
+    const read: Typed = { sort: element, expr: { kind: 'index', name, index, loc } };
+    return {
+      sort,
+      expr: {
+        kind: 'conditional',
+        test,
+        yes: convert(read, sort, node),
+        else: convert(nothing(undefined, loc), sort, node),
+        loc,
+      },
+    };
+  });
 }
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
@@ -826,6 +895,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     }
     // Other code can declare an index for a Set, which has no such property.
     if (lowering.isSet(node.expression)) fail(node, setUses);
+    if (lowering.nullable && testsMissingIndex(lowering, node, scope))
+      return optionalIndex(lowering, node, name, elementSort(sort), scope, mode);
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }

@@ -700,3 +700,32 @@ test('an empty interface such as WebGLBuffer admits numbers in TypeScript', asyn
   const source = identity('WebGLBuffer', '/// <reference lib="dom" />');
   expect(await failure(source)).toContain('cannot establish that WebGLBuffer is an object type');
 });
+
+test.each(['', '/** @type {string} */'])(
+  'string field methods use the current value with field declaration %s',
+  async (declaration) => {
+    const source = `export class Label {
+  /** @param {string} name */
+  constructor(name) {
+    ${declaration}
+    this.name = name; }
+  /** @returns {string}
+   * @ensures result === this.name.trim() */
+  short() { return this.name.trim(); }
+  /** @returns {string}
+   * @ensures result === this.name.slice(0, 1) */
+  initial() { return this.name.slice(0, 1); }
+  /** @returns {boolean}
+   * @ensures result */
+  reset() {
+    const before = this.name.trim();
+    this.name = ' OK ';
+    return this.name.trim() === 'OK';
+  }
+}`;
+    expect(await check(source)).toEqual({ verified: ['Label.short', 'Label.initial', 'Label.reset'], diagnostics: [] });
+    expect(
+      await failure(source.replace("return this.name.trim() === 'OK';", 'return this.name.trim() === before;')),
+    ).toBe('Postcondition failed');
+  },
+);
