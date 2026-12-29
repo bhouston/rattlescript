@@ -201,6 +201,9 @@ export function recordFields(
         continue;
       }
       const { value, admit, optional } = fieldType(prop, name, prop.type, declaredMember(prop), checker, fail);
+      // A trusted result exposes only its projected scalar fields. A caller cannot
+      // read or assume absence of an omitted object, even through a local alias.
+      if (named && optional && ts.isTypeLiteralNode(value)) continue;
       const numericType = numericAnnotationName(value, checker);
       const sort =
         value.kind === ts.SyntaxKind.BigIntKeyword

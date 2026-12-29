@@ -1521,3 +1521,37 @@ export class Box {
     expect((await run('', 'const one = () => 2; return one();')).verified).toEqual([]);
   }
 });
+
+test('nested options on trusted results and arguments', async () => {
+  const code = `
+interface Options {
+  readonly start?: number | undefined;
+  readonly locale?: { readonly options?: { readonly start?: number | undefined } | undefined } | undefined;
+}
+let options: Options = {};
+
+/** @trusted
+ * @ensures true */
+export function getOptions(): Options { return options; }
+
+/** @ensures true */
+export function start(o?: Options): number {
+  return o?.start ?? o?.locale?.options?.start ?? getOptions().start ?? 0;
+}
+`;
+  expect(await check(code)).toMatchObject({ problems: [], verified: ['start'] });
+  const wrong = await check(
+    code.replace('@ensures true */\nexport function start', '@ensures result === 0 */\nexport function start'),
+  );
+  expect(wrong.problems).toEqual([expect.stringContaining('Postcondition failed')]);
+  const alias = await check(
+    code.replace(/return o\?.*;/, 'const a = getOptions(); return a.locale?.options?.start ?? 0;'),
+  );
+  expect(alias.verified).toEqual([]);
+  expect(alias.problems).toHaveLength(1);
+  for (const read of ['getOptions().locale?.options?.start ?? 0', 'getOptions().locale === undefined ? 0 : 1']) {
+    const unsupported = await check(code.replace(/return o\?.*;/, 'return ' + read + ';'));
+    expect(unsupported.verified, read).toEqual([]);
+    expect(unsupported.problems, read).toHaveLength(1);
+  }
+});
