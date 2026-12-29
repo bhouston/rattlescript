@@ -162,6 +162,7 @@ import {
   maxOffset,
   maxTime,
   setters,
+  utcLiteral,
   values,
   type Civil,
 } from './dates.js';
@@ -1253,6 +1254,7 @@ class Execution {
   /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
   private wholeTimes = false;
   private usesDates = false;
+  private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds to try for truncated setter arguments. */
   private readonly dateBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
@@ -1487,8 +1489,18 @@ class Execution {
       ...select<fp.FloatTerm>(this.ctx, hasTag(value, kind), x, time, e.loc),
       time: true,
     });
-    // The parser is not modelled, and it uses the time zone of the host, which can change.
-    if (value.views.string) time = choose('string', this.someTime());
+    if (value.views.string) {
+      // Other strings may use the time zone of the host, which can change.
+      // Keep their parses independent even for equal inputs.
+      const text = (value.views.string as StringTerm).z;
+      let parsed = this.someTime();
+      for (const [literal, milliseconds] of this.utcLiterals) {
+        const known = fp.floating(this.ctx.Float.val(milliseconds, this.ctx.Float.sort64()));
+        const match = text.eq(stringLiteral(this.ctx, literal));
+        parsed = select<fp.FloatTerm>(this.ctx, match, known, parsed, e.loc);
+      }
+      time = choose('string', parsed);
+    }
     const number = value.views.number as fp.FloatTerm | undefined;
     if (!number) return time;
     // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
@@ -5033,6 +5045,10 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
+        const time = utcLiteral(e.value);
+        if (time !== undefined) this.utcLiterals.set(e.value, time);
+      }
       if (e.kind === 'binary' && this.dateBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
         const k = integerLiteral(e.left) ?? integerLiteral(e.right);
         if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);

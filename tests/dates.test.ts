@@ -103,11 +103,36 @@ test.each([
   ['d: Date, e: Date', 'return d < e;', 'result === (d.getTime() < +e)', '!result'],
   ['d: Date, e: Date', 'return d >= e;', 'result === (+d >= +e)', 'd !== e || result'],
   ['d: Date, e: Date', 'return d === e;', '!result || Object.is(+d, +e)', '!Object.is(+d, +e) || result'],
-  // The function of date-fns. Two parses of one string are unrelated.
+  // The function of date-fns. Two parses can disagree for unrestricted strings.
   [both, before, "typeof d === 'string' || d !== e || !result", 'd !== e || !result'],
 ])('f(%s): boolean { %s } ensures %s, not %s', async (params, body, good, bad) => {
   expect((await check(f(params, body, good, 'boolean'))).messages).toEqual([]);
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['1970-01-01', 0],
+  ['1969-12-31T23:59:59.999Z', -1],
+  ['2024-02-29T03:02:01.987Z', 1709175721987],
+])('the canonical UTC input %s has the same time across parses', async (text, expected) => {
+  const literal = JSON.stringify(text);
+  const read = f('', 'return +new Date(' + literal + ');', 'result === ' + expected);
+  expect((await check(read)).messages).toEqual([]);
+  expect((await check(read.replace('result === ' + expected, 'result === ' + (expected + 1)))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  const guard = f(both, before, 'implies(d === e && d === ' + literal + ', !result)', 'boolean');
+  expect((await check(guard)).messages).toEqual([]);
+});
+
+test('equal date, numeric and canonical UTC inputs cannot be ordered strictly', async () => {
+  const rule = "implies(d === e && (typeof d !== 'string' || d === '1970-01-01'), !result)";
+  expect((await check(f(both, before, rule, 'boolean'))).messages).toEqual([]);
+});
+
+test.each(['1970-01-01T00:00:00', '2023-02-29', '01/02/2003'])('no stable parse is assumed for %s', async (text) => {
+  const guard = f(both, before, 'implies(d === e && d === ' + JSON.stringify(text) + ', !result)', 'boolean');
+  expect((await check(guard)).messages).toEqual(['Postcondition failed']);
 });
 
 const only =
