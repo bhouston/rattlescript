@@ -2,6 +2,7 @@ import {
   arrayName,
   children,
   isArray,
+  isCollection,
   mapChildren,
   sourceNames,
   statements,
@@ -267,6 +268,10 @@ export function guess(
     seen.add(k);
     to.push(e);
   };
+  // A loop building a Map or Set may add at most one entry per step.
+  // Check this candidate like any other, including on paths with two updates.
+  if (fn.collectionResult && sort === 'number')
+    for (const name of modified) if (isCollection(scope.get(name))) add(bin('<=', { kind: 'size', name, loc }, i));
   // The type of a variable restricts each value that the body assigns, as in `let side: 'left' | 'right'`.
   const items = [...statements(body)];
   // A let that holds an element of an array of records, as in `best = xs[i]`, keeps a position that the loop has

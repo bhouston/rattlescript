@@ -107,7 +107,14 @@ import {
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
-import { collectionRead, collectionUpdate, mapEntry, mapRead, type Lookup } from './lower-collections.js';
+import {
+  returnedCollection,
+  collectionRead,
+  collectionUpdate,
+  mapEntry,
+  mapRead,
+  type Lookup,
+} from './lower-collections.js';
 import {
   bindRecord,
   changedRecord,
@@ -841,8 +848,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ts.isPropertyAccessExpression(node.expression) &&
     !!lowering.fieldArray(node.expression.expression);
   if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression)) {
-    if (ts.isPropertyAccessExpression(node.expression))
-      refuseUnclaimed(lowering, node.expression.expression, scope, mode);
+    if (ts.isPropertyAccessExpression(node.expression)) {
+      const receiver = node.expression.expression;
+      refuseUnclaimed(lowering, receiver, scope, mode);
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver)).getSymbol();
+      if (
+        ts.isElementAccessExpression(plainName(receiver)) &&
+        type &&
+        /^(Readonly)?(Set|Map)$/.test(type.name) &&
+        builtIn(type.declarations?.[0])
+      )
+        fail(node, 'Only size can be read on a collection in an array. Pass the Map or Set as a separate parameter');
+    }
     fail(
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
@@ -923,6 +940,10 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (fn.collectionResult) {
+    const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
+    return arms ?? returnedCollection(lowering, value, scope);
+  }
   if (fn.missing) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     return arms ?? returnedMissing(lowering, value, scope);
@@ -1115,6 +1136,11 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     for (const s of statements(last))
       if (s.kind === 'assign' && lowering.dates.has(s.name))
         fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
+  // The return value is the collection itself. The snapshot must still describe it on exit.
+  if (last && fn.collectionResult)
+    for (const s of statements(last))
+      if (s.kind === 'assign' && s.expr.kind === 'update')
+        fail(finallyBlock, 'A finally block cannot change a Map or Set in a function that returns one');
   // The result is the array itself, so it would change with it.
   if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
@@ -1686,11 +1712,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             );
           else if (fn.missing) lowering.admit(result, fn.missing, inner);
           else if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
+          if (fn.collectionResult === 'Set') lowering.setResults.add(checker.getSymbolAtLocation(param.name)!);
           if (fn.recordResult)
-            lowering.recordParams.set(
-              checker.getSymbolAtLocation(param.name)!,
-              resultPath(result, fn.recordResult, param, inner),
-            );
+            lowering.recordParams.set(checker.getSymbolAtLocation(param.name)!, {
+              ...resultPath(result, fn.recordResult, param, inner),
+              ...(fn.collectionResult && { map: true }),
+            });
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
             fail(call, 'Void functions have no result for ensures');
@@ -2457,10 +2484,16 @@ export function lower(
           const array = missing ? presentType(type, checker) : type;
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
+          const element = !library && !shape && !trusted && arrayType(array, checker)?.element;
+          const sizes: Shape | undefined =
+            element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))
+              ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
+              : undefined;
           const elements =
             library || shape
               ? undefined
               : (map ??
+                sizes ??
                 (trusted
                   ? packageElements(param, type, checker, numericPolicy)
                   : list?.array
@@ -2584,7 +2617,11 @@ export function lower(
         const own = present && checker.getTypeFromTypeNode(present);
         // TypeScript also calls `any` an array.
         const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
-        const missing = list && (nullable('boolean', nil) as Nullable);
+        const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
+        const mapResult = mapShape(collectionType, checker, numericPolicy);
+        const setResult = setSort(collectionType, checker, numericPolicy);
+        const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
+        const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
         const fields = uncallable
           ? undefined
           : object
@@ -2596,12 +2633,12 @@ export function lower(
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
-          : arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter');
+          : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
         const first = plain && !(hasDate(result) || (fields && !missing) || arrayResult);
-        const elements = first && list ? elementsShape(list, checker, numericPolicy) : undefined;
+        const elements = mapResult ?? (first && list ? elementsShape(list, checker, numericPolicy) : undefined);
         const recordsResult = elements
           ? { sort: elements, array: true as const }
           : first && !list
@@ -2636,7 +2673,9 @@ export function lower(
             ...(records.length && { records }),
             ...(Object.keys(functions).length && { functions }),
             ...(arrayResult && { arrayResult }),
-            ...((arrayResult || recordsResult?.array) &&
+            ...(collectionResult && { collectionResult }),
+            ...(!collectionResult &&
+              (arrayResult || recordsResult?.array) &&
               checker.getNonNullableType(result).getSymbol()?.name !== 'ReadonlyArray' && { newArray: true }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
