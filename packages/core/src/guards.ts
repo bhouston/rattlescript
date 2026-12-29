@@ -152,7 +152,7 @@ function predicate(e: Expr): string | undefined {
       // A replacement with a callback, whose text is not here.
       if (args.length > 2) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
-      if (e.method === 'encodeURIComponent') return;
+      if (['encodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;

@@ -91,6 +91,8 @@ body:     if (x < low) return low
 
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
 
+**Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
+
 ## 4. Execute symbolically
 
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:

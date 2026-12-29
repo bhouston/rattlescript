@@ -79,7 +79,7 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
 type Pattern = { text: string; regex?: string; match?: Match };
 
 /** The g flag changes which matches a method uses, not what matches. */
-const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
+export const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
 function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
@@ -385,7 +385,7 @@ export function stringChain(lowering: Lowering, node: ts.Expression, scope: Scop
   });
 }
 
-function stringType(type: ts.Type): boolean {
+export function stringType(type: ts.Type): boolean {
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
   if (constraint) return stringType(constraint);
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
