@@ -6,7 +6,6 @@ import { replayFeasibility, witnesses, type Witness } from './replay-feasibility
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
-  'core/src/annotations.ts': { numericMode: 'mixed', approvedContracts: ['es'], contractsOnly: true, compilerOptions: {allowJs:false} },
   'cli/src/verified-exploration.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-clock.js': {
     numericMode: 'mixed',
@@ -16,6 +15,7 @@ const modules: Record<string, Options> = {
   'core/src/verified-arithmetic.js': certificatePolicy,
   'core/src/verified-certificates.js': certificatePolicy,
   'core/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'] },
+  'core/src/verified-runtime.ts': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-rounding.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-resources.js': { numericMode: 'safe-integer', approvedContracts: [] },
   'core/src/verified-ranges.js': certificatePolicy,
@@ -47,8 +47,7 @@ for (const pkg of ['core', 'cli']) {
     for (const node of source.statements) {
       if (ts.isFunctionDeclaration(node) && node.body && node.name) {
         declarations++;
-        if (!modules[key]?.contractsOnly || ts.getJSDocTags(node).some((tag) => tag.tagName.text === 'ensures'))
-          functions.set(node.name.text, node);
+        functions.set(node.name.text, node);
       }
       if (ts.isClassDeclaration(node))
         for (const member of node.members) {
@@ -61,14 +60,13 @@ for (const pkg of ['core', 'cli']) {
             declarations++;
         }
     }
-    if (!modules[key] && !/(^|\/)verified-/.test(path)) continue;
+    if (!/(^|\/)verified-/.test(path)) continue;
     const options = modules[key];
     ok(options, 'Missing self-check policy for ' + key);
     const report = await verifyWithEvidence([file], options);
     deepStrictEqual(report.diagnostics, []);
-    const own = report.evidence.filter(e => e.file.replaceAll('\\', '/').endsWith('/' + file));
-    deepStrictEqual(own.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
-    for (const { name, goals, trusted, numericMode } of own) {
+    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
+    for (const { name, goals, trusted, numericMode } of report.evidence) {
       const clauses = [
         ...new Set(goals.flatMap((g) => (g.clause && g.result === 'unsat' ? [g.clause] : []))),
       ].toSorted();
