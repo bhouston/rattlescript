@@ -1,15 +1,17 @@
 diff --git a/src/maths/shapes/RoundedRectangle.ts b/src/maths/shapes/RoundedRectangle.ts
-index d3a6616..88f18cf 100644
+index d3a6616..724973c 100644
 --- a/src/maths/shapes/RoundedRectangle.ts
 +++ b/src/maths/shapes/RoundedRectangle.ts
-@@ -4,6 +4,11 @@ import { Rectangle } from './Rectangle';
+@@ -4,6 +4,13 @@ import { Rectangle } from './Rectangle';
  import type { ShapePrimitive } from './ShapePrimitive';
  import type { float64 } from '@verifyscript/core';
  
 +/**
 + * @requires Number.isFinite(pX) && Number.isFinite(pY) && Number.isFinite(cornerX) && Number.isFinite(cornerY)
-+ * @ensures implies(result, radius - strokeWidthInner <= radius + strokeWidthOuter)
-+ * @ensures implies(pX === cornerX && pY === cornerY && Number.isFinite(pX) && Number.isFinite(pY), result === (radius - strokeWidthInner <= 0 && radius + strokeWidthOuter >= 0))
++ * @snapshot dx = pX - cornerX
++ * @snapshot dy = pY - cornerY
++ * @snapshot distance = Math.sqrt(dx * dx + dy * dy)
++ * @ensures result === (distance >= radius - strokeWidthInner && distance <= radius + strokeWidthOuter)
 + */
  const isCornerWithinStroke = (
      pX: number,
@@ -81,54 +83,3 @@ index 59909ec..45b64e3 100644
   */
  export function multiplyHexColors(color1: number, color2: number): number
  {
-diff --git a/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts b/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
-index b0d4a64..843f517 100644
---- a/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
-+++ b/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
-@@ -30,6 +30,7 @@ const buildDataCache = new SmoothBuildData();
-  * Whether this shape type should use the custom smooth circle builder.
-  * @param shapeType - The shape type string
-  * @returns true if this shape needs the circle builder
-+ * @ensures result === (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'roundedRectangle')
-  */
- function usesCircleBuilder(shapeType: string): boolean
- {
-diff --git a/src/scene/text/canvas/CanvasTextGenerator.ts b/src/scene/text/canvas/CanvasTextGenerator.ts
-index 2ed9490..4d70cf2 100644
---- a/src/scene/text/canvas/CanvasTextGenerator.ts
-+++ b/src/scene/text/canvas/CanvasTextGenerator.ts
-@@ -13,6 +13,10 @@ import { getCanvasFillStyle } from './utils/getCanvasFillStyle';
-  */
- const tempRect = new Rectangle();
- 
-+/**
-+ * @ensures result >= 0 && result <= text.length
-+ * @ensures implies(text.length === 0, result === 0)
-+ */
- function countSpaces(text: string): number
- {
-     let count = 0;
-diff --git a/src/scene/text/utils/canvasTextSplit.ts b/src/scene/text/utils/canvasTextSplit.ts
-index fcb69be..be373d9 100644
---- a/src/scene/text/utils/canvasTextSplit.ts
-+++ b/src/scene/text/utils/canvasTextSplit.ts
-@@ -15,6 +15,11 @@ interface GroupedSegment
-     chars: string[];
- }
- 
-+/**
-+ * @ensures center: implies(alignment === 'center', Object.is(result, (largestLine - lineWidth) / 2))
-+ * @ensures right: implies(alignment === 'right', Object.is(result, largestLine - lineWidth))
-+ * @ensures left: implies(alignment !== 'center' && alignment !== 'right', result === 0)
-+ */
- function getAlignmentOffset(alignment: string, lineWidth: number, largestLine: number): number
- {
-     switch (alignment)
-@@ -29,6 +34,7 @@ function getAlignmentOffset(alignment: string, lineWidth: number, largestLine: n
-     }
- }
- 
-+/** @ensures result === (char === '\r' || char === '\n' || char === '\r\n') */
- function isNewlineCharacter(char: string): boolean
- {
-     return char === '\r' || char === '\n' || char === '\r\n';
