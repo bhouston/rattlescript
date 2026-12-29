@@ -194,6 +194,61 @@ export function constant(x: FP): number | undefined {
   return value === undefined ? undefined : -value;
 }
 
+function roundedProduct(x: FP) {
+  return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_FPA_MUL && x.arg(0).eqIdentity(x.ctx.FloatRM.RNE());
+}
+
+// Recognize a literal scale or a single rounded product of literals.
+export function constantFactor(x: FP): number | undefined {
+  const value = constant(x);
+  if (value !== undefined || !roundedProduct(x)) return value;
+  const a = constant(x.arg(1) as FP);
+  const b = constant(x.arg(2) as FP);
+  if (a !== undefined && b !== undefined) return a * b;
+}
+
+// Multiplying a finite nonzero value by at least two strictly increases
+// its magnitude, even for subnormals and on overflow. Both infinities and
+// both zeros compare equal to their products. NaN never compares equal.
+export function magnifies(scaled: FP, input: FP): boolean {
+  let product = scaled;
+  const large = (n: number | undefined) => n !== undefined && Number.isFinite(n) && n >= 2;
+  while (roundedProduct(product)) {
+    const a = product.arg(1) as FP;
+    const b = product.arg(2) as FP;
+    if (large(constantFactor(b))) product = a;
+    else if (large(constantFactor(a))) product = b;
+    else return false;
+    if (product.eqIdentity(input)) return true;
+  }
+  return false;
+}
+
+// Adding a finite positive value can round back to x but cannot decrease
+// x. The opposite ordering holds for a negative step. The premise excludes
+// NaN and the step excludes cancellation of opposite infinities.
+export function stepImplies(op: string, sum: FP, bound: FP): Bool | undefined {
+  if (op !== '>=' && op !== '<=') return;
+  const before = (value: FP): FP | undefined => {
+    if (!value.ctx.isApp(value)) return;
+    const method = value.decl().kind();
+    if (method !== Op.Z3_OP_FPA_ADD && method !== Op.Z3_OP_FPA_SUB) return;
+    const step = constant(value.arg(2) as FP);
+    if (step === undefined || !Number.isFinite(step)) return;
+    const amount = method === Op.Z3_OP_FPA_ADD ? step : -step;
+    if (op === '>=' ? amount >= 0 : amount <= 0) return value.arg(1) as FP;
+  };
+  // A conditional step may instead leave the accumulator unchanged.
+  const choice = arms(sum);
+  let x: FP | undefined;
+  if (choice) {
+    const [, yes, no] = choice;
+    if (before(yes)?.eqIdentity(no)) x = no;
+    else if (before(no)?.eqIdentity(yes)) x = yes;
+  } else x = before(sum);
+  if (x) return op === '>=' ? x.ge(bound) : x.le(bound);
+}
+
 // Bound constant * unit and later operations with constants. The product can
 // round up to the constant itself, as 5e-324 * (1 - 2^-53) does, so evaluate
 // the rounded operations at the corners of the input range. The largest double

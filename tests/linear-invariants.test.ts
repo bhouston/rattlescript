@@ -456,3 +456,35 @@ test('sums a rising int counter from zero', async () => {
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('s += i; i++;', 'i++; s += i;'))).verified).toEqual([]);
 });
+
+test.each([
+  ['+= 0.1', '>=', '-= 0.1'],
+  ['-= 0.2', '<=', '+= 0.2'],
+])('a rounded sum with step %s keeps a weak bound against its start', async (step, order, wrong) => {
+  const source = `/** @param {int} n
+ * @param {number} x
+ * @returns {number}
+ * @requires n >= 0 && x >= 0
+ * @ensures result ${order} x */
+export function fn(n, x) {
+  /** @type {int} */
+  let i=n;
+  let s=x;
+  while (i>0) { s ${step}; i--; }
+  return s;
+}`;
+  const options = { isolated: true, numericMode: 'float64', queryResourceLimit: 100_000 } as const;
+  expect((await check(source, options)).verified).toEqual(['fn']);
+  const reversed = source.replace(step, wrong);
+  expect((await check(reversed, options)).verified).toEqual([]);
+  const value = evaluate(reversed, 'fn').fn(1, 1);
+  expect(order === '>=' ? value < 1 : value > 1).toBe(true);
+  const conditional = source.replace('s ' + step, 'if (i > 1) s ' + step);
+  expect((await check(conditional, options)).verified).toEqual(['fn']);
+  const reset = conditional.replace('i--;', 'else s ' + wrong + '; i--;');
+  expect((await check(reset, options)).verified).toEqual([]);
+  expect((await check(source.replace(' && x >= 0', ''), options)).verified).toEqual([]);
+  const strict = source.replace('n >= 0', 'n > 0').replace(order + ' x', order[0] + ' x');
+  expect((await check(strict, options)).verified).toEqual([]);
+  expect(evaluate(strict, 'fn').fn(1, Number.MAX_VALUE)).toBe(Number.MAX_VALUE);
+});
