@@ -1302,9 +1302,10 @@ function emitOutputs(
     if (taken)
       diagnostics.push(parsed.original({ ...location(taken), message: 'Checked exports cannot shadow ' + taken.text }));
     const functions = functionsOf(resolve(source.fileName));
-    const result = guardExports(output.javascript, functions, parsed, postconditions);
+    const result = guardExports(output.javascript, functions, parsed, postconditions, { source, checker });
     output.javascript = result.javascript;
     output.arrayScans = result.scans;
+    if (result.trustedTests.length) output.trustedTests = result.trustedTests;
     diagnostics.push(...result.diagnostics);
   };
   const written = groups.flatMap((group) => group.files).filter((path) => !native.has(path));

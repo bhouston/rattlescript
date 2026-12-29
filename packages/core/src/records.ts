@@ -13,6 +13,8 @@ import {
   anything,
   arraySort,
   arrayType,
+  mapShape,
+  setSort,
   declared,
   generic,
   hidesNumeric,
@@ -160,6 +162,41 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration.type;
 }
 
+/** Required scalar data properties of an inline JSDoc type.
+ * A fresh literal cannot share mutable storage with its inputs. */
+export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field[] | undefined {
+  if (!type || !ts.isTypeLiteralNode(type) || !type.members.length) return;
+  const fields: Field[] = [];
+  const names = new Set<string>();
+  for (const prop of type.members) {
+    if (
+      !ts.isPropertySignature(prop) ||
+      !ts.isIdentifier(prop.name) ||
+      !prop.type ||
+      prop.questionToken ||
+      prop.modifiers?.length ||
+      prop.name.text === '__proto__' ||
+      prop.name.text !== prop.name.getText() ||
+      names.has(prop.name.text)
+    )
+      return;
+    names.add(prop.name.text);
+    const sort =
+      prop.type.kind === ts.SyntaxKind.NumberKeyword
+        ? numeric
+        : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+          ? 'boolean'
+          : prop.type.kind === ts.SyntaxKind.StringKeyword
+            ? 'string'
+            : prop.type.kind === ts.SyntaxKind.BigIntKeyword
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: prop.name.text, sort });
+  }
+  return fields;
+}
+
 // Inline records have no aliases, index signatures, getters or inherited fields.
 // A two-arm union uses a literal ok flag. Only the success arm carries data.
 export function recordFields(
@@ -257,6 +294,7 @@ export function recordValues(
   fields: Field[],
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
+  ordered = false,
 ): Expr[] {
   let node = givenNode;
   // A concise arrow must put its literal in parentheses.
@@ -271,6 +309,10 @@ export function recordValues(
       !fields.some((f) => f.name === p.name.getText())
     )
       return fail(p, 'Expected unique declared record fields');
+    // The engine evaluates fields in signature order. A later initializer
+    // can change an earlier field through a method call.
+    if (ordered && fields[props.size]?.name !== p.name.text)
+      return fail(p, 'Return the fields in the order of the JSDoc declaration');
     props.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
   }
   const tag = props.get('ok');
@@ -520,7 +562,7 @@ export interface Reading {
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
-  unions?: (type: ts.TypeNode, reading: Reading) => Shape | undefined;
+  unions?: (type: ts.TypeNode, reading: Reading, nil: boolean) => Shape | undefined;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -543,6 +585,31 @@ export const recordShape = (
   policy: Policy,
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+
+/** Inspect each instantiated arm of a generic union with explicit object members.
+ * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
+ */
+export function genericUnionShapes(
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around?: Reading,
+): Shape[] | undefined {
+  if (!ts.isTypeReferenceNode(type) || !type.typeArguments?.length) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (!given.isUnion()) return;
+  const alias = given.aliasSymbol?.declarations?.[0];
+  if (
+    !alias ||
+    !ts.isTypeAliasDeclaration(alias) ||
+    !alias.typeParameters ||
+    !ts.isUnionTypeNode(alias.type) ||
+    !alias.type.types.every(ts.isTypeLiteralNode)
+  )
+    return;
+  const shapes = given.types.map((t) => shapeOf(typeMembers(t, type, [type], checker), type, checker, policy, around));
+  return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
+}
 
 function shapeOf(
   found: Members | undefined,
@@ -737,13 +804,26 @@ function recordField(
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const list = names ? presentType(propType, checker) : propType;
+  if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
+    const map = mapShape(list, checker, policy);
+    const set = setSort(list, checker, policy);
+    if (map || set)
+      return {
+        name,
+        array: true,
+        collection: map ? 'Map' : 'Set',
+        sort: map ?? elementSort(set!),
+        ...(names && { nil: admit('boolean') as Nullable }),
+        ...mark,
+      };
+  }
   const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
     array && reading?.lengths?.().has(name)
       ? length
-      : ((written && !names ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }) : undefined) ??
+      : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
         shapeOf(
           written ? members(written, checker) : membersIn(member, checker),
           value,
@@ -1138,6 +1218,15 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
+export function parameterKey(param: ts.ParameterDeclaration): string {
+  const text = param.name.getText();
+  if (!ts.isObjectBindingPattern(param.name)) return text;
+  const list = param.parent.parameters;
+  const index = list.indexOf(param);
+  return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
+}
+
 /**
  * The inputs of a destructured parameter, in the order of the shape. A field without a name in the pattern, which only
  * a package function has, takes its path.
@@ -1228,7 +1317,20 @@ export function elementShape(
 export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
+  // The library's Readonly distributes over unions and leaves each field's declared
+  // numeric type intact. Keep the wrapper for a single record to preserve readonly.
+  let alias = aliased(type, checker);
+  if (
+    !alias &&
+    ts.isTypeReferenceNode(type) &&
+    type.typeArguments?.length === 1 &&
+    checker.getTypeFromTypeNode(type).isUnion()
+  ) {
+    const symbol = checker.getSymbolAtLocation(type.typeName);
+    const declaration = symbol?.declarations?.[0];
+    if (symbol?.name === 'Readonly' && declaration && platformFile(declaration.getSourceFile()))
+      alias = type.typeArguments[0];
+  }
   const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }
@@ -1252,12 +1354,19 @@ export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', 
 export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
+/** Whether a record parameter contains a Map or Set. */
+export function collectionFields(shape: Shape): boolean {
+  return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
+}
+
 /** The inputs for the fields of an object. `outer` says when there is an object. */
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
-  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
+  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
     if (array)
-      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) });
+      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
+        (input) => (collection === 'Set' && isArray(input.sort) ? { ...input, set: true } : input),
+      );
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [

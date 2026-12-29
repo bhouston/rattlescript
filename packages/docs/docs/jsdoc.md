@@ -397,6 +397,17 @@ vsc build --checked-exports --outDir checked discount.js
 
 The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.
 
+To generate Node tests for the [trusted functions](contracts.md) that a TypeScript or JavaScript module exports, give the build a new `.mjs` file name. Only run generated tests for code you trust to execute.
+
+```sh
+vsc build --checked-exports --gen-tests contracts.test.mjs --outDir checked conversions.ts
+node --test contracts.test.mjs
+```
+
+The build leaves an existing test file alone and reports an error. The test imports the checked copy. For each trusted export it tries a fixed set of sample inputs, including `NaN`, `-0`, fractions, empty strings and invalid dates where the type allows them. It tries corresponding samples together and up to 256 combinations. It discards inputs that fail the entry checks. If none qualify, Node marks the test skipped. Otherwise, a thrown error or failed result check fails the test and prints the arguments. Add cases of your own for rare preconditions.
+
+For a trusted Date factory marked `@fresh`, the test calls it twice with the same inputs. It rejects a result that is an argument, a value returned by a sampled callback or the same Date as the other result. A callback parameter that the contract does not mention can have one plain call signature returning a Date, such as `(x: Date) => Date`. The checked copy checks that the argument is a function. The generated test tries callbacks that create a Date and one that returns its Date argument, and tries `undefined` for an optional callback. These samples can expose shared objects. They cannot rule out other aliases or references kept elsewhere.
+
 An exported function in the copy checks each call in this order:
 
 1. Each argument has its declared type. A parameter of type `unknown` or `any`, or an element of an array of them, accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](vts/records.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.

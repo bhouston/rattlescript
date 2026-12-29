@@ -26,9 +26,10 @@ import {
   type Shape,
   type When,
 } from './ir.js';
-import { isPair, maybeOf } from './records.js';
+import { collectionFields, isPair, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
+import { isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -309,14 +310,67 @@ export const guardName = (node: ts.Node): ts.Identifier | undefined =>
 
 const quantified = (e: Expr): boolean => e.kind === 'quantifier' || children(e).some(quantified);
 
+// Source expressions, so every call can get fresh objects. The same guards
+// as the checked export filter the candidates before the function runs.
+function samples(sort: Param['sort'] | Shape, array = false): string[] {
+  if (array || (typeof sort === 'string' && isArray(sort))) {
+    const item = typeof sort === 'string' && isArray(sort) ? elementSort(sort) : sort;
+    return ['[]', ...samples(item).map((value) => `[${value}]`)];
+  }
+  if (typeof sort !== 'string') {
+    const fields = sort.map((field) => samples(field.sort, field.array));
+    return Array.from(
+      { length: Math.max(1, ...fields.map((f) => f.length)) },
+      (_, i) =>
+        `{${sort.map(({ name }, j) => `[${JSON.stringify(name)}]: ${fields[j]![i % fields[j]!.length]}`).join(', ')}}`,
+    );
+  }
+  if (isNullable(sort))
+    return sort
+      .split('|')
+      .flatMap((part) => (part === 'null' || part === 'undefined' ? [part] : samples(part as Param['sort'])));
+  const numbers = [
+    '0',
+    '-0',
+    '1',
+    '-1',
+    '0.5',
+    '-0.5',
+    'NaN',
+    'Infinity',
+    '-Infinity',
+    '9e15',
+    'Number.MIN_VALUE',
+    'Number.MAX_VALUE',
+    'Number.MAX_SAFE_INTEGER',
+    'Number.MIN_SAFE_INTEGER',
+  ];
+  if (sort === 'number' || sort === 'float64' || sort === 'float32') return numbers;
+  if (sort === 'string') return ['""', '"a"', '"0"', '"1970-01-01"'];
+  if (sort === 'boolean') return ['true', 'false'];
+  if (sort === 'bigint') return ['0n', '1n', '-1n'];
+  return [
+    ...numbers,
+    ...samples('string'),
+    ...samples('boolean'),
+    ...samples('bigint'),
+    'null',
+    'undefined',
+    'new Date(0)',
+    'new Date(NaN)',
+    '{}',
+    '[]',
+  ];
+}
+
 // The functions that a module exports, also through `export { f as g }` and `export default f`.
 function exportedFunctions(source: ts.SourceFile) {
-  const names = new Set(
-    source.statements.flatMap((s) => {
-      if (ts.isExportAssignment(s)) return ts.isIdentifier(s.expression) ? s.expression.text : [];
+  const names = new Map(
+    source.statements.flatMap((s): [string, string][] => {
+      if (ts.isExportAssignment(s)) return ts.isIdentifier(s.expression) ? [[s.expression.text, 'default']] : [];
       if (!ts.isExportDeclaration(s) || s.moduleSpecifier || !s.exportClause || !ts.isNamedExports(s.exportClause))
         return [];
-      return s.exportClause.elements.map((e) => (e.propertyName ?? e.name).text);
+      return s.exportClause.elements.map((e) => [(e.propertyName ?? e.name).text, e.name.text]);
     }),
   );
   return source.statements
@@ -327,9 +381,32 @@ function exportedFunctions(source: ts.SourceFile) {
       const fn = ts.isFunctionDeclaration(node) ? node : inertArrowBinding(node) ? node.initializer : undefined;
       const name = fn && (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
       if (!name || !fn.body) return [];
-      const exported = ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export;
-      return exported || names.has(name) ? [{ name, parameters: fn.parameters, body: fn.body }] : [];
+      const flags = ts.getCombinedModifierFlags(node);
+      const exported =
+        flags & ts.ModifierFlags.Default ? 'default' : flags & ts.ModifierFlags.Export ? name : names.get(name);
+      return exported !== undefined ? [{ name, exported, parameters: fn.parameters, body: fn.body }] : [];
     });
+}
+
+// A callback unused by the contract has no IR input. Only sample a plain
+// call signature returning Date, with no required properties on the function.
+function dateFactory(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const given = checker.getTypeAtLocation(param);
+  const nil = nilOf(given);
+  const type = checker.getNonNullableType(given);
+  const signatures = type.getCallSignatures();
+  const [signature] = signatures;
+  if (
+    signatures.length !== 1 ||
+    nil.null ||
+    signature!.typeParameters ||
+    type.isUnion() ||
+    type.getProperties().length ||
+    type.getConstructSignatures().length ||
+    !isDate(checker.getReturnTypeOfSignature(signature!))
+  )
+    return;
+  return { optional: nil.undefined };
 }
 
 // Insert guards only in the JavaScript output. Leave the proof AST and
@@ -339,10 +416,12 @@ export function guardExports(
   functions: Fn[],
   parsed: Pick<Parsed, 'original'>,
   postconditions = false,
+  original?: { source: ts.SourceFile; checker: ts.TypeChecker },
 ) {
   const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const diagnostics: Diagnostic[] = [];
   const scans: string[] = [];
+  const trustedTests: { name: string; guard: string; samples: string[][]; fresh?: true }[] = [];
   let output = '';
   let cursor = 0;
   const insert = (at: number, text: string) => {
@@ -359,7 +438,7 @@ export function guardExports(
             message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
           }),
         );
-  for (const { name, parameters, body } of exportedFunctions(source)) {
+  for (const { name, exported, parameters, body } of exportedFunctions(source)) {
     const fn = functions.find((f) => declaredName(f.name) === name);
     // A function with a parameter of type never is not checked.
     if (!fn) continue;
@@ -374,6 +453,14 @@ export function guardExports(
       diagnostics.push(
         error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
       );
+      continue;
+    }
+    if (fn.records && collectionFields(fn.records)) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set fields'));
+      continue;
+    }
+    if (fn.collectionResult) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set results'));
       continue;
     }
     if (fn.constrained) {
@@ -407,6 +494,18 @@ export function guardExports(
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.
     const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
+    const factories = new Map<string, { optional: boolean }>();
+    if (original && postconditions && fn.trusted && fn.fresh && inputs.some((input) => !known.has(input))) {
+      const declaration = exportedFunctions(original.source).find((f) => f.name === name);
+      for (const param of declaration?.parameters ?? []) {
+        const input = param.name.getText();
+        if (known.has(input) || param.initializer || param.dotDotDotToken) continue;
+        const factory = dateFactory(param, original.checker);
+        if (!factory) continue;
+        factories.set(input, factory);
+        known.add(input);
+      }
+    }
     if (
       fn.params.some(
         (p) =>
@@ -444,6 +543,10 @@ export function guardExports(
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
     const checks = [
+      ...[...factories].map(
+        ([input, { optional }]) =>
+          `if (${optional ? input + ' !== undefined && ' : ''}typeof ${input} !== "function") ${argument(input)}`,
+      ),
       ...values.flatMap((p) => {
         const set = sets.includes(p.name);
         const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
@@ -465,6 +568,33 @@ export function guardExports(
     for (const p of values)
       scans.push(...('array' in p ? [p.name] : arraysIn(p.name, p.sort)).map((path) => name + '.' + path));
 
+    if (postconditions && fn.trusted) {
+      trustedTests.push({
+        name: exported,
+        ...(fn.fresh && { fresh: true as const }),
+        guard: `(${inputs.join(', ')}) => {
+    ${checks.join('\n    ')}
+  }`,
+        samples: inputs.map((input) => {
+          const factory = factories.get(input);
+          if (factory)
+            return [
+              '() => new Date(0)',
+              'value => value instanceof Date ? value : new Date(0)',
+              ...(factory.optional ? ['undefined'] : []),
+            ];
+          const p = values.find((v) => v.name === input)!;
+          const candidates = samples(p.sort, 'array' in p);
+          if (maps.includes(input))
+            return [
+              'new Map()',
+              ...candidates.slice(1).map((value) => `new Map(${value}.map(({key,value})=>[key,value]))`),
+            ];
+          if (sets.includes(input)) return candidates.map((value) => `new Set(${value})`);
+          return candidates;
+        }),
+      });
+    }
     const concise = !ts.isBlock(body);
     const start = body.getStart() + (concise ? 0 : 1);
     const end = body.end - (concise ? 0 : 1);
@@ -476,6 +606,7 @@ export function guardExports(
     }
     // An array is not copied, and neither are the records in it.
     const atEntry = (input: string) => {
+      if (factories.has(input)) return input;
       const value = values.find((p) => p.name === input)!;
       if ('array' in value) return input;
       return entry(input, value.sort, 'nil' in value ? value.nil : undefined);
@@ -522,5 +653,5 @@ export function guardExports(
     );
     insert(end, concise ? ');\n}' : '})());\n');
   }
-  return { javascript: output + javascript.slice(cursor), diagnostics, scans };
+  return { javascript: output + javascript.slice(cursor), diagnostics, scans, trustedTests };
 }

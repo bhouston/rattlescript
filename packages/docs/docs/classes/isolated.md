@@ -31,6 +31,37 @@ class Box {
 
 VerifyScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. VerifyScript checks the classes it can find, as described in [getters and replaced methods](accessors.md#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
+## Use a plain object
+
+In an isolated JavaScript method, give an options parameter an inline JSDoc type with required numeric fields. The caller must supply stable data properties. The checker rejects known accessors and considers aliases between the argument, other object parameters and the receiver.
+
+```js
+class Point {
+  constructor() {
+    this.x = 0;
+  }
+
+  /**
+   * @param {{x: number}} options
+   * @ensures Object.is(this.x, options.x)
+   */
+  setFrom(options) {
+    this.x = options.x;
+  }
+
+  /**
+   * @returns {{x: number}}
+   * @ensures Object.is(result.x, this.x)
+   */
+  toJSON() {
+    const data = { x: this.x };
+    return { x: data.x };
+  }
+}
+```
+
+For a result, write a fresh literal in the order of the declared fields. An isolated JavaScript function can return one too. Results and read-only `const` locals can have scalar fields such as numbers, strings and booleans. Use simple field names. A literal cannot stand in for a declared class instance. Inline record parameters and results on methods are for synchronous checks of the method itself. They do not support expanding a call from another method.
+
 ## Branches and loops in a method
 
 A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. VerifyScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.

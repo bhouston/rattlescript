@@ -103,11 +103,36 @@ test.each([
   ['d: Date, e: Date', 'return d < e;', 'result === (d.getTime() < +e)', '!result'],
   ['d: Date, e: Date', 'return d >= e;', 'result === (+d >= +e)', 'd !== e || result'],
   ['d: Date, e: Date', 'return d === e;', '!result || Object.is(+d, +e)', '!Object.is(+d, +e) || result'],
-  // The function of date-fns. Two parses of one string are unrelated.
+  // The function of date-fns. Two parses can disagree for unrestricted strings.
   [both, before, "typeof d === 'string' || d !== e || !result", 'd !== e || !result'],
 ])('f(%s): boolean { %s } ensures %s, not %s', async (params, body, good, bad) => {
   expect((await check(f(params, body, good, 'boolean'))).messages).toEqual([]);
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['1970-01-01', 0],
+  ['1969-12-31T23:59:59.999Z', -1],
+  ['2024-02-29T03:02:01.987Z', 1709175721987],
+])('the canonical UTC input %s has the same time across parses', async (text, expected) => {
+  const literal = JSON.stringify(text);
+  const read = f('', 'return +new Date(' + literal + ');', 'result === ' + expected);
+  expect((await check(read)).messages).toEqual([]);
+  expect((await check(read.replace('result === ' + expected, 'result === ' + (expected + 1)))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  const guard = f(both, before, 'implies(d === e && d === ' + literal + ', !result)', 'boolean');
+  expect((await check(guard)).messages).toEqual([]);
+});
+
+test('equal date, numeric and canonical UTC inputs cannot be ordered strictly', async () => {
+  const rule = "implies(d === e && (typeof d !== 'string' || d === '1970-01-01'), !result)";
+  expect((await check(f(both, before, rule, 'boolean'))).messages).toEqual([]);
+});
+
+test.each(['1970-01-01T00:00:00', '2023-02-29', '01/02/2003'])('no stable parse is assumed for %s', async (text) => {
+  const guard = f(both, before, 'implies(d === e && d === ' + JSON.stringify(text) + ', !result)', 'boolean');
+  expect((await check(guard)).messages).toEqual(['Postcondition failed']);
 });
 
 const only =
@@ -578,10 +603,36 @@ export function f(b: boolean): number {
     {
       message: 'Postcondition failed',
       abstract: true,
-      counterexample: { b: 'false', $result: '7', $throw: expect.stringContaining(`Date.${setter} at line 6`) },
+      counterexample: {
+        b: 'false',
+        $result: '7',
+        $throw: `Date.${setter} at line 6 may throw if the stack is full. On this path the Date keeps its previous time`,
+      },
     },
   ]);
   const early = await verify(save({ 'early.ts': code('!b || result === 8') }));
   expect(early.diagnostics[0]?.counterexample).not.toHaveProperty('$throw');
   expect(await check(code('result === 7 || result === 8'))).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('a date setter can be interrupted before the update even with literal arguments', async () => {
+  const code = (value: string) => `/** @ensures result === (b ? 7 : 8) */
+export function f(d: Date, b: boolean): number {
+  const e = new Date(d);
+  try {
+    e.setTime(7);
+    if (b) throw new Error('x');
+    e.setTime(${value});
+  } catch {}
+  return e.getTime();
+}`;
+  const report = await verify(save({ 'two.ts': code('8') }));
+  expect(report.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    abstract: true,
+    counterexample: { $throw: expect.stringMatching(/^Date.setTime at line (5|7) may throw if the stack is full/) },
+  });
+  const argument = code('Math.abs(-8)').replace('    e.setTime(7);', '').replace('new Date(d)', 'new Date(7)');
+  const other = await verify(save({ 'argument.ts': argument }));
+  expect(other.diagnostics[0]?.counterexample?.$throw).toContain('while evaluating an argument');
 });

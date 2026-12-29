@@ -1806,6 +1806,25 @@ export class Methods {
     );
   }
 
+  /** A structural argument can be any object, including an object literal. */
+  checkRecordField(key: string) {
+    this.accessor(undefined, key);
+    function visit(node: ts.Node) {
+      if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');
+      ts.forEachChild(node, visit);
+    }
+    for (const file of new Set([...this.roots, ...this.files.values()])) {
+      const writes = moduleWrites(file);
+      if (
+        writes.accessors.has(key) ||
+        writes.changesPrototype ||
+        writes.classes.some((change) => changes(change, key, 'accessors'))
+      )
+        throw new Error(key + ' may be redefined as an accessor');
+      visit(file);
+    }
+  }
+
   // Without a class, or for an interface, a field is data by assumption. Do
   // not assume it when a class at hand says otherwise.
   private undeclared(type: ClassRef | undefined, key: string) {

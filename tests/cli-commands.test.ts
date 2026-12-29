@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -440,4 +441,112 @@ export function scan(n: bigint): bigint {
       },
     ],
   });
+});
+
+test('generates executable Node tests for trusted contracts and filters forbidden inputs', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'time.ts');
+  const suite = join(dir.path, 'contracts.mjs');
+  const out = join(dir.path, 'guarded');
+  writeFileSync(
+    file,
+    `/** @trusted
+ * @requires x >= 0 && Number.isFinite(x)
+ * @ensures Object.is(result, x) */
+function clipped(x:number):number {return new Date(x).getTime();}
+export {clipped as time};
+/** @trusted
+ * @requires s.length > 0
+ * @ensures result > 0 */
+export function size(s:string):number { return s.length; }
+/** @trusted
+ * @ensures !Number.isNaN(result) */
+export default function stamp(d: Date): number { return d.getTime(); }
+/** @trusted
+ * @ensures !Number.isNaN(result) */
+export function nan(x: number): number { return x; }
+/** @trusted
+ * @requires x > 0 && x < 1
+ * @ensures result === x */
+export function fraction(x: number): number { return Math.floor(x); }
+/** @trusted
+ * @requires x === 83
+ * @ensures result === 0 */
+export function sparse(x: number): number { return x; }`,
+  );
+  const run = () => cli.run(['build', file, '--outDir', out, '--checked-exports', '--gen-tests', suite]);
+  const result = await run();
+  expect(result).toSucceed();
+  const executed = spawnSync(process.execPath, ['--test', '--test-reporter=tap', suite], { encoding: 'utf8' });
+  expect(executed.status).toBe(1);
+  expect(executed.stdout).toContain('clipped postcondition failed');
+  expect(executed.stdout).toContain('stamp postcondition failed');
+  expect(executed.stdout).toContain('fraction postcondition failed');
+  expect(executed.stdout).toContain('nan postcondition failed');
+  expect(executed.stdout).toContain('No sample satisfies the entry checks');
+  expect(executed.stdout).toContain('time.time with [ -0 ]');
+  expect(executed.stdout).toMatch(/ok \d+ - time.size/);
+  expect(executed.stdout).not.toContain('precondition failed');
+  writeFileSync(suite, 'edited');
+  expect((await run()).exitCode).not.toBe(0);
+  expect(readFileSync(suite, 'utf8')).toBe('edited');
+});
+
+test('generated @fresh checks compare identities across calls, arguments and callbacks', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'factories.ts');
+  const suite = join(dir.path, 'fresh.mjs');
+  writeFileSync(
+    file,
+    `
+const shared = new Date(0);
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function reused():Date { return shared; }
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function argument(d:Date):Date {return d;}
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function factory(d:Date, context:(d:Date)=>Date):Date {return context(new Date(d));}
+type Context<R extends Date> = (d:Date | number | string) => R;
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function conditional<R extends Date>(d:Date, context?:Context<R>):Date {
+  if (context && context(d) === d) return d;
+  return new Date(d);
+}
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function copy(d:Date, context:(d:Date)=>Date):Date {return new Date(context(d));}
+/** @trusted
+ * @ensures true */
+export function borrowed(d:Date):Date {return d;}
+`,
+  );
+  const result = await cli.run([
+    'build',
+    file,
+    '--outDir',
+    join(dir.path, 'out'),
+    '--checked-exports',
+    '--gen-tests',
+    suite,
+  ]);
+  expect(result).toSucceed();
+  const executed = spawnSync(process.execPath, ['--test', '--test-reporter=tap', suite], { encoding: 'utf8' });
+  expect(executed.status).toBe(1);
+  expect(executed.stdout).toContain('@fresh reused the same result');
+  expect(executed.stdout).toContain('@fresh returned an argument');
+  expect(executed.stdout).toContain('@fresh returned a callback result');
+  expect(executed.stdout).toMatch(/not ok \d+ - factories.conditional/);
+  expect(executed.stdout).toMatch(/^ok \d+ - factories.copy/m);
+  expect(executed.stdout).toMatch(/^ok \d+ - factories.borrowed/m);
 });

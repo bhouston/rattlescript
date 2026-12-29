@@ -48,6 +48,27 @@ test.each([
     expect((await check(put(wide, `a[0] = ${value};`))).verified).toEqual(['C.put']);
 });
 
+test('doubling a changed binary32 cell can overflow the destination (#873)', async () => {
+  const code = put('float32', 'a[0] = a[1] + a[1];');
+  const file = join(root, 'doubled.js');
+  writeFileSync(file, code);
+  const result = await verify([file], { isolated: true });
+  expect(result.diagnostics[0]?.message).toMatch(/^Conversion to float32 loses precision/);
+  const input = Number(result.diagnostics[0]?.counterexample?.['a.1']);
+  expect(Number.isFinite(input)).toBe(true);
+  expect(Math.fround(input)).toBe(input);
+  expect(Math.fround(input + input)).not.toBe(input + input);
+
+  const given = (condition: string) => code.replace('@ensures', `@requires ${condition}\n   * @ensures`);
+  for (const condition of ['Math.abs(a[1]) < 1.7014118346046923e38', '!Number.isFinite(a[1])'])
+    expect(await check(given(condition))).toEqual({ verified: ['C.put'], messages: [] });
+  for (const factor of ['2 * a[1]', 'a[1] * 2']) {
+    const exact = given('a[1] === -1.7014118346046923e38').replace('a[1] + a[1]', factor);
+    expect((await check(exact)).messages[0]).toMatch(/^Conversion to float32 loses precision/);
+  }
+  expect(await check(put('float32', 'a[0] = Math.fround(a[1]+a[1]);'))).toEqual({ verified: ['C.put'], messages: [] });
+});
+
 test('an array of plain numbers does not stand in for one of integers', async () => {
   const other = `/** @param {Array<int>} a
    * @param {Array<number>} b
