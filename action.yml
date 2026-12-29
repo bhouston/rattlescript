@@ -29,6 +29,21 @@ outputs:
   coverage:
     description: Verified percentage of the selected scope
     value: ${{ steps.check.outputs.coverage }}
+  exact:
+    description: Verified contracts that allow only one result for each input. This and the next four need --review in args.
+    value: ${{ steps.check.outputs.exact }}
+  loose:
+    description: Verified contracts that allow two results for some input
+    value: ${{ steps.check.outputs.loose }}
+  none:
+    description: Verified functions without a postcondition
+    value: ${{ steps.check.outputs.none }}
+  inconclusive:
+    description: Verified contracts whose strength the solver could not decide
+    value: ${{ steps.check.outputs.inconclusive }}
+  unsupported:
+    description: Verified functions that the review does not cover
+    value: ${{ steps.check.outputs.unsupported }}
 runs:
   using: composite
   steps:

@@ -16,7 +16,8 @@ import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
 import { LoopLimits } from './loop-limits.js';
-import { reviewFunction, type ReviewCase } from './review.js';
+import { contractStrength, reviewFunction, type Review } from './review.js';
+import type { ContractSummary } from './verify.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
@@ -5699,7 +5700,7 @@ async function solveAlone(
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
     pass?: ProofPass;
-    review?: ReviewCase[];
+    review?: Review & { summarize: (fn: Fn) => ContractSummary };
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
@@ -5733,6 +5734,8 @@ async function solveAlone(
     houdini?: boolean,
     items?: ProofGoal[],
     proof?: ProofTape,
+    /** Assume that each clause has a value, and prove only the postcondition. */
+    defined = false,
   ) => {
     let execution: Execution | undefined;
     let answering: Answering | undefined;
@@ -5753,6 +5756,11 @@ async function solveAlone(
       execution.integers.allowed = integers;
       settings.clauseGoals?.delete(fn);
       const problem = execution.build(fn, !!items, usesWords(fn));
+      if (defined)
+        problem.queries = problem.queries.flatMap((q) => {
+          if (!('formula' in q) || q.kind === 'postcondition') return q;
+          return q.expectSat ? [] : { assume: q.formula.not() };
+        });
       settings.clauseGoals?.set(
         fn,
         problem.queries.flatMap((q) => ('coverage' in q && q.coverage ? [q.coverage.goal] : [])),
@@ -6038,29 +6046,36 @@ async function solveAlone(
   );
   const kept = new Set(functions.flatMap(({ name, overrides }) => (overrides ? name : [])));
   report.verified = report.verified.filter((name) => !kept.has(name) && !broken.includes(name));
-  if (review && !report.diagnostics.length) {
+  if (review) {
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
+    const reported = new Set(report.verified);
     for (const fn of functions) {
+      if (fn.trusted) continue;
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
-      if (
-        fn.trusted ||
-        fn.relies ||
-        fn.overrides ||
-        raises.has(fn.name) ||
-        (options.methodNames && declaredName(fn.name).includes('$'))
-      )
-        continue;
+      const covered =
+        !fn.relies &&
+        !fn.overrides &&
+        !raises.has(fn.name) &&
+        !(options.methodNames && declaredName(fn.name).includes('$'));
       limits = limited.has(fn.name) ? limited : undefined;
-      const cases = await reviewFunction(fn, async (variant) => {
+      const check = async (variant: Fn, uniqueness = false) => {
         try {
-          return await either(async () => (await execute(variant, options)).diagnostic);
+          simplify = undefined;
+          const failure = await either(
+            async () => (await execute(variant, options, false, undefined, undefined, uniqueness)).diagnostic,
+          );
+          return failure && uniqueness ? await simplest(failure) : failure;
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
           return { ...error.loc, message: error.message };
         }
-      });
-      review.push(...cases);
+      };
+      if (covered && !report.diagnostics.length) review.cases.push(...(await reviewFunction(fn, check)));
+      if (!reported.has(fn.name)) continue;
+      const { strength, cases } = await contractStrength(fn, review.summarize(fn), covered, check, review.changes);
+      review.strength.push(strength);
+      review.cases.push(...cases);
     }
   }
   return report;

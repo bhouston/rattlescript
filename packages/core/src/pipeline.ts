@@ -43,7 +43,7 @@ import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
-import type { ReviewCase } from './review.js';
+import type { Review } from './review.js';
 import {
   declaredName,
   displayName,
@@ -64,7 +64,7 @@ interface Collectors {
   clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
-  review?: ReviewCase[];
+  review?: Review;
   assumptions?: Assumptions[];
   evidence?: Evidence[];
   replay?: Map<Diagnostic, ReturnType<typeof replayPlan>>;
@@ -740,7 +740,7 @@ async function checkGroup(
   config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides).length);
   const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
-    review,
+    review: review && { ...review, summarize },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,
@@ -1542,7 +1542,7 @@ export async function analyze(
   const tags = found.tagWarnings;
   if (!checked) return { verified, diagnostics, ...stopped, ...(tags.length && { warnings: tags }), outputs: [] };
   const { loaded } = checked;
-  for (const item of review ?? [])
+  for (const item of review ? [...review.cases, ...review.strength] : [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
   const patched = new Set(checked.groups.flatMap(({ patchedClasses }) => patchedClasses));
   const files = checked.groups.flatMap((group) => group.files);

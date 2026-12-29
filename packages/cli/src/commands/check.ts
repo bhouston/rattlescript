@@ -1,9 +1,18 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
-import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import {
+  leftOut,
+  nullChecks,
+  projectOf,
+  sourceOptions,
+  strengthCounts,
+  verificationOptions,
+  printReport,
+} from '../cli-shared.js';
 import { watch } from '../watch.js';
 import {
   type Report,
+  type ReviewReport,
   createLoopProof,
   verifyWithLoopProof,
   verify,
@@ -27,13 +36,23 @@ export const command = defineCommand({
       'init-proof': {
         type: 'string',
         requiresArg: true,
-        conflicts: ['proof', 'watch', 'review', 'gen-tests', 'evidence', 'assumptions', 'isolated', 'format'],
+        conflicts: [
+          'proof',
+          'watch',
+          'review',
+          'review-changes',
+          'gen-tests',
+          'evidence',
+          'assumptions',
+          'isolated',
+          'format',
+        ],
         describe: 'Write a new JSON template for loop annotations in one TypeScript file',
       },
       proof: {
         type: 'string',
         requiresArg: true,
-        conflicts: ['watch', 'review', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
+        conflicts: ['watch', 'review', 'review-changes', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
         describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
       },
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
@@ -50,28 +69,33 @@ export const command = defineCommand({
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       'clause-coverage': {
         type: 'boolean',
-        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'review-changes', 'gen-tests'],
         describe: 'Show outcomes for individual source clauses, even if no goal was checked',
       },
       'require-clause-coverage': {
         type: 'boolean',
-        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'gen-tests'],
+        conflicts: ['proof', 'init-proof', 'watch', 'evidence', 'assumptions', 'review', 'review-changes', 'gen-tests'],
         describe: 'Show clause coverage and fail if any non-trusted proof clause lacks a proved path',
       },
       evidence: {
         type: 'boolean',
-        conflicts: ['assumptions', 'review', 'gen-tests'],
+        conflicts: ['assumptions', 'review', 'review-changes', 'gen-tests'],
         describe: 'Include per-goal results and proof inputs in JSON',
       },
       assumptions: {
         type: 'boolean',
-        conflicts: ['review', 'gen-tests'],
+        conflicts: ['review', 'review-changes', 'gen-tests'],
         describe: 'Include proof inputs and trusted declarations in JSON',
       },
       review: {
         type: 'boolean',
         conflicts: 'gen-tests',
-        describe: 'Check alternative return values against verified contracts',
+        describe: 'Report whether each verified contract determines the result, and try alternative return values',
+      },
+      'review-changes': {
+        type: 'boolean',
+        conflicts: 'gen-tests',
+        describe: 'With the results of --review, also try small changes of each body whose contract is not exact',
       },
       'gen-tests': {
         type: 'string',
@@ -86,7 +110,7 @@ export const command = defineCommand({
       },
       watch: {
         type: 'boolean',
-        conflicts: ['json', 'evidence', 'assumptions', 'review', 'gen-tests', 'format'],
+        conflicts: ['json', 'evidence', 'assumptions', 'review', 'review-changes', 'gen-tests', 'format'],
         describe: 'Check again whenever an input or a file it imports changes',
       },
     } as const),
@@ -164,8 +188,8 @@ export const command = defineCommand({
       ? verifyWithEvidence
       : args.assumptions
         ? verifyWithAssumptions
-        : args.review
-          ? reviewContracts
+        : args.review || args.reviewChanges
+          ? (paths: string[], config: typeof options) => reviewContracts(paths, config, { changes: args.reviewChanges })
           : verify;
     const report = await run(files, options);
     printReport({ ...report, ...rest }, args.evidence || args.assumptions || json, github, options.warnNumberTypes);
@@ -173,7 +197,7 @@ export const command = defineCommand({
   },
 });
 
-function reportCoverage(report: Report, checked: number, minimum: number) {
+function reportCoverage(report: Report & Partial<ReviewReport>, checked: number, minimum: number) {
   const verified = report.verified.length;
   const trusted = report.trusted?.length ?? 0;
   const skipped = (report.unchecked ?? 0) + (report.withoutContract ?? 0);
@@ -182,13 +206,20 @@ function reportCoverage(report: Report, checked: number, minimum: number) {
   const coverage = total ? Math.floor((10000 * verified) / total) / 100 : 0;
   const summary = `${verified} verified, ${trusted} trusted, ${checked} checked, ${skipped} skipped. Verified coverage ${coverage}% (minimum ${minimum}%).`;
   console.log(summary);
+  const strength = report.strength && strengthCounts(report.strength);
   const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
   if (GITHUB_OUTPUT)
     appendFileSync(
       GITHUB_OUTPUT,
-      `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n`,
+      `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n` +
+        (strength
+          ? Object.entries(strength.counts)
+              .map(([status, n]) => `${status}=${n}\n`)
+              .join('')
+          : ''),
     );
-  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `## VerifyScript\n\n${summary}\n`);
+  if (GITHUB_STEP_SUMMARY)
+    appendFileSync(GITHUB_STEP_SUMMARY, `## VerifyScript\n\n${summary}\n${strength ? `\n${strength.text}\n` : ''}`);
   if (percent < minimum) {
     console.error(`::error::Verified coverage ${coverage}% is below the required ${minimum}%`);
     process.exitCode = 1;
