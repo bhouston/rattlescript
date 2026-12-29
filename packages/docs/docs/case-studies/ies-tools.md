@@ -5,11 +5,13 @@ sidebar_label: ies-tools
 
 # Verifying ies-tools with VerifyScript
 
+[ies-tools](https://github.com/bhouston/ies-tools) works with IES photometric files, which describe how much light a fixture emits in different directions. It converts the measurements and plots them on charts.
+
 We added and verified contracts on **14 of 102 functions**. VerifyScript checks imperial length and illuminance conversions as well as the metric cases.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/ies-tools) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -5,11 +5,13 @@ sidebar_label: jest-gpu
 
 # Verifying jest-gpu with VerifyScript
 
+[jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js. Tests can read pixels from a canvas without opening a browser window.
+
 We added and verified contracts on **3 of 26 functions**. Adding two required canvas usage flags preserves every other bit for any nonnegative 31-bit input.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/jest-gpu) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/jest-environment-webgpu-node`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/jest-environment-webgpu-node`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -5,11 +5,13 @@ sidebar_label: HDRify
 
 # Verifying HDRify with VerifyScript
 
+[HDRify](https://github.com/bhouston/hdrify) reads and writes high dynamic range images in JavaScript. It converts formats such as OpenEXR and Radiance HDR through a common representation of the pixels.
+
 We added and verified contracts on **32 of 580 functions**. VerifyScript checks the EXR block height for each compression mode and the inverse of signed integer packing.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/hdrify) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/hdrify`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/hdrify`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

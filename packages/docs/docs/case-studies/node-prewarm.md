@@ -5,11 +5,13 @@ sidebar_label: node-prewarm
 
 # Verifying node-prewarm with VerifyScript
 
+[node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. A later start can reuse the compiled code.
+
 We added and verified contracts on **6 of 17 functions**. VerifyScript checks properties of formatted sizes and durations.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/node-prewarm) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

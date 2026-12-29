@@ -5,11 +5,13 @@ sidebar_label: vitest-gpu
 
 # Verifying vitest-gpu with VerifyScript
 
+[vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest. Its screenshot matcher lets tests compare rendered pixels with a reference image.
+
 We added and verified contracts on **3 of 25 functions**. Adding two required canvas usage flags preserves every other bit for any nonnegative 31-bit input.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/vitest-gpu) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/vitest-environment-webgpu-node`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/vitest-environment-webgpu-node`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

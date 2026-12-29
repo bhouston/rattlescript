@@ -5,11 +5,13 @@ sidebar_label: tanstack-router-ga4
 
 # Verifying tanstack-router-ga4 with VerifyScript
 
+[tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4. It sends a page view when a visitor navigates between routes in a single-page application.
+
 We added and verified contracts on **4 of 11 functions**. VerifyScript checks that the loader URL uses the expected endpoint with no unescaped `&` or `#` in the ID on normal return.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/tanstack-router-ga4) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/tanstack-router-ga4`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/tanstack-router-ga4`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

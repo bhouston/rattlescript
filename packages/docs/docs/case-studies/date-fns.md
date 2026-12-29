@@ -5,6 +5,8 @@ sidebar_label: date-fns
 
 # Verifying date-fns with VerifyScript
 
+[date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates. It handles tasks such as adding a month, comparing two dates and finding the end of a quarter.
+
 We added JSDoc contracts and verified **133 of 360 functions and methods**. A skipped calendar day broke ten functions.
 
 ## How it was integrated

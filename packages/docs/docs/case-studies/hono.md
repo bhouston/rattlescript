@@ -5,6 +5,8 @@ sidebar_label: Hono
 
 # Verifying Hono with VerifyScript
 
+[Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. Its router matches requests to handlers and middleware.
+
 We added JSDoc contracts and verified **32 of 567 functions and methods**.
 
 ## How it was integrated

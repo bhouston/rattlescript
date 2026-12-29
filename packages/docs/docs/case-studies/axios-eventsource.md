@@ -5,11 +5,13 @@ sidebar_label: axios-eventsource
 
 # Verifying axios-eventsource with VerifyScript
 
-[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. We added and verified contracts on **6 of 30 functions**. VerifyScript checks the order and limits of reconnect delays. A successful media type match also implies enough input characters for `text/event-stream`.
+[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. It tracks the last event ID and decides how long to wait before reconnecting.
+
+We added and verified contracts on **6 of 30 functions**. VerifyScript checks the order and limits of reconnect delays. A successful media type match also implies enough input characters for `text/event-stream`.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/axios-eventsource) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

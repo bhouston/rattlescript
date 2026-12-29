@@ -11,7 +11,7 @@ We added and verified a contract on **1 of 3 functions**, `selectUnit`.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/humanize-units) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

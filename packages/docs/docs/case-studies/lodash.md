@@ -5,12 +5,14 @@ sidebar_label: lodash
 
 # Verifying lodash with VerifyScript
 
+[lodash](https://github.com/lodash/lodash) provides JavaScript utilities for arrays, objects and strings. For example, `lastIndexOf` searches an array backwards for a matching value.
+
 We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/rattlescript-contracts) and checked them with one project file.
 
 - **Verified** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
 - **Found** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
-[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before VerifyScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
+Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
 ## How it was integrated
 

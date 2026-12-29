@@ -5,11 +5,13 @@ sidebar_label: yargs-file-commands
 
 # Verifying yargs-file-commands with VerifyScript
 
+[yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a command-line interface for yargs from a directory of JavaScript or TypeScript files. Files define commands and subdirectories group them into subcommands.
+
 We added and verified contracts on **5 of 25 functions**. The contract describes every segment returned by `segmentPath`.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/yargs-file-commands) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

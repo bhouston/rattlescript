@@ -5,11 +5,13 @@ sidebar_label: fastify-file-router
 
 # Verifying fastify-file-router with VerifyScript
 
+[fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories. A file’s location determines the URL where Fastify serves its handler.
+
 We added and verified contracts on **8 of 30 functions**. VerifyScript checks that merging literal dots cannot add segments or leave an empty segment. Optional suffix expansion produces two variants per input up to the JavaScript array length limit.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/fastify-file-router) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

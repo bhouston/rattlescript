@@ -5,6 +5,8 @@ sidebar_label: PixiJS
 
 # Verifying PixiJS with VerifyScript
 
+[PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web. It uses shapes such as rectangles to describe the space objects occupy and to test whether they overlap.
+
 We added JSDoc contracts and verified **99 of 2,763 functions and methods**. A zero-width rectangle could contain another rectangle.
 
 ## How it was integrated

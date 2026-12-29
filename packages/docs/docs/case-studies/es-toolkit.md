@@ -5,6 +5,8 @@ sidebar_label: es-toolkit
 
 # Verifying es-toolkit with VerifyScript
 
+[es-toolkit](https://github.com/toss/es-toolkit) provides typed JavaScript utilities for collections, objects and strings. Its search helpers let callers supply a predicate to choose which entries match.
+
 We added JSDoc contracts and verified **161 of 643 functions and methods**.
 
 ## How it was integrated

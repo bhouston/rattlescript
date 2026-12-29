@@ -5,11 +5,13 @@ sidebar_label: zstdify
 
 # Verifying zstdify with VerifyScript
 
+[zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript. It can train a dictionary from examples to compress similar inputs more efficiently.
+
 We added and verified contracts on **7 of 172 functions**. VerifyScript checks byte arrays and histograms for element-by-element equality.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/zstdify) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/zstdify`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/zstdify`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

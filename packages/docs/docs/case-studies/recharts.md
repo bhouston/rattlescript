@@ -5,6 +5,8 @@ sidebar_label: Recharts
 
 # Verifying Recharts with VerifyScript
 
+[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components such as axes, lines and tooltips. Its layout helpers turn chart data into screen coordinates.
+
 We added JSDoc contracts and verified **163 of 1,167 functions and methods**.
 
 ## How it was integrated

@@ -5,7 +5,9 @@ sidebar_label: VerifyScript
 
 # Verifying VerifyScript with VerifyScript
 
-VerifyScript verifies 33 of 1,799 declarations in its core and CLI packages. One [proof](https://github.com/bhouston/verifyscript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
+[VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts. Its command-line tool also reports how much of a project those contracts cover.
+
+We added and verified contracts on **33 of 1,799 declarations** in its core and CLI packages. One [proof](https://github.com/bhouston/verifyscript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
 
 ## How it was integrated
 

@@ -5,11 +5,13 @@ sidebar_label: clidoc
 
 # Verifying clidoc with VerifyScript
 
+[clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation from command definitions. It can publish the same options and subcommands users see in `--help` to Docusaurus.
+
 We added and verified contracts on **10 of 49 functions**. VerifyScript checks that usage text keeps the flag name and that readable route names stay within the length and character limits.
 
 ## How it was integrated
 
-We added JSDoc contracts to [the project](https://github.com/bhouston/clidoc) and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile

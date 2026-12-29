@@ -5,6 +5,8 @@ sidebar_label: Three.js
 
 # Verifying Three.js with VerifyScript
 
+[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for creating and rendering 3D scenes in a browser. Its math classes handle vectors, matrices and geometry, often letting callers reuse an object to store the result.
+
 We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with VerifyScript.
 
 - **Verified** 885 of 3,909 eligible declarations (22.6%), among them 377 of the 541 functions and methods in `src/math` (69.7%).
