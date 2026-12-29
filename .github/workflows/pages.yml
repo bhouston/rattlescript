@@ -10,11 +10,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      cli_version:
-        description: CLI reference version (defaults to the latest on npm)
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -40,13 +35,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Use the released version in the CLI reference
         env:
-          CLI_VERSION: ${{ inputs.cli_version }}
           REF: ${{ inputs.ref || github.ref_name }}
         run: |
           if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             VERSION="${REF#v}"
-          elif [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            VERSION="$CLI_VERSION"
           else
             VERSION="$(npm view verifyscript version)"
           fi

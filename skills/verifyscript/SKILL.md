@@ -82,13 +82,13 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 
 ## Run in GitHub Actions
 
-After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [VerifyScript GitHub Action](https://github.com/bhouston/verifyscript/blob/main/action.yml). Keep the action and npm CLI on the same [release](https://github.com/bhouston/verifyscript/releases).
+After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [VerifyScript GitHub Action](https://github.com/bhouston/verifyscript/blob/main/action.yml). For reproducible builds, pin the CLI to a published version.
 
 ```yaml
 - uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
   id: verify
   with:
-    version: '0.0.1'
+    version: latest
     minimum-coverage: 0
 ```
 
