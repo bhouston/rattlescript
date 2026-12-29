@@ -52,7 +52,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { contains } from './var-scope.js';
-import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
   importedScript,
@@ -305,7 +305,9 @@ function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpressi
 }
 
 const isAbsent = (node: ts.Expression) =>
-  node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined' && isGlobal(node));
+  node.kind === ts.SyntaxKind.NullKeyword ||
+  isVoidZero(node) ||
+  (ts.isIdentifier(node) && node.text === 'undefined' && isGlobal(node));
 
 /** Whether a name is that of a built-in, but denotes something else. */
 const renames = (name: ts.Identifier) => intrinsics.has(name.text) && !isGlobal(name);
@@ -3050,7 +3052,7 @@ export function overloadDefault(target: ts.MethodDeclaration, id: string) {
     !ts.isBinaryExpression(test) ||
     test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
     test.left.getText() !== id ||
-    test.right.getText() !== 'undefined' ||
+    !(test.right.getText() === 'undefined' || isVoidZero(test.right)) ||
     !ts.isExpressionStatement(stmt)
   )
     return;

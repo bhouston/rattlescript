@@ -44,6 +44,7 @@ import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 import { isAsync, resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
+import { isVoidZero } from './scopes.js';
 
 /**
  * What surrounds an expression, which decides what the expression may contain. A nested expression
@@ -124,14 +125,15 @@ export function once(lowering: Lowering, value: Typed, body: (value: Typed) => T
   return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
-/** Whether a name is the global undefined, which has no declaration. */
+/** Whether an expression is `void 0` or the global undefined, which has no declaration. */
 export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
   ts.isParenthesizedExpression(node)
     ? isUndefined(lowering, node.expression, scope)
-    : ts.isIdentifier(node) &&
-      node.text === 'undefined' &&
-      !lowering.checker.getSymbolAtLocation(node)?.declarations?.length &&
-      !scope.has('#undefined');
+    : isVoidZero(node) ||
+      (ts.isIdentifier(node) &&
+        node.text === 'undefined' &&
+        !lowering.checker.getSymbolAtLocation(node)?.declarations?.length &&
+        !scope.has('#undefined'));
 
 /** Whether a call stands for a clause in a comment or a .vts file, which runs no code. */
 export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__verifyscript_');

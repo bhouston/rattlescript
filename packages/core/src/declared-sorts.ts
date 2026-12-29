@@ -10,6 +10,7 @@ import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { parameterType, resultType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
+import { isVoidZero } from './scopes.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
@@ -383,6 +384,7 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
     const literal = (side: ts.Expression) =>
       ts.isLiteralExpression(side) ||
       side.kind === ts.SyntaxKind.NullKeyword ||
+      isVoidZero(side) ||
       (ts.isIdentifier(side) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(side)!));
     if (/^[!=]==?$/.test(operator)) return !(literal(parent.left) || literal(parent.right));
   }

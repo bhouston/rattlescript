@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isGlobal } from './scopes.js';
+import { isGlobal, isVoidZero } from './scopes.js';
 
 // Features that docs/unsupported.md leaves out on purpose. `replacesNames` and its neighbors have the others.
 export const oldClassUnsupported = 'Methods that are added to a prototype are unsupported. Declare a class';
@@ -39,6 +39,8 @@ export function unsupportedStyle(given: ts.Node, checker: ts.TypeChecker): strin
     if (node.operatorToken.kind === ts.SyntaxKind.CommaToken) return commaUnsupported;
     if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) node = node.left;
   }
+  if (ts.isVoidExpression(node) && !isVoidZero(node))
+    return 'void is supported only before a number, as in void 0. Write a statement for the expression, and undefined for its value';
   if (ts.isDeleteExpression(node)) return 'delete is unsupported. Make a new object without the field, or use a Map';
   if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && isGlobal(node.expression)) {
     const { text } = node.expression;

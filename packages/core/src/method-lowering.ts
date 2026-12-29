@@ -92,7 +92,7 @@ import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
 import { whenThere, fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
-import { isGlobal } from './scopes.js';
+import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
@@ -2328,7 +2328,8 @@ function lowerWith(
     const nullLocals = new Set<ts.Symbol>();
     const isNullLocal = (node: ts.Node) => ts.isIdentifier(node) && nullLocals.has(checker.getSymbolAtLocation(node)!);
     const isUndefined = (node: ts.Node) =>
-      ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length;
+      isVoidZero(node) ||
+      (ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length);
 
     /**
      * Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value.
@@ -2336,7 +2337,7 @@ function lowerWith(
      */
     function compareUndefined(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean | undefined {
       if (ts.isParenthesizedExpression(node)) return compareUndefined(lowering, node.expression, scope, mode);
-      if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.right)) return;
+      if (!ts.isBinaryExpression(node)) return;
       const { left, operatorToken, right } = node;
       if (!isUndefined(right)) return;
       if (lowering.missing(left)) return;
@@ -2795,7 +2796,10 @@ function lowerWith(
         const { name } = param;
         const arg = supplied?.[i];
         const initializer = defaultOf(target, param);
-        const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
+        const omitted =
+          !arg ||
+          isVoidZero(arg) ||
+          (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
         const nil = !initializer && annotated(target, param)?.declared?.nil;
         if (omitted && (optionalScalar(param) || nil === 'undefined')) return { omitted };
         const written =
