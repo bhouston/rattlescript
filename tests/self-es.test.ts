@@ -2,6 +2,8 @@ import { expect, test } from 'vitest';
 import { verifyWithEvidence } from '@verifyscript/core';
 import {
   integerInRange,
+  normalizeClause,
+  trigArity,
   validIntegerBounds,
   validNormalizedValue,
   validQueryLimit,
@@ -16,13 +18,13 @@ import {
   validMatrixIndex,
 } from '../packages/core/src/verified-es.js';
 
-test('checks binary64 decisions against the ES intrinsics used in implementations and contracts', async () => {
+test('checks the core helpers and their trusted ES intrinsics', async () => {
   const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
     approvedContracts: ['es'],
     numericMode: 'float64',
   });
   expect(report.diagnostics).toEqual([]);
-  expect(report.evidence).toHaveLength(13);
+  expect(report.evidence).toHaveLength(15);
   expect(new Set(report.evidence.flatMap((fn) => fn.trusted.map((decl) => decl.name)))).toEqual(
     new Set([
       'Math.abs',
@@ -35,6 +37,15 @@ test('checks binary64 decisions against the ES intrinsics used in implementation
       'NumberConstructor.isSafeInteger',
     ]),
   );
+});
+
+test('normalizes one trailing semicolon and counts trigonometric arguments', () => {
+  expect(normalizeClause('   ; ')).toBe('');
+  expect(normalizeClause('\t x > 0  ;\n')).toBe('x > 0');
+  expect(normalizeClause(' x;; ')).toBe('x;');
+  expect(trigArity('atan2')).toBe(2);
+  for (const unary of ['sin', 'cos', 'acos', 'tan', 'atan']) expect(trigArity(unary)).toBe(1);
+  expect(trigArity('unknown')).toBe(0);
 });
 
 test('respects the differences between zeros, subnormal values and nonfinite operands in the host runtime', () => {

@@ -248,7 +248,6 @@ test.each([
   ['optional chaining', 'return p?.x;', 'Read record fields by name'],
   ['computed literal key', "return g({ ['x']: 1, y: 2 });", 'Expected a named data field'],
   ['binary64 field for an int field', 'return g(w);', 'Record argument needs field x of type number'],
-  ['record call result', 'return g(h());', 'Bind a call that returns objects of an array directly to a const'],
 ])('rejects %s', async (_, body, message) => {
   const source = `type P = { readonly x: int; readonly y: int };
 function g(p: P): number requires -9 < p.x && p.x < 9; { return p.x; }
@@ -274,4 +273,33 @@ export function wrong(p: P): boolean { return p.name.length === 0; }`;
   const report = await verify([save(source, 'ts')]);
   expect(report.verified).toEqual(['empty', 'differ', 'first', 'initial']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a record call used as an argument still has to satisfy the precondition', async () => {
+  const report = await verify([
+    save(`type P = { readonly x: int; readonly y: int };
+function g(p: P): number requires -9 < p.x && p.x < 9; { return p.x; }
+function h(): P { return { x: 1, y: 2 }; }
+function outside(): P { return { x: 12, y: 2 }; }
+export function f(): number { return g(h()); }
+export function bad(): number { return g(outside()); }`),
+  ]);
+  expect(report.verified).toContain('f');
+  expect(report.verified).not.toContain('bad');
+  expect(report.diagnostics.map((d) => d.message).join(' ')).toMatch(/precondition/i);
+});
+
+test('two empty parameter patterns keep their own field types and evaluate both arguments', async () => {
+  const source = `export function zero({}: {a: bigint}, {}: {a: boolean}): bigint
+    ensures result === 0n;
+    {return 0n;}
+    export function run(n: bigint): bigint
+    ensures result === 0n;
+    {return zero({a: n}, {a: true});}`;
+  const report = await verify([save(source)]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['zero', 'run']);
+  expect((await verify([save(source.replace('a: true', 'a: 1n / n === 1n'))])).diagnostics[0]?.message).toContain(
+    'Division by zero',
+  );
 });

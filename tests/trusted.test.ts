@@ -582,10 +582,9 @@ test('the declared types follow the rules for the function of a package', async 
   const cases: [string, string][] = [
     ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
     ['(set: Set<string>): number', 'it can change the Set set. Declare it as ReadonlySet'],
-    ['<T>(x: T): number', 'only type parameters with a constraint such as D extends Date are supported'],
     [
       '<D extends Date | null>(x: D): number',
-      'only type parameters with a constraint such as D extends Date are supported',
+      'only unconstrained type parameters and constraints such as D extends Date are supported',
     ],
     ['(x: unknown): x is string', 'type predicates are unsupported. Return a boolean instead'],
     [
@@ -707,21 +706,22 @@ export function use(d) { return d.m(); }
   expect((await check(importing, { isolated: true })).verified).toEqual([]);
 });
 
-test('a method cannot run a trusted body', async () => {
+test('a method uses a trusted contract without running the body', async () => {
   const code = `/** @trusted
  * @returns {number}
  * @ensures result === 1 */
-function one() { return 1; }
+function one() { return Number('1'); }
 export class C {
   /** @returns {number}
    * @ensures result === 1 */
   m() { return one(); }
 }
 `;
-  for (const isolated of [false, true])
-    expect((await check({ 'a.js': code }, { isolated })).problems).toEqual([
-      '8 A method runs the body of a function that it calls, so it cannot call one, which has @trusted. Take its result as a parameter',
-    ]);
+  for (const isolated of [false, true]) {
+    const report = await verifyWithAssumptions(project({ 'a.js': code }), { isolated });
+    expect(report).toMatchObject({ verified: ['C.m'], trusted: ['one'], diagnostics: [] });
+    expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'one', line: 4 }]);
+  }
 });
 
 test('approved contracts name the file', async () => {
@@ -1363,5 +1363,215 @@ export function same(items: readonly Item[]): boolean { const id = items[0]!.id;
         `Cannot trust bump: it changes ${target}, and a trusted function cannot change an object that a caller can have too`,
       );
     expect(verified, module + code).toEqual(target ? [] : ['same']);
+  }
+});
+
+test('a trusted export accepts a whole type parameter and returns a named readonly record', async () => {
+  const code = `interface Size { readonly width:number }
+  /** @trusted
+   * @ensures Object.is(result, x) */
+  export function same<T>(x:T):T { return x; }
+  /** @trusted
+   * @ensures result.width > 0 */
+  export function measure(s:string):Size { return {width:s.length+1}; }
+  /** @ensures Object.is(result,x) */
+  export function pass<T>(x:T):T {return same(x);}
+  /** @ensures result > 0 */
+  export function width(s:string):number {const result=measure(s);return result.width;}`;
+  const report = await check(code);
+  expect(report.problems).toEqual([]);
+  expect(report.verified).toEqual(['pass', 'width']);
+  expect((await check(code.replace('result > 0', 'result > 1'))).verified).toEqual(['pass']);
+  expect((await check(code.replace('interface Size', 'type Size ='))).verified).toEqual(['pass', 'width']);
+  expect((await check(code.replace('readonly width', 'width'))).problems.join()).toContain('readonly data field');
+  expect((await check(code.replace('Object.is(result,x)', 'result === x'))).verified).toEqual(['width']);
+  expect((await compile(project({ 'a.ts': code }), { checkedExports: true })).diagnostics).toEqual([]);
+});
+test.each([
+  'interface Options { readonly start?: bigint | undefined }',
+  'type Options = { readonly start?: bigint | undefined }',
+])('trusted calls can return %s', async (type) => {
+  const source = `${type}
+let options: Options = {};
+/** @trusted
+ * @ensures result.start === undefined || result.start >= 0n */
+export function getOptions(): Options { return options; }
+/** @ensures result >= 0n */
+export function start(): bigint { return getOptions().start ?? 0n; }
+/** @ensures result */
+export function same(): boolean {
+  const a = getOptions();
+  const b = getOptions();
+  return a.start === b.start;
+}`;
+  const report = await check(source);
+  expect(report.problems).toEqual([expect.stringContaining('Postcondition failed')]);
+  expect(report.verified).toEqual(['start']);
+});
+
+test('a trusted result read checks the precondition on its branch only', async () => {
+  const report = await check(`
+interface Options { readonly start?: number | undefined }
+let options: Options = {};
+/** @trusted
+ * @requires allow */
+export function getOptions(allow: boolean): Options { return options; }
+/** @ensures true */
+export function safe(allow: boolean): number {
+  return allow ? getOptions(allow).start ?? 0 : 0;
+}
+/** @ensures true */
+export function unsafe(allow: boolean): number {
+  return getOptions(allow).start ?? 0;
+}`);
+  expect(report.problems).toEqual([expect.stringContaining('Precondition failed')]);
+  expect(report.verified).toEqual(['safe']);
+});
+
+test('a named trusted result still requires readonly fields', async () => {
+  const report = await check(`
+interface Options { start?: number | undefined }
+/** @trusted
+ * @ensures true */
+export function getOptions(): Options { return {}; }`);
+  expect(report.problems).toEqual([expect.stringContaining('readonly data field')]);
+});
+
+test('a class checks scalar arguments and lists the trusted helper in its assumptions', async () => {
+  const body = `/** @trusted
+ * @requires n >= 0n
+ * @ensures result === n + 1n */
+function next(n: bigint): bigint { return BigInt(String(n + 1n)); }
+export class Box {
+  n: bigint = 0n;
+  /** @ensures result === 2n */
+  good(): bigint { return next(1n); }
+  /** @ensures result === 3n */
+  wrong(): bigint { return next(1n); }
+  /** @ensures true */
+  illegal(): bigint { return next(-1n); }
+}`;
+  const report = await verifyWithAssumptions(project({ 'a.ts': body }));
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Postcondition failed',
+    'Precondition failed calling next',
+  ]);
+  expect(report.verified).toEqual(['Box.good']);
+  expect(report.trusted).toEqual(['next']);
+  expect(report.mayThrow).toEqual(['Box.good']);
+  expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'next', line: 4 }]);
+  expect((await check(body, { approvedContracts: [] })).verified).toEqual([]);
+});
+
+test('a trusted helper may throw while a method has broken an invariant', async () => {
+  const body = `/** @trusted
+ * @ensures result === 1n */
+function one(): bigint { if (Math.random() > 0.5) throw new Error(); return 1n; }
+/** @invariant this.n >= 0 */
+export class Box {
+  n: number = 0;
+  /** @ensures result === 1n */
+  bad(): bigint { this.n = -1; const v = one(); this.n = 0; return v; }
+  /** @ensures result === 1n */
+  good(): bigint { this.n = -1; this.n = 0; return one(); }
+}`;
+  const report = await check(body);
+  expect(report.problems).toEqual(['8 The class invariant of Box can be broken where this throws']);
+  expect(report.verified).toContain('Box.good');
+  expect(report.verified).not.toContain('Box.bad');
+});
+
+test('a trusted helper assumes no writes but may read through a shared reference', async () => {
+  const code = `/** @trusted
+ * @ensures result === 1n */
+function one(): bigint { return 1n; }
+export class Box {
+  n: bigint = 0n;
+  /** @writes none
+   * @ensures this.n === old(this.n) && result === 1n */
+  good(): bigint { return one(); }
+  /** @reads none
+   * @ensures result === 1n */
+  bad(): bigint { return one(); }
+}`;
+  const report = await check(code);
+  expect(report.verified).toEqual(['Box.good']);
+  expect(report.problems.join()).toContain('Cannot name the object in a read of any field');
+});
+
+test('methods cannot assume extra facts about trusted calls, or prove a claim with impossible results', async () => {
+  const body = (clause: string) => `/** @trusted
+ * @returns {number}
+ * @ensures ${clause} */
+function choose() { return Math.random(); }
+export class Box {
+  /** @returns {boolean}
+   * @ensures result */
+  test() { return choose() === choose(); }
+}`;
+  for (const isolated of [false, true]) {
+    const run = (clause: string) => check({ 'a.js': body(clause) }, { isolated });
+    expect((await run('result >= 0')).problems).toEqual(['7 Postcondition failed']);
+    expect((await run('result < 0 && result > 0')).problems.join()).toContain(
+      'No result can satisfy the contract of choose',
+    );
+    expect((await check({ 'a.js': body('result === 1') }, { isolated, approvedContracts: [] })).verified).toEqual([]);
+  }
+});
+
+test('a trusted helper cannot take the receiver or be shadowed in a method', async () => {
+  for (const isolated of [false, true]) {
+    const run = (param: string, call: string) =>
+      check(
+        {
+          'a.js': `/** @trusted
+ * ${param}
+ * @returns {number}
+ * @ensures result === 1 */
+function one(${param ? 'o' : ''}) { return 1; }
+export class Box {
+  /** @returns {number}
+   * @ensures result === 1 */
+  test() { ${call} }
+}`,
+        },
+        { isolated },
+      );
+    expect((await run('@param {Box} o', 'return one(this);')).verified).toEqual([]);
+    expect((await run('', 'const one = () => 2; return one();')).verified).toEqual([]);
+  }
+});
+
+test('nested options on trusted results and arguments', async () => {
+  const code = `
+interface Options {
+  readonly start?: number | undefined;
+  readonly locale?: { readonly options?: { readonly start?: number | undefined } | undefined } | undefined;
+}
+let options: Options = {};
+
+/** @trusted
+ * @ensures true */
+export function getOptions(): Options { return options; }
+
+/** @ensures true */
+export function start(o?: Options): number {
+  return o?.start ?? o?.locale?.options?.start ?? getOptions().start ?? 0;
+}
+`;
+  expect(await check(code)).toMatchObject({ problems: [], verified: ['start'] });
+  const wrong = await check(
+    code.replace('@ensures true */\nexport function start', '@ensures result === 0 */\nexport function start'),
+  );
+  expect(wrong.problems).toEqual([expect.stringContaining('Postcondition failed')]);
+  const alias = await check(
+    code.replace(/return o\?.*;/, 'const a = getOptions(); return a.locale?.options?.start ?? 0;'),
+  );
+  expect(alias.verified).toEqual([]);
+  expect(alias.problems).toHaveLength(1);
+  for (const read of ['getOptions().locale?.options?.start ?? 0', 'getOptions().locale === undefined ? 0 : 1']) {
+    const unsupported = await check(code.replace(/return o\?.*;/, 'return ' + read + ';'));
+    expect(unsupported.verified, read).toEqual([]);
+    expect(unsupported.problems, read).toHaveLength(1);
   }
 });

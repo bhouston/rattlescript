@@ -102,6 +102,18 @@ const comparison = [
   ],
 ];
 
+const verifiedExamples = {
+  'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
+  'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
+  'Reads Zod and Effect 3 schemas': ['Zod safeParse', '/docs/contracts#zod-schemas'],
+  'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
+  'null and undefined': ['Nullable fields', '/docs/supported/values'],
+  'Generic functions': ['Typed callbacks', '/docs/supported/functions'],
+  'Writes to object parameters': ['Async writes', '/docs/supported/async'],
+  Classes: ['Async methods', '/docs/classes/rules#async-methods'],
+  await: ['Promise.all', '/docs/supported/async#promiseall'],
+};
+
 // A different shape for each answer, so the table does not depend on colour alone.
 const marks = {
   Yes: ['✓', styles.yes],
@@ -200,21 +212,32 @@ export default function Home() {
 
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Case studies</h2>
-          <ul>
-            <li>
-              <Link to="/docs/case-studies/threejs">Verifying Three.js</Link>
-            </li>
-            <li>
-              <Link to="/docs/case-studies/zstdify">Verifying zstdify</Link>
-            </li>
-            <li>
-              <Link to="/docs/case-studies/lodash">Verifying lodash</Link>
-            </li>
-            <li>
-              <Link to="/docs/case-studies/axios-eventsource">Verifying axios-eventsource</Link>
-            </li>
-          </ul>
-          <Link to="/docs/case-studies">All case studies</Link>
+          <div className={styles.columns}>
+            <div>
+              <h3>
+                <Link to="/docs/case-studies/threejs">Verifying Three.js</Link>
+              </h3>
+              <p>
+                Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
+                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. VerifyScript found it when we wrote a
+                contract for the method.
+              </p>
+            </div>
+            <div>
+              <h3>
+                <Link to="/docs/case-studies/zstdify">Verifying zstdify</Link>
+              </h3>
+              <p>
+                Ask for a compression dictionary of at most 64 bytes and zstdify could return 256. We verified that the
+                corrected size calculation respects the limit.
+              </p>
+            </div>
+          </div>
+          <p>
+            <Link to="/docs/case-studies/lodash">Verifying lodash</Link> ·{' '}
+            <Link to="/docs/case-studies/axios-eventsource">Verifying axios-eventsource</Link>
+          </p>
+          <Link to="/docs/case-studies">See all 20 studies and 1,764 verified functions and methods</Link>
         </section>
 
         <section aria-labelledby="entry-points">
@@ -239,9 +262,9 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can only read the
-              objects it gets, and a class method cannot be async.{' '}
-              <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> Async methods can update fields, but other code can
+              change shared objects during an <code>await</code>. The checker drops facts about those fields when it
+              resumes. <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
@@ -290,6 +313,11 @@ export default function Home() {
                             </span>
                           ) : (
                             cell
+                          )}
+                          {i === 0 && verifiedExamples[capability] && (
+                            <Link className={styles.exampleLink} to={verifiedExamples[capability][1]}>
+                              {verifiedExamples[capability][0]}
+                            </Link>
                           )}
                         </td>
                       ))}

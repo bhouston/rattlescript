@@ -90,7 +90,7 @@ export const inReplacedParam = (node: ts.Node, offset: number): boolean => {
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 const everyTag =
-  /@(requires|ensures|decreases|invariant|assert|lemma|snapshot|reads|writes|preserves|numeric|structural)\b/g;
+  /@(requires|ensures|decreases|invariant|assert|lemma|spec|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 
 /** The names that the clauses of a function use, with the name of the function itself. */
 function contractNames(node: ts.Node, own: string) {
@@ -130,7 +130,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
   }
 }
 const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
-const knownTags = [...contractTags, 'trusted', 'fresh'];
+const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -273,10 +273,12 @@ function insertClauses(file: string, input: string, functions: readonly Contract
           .filter(
             (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
           ));
-    // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
+    // Postconditions can use any snapshot. Keep the order of the entry clauses.
     if (method || loop) {
       const order = loop ? loopMarkers : [...methodMarkers];
-      tags.sort((a, b) => order.indexOf(a.tagName.text) - order.indexOf(b.tagName.text));
+      const rank = (tag: ts.JSDocTag) =>
+        method ? Number(tag.tagName.text === 'ensures') : order.indexOf(tag.tagName.text);
+      tags.sort((a, b) => rank(a) - rank(b));
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
@@ -428,6 +430,69 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+// A colon after a clause name, as in @ensures positive: result > 0, belongs to the label.
+const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
+  /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
+
+/** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
+export function tagWarnings(source: ts.SourceFile) {
+  const warnings: (Diagnostic & { tag: string })[] = [];
+  if (!/@[A-Za-z0-9_-]*(?:[A-Z]|[ \t]*:)/.test(source.text)) return warnings;
+  const seen = new Set<number>();
+  function visit(node: ts.Node) {
+    for (const tag of ts.getJSDocTags(node)) {
+      const name = tag.tagName.text;
+      const lower = name.toLowerCase();
+      const colon = tagColon(source, tag);
+      if (lower === name && !colon) continue;
+      const start = tag.getStart(source);
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const { line, character } = source.getLineAndCharacterOfPosition(start);
+      warnings.push({
+        file: source.fileName,
+        line: line + 1,
+        column: character + 1,
+        tag: name,
+        message:
+          lower === 'fixedxyz'
+            ? 'Use @fixed x y z instead of @' + name + (colon ? ':' : '')
+            : colon
+              ? lower === name
+                ? `Remove the colon after @${name}`
+                : `Use lowercase @${lower} without a colon instead of @${name}:`
+              : `Use lowercase @${lower} instead of @${name}`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return warnings;
+}
+
+/**
+ * Normalize only attached preconditions and postconditions. Keep the width of
+ * each tag so type errors and counterexamples still point into the input.
+ */
+export function contractSpelling(source: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !constArrow(statement)) continue;
+    for (const tag of ts.getJSDocTags(statement)) {
+      const word = tag.tagName;
+      if (!/^(?:requires|ensures)$/i.test(word.text)) continue;
+      const name = word.text.toLowerCase();
+      const colon = tagColon(source, tag);
+      if (name === word.text && !colon) continue;
+      chars ??= source.text.split('');
+      for (let i = 0; i < name.length; i++) chars[word.end - name.length + i] = name[i]!;
+      if (colon) chars[word.end + colon[0].length - 1] = ' ';
+    }
+  }
+  return chars?.join('');
+}
+
 /** Why a file cannot be read. `others` has its further problems. */
 export type Rejection = Diagnostic & { others?: Diagnostic[] };
 
@@ -512,12 +577,13 @@ export function annotate(
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = project
-      ? /^(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)$/
-      : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
+      ? /^(?:requires|ensures|decreases|invariant|assert|spec|snapshot|reads|writes|preserves)$/
+      : /^(?:requires|ensures|decreases|invariant|assert|lemma|spec)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
       // Report a lemma call in a method when lowering that method, so unrelated functions can still be checked.
-      if (project && match[1] === 'lemma' && inClass(at)) {
+      if (match[1] === 'spec' && inClass(at)) reject(at, '@spec requires a top-level function');
+      else if (project && match[1] === 'lemma' && inClass(at)) {
         if (inBody(source, at)) unbound.add(at);
         else reject(at, '@lemma is unsupported in a class');
       } else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
@@ -598,6 +664,12 @@ export function annotate(
   if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
   for (const { node } of functions) {
     const stated = lemmaTag(node);
+    const spec = lemmaTag(node, 'spec');
+    if (spec) {
+      if (stated || ts.getTextOfJSDocComment(spec.comment)?.trim())
+        reject(spec.getStart(), 'Use @spec alone on a specification function without @lemma');
+      unbound.delete(spec.getStart());
+    }
     // With text after it, the tag would be a use of a lemma, which belongs before a statement.
     if (stated && !ts.getTextOfJSDocComment(stated.comment)?.trim()) unbound.delete(stated.getStart());
   }

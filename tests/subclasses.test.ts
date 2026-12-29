@@ -490,3 +490,33 @@ export class Derived extends Base {
     expect(new (run(source('this.y'), 'Derived').Derived)().get()).toBe(undefined);
   });
 });
+
+test('implicit constructors forward arguments and defaults through a chain of subclasses', async () => {
+  const source = `class Base {
+    x: number;
+    /** @requires n > 0 */
+    constructor(n: number = 7) { this.x = n; }
+  }
+  class Middle extends Base {}
+  export class Derived extends Middle {
+    /** @ensures result.x === 3 */
+    make(): Derived { return new Derived(3); }
+    /** @ensures result.x === 7 */
+    defaults(): Derived { return new Derived(); }
+  }
+  export class Last extends Derived {
+    y: number = 2;
+    constructor() { super(4); }
+    /** @ensures result.x === 4 && result.y === 2 */
+    another(): Last { return new Last(); }
+  }`;
+  expect(await check(source)).toEqual({
+    verified: ['Base.constructor', 'Derived.defaults', 'Derived.make', 'Last.another'],
+    messages: [],
+  });
+  const wrong = source.replace('new Derived(3)', 'new Derived(4)');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+  expect(new (run(wrong, 'Derived').Derived)().make().x).toBe(4);
+  const bad = await check(source.replace('new Derived(3)', 'new Derived(0)'));
+  expect(bad.messages.join()).toContain('Precondition failed calling Base.constructor');
+});

@@ -119,6 +119,14 @@ function parameterOf(node: ts.Expression, checker: ts.TypeChecker): boolean {
   return !!symbol && !!symbol.valueDeclaration && ts.isParameter(symbol.valueDeclaration);
 }
 
+export function unreadInstance(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  const type = checker.getTypeAtLocation(param);
+  return (
+    parts(type, checker).every((t) => !!(t.flags & ts.TypeFlags.Object) && !isCallable(t)) &&
+    unreadParameter(param, checker)
+  );
+}
+
 const without = new WeakMap<ts.ParameterDeclaration, boolean>();
 /** The parameters that the first question has led to so far, while it is open. */
 let visited: ts.ParameterDeclaration[] | undefined;
@@ -167,17 +175,35 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
   const unused =
     !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
     (members.every(object) && (absent || !members.every((t) => data(t))));
-  const uses = (part: ts.Node): boolean =>
-    ts.isIdentifier(part) && part !== name && valueSymbol(part, checker) === valueSymbol(name as ts.Identifier, checker)
-      ? !passedOn(part, checker)
-      : !!ts.forEachChild(part, uses);
+  // An instance passed by name needs no model of its fields, including built-in getters.
+  const instance = members.every(
+    (t) =>
+      object(t) &&
+      ((!!t.getSymbol() && !!(t.symbol.flags & ts.SymbolFlags.Class)) ||
+        (builtIn(t) && !['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Promise'].includes(t.symbol.name))),
+  );
+  let forwarded = false;
+  const callable = members.some(isCallable);
+  const uses = (part: ts.Node): boolean => {
+    if (
+      ts.isIdentifier(part) &&
+      part !== name &&
+      valueSymbol(part, checker) === valueSymbol(name as ts.Identifier, checker)
+    ) {
+      if (!passedOn(part, checker)) return true;
+      forwarded = true;
+      return false;
+    }
+    return !!ts.forEachChild(part, uses);
+  };
   return (
     ts.isIdentifier(name) &&
     !param.initializer &&
     !param.dotDotDotToken &&
-    (members.some(isCallable) || (trusted && unused)) &&
+    (callable || (trusted && unused) || instance) &&
     !pureParameters(parent).includes(name.text) &&
-    !readParts(parent as ts.FunctionLikeDeclaration).some(uses)
+    !readParts(parent as ts.FunctionLikeDeclaration).some(uses) &&
+    (trusted || forwarded || callable)
   );
 }
 

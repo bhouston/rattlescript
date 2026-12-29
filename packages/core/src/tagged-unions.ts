@@ -19,6 +19,7 @@ import { listed, predicate } from './numeric-refinement.js';
 import {
   elementFields,
   elementShape,
+  genericUnionShapes,
   maybeElement,
   members,
   membersOf,
@@ -56,9 +57,13 @@ export function taggedShape(
   const types = (type ? membersOf(type, checker) : []).filter(
     (member) => !nil || !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
   );
-  if (types.length < 2) return;
-  if (!types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)) return;
-  const shapes = types.map((member) => recordShape(member, checker, policy, around)!);
+  const shapes =
+    types.length === 1
+      ? genericUnionShapes(types[0]!, checker, policy, around)
+      : types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)
+        ? types.map((member) => recordShape(member, checker, policy, around)!)
+        : undefined;
+  if (!shapes || shapes.length < 2) return;
   if (shapes.includes(undefined!)) return;
   const named = (name: string) => shapes.map((shape) => shape.find((field) => field.name === name));
   const names = [...new Set(shapes.flat().map(({ name }) => name))];
@@ -114,7 +119,7 @@ export function taggedShape(
 
 /** Lets a field of an object have a tagged union as its type. No member of that union can have one in turn. */
 export const withUnions = (checker: ts.TypeChecker, policy: Policy): Pick<Reading, 'unions'> => ({
-  unions: (type, around) => taggedShape(type, checker, policy, false, around),
+  unions: (type, around, nil) => taggedShape(type, checker, policy, nil, around),
 });
 
 /**

@@ -130,7 +130,7 @@ TypeScript says which members there are and which types they have. So a field th
 
 An interface that shares its name with a class is rejected as a whole, also in a mapped type. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. It can also pass a function declared at the top level of this module, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting. When destructuring a record parameter or a nested record, a scalar field can have a literal default, as in `const { z = 5n } = s`. The default replaces only `undefined` and leaves `null` alone. Rest elements are unsupported. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 
 The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
@@ -172,7 +172,7 @@ export function above(order: Order, limit: number): boolean {
 - The array can be `null` or `undefined`, as in `items?: Item[]` and `tags: string[] | null`. Test it before a read, as for [an array parameter that can be missing](../supported/values.md#arrays-and-objects-that-can-be-missing): `if (!order.items) return 0`, `order.items?.length` and `(order.items ?? []).length` work. A literal argument can leave out an optional array or pass `null` or `undefined` where the type has them. In an `async` function, test it again after each `await`, because other code can replace it.
 - Of an array inside an element, only the length can be read, as in `orders[i].items.length` and `orders.filter((order) => order.items.length > 0)` for a parameter `orders: readonly Order[]`. The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. A new array that starts with a spread of one can also have new objects, as in `[...orders, order, { id: 1, items: xs }]`. There, `order` is a parameter whose `items` the function reads or a result [whose arrays callers can read](#return-an-object-with-an-array), and `xs` is `[]` or the name of an array that does not change. An array built with `push`, the result of a function, an array in a field such as `shop.orders`, and an array that starts with a new object are rejected there, also as the argument of a function that reads such a length. `orders[i].items[j]` and a loop over `orders[i].items` are rejected everywhere.
 - Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](collections.md#read-an-array-of-records). Two arrays cannot be compared with `===`.
-- The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
+- These rules cover arrays that the function only reads. A function that [changes a record](#change-a-record) can read and write a dense array of scalars in a required field.
 - A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
 - The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`. The function can count, compare, pass on and return them.
 - These are rejected: an array in a record that can be missing or in a tagged union, a tuple and an array of arrays. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
@@ -218,7 +218,7 @@ export function shown(rows: readonly Item[]): number {
 
 ### Change a record
 
-A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+A top-level function can assign to the fields of an object parameter. A top-level arrow can too, as in `const clear = (a: Account): void => { a["value"] = 0n; };`. Write the types on the arrow and use a block for the body. Move a nested function or function expression that writes to a top-level declaration. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
 
 ```ts
 type Account = { value: bigint };
@@ -239,20 +239,23 @@ export function bump(a: Account): void {
 }
 ```
 
-Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
+Two parameters can be the same object, even when their types list different fields. If TypeScript reports TS2367 for a comparison of two such parameters, use `!Object.is(a, b)` to test that they differ. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
 
-A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+A caller sees what the function does, also through a namespace import as in `accounts.bump(a)`. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
 
 These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
 
 - The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.vts` file. `old` works only in `@ensures`.
-- A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
+- A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. A scalar field can also be optional, `null` or `undefined`, as in `count?: bigint` or `name: string | null`. For example, `if (a.count === undefined) a.count = 0n;` makes it safe to write `a.count++`. A call can change a field through another argument, so check it again after the call. A nullable field cannot have a refined type such as `uint8` or a literal type.
+- Declare every field of a parameter in its argument type too, including optional fields. An omitted declaration could hide a getter. Objects in fields, such as `a.child` and `b.child`, need the same fields when they can be replaced through another alias. For a mutable object, replace index signatures with named fields. Pass the tag and the values you need from a tagged union as separate scalars.
+- An array in a required field can hold `number`, `bigint`, `boolean` or `string` values. It must be a dense, extensible array with ordinary elements and methods. Read its length with `a.items.length`. Prove `0 <= i && i < a.items.length` to read or assign `a.items[i]`. Use `a.items.push(x)` to append one value after proving the length is below `4294967295`. Replacing the whole array is unsupported.
+- The checker tracks each array by identity. Even if `a !== b`, a write can change both `a.items` and `b.items`. To rule that out, require `a.items !== b.items`. A separate array parameter can point to the same array too. Use one element type for all arrays that can change in a group of modules.
 - A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
-- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
-- The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
+- Write `a.x = v`, `a["x"] = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A synchronous function can return an assignment, as in `return a.x = v` or `return a.x += v`. This returns the scalar that it wrote. Replace destructuring assignments and `Object.assign` with individual writes. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- The other parameters are numbers, bigints, booleans, strings, or arrays of those. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
 - An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](../classes.md).
-- The functions cannot call themselves or each other in a cycle.
-- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- The functions cannot call themselves or each other in a cycle. Use a loop or move the recursion to a function that computes a new value.
+- A loop needs an `@invariant` for each field that code after it relies on. When a loop writes a scalar field directly through a parameter such as `a.value`, the caller keeps the value of `b.value` if it knows that `a !== b`. The two objects may still be aliases without that condition. A loop with calls, an `await` or writes through changing references can forget the field in all objects. State what the loop leaves unchanged in its invariant. If the loop is in a callee that only gets `a`, move the calculation into a helper that takes and returns the field value, and assign the result to `a.value`.
 - `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
 
 As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
@@ -292,7 +295,18 @@ export function none(): bigint {
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
 - An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. VerifyScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
-- An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. A tagged union, a record that is changed, and a parameter of a package function or a field of one cannot.
+- An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. This includes [tagged unions](#pass-a-tagged-union). A record that is changed, a parameter of a package function and a field of such a parameter cannot be missing.
+
+### Read the length of an array-like value
+
+A top-level function can read `length` on a parameter typed `ArrayLike<T>`. Its length is a number and can be negative, fractional or `NaN`. The type does not guarantee elements at any index. For indexed reads, use a readonly array parameter.
+
+```ts
+/** @ensures Object.is(result, xs.length) */
+export function size(xs: ArrayLike<number>): number {
+  return xs.length;
+}
+```
 
 ### Read a key of an index signature
 
@@ -345,7 +359,17 @@ export function size<T extends object>(o: T): number {
 - The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
+- To visit values directly, use `for (const v of Object.values(o))` or `for (const [k, v] of Object.entries(o))`. The key is a string. The value is unknown, even if every field in the type is a number. Check it before using it. A read with a calculated key such as `o[k]` is still rejected.
+- The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
+
+```ts
+/** @ensures result >= 0 */
+export function positive(o: Record<string, number>): number {
+  for (const [key, value] of Object.entries(o))
+    if (key.length > 0 && typeof value === 'number' && value > 0) return value;
+  return 0;
+}
+```
 
 ### Pass a tagged union
 
@@ -379,12 +403,15 @@ export function nine(): number {
 
 - Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
 - A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
-- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too. For the whole union, a type with type arguments, such as `Option<bigint>` or `Readonly<Shape>`, does not.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too. You can wrap the union in `Readonly<Shape>`. A generic alias such as `Option<bigint>` works when its members are explicit object types, as in `type Option<T> = { kind: 'some'; value: T } | { kind: 'none' }`.
 - The other fields need a scalar type, which can be optional or `null`, or the type of a plain object, as in `{ kind: 'line'; from: Point | null }`. An object needs the same type in each member that has the field. An array, a `Map` or another tagged union in a field of a member cannot be read. If several members have a field with different types, as in `{ kind: 'n'; value: number } | { kind: 's'; value: string }`, a test of the tag gives it the type of that member, and before one it is a [union](../supported/values.md#unions-of-scalar-types). Some members can have only `null` or `undefined` there, as in `{ ok: true; err: null } | { ok: false; err: string }` or with `err?: undefined`. A name such as `int` or `uint8` must be the same in all of the members that have the field, apart from those with only `null` or `undefined`, and then the field can be read only where the tag gives it that type. A function that does not read such a field can still take the union.
 - `const { side } = s` works after a test of the tag. The tag must allow the field wherever `side` is used.
 - A [check that every member is handled](../supported/statements.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
 - An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
-- The union must be the type of a named parameter, of the [elements of an array](collections.md#read-an-array-of-records), or of a field that is always there in such an object, as in `{ id: number; shape: Shape }`. Then `order.shape.kind` and `orders[i].shape.kind` are the tags, `order.shape` can be passed to a function with a parameter `s: Shape`, and `{ id: 1, shape: { kind: 'none' } }` makes such an object, also as a result. The parameter and the elements can also be `null` or `undefined`, as in `s?: Shape` and `(Shape | null)[]`. A field with `Shape | null`, a field of an object in an array field such as `shop.orders`, and a destructured parameter cannot have such a type, and neither can the parameters of package functions and of [class methods](../classes.md). A whole result can have it only if the function returns an element of such an array.
+- The union can be the type of a named parameter, of the [elements of an array](collections.md#read-an-array-of-records), or of a field in such an object, as in `{ id: number; shape: Shape }`. Then `order.shape.kind` and `orders[i].shape.kind` are the tags. You can pass `order.shape` to a function that takes a `Shape`, and return `{ id: 1, shape: { kind: 'none' } }`.
+- The parameter, array element or field can also be `null` or `undefined`, as in `s?: Shape`, `(Shape | null)[]` and `{ shape?: Shape | null }`. Check the field before reading the tag, as in `order.shape?.kind === 'square'`.
+- A function can return an array element or declare a result such as `Shape | null`, `Shape | undefined` or `Shape | null | undefined`. Check that the result exists before reading the tag, as in `result == null || result.kind !== 'square' || result.side >= 0`. A local can start as `let s: Shape | null = null` or `let s: Shape | undefined` and receive different members of the union.
+- A field of an object in an array field such as `shop.orders`, a destructured parameter and the parameters of package functions and [class methods](../classes.md) cannot have a tagged union type.
 - With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
 
 ### Destructure a parameter
@@ -398,7 +425,7 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 }
 ```
 
-- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`. Empty patterns can repeat. Each argument must meet its own type, including the fields a package function leaves out of the pattern.
 - A field with a constant default can be left out, or be optional in the type. The default replaces `undefined`, but not `null`. Without a default, an optional field can be `undefined`. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
 - Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
 - A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.

@@ -244,6 +244,13 @@ function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
 }
 
 type Multiply = (a: Row, b: Row) => Row;
+const floatComparisons = new Map([
+  [Op.Z3_OP_FPA_GE, Op.Z3_OP_GE],
+  [Op.Z3_OP_FPA_GT, Op.Z3_OP_GT],
+  [Op.Z3_OP_FPA_LE, Op.Z3_OP_LE],
+  [Op.Z3_OP_FPA_LT, Op.Z3_OP_LT],
+  [Op.Z3_OP_FPA_EQ, Op.Z3_OP_EQ],
+]);
 const comparisons = [Op.Z3_OP_GE, Op.Z3_OP_GT, Op.Z3_OP_LE, Op.Z3_OP_LT, Op.Z3_OP_EQ, Op.Z3_OP_DISTINCT];
 // An integer term that the checker does not read. It stands for one unknown integer wherever it occurs.
 const opaque = [Op.Z3_OP_UNINTERPRETED, Op.Z3_OP_SELECT, Op.Z3_OP_REM];
@@ -364,9 +371,92 @@ function translate<T>(
     if (opaque.includes(op)) return new Map([[e.id(), 1n]]);
     throw new Uncertified();
   }
-  function cases(e: Expr, neg = false, depth = 0): Cases {
+  // Each IEEE format has a finite total order once NaN is excluded
+  // and the zeros are identified. Assign symmetric integer ranks about
+  // zero, with infinities at the ends. NaN can have rank zero because
+  // each ordered comparison also requires both NaN flags to be false.
+  // Structural equality (Object.is) remains a separate opaque predicate.
+  function floating(e: Expr, depth: number): { rank: Row; nan: Row } {
     spend();
     if (depth > 128 || !e.ctx.isApp(e)) throw new Uncertified();
+    const op = e.decl().kind();
+    if (op === Op.Z3_OP_FPA_PLUS_ZERO || op === Op.Z3_OP_FPA_MINUS_ZERO) return { rank: new Map(), nan: new Map() };
+    if (op === Op.Z3_OP_FPA_NEG) {
+      const { rank, nan } = floating(e.arg(0), depth + 1);
+      return { rank: combine(new Map(), rank, 1n, -1n), nan };
+    }
+    const square = op === Op.Z3_OP_FPA_MUL && e.arg(1).eqIdentity(e.arg(2));
+    const absolute = op === Op.Z3_OP_FPA_ABS;
+    const input = square || absolute ? floating(e.arg(square ? 1 : 0), depth + 1) : undefined;
+    const key = named('rank:' + e.id(), (made) => {
+      if (!input) return [];
+      const rank: Row = new Map([[made, 1n]]);
+      return absolute ? [rank, combine(rank, input.rank), combine(rank, input.rank, 1n, -1n)] : [rank];
+    });
+    // abs and squaring preserve NaN. A square can underflow to zero
+    // or overflow to infinity, so it gets only a weak sign bound.
+    const nan = input?.nan ?? new Map([[named('nan:' + e.id(), () => []), 1n]]);
+    return { rank: new Map([[key, 1n]]), nan };
+  }
+  // Only use array indices from outside binders. The checker finds the
+  // same terms during replay. No instantiation comes from the proof file.
+  let indices: Expr[] | undefined;
+  function readIndices(): Expr[] {
+    if (indices) return indices;
+    const found = new Map<number, Expr>();
+    const seen = new Set<number>();
+    const pending: Expr[] = [...formulas];
+    while (pending.length && found.size < 4) {
+      spend();
+      const term = pending.pop()!;
+      if (!term.ctx.isApp(term) || seen.has(term.id())) continue;
+      seen.add(term.id());
+      if (term.decl().kind() === Op.Z3_OP_SELECT && term.numArgs() === 2 && term.ctx.isInt(term.arg(1))) {
+        const index = term.arg(1);
+        found.set(index.id(), index);
+      }
+      if (pending.length + term.numArgs() > budget) throw new Uncertified();
+      pending.push(...term.children());
+    }
+    indices = [...found.values()];
+    return indices;
+  }
+  // Only quantified array reads are in the supported fragment. Do not
+  // mistake a variable under another binder for this one.
+  function boundRead(body: Expr): boolean {
+    const pending = [body];
+    while (pending.length) {
+      spend();
+      const term = pending.pop()!;
+      if (!term.ctx.isApp(term)) continue;
+      if (term.decl().kind() === Op.Z3_OP_SELECT && term.numArgs() === 2 && term.ctx.isVar(term.arg(1))) return true;
+      if (pending.length + term.numArgs() > budget) throw new Uncertified();
+      pending.push(...term.children());
+    }
+    return false;
+  }
+  // Keep substituted terms alive while their AST IDs identify row keys.
+  const instances: Expr[] = [];
+  function cases(e: Expr, neg = false, depth = 0): Cases {
+    spend();
+    if (depth > 128) throw new Uncertified();
+    if (e.ctx.isQuantifier(e)) {
+      // A positive universal implies every instance. Negation reverses
+      // that implication. Before the first read, try index zero so that
+      // even a contradictory prefix must pass the checks on the body.
+      if (neg || !e.is_forall() || e.num_vars() !== 1 || !e.ctx.isIntSort(e.var_sort(0))) throw new Uncertified();
+      let result: Cases = [[]];
+      const terms = readIndices();
+      if (!boundRead(e.body())) throw new Uncertified();
+      for (const index of terms.length ? terms : [e.ctx.Int.val(0)]) {
+        if (instances.length >= 32) throw new Uncertified();
+        const instance = e.ctx.substituteVars(e.body(), index);
+        instances.push(instance);
+        result = and(result, cases(instance, false, depth + 1));
+      }
+      return result;
+    }
+    if (!e.ctx.isApp(e)) throw new Uncertified();
     const op = e.decl().kind();
     if (op === Op.Z3_OP_TRUE || op === Op.Z3_OP_FALSE) return (op === Op.Z3_OP_TRUE) !== neg ? [[]] : [];
     if (op === Op.Z3_OP_NOT) return cases(e.arg(0), !neg, depth + 1);
@@ -378,6 +468,17 @@ function translate<T>(
         result = conjunction ? and(result, part) : [...result, ...part];
       }
       return result;
+    }
+    if (op === Op.Z3_OP_FPA_IS_NAN)
+      return prune(compare(floating(e.arg(0), depth + 1).nan, new Map(), Op.Z3_OP_GT, neg));
+    const order = floatComparisons.get(op);
+    if (order !== undefined || op === Op.Z3_OP_FPA_IS_ZERO) {
+      const a = floating(e.arg(0), depth + 1);
+      const b = order === undefined ? { rank: new Map(), nan: new Map() } : floating(e.arg(1), depth + 1);
+      const left = prune(compare(a.nan, new Map(), Op.Z3_OP_LE, neg));
+      const right = prune(compare(b.nan, new Map(), Op.Z3_OP_LE, neg));
+      const test = prune(compare(a.rank, b.rank, order ?? Op.Z3_OP_EQ, neg));
+      return neg ? [...left, ...right, ...test] : and(and(left, right), test);
     }
     if (e.numArgs() === 2 && e.ctx.isInt(e.arg(0)) && comparisons.includes(op))
       return prune(compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg));
@@ -455,6 +556,8 @@ export function certifyUnsat(formulas: Bool[]): boolean {
 
 /** Identity and original symbolic inputs of one proof obligation. */
 export interface LinearProofGoal {
+  /** This group relies on runtime length limits and checks for a normal return. */
+  limited?: true;
   /** Resolved path of the lowered function. */
   file: string;
   /** Lowered function identifier. */
@@ -496,6 +599,10 @@ export interface LinearProof {
 // verifier. Rebuild all of them from the unsimplified symbolic query.
 export class ProofTape {
   private cursor = 0;
+  limited = false;
+  get nextLimited() {
+    return this.replay?.steps[this.cursor]?.limited === true;
+  }
   readonly recording: LinearProof = { format: 'verifyscript-linear-v1', steps: [] };
   constructor(readonly replay?: LinearProof) {}
   get remaining() {
@@ -504,6 +611,7 @@ export class ProofTape {
 
   step(file: string, name: string, goal: number, formulas: Bool[], feasible: boolean): string | undefined {
     const expected: LinearProofGoal = { file, name, goal, formulas: formulas.map((f) => f.sexpr()) };
+    if (this.limited) expected.limited = true;
     if (!this.replay) {
       if (feasible) this.recording.steps.push({ ...expected, rule: 'feasibility' });
       else {
@@ -518,6 +626,7 @@ export class ProofTape {
     if (feasible ? step.rule !== 'feasibility' : step.rule !== 'linear-combination' && step.rule !== 'derivation')
       return 'Unsupported or unexpected proof step';
     if (
+      step.limited !== expected.limited ||
       step.file !== file ||
       step.name !== name ||
       step.goal !== goal ||

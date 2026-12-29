@@ -519,3 +519,49 @@ export function one() {
     expect(bad.problems.join()).toContain('Precondition failed');
   },
 );
+
+test.each(['ts', 'js'])('specification functions in %s are definitions in proofs', async (ext) => {
+  const ts = ext === 'ts';
+  const code = (claim: string) => `/**
+ * @spec
+ * @param {bigint} x
+ * @returns {boolean}
+ */
+ function nonnegative(x${ts ? ': bigint' : ''})${ts ? ': boolean' : ''} { return x >= 0n; }
+ /**
+ * @lemma
+ * @param {bigint} n
+ * @ensures nonnegative(${claim})
+ */
+ function square(n${ts ? ': bigint' : ''}) { }
+ /**
+ * @param {bigint} n
+ * @ensures nonnegative(result)
+ */
+ export function f(n${ts ? ': bigint' : ''}) {
+   /** @lemma square(n) */
+   return n*n;
+ }`;
+  if (!ts) {
+    const good = await check(code('n*n'), ext, { isolated: true });
+    expect(good.problems).toEqual([]);
+    expect(good.verified).toContain('f');
+    expect((await check(code('n'), ext, { isolated: true })).problems.join(' ')).toContain('Postcondition failed');
+    const shadow = code('n*n').replace('function f(n)', 'function f(n, nonnegative)');
+    expect((await check(shadow, ext, { isolated: true })).problems.join(' ')).toContain(
+      'Contracts cannot call nonnegative',
+    );
+  }
+  expect((await check(code('n*n'), ext)).problems).toEqual([]);
+  expect((await check(code('n'), ext)).problems.join(' ')).toContain('Postcondition failed');
+});
+
+test.each([
+  'export function f(x: bigint) { return valid(x); }',
+  '/** @spec */ function broken(x: bigint) { return 1n / x; }',
+  '/** @spec */ function loop(x: bigint): boolean { return loop(x); }',
+  '/** @spec */ class C {}',
+])('rejects unsafe specification use %s', async (body) => {
+  const report = await check('/** @spec */ function valid(x: bigint) { return x >= 0n; }\n' + body);
+  expect(report.problems.length).toBeGreaterThan(0);
+});

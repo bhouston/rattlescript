@@ -1977,3 +1977,105 @@ test('JSON omits unset fields but can invoke a serialization hook', async () => 
   const bad = await run('toJSON() { this.y = this.x; return {}; }');
   expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
 });
+
+test.each([false, true])(
+  'an equality with another unset field is not evidence of initialization, isolated: %s',
+  async (isolated) => {
+    for (const guard of ['if (this.x !== this.z)', 'const z = this.z; if (this.x !== z)']) {
+      const body = guard + ' this.x = a; this.y = this.x; this.z = a; this.x = a;';
+      const fields = '/** @type {number} */\nx;\n/** @type {number} */\nz;';
+      const good = await check(js('this.z = a; ' + body, fields), { isolated });
+      expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+      const bad = await check(js(body, fields), { isolated });
+      expect(bad.verified, JSON.stringify(bad.diagnostics)).not.toContain('C.read');
+      expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+    }
+  },
+);
+
+test.each([false, true])(
+  'a store on both sides of a conditional initializes the field, isolated: %s',
+  async (isolated) => {
+    const fields = '/** @type {number} */\ny;';
+    const good = await check(js('a > 0 ? (this.y = 1) : (this.y = 2);', fields), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+    const bad = await check(js('a > 0 ? (this.y = 1) : 2;', fields), { isolated });
+    expect(bad.verified).not.toContain('C.read');
+  },
+);
+
+test('a TypeScript setter can return on equality with a required value', async () => {
+  const source = `
+export class B {
+  private _y: number;
+  constructor(v: number) { this.y = v; }
+  set y(v: number) { if (this._y === v) return; this._y = v; }
+  /** @ensures Object.is(result, this._y) */
+  get(): number { return this._y; }
+}`;
+  const result = await check(source, { ext: 'ts' });
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('B.get');
+  expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining('TS2564')]);
+  const declared = source.replace('_y: number', '_y!: number');
+  expect(await check(declared, { ext: 'ts' })).toMatchObject({ verified: ['B.get'], diagnostics: [] });
+  for (const bad of [
+    declared.replace('this._y === v', 'v === 0'),
+    declared.replace('this._y === v', 'this._y === this.other').replace('private _y', 'other!: number; private _y'),
+    declared.replace('constructor(v: number) { this.y = v;', 'constructor(v?: number) { this.y = v!;'),
+  ])
+    expect((await check(bad, { ext: 'ts' })).verified).not.toContain('B.get');
+});
+
+test('a caller can state a postcondition about a field its callee assigns', async () => {
+  const source = `export class A {
+    y!: number;
+    /** @param {number} v
+     * @ensures Object.is(this.y, v) */
+    set(v: number): void { this.y = v; }
+    /** @ensures Object.is(this.y, 0) */
+    reset(): void { this.set(0); }
+  }`;
+  expect(await check(source, { ext: 'ts' })).toMatchObject({ verified: ['A.set', 'A.reset'], diagnostics: [] });
+  for (const bad of [
+    source.replace('this.set(0);', 'this.set(1);'),
+    source.replace('this.set(0);', 'if (false) this.set(0);'),
+    source.replace('this.set(0);', 'return; this.set(0);'),
+    source.replace('this.y = v;', 'if (v > 0) this.y = v;'),
+    source.replace('Object.is(this.y, 0)', 'Object.is(old(this.y), 0)'),
+    source + ' class Derived extends A { override set(v: number) {} }',
+  ])
+    expect((await check(bad, { ext: 'ts' })).verified).not.toContain('A.reset');
+});
+
+test('a contract on a constructor helper that tests an unset field spares an unrelated method', async () => {
+  const source = `export class Emitter {
+  /** @ensures true */
+  emit() {
+    if (this._names === undefined) return;
+    this._names = undefined;
+  }
+}
+export class Group extends Emitter {
+  constructor() {
+    super();
+    /** @type {number} */
+    this.count = 0;
+    this.emit();
+  }
+  /**
+   * @ensures result === 1
+   * @returns {number}
+   */
+  one() { return 1; }
+}`;
+  const result = await check(source, { isolated: true });
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Group.one');
+  const wrong = await check(source.replace('return 1;', 'return 2;'), { isolated: true });
+  expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  for (const bad of [
+    source.replace('@ensures true', '@ensures this.count === 2'),
+    source.replace('=== undefined) return;', '=== undefined) this.count = this._names;'),
+    source.replace('=== undefined) return;', '=== undefined) return this._names;'),
+  ])
+    expect((await check(bad, { isolated: true })).diagnostics.map((d) => d.message).join()).toMatch(early);
+});

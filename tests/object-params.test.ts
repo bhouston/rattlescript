@@ -89,16 +89,17 @@ test('a function parameter could change the object', async () => {
   expect(messages(report)).toEqual([expect.stringContaining('A call of k could change something')]);
 });
 
+const separate = 'Write each field of the object separately, as in a.x = v';
 const changed = 'is changed here, but a checked function can only read it';
 test.each([
-  ['an assignment by key', "s['v'] = 1n; return s.v;", changed],
+  ['an assignment by calculated key', "const k = 'v'; s[k] = 1n; return s.v;", changed],
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
   ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
-  ['an array pattern', '[s.v] = [1n]; return s.v;', 'Assignment only supported'],
-  ['an object pattern', '({ v: s.v } = t); return s.v;', 'Unsupported statement'],
+  ['an array pattern', '[s.v] = [1n]; return s.v;', separate],
+  ['an object pattern', '({ v: s.v } = t); return s.v;', separate],
   ['a loop', 'for (s.v = 0n; s.v < 3n; s.v++) {} return s.v;', 'Expected a let declaration'],
-  ['Object.assign', 'Object.assign(s, t); return s.v;', 'Unsupported statement'],
+  ['Object.assign', 'Object.assign(s, t); return s.v;', separate],
   ['a method', 's.set(1n); return s.v;', 's.set is a function of an object parameter'],
   ['a method with a result', 'return s.next();', 's.next is a function of an object parameter'],
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],
@@ -490,6 +491,9 @@ test.each([
   '{ a: n, b: [1, { c: s.v }], c: xs }',
   '{ a: n, b: () => { throw new Error("never called"); } }',
   '{ a: n, b: guard(n) }',
+  '{ a: n, b: [...xs] }',
+  '{ a: n, b: new Map(), c: new Set() }',
+  '{ a: n, b: positive }',
   '{ b: { c: guard(n) }, a: positive(n) }',
   '{ a: n, b: n === 0n ? 0n : 1n / n }',
 ])('accepts %s, which gives a value to a field that is not read', async (argument) => {
@@ -505,11 +509,19 @@ test.each([
   ['{ a: positive(n), b: guard(n) }', 'Precondition failed calling positive'],
   ['{ a: n, b: s.on() }', 'is a function of an object parameter'],
   ['{ a: n, b: { __proto__: xs } }', 'Expected a named data field'],
-  ['{ a: n, b: [...xs] }', 'Unsupported expression'],
+  ['{ a: n, b: [...xs, ...xs] }', 'Unsupported expression'],
 ])('rejects %s, whose value does something', async (argument, message) => {
   const report = await verify([save(unread.replace('ARGUMENT', argument))]);
   expect(report.verified).not.toContain('g');
   expect(messages(report).join()).toContain(message);
+});
+
+test('an unread field cannot hide a call to a user constructor named Map', async () => {
+  const source = `class Map { constructor() { throw new Error('not a map'); } }
+${unread.replace('ARGUMENT', '{ a: n, b: new Map() }')}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).not.toContain('g');
+  expect(messages(report).join()).toContain('Map must be a supplied function declaration or constant');
 });
 
 // Reading a parameter or a field that its type declares as data does nothing else.
@@ -538,6 +550,12 @@ export function pattern({ total: n, meta: { tags } }: Order): bigint { return to
   const order = { total: 4n, tags: ['a'], meta: { tags: [] }, log() {} };
   expect([withFee(order), nested(order), plain(3n, []), pattern(order)]).toEqual([5n, 4n, 3n, 4n]);
 });
+test('the size of a Map field can be passed as an unread field', async () => {
+  const source = `${copies}/** @ensures result === o.total */
+export function f(o: Order): bigint { return total({ total: o.total, tags: o.names.size }); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['total', 'f'], diagnostics: [] });
+  expect((await load(source)).f({ total: 4n, names: new Map() })).toBe(4n);
+});
 test('a copied field proves nothing', async () => {
   const source = `${copies}/** @ensures result === o.total + 1n */
 export function wrong(o: Order): bigint { return total({ total: o.total, tags: o.tags }); }`;
@@ -549,12 +567,10 @@ export function wrong(o: Order): bigint { return total({ total: o.total, tags: o
 test.each([
   ['o.live', 'Expected a data field'],
   ['o.log()', 'is a function of an object parameter'],
-  ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Array index out of bounds'],
   ['o.maybe?.tags', 'Record fields must be'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
-  ['total', "Unknown or unsupported variable 'total'"],
-  ['new Map()', 'Unsupported expression'],
+  ['new Map([[1, 2]])', 'Unsupported expression'],
   ['(o.tags = [])', 'in a statement of its own'],
 ])('rejects %s for an unread field', async (value, message) => {
   const report = await verify([
@@ -833,4 +849,35 @@ export function f(p: { v: ${type}; w: string }): number { return p.v; }`);
   const report = await verify([file]);
   expect(report.verified).toEqual(verified);
   expect(messages(report)).toEqual(verified.length ? [] : [expect.stringMatching(/^TS2322 /)]);
+});
+
+test('ArrayLike has an arbitrary numeric length', async () => {
+  const source = `
+/** @ensures Object.is(result, xs.length) */
+export function length(xs: ArrayLike<number>): number { return xs.length; }
+/** @ensures result */
+export function wrong(xs: ArrayLike<number>): boolean { return Number.isInteger(xs.length) && xs.length >= 0; }
+/** @ensures result */
+export function caller(xs: ArrayLike<number>): boolean { return Object.is(length(xs), xs.length); }
+/** @ensures result === (xs === undefined ? false : xs.length > 0) */
+export function positive(xs?: ArrayLike<string>): boolean { return xs !== undefined && xs.length > 0; }
+`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['length', 'caller', 'positive']);
+  const module = await load(source);
+  for (const n of [-1, 0.5, NaN, Infinity]) expect(module.wrong({ length: n })).toBe(false);
+  expect(module.positive('x')).toBe(true);
+});
+test('ArrayLike does not promise that an element exists or allow a local type to pose as the standard one', async () => {
+  const read = await verify([
+    save('/** @ensures true */\nexport function f(xs: ArrayLike<number>): number { return xs[0]; }'),
+  ]);
+  expect(read.verified).toEqual([]);
+  const own = await verify([
+    save(`interface ArrayLike<T> { length: string; x: T }
+  /** @ensures result.length >= 0 */
+  export function f(xs: ArrayLike<number>): string { return xs.length; }`),
+  ]);
+  expect(own.verified).toEqual(['f']);
 });

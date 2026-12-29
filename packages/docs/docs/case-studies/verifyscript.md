@@ -7,11 +7,13 @@ sidebar_label: VerifyScript
 
 [VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts. Its command-line tool also reports how much of a project those contracts cover.
 
-We added and verified contracts on **33 of 1,799 declarations** in its core and CLI packages.
+We added and verified contracts on **35 of 1,872 declarations** in its core and CLI packages.
 
 ## How it was integrated
 
 To verify the arithmetic and reporting helpers, run `pnpm check:core` in a VerifyScript checkout.
+
+Two more checks cover [contract parsing and trigonometry](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-es.js). The normalized clause must occur in the original text and cannot be longer. Only `atan2` takes two arguments among the modeled trigonometric functions. When we deliberately made it unary, the checker returned `method = "atan2"` as a counterexample.
 
 ## Bugs found
 

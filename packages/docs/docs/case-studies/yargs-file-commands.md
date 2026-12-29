@@ -38,6 +38,10 @@ A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before
 
 At the root, [`command.js` became a command called `js`](https://github.com/bhouston/yargs-file-commands/pull/114/files). The parser now removes the extension before filtering markers. With no name left, the loader rejects the entry. The contract excludes empty segments, dots and the literal marker `command` from every returned segment.
 
+### Test fixtures became commands
+
+Default discovery ignored `__test__` and `__spec__` but included commands such as `admin/__tests__/example.js`. The [regression test and fix](https://github.com/bhouston/yargs-file-commands/pull/118/files) cover both plural directory names, both kinds of path separator and an explicit override of the defaults. A directory named `my__tests__tools` stays visible. This is a filesystem test, outside the five helper proofs.
+
 ## Limits to further coverage
 
 The contracts cover path parsing. Which files a directory scan visits also depends on the file system.

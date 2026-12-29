@@ -664,3 +664,83 @@ export class Box {
   expect(verified).toHaveLength(message ? 0 : 1);
   expect(diagnostics.map((d) => d.message)).toEqual(message ? [message] : []);
 });
+
+test('a direct assignment calls a setter and checks the actual value written', async () => {
+  const turn = `class Turn {
+    constructor() {
+      /** @type {number} */
+      this._x = 0;
+    }
+    get x() { return this._x; }
+    set x(value) { this._x = value; }
+    /** @ensures this._x === 1 */
+    reset() { this.x = 1; }
+  }`;
+  expect(await check(turn)).toEqual({ verified: ['Turn.reset'], diagnostics: [] });
+  expect((await failure(turn.replace('this.x = 1', 'this.x = 2')))?.message).toBe('Postcondition failed');
+  const typed = turn.replace('set x(value)', '/** @param {number} value */\n set x(value)');
+  expect((await failure(typed.replace('_x = value;', '_x = value + 1;')))?.message).toBe('Postcondition failed');
+  for (const extra of [
+    'class Child extends Turn { set x(v) {} }',
+    'class Child extends Turn { get x() {return 1;} }',
+    'Object.defineProperty(Turn.prototype, "x", {set(v) {}});',
+  ])
+    expect((await check(turn + extra)).verified).toEqual([]);
+});
+
+const staticTurn = `export class Turn {
+  constructor() {
+    /** @type {number} */
+    this._x = 0;
+  }
+  /** @param {number} a
+    * @returns {number}
+    * @ensures Object.is(result, a + a) */
+  static twice(a) { return a + a; }
+  /** @ensures Object.is(result, this._x + this._x)
+    * @returns {number} */
+  double() { return Turn.twice(this._x); }
+}`;
+test('a static method and a direct call to it both verify', async () => {
+  expect(await check(staticTurn)).toEqual({ verified: ['Turn.twice', 'Turn.double'], diagnostics: [] });
+  const simple = staticTurn.replace('@ensures Object.is(result, a + a)', '');
+  expect(await check(simple)).toEqual({ verified: ['Turn.double'], diagnostics: [] });
+  expect((await failure(simple.replace('return a + a', 'return a')))?.message).toBe('Postcondition failed');
+  expect((await check(staticTurn.replace('result, a + a', 'result, a'))).verified).not.toContain('Turn.twice');
+});
+test.each([
+  'Turn.twice = x => x;',
+  'const T = Turn; T.twice = x => x;',
+  'Object.defineProperty(Turn, "twice", {value: () => 1});',
+  'Turn[key] = x => x;',
+  'Object.assign(Turn, {twice: () => 1});',
+  'delete Turn.twice;',
+  'Turn = class {static twice(a){return a;}};',
+])('refuses a replaced static method: %s', async (extra) => {
+  expect((await check(staticTurn + extra)).verified).not.toContain('Turn.double');
+});
+
+test('setter calls check the precondition and account for every store', async () => {
+  const typed = `class Level {
+    constructor() { this._x = 0; this.count = 0; }
+    /** @param {number} value
+     * @requires value > 0
+     * @ensures this._x === value */
+    set x(value) { this._x = value; this.count = this.count + 1; }
+    /** @ensures this._x === 1
+     * @ensures Object.is(this.count, old(this.count) + 1) */
+    reset() { this.x = 1; }
+  }`;
+  expect(await check(typed)).toEqual({ verified: ['Level.set.x', 'Level.reset'], diagnostics: [] });
+  expect((await failure(typed.replace('this.x = 1;', 'this.x = -1;')))?.message).toContain('Precondition');
+  expect((await failure(typed.replace('this.count = this.count + 1;', '')))?.message).toBe('Postcondition failed');
+});
+test('uses the class binding of a static call even when subclasses declare the same method', async () => {
+  const subclass = 'class Child extends Turn { static twice(x) { return x; } }';
+  expect(await check(staticTurn + subclass)).toEqual({ verified: ['Turn.twice', 'Turn.double'], diagnostics: [] });
+  const shadow = staticTurn.replace('return Turn.twice', 'const Turn = {twice: () => 0}; return Turn.twice');
+  expect((await check(shadow)).verified).not.toContain('Turn.double');
+  for (const body of ['return this._x;', 'return super.twice(a);', 'return Turn.twice(a);']) {
+    expect((await check(staticTurn.replace('return a + a;', body))).verified).toEqual([]);
+  }
+});

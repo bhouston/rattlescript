@@ -7,7 +7,9 @@ sidebar_label: jest-gpu
 
 [jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js. Tests can read pixels from a canvas without opening a browser window.
 
-We added and verified contracts on **3 of 26 functions**.
+We added and verified contracts on **5 of 26 functions and accessors**.
+
+The [canvas getter contracts](https://github.com/bhouston/jest-gpu/pull/88/files) bring the count from three to five. VerifyScript 0.0.19 reported a WebGPU type conflict on the getters. Version 0.0.20 checks both and retains the three original proofs.
 
 ## How it was integrated
 
@@ -35,4 +37,4 @@ expect(destroy).toHaveBeenCalledTimes(1);
 
 ## Limits to further coverage
 
-The three verified helper contracts do not prove cleanup on exceptional exits. The DOM and `@webgpu/types` disagree about the type of `maxStorageBuffersInVertexStage`. That [declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) still blocks a check of `clientWidth` when the canvas passes itself to its context.
+The three verified helper contracts do not prove cleanup on exceptional exits. The two new checks require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. The DOM and `@webgpu/types` disagree about `maxStorageBuffersInVertexStage`. VerifyScript now [isolates that declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) from these getters. When we changed the width getter to return the height, [the verifier](https://github.com/bhouston/verifyscript/pull/1384) found a canvas with width 1 and height 0. These checks cover the dimensions independently of the device limits.

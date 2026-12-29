@@ -32,7 +32,7 @@ import {
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { declaredType, stringFields } from './string-tokens.js';
+import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
@@ -81,7 +81,7 @@ export type ClassRef = {
   name: string;
   hidden?: string;
   element?: ClassRef;
-  record?: ReadonlySet<string>;
+  record?: ReadonlyMap<string, ts.TypeNode>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
   made?: boolean;
@@ -178,23 +178,24 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 // Inline numeric record types describe stable storage, not class instances.
-function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+export function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
-  const record = new Set<string>();
+  const record = new Map<string, ts.TypeNode>();
   for (const field of type.members) {
     if (
       !ts.isPropertySignature(field) ||
       !ts.isIdentifier(field.name) ||
       field.questionToken ||
       field.modifiers?.length ||
-      field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+      !field.type ||
+      (field.type.kind !== ts.SyntaxKind.NumberKeyword && jsdocNumericName(field.type) !== 'float64') ||
       record.has(field.name.text) ||
       field.name.text === '__proto__'
     )
       return;
-    record.add(field.name.text);
+    record.set(field.name.text, field.type);
   }
   return { file: type.getSourceFile(), name: '<record>', record };
 }
@@ -833,7 +834,7 @@ export class Methods {
     );
     if (!method) return;
     const shadows = (n: ts.Node): boolean =>
-      (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
+      (ts.isVariableDeclaration(n) && boundNames(n.name).some((name) => name.text === id.text)) ||
       !!ts.forEachChild(n, shadows);
     if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
     // importedScript resolves native paths. TypeScript uses forward slashes on Windows.
@@ -994,11 +995,8 @@ export class Methods {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
     if (!fn?.body || fn.asteriskToken || ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric'))
       throw new Error('Expected a top-level function: ' + type.name);
-    // A hidden type error in the body would reach the method.
-    if (trustedBody(fn))
-      throw new Error(
-        `A method runs the body of a function that it calls, so it cannot call ${type.name}, which has @trusted. Take its result as a parameter`,
-      );
+    // The method links to the checked contract. Do not inspect a trusted implementation.
+    if (trustedBody(fn)) return fn;
     if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
@@ -1041,6 +1039,27 @@ export class Methods {
     return m;
   }
 
+  /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
+   * An implicit derived constructor forwards all the arguments. It can also
+   * install fields, so skip it only when it has no instance fields of its own.
+   */
+  forwardedConstructor(type: ClassRef): ClassRef {
+    const declared = this.resolve(type, true);
+    if (declared.members.some(ts.isConstructorDeclaration)) return type;
+    for (const cls of this.chain(declared)) {
+      if (cls.members.some(ts.isConstructorDeclaration)) {
+        if (!cls.name) break;
+        const base = { file: cls.getSourceFile(), name: cls.name.text };
+        // Apply the same override visibility and invariant checks as when passing a subclass to a base method.
+        if (this.derives(type, base)) return base;
+        break;
+      }
+      if (cls.members.some((m) => (ts.isPropertyDeclaration(m) || ts.isAccessor(m)) && !isStaticMember(m))) break;
+    }
+    // Leave other forms to creator(), which gives a diagnostic for each.
+    return type;
+  }
+
   // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
   // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
   creator(type: ClassRef, inherited: boolean) {
@@ -1074,8 +1093,29 @@ export class Methods {
     const { text } = value.expression;
     const type = { file: value.getSourceFile(), name: text };
     // A parameter can hide the class.
-    if (value.arguments?.length || method.parameters.some(({ name }) => name.getText() === text)) return;
-    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+    if (method.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => {
+      if (this.invariants(type).length || !this.storesOnly(type)) return;
+      if (value.arguments?.length) {
+        const ctor = this.creator(type, false);
+        // The standalone method has no caller to check the arguments for effects or narrower types.
+        for (const [i, arg] of value.arguments.entries()) {
+          const param = ctor.parameters[i];
+          if (!param || ts.getJSDocType(param)?.kind !== syntax.NumberKeyword) return;
+          if (
+            !ts.isNumericLiteral(arg) &&
+            !(
+              ts.isBinaryExpression(arg) &&
+              arg.operatorToken.kind === syntax.SlashToken &&
+              ts.isNumericLiteral(arg.left) &&
+              ts.isNumericLiteral(arg.right)
+            )
+          )
+            return;
+        }
+      }
+      return type;
+    });
   }
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
@@ -1567,6 +1607,46 @@ export class Methods {
     }
   }
 
+  /** A direct call through the module's class binding has no virtual dispatch. */
+  staticMethod(type: ClassRef, key: string) {
+    const cls = stable(this.resolve(type));
+    const member = cls.members.find((m) => isStaticMember(m) && m.name && memberKey(m.name) === key);
+    if (!member) return;
+    const label = type.name + '.' + key;
+    if (
+      !ts.isMethodDeclaration(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.body ||
+      member.asteriskToken ||
+      member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
+      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(ts.isClassStaticBlockDeclaration) ||
+      ts.getDecorators(cls)?.length ||
+      reserved(member) ||
+      ts.getJSDocTags(member).some((t) => t.tagName.text === 'numeric')
+    )
+      throw new Error('Expected a unique synchronous static method ' + label);
+    if (contains(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword))
+      throw new Error('A static method using this or super is unsupported');
+    this.checkMember(cls, member, cls, true);
+    for (const { computed } of this.writers([cls]))
+      if (computed.length) throw new Error(label + ' may be replaced by a computed write');
+    return member;
+  }
+
+  /** Only a direct assignment on a known class can call a setter. */
+  setter(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    const setter = cls?.members.find(
+      (m): m is ts.SetAccessorDeclaration =>
+        ts.isSetAccessorDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key && !isStaticMember(m),
+    );
+    if (!cls || !setter?.body?.statements.length || setter.modifiers?.length) return;
+    this.checkMember(cls, setter);
+    if (reserved(setter)) throw new Error('Names and comments in a setter cannot contain $ or an escape');
+    return setter;
+  }
+
   // What reading or writing `key` on an instance of `type` does. Plain data
   // yields undefined. A getter is returned so that a caller can expand its
   // body. Anything else that could run code or hold a function is refused. With `any`, subclasses can override the
@@ -1788,6 +1868,25 @@ export class Methods {
     );
   }
 
+  /** A structural argument can be any object, including an object literal. */
+  checkRecordField(key: string) {
+    this.accessor(undefined, key);
+    function visit(node: ts.Node) {
+      if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');
+      ts.forEachChild(node, visit);
+    }
+    for (const file of new Set([...this.roots, ...this.files.values()])) {
+      const writes = moduleWrites(file);
+      if (
+        writes.accessors.has(key) ||
+        writes.changesPrototype ||
+        writes.classes.some((change) => changes(change, key, 'accessors'))
+      )
+        throw new Error(key + ' may be redefined as an accessor');
+      visit(file);
+    }
+  }
+
   // Without a class, or for an interface, a field is data by assumption. Do
   // not assume it when a class at hand says otherwise.
   private undeclared(type: ClassRef | undefined, key: string) {
@@ -1895,19 +1994,33 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array') {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', guarded = false) {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = containerType(this.fieldTypeNode(type, key));
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
-    for (const found of [declared, ...values.map(containerOf)])
-      if (found && found !== expected)
+    const containers = values.map(containerOf);
+    // Only narrow a field with actual stores of both containers. A conflicting declaration or
+    // a sole Array store remains a mistake, even with a float64View precondition.
+    const mixed =
+      guarded &&
+      !declared &&
+      expected === 'Float64Array' &&
+      containers.includes('Float64Array') &&
+      containers.includes('Array');
+    for (const found of [declared, ...containers])
+      if (found && found !== expected && !(mixed && found === 'Array'))
         throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
     // The declared type of a field is compared with every store where the field is found.
     const problem =
-      !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [expected]) ?? this.misfit(cls, key));
+      !declared &&
+      this.consult(
+        () =>
+          this.findDisagreement(cls, key, undefined, mixed ? [expected, 'Array'] : [expected]) ?? this.misfit(cls, key),
+      );
     if (problem) throw new Error(problem);
+    return mixed;
   }
 
   /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
@@ -2025,6 +2138,7 @@ export class Methods {
   // The declared type of a field. It must cover every other type that the
   // checked code gives the field, since the field may hold any of them.
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
+    if (type.record) return type.record.get(key);
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = this.initialTypeNode(type, key);
@@ -2041,6 +2155,71 @@ export class Methods {
     );
     if (!this.resolving.size) this.problems.set(id, problem);
     return problem;
+  }
+
+  /** A direct store in the else arm of an unshadowed Array.isArray test.
+   * Only the first statement is eligible, before any user code could change the value. */
+  private nonArrayStore(value: ts.Expression, cls: ts.ClassDeclaration) {
+    const store = value.parent;
+    if (
+      !ts.isIdentifier(value) ||
+      !ts.isBinaryExpression(store) ||
+      store.right !== value ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(store.left) ||
+      store.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isExpressionStatement(store.parent)
+    )
+      return false;
+    const line = store.parent;
+    const arm = ts.isBlock(line.parent) && line.parent.statements[0] === line ? line.parent : line;
+    const test = arm.parent;
+    if (!ts.isIfStatement(test) || test.elseStatement !== arm || !ts.isCallExpression(test.expression)) return false;
+    const { expression: call, arguments: args } = test.expression;
+    if (
+      !ts.isPropertyAccessExpression(call) ||
+      call.name.text !== 'isArray' ||
+      !ts.isIdentifier(call.expression) ||
+      call.expression.text !== 'Array' ||
+      !isGlobal(call.expression) ||
+      args.length !== 1 ||
+      !ts.isIdentifier(args[0]!)
+    )
+      return false;
+    const name = bindingOf(value);
+    if (
+      !name ||
+      !ts.isParameter(name.parent) ||
+      bindingOf(args[0]!) !== name ||
+      !ts.isMethodDeclaration(name.parent.parent) ||
+      name.parent.parent.body !== test.parent ||
+      reassigned(name)
+    )
+      return false;
+    for (const file of this.filesOf(cls)) {
+      const writes = moduleWrites(file);
+      if (
+        writes.properties.has('isArray') ||
+        writes.computed.length ||
+        writes.bindings.has('Array') ||
+        writes.globals.has('Array')
+      )
+        return false;
+    }
+    return true;
+  }
+
+  /** A fresh empty object fits an explicitly declared dictionary. The model tracks only its identity. */
+  dictionary(type: ClassRef) {
+    const field = type.field;
+    if (!type.generic || globalName(type) !== 'Object' || !field?.owner) return false;
+    const node = this.fieldTypeNode(field.owner, field.key);
+    return (
+      !!node &&
+      ts.isTypeReferenceNode(node) &&
+      node.typeArguments?.length === 2 &&
+      node.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword
+    );
   }
 
   // `members` are the types that the field may hold, if a contract or an array literal says it instead of a comment.
@@ -2073,7 +2252,14 @@ export class Methods {
       // fills a plain object.
       if (!members || held !== true) continue;
       const value = placeValue(place);
-      const clash = value && this.origins(value).find((origin) => this.clashes(members, origin));
+      const clash =
+        value &&
+        this.origins(value).find((origin) => {
+          if (!this.clashes(members, origin)) return false;
+          if (!origin.types || !this.nonArrayStore(value, cls)) return true;
+          const remaining = origin.types.filter((member) => this.kindOf(member) !== 'Array');
+          return !remaining.length || this.clashes(members, { types: remaining });
+        });
       if (clash || (value && !hasContract(node) && members.every((type) => excludes(type, value))))
         return (
           `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +
@@ -2684,7 +2870,7 @@ export class Methods {
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        const type = declaredType(s);
+        const type = constructorFieldType(m, s);
         if (type) return type;
       }
     }
@@ -2831,6 +3017,7 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
   if (!value) return false;
   const numeric = (q: ts.ParameterDeclaration) =>
     ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
+  if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword && ts.isStringLiteral(value)) return true;
   if (!numeric(p))
     return (
       ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&

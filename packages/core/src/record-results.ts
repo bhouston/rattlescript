@@ -1,6 +1,8 @@
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
+import { changedParameter } from './field-types.js';
+import { marker } from './contract-expression.js';
 import {
   arrayName,
   arrayOf,
@@ -54,6 +56,8 @@ import {
   recordPath,
   arraysFor,
   withIndex,
+  there,
+  whether,
 } from './lower-records.js';
 import {
   convert,
@@ -164,7 +168,14 @@ export function objectResult(
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
   const reads = { ...reading(), ...withUnions(checker, policy) };
-  const single = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy, reads) : undefined);
+  // A union has several present members, so presentType cannot select one.
+  // Keep the identity of a possibly absent array element in recordResult.
+  const tagged =
+    missing && !own && (nil.null || !givesElement(node, checker))
+      ? taggedShape(type, checker, policy, true)
+      : undefined;
+  const single =
+    tagged ?? pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy, reads) : undefined);
   if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
@@ -204,7 +215,10 @@ export function objectNamed(
 function leftCall(lowering: Lowering, given: ts.Expression, scope: Scope): Stmt[] {
   const choice = choiceOf(given);
   const left = choice?.op && strip(choice.test);
-  if (!left || lowering.parts.has(left) || !ts.isCallExpression(left) || lowering.chains(left)) return [];
+  return left ? nameLeft(lowering, left, scope) : [];
+}
+function nameLeft(lowering: Lowering, left: ts.Expression, scope: Scope): Stmt[] {
+  if (lowering.parts.has(left) || !ts.isCallExpression(left) || lowering.chains(left)) return [];
   const name = hidden(lowering, 'part');
   const called = created(lowering, left, name, scope);
   if (!called) return [];
@@ -257,14 +271,34 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
     if (choice) return makes(choice.yes) || makes(choice.no);
     return ts.isObjectLiteralExpression(node) || node.kind === ts.SyntaxKind.NullKeyword;
   };
-  if (!type || !ts.isIdentifier(d.name) || !makes(d.initializer!)) return;
-  const own = nilOf(checker.getTypeFromTypeNode(type));
+  if (!ts.isIdentifier(d.name)) return;
+  const choice = choiceOf(d.initializer!);
+  // A name or undefined. Use the existing fields of the parameter when
+  // TypeScript infers the type of the constant.
+  const arm =
+    choice &&
+    !choice.op &&
+    ts.isIdentifier(choice.test) &&
+    (isUndefined(lowering, choice.no, scope)
+      ? choice.yes
+      : isUndefined(lowering, choice.yes, scope)
+        ? choice.no
+        : undefined);
+  if (!(type && makes(d.initializer!)) && !arm) return;
+  const inferred = arm && ts.isIdentifier(arm) && lowering.recordParams.get(checker.getSymbolAtLocation(arm)!);
+  const source =
+    inferred && !inferred.array && !inferred.index && typeof inferred.sort !== 'string' && !inferred.sort.some(hasArray)
+      ? inferred.sort
+      : undefined;
+  if (!type && !source) return;
+  const actual = type ? checker.getTypeFromTypeNode(type) : checker.getTypeAtLocation(d);
+  const own = nilOf(actual);
   if (!(own.null || own.undefined) || (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  const sort = recordShape(presentType(type, checker), checker, policy);
+  const sort = type ? recordShape(presentType(type, checker), checker, policy) : source;
   if (!sort) return;
   const object: ObjectResult = { sort, nil: nullable('boolean', own) as Nullable };
   const { made, values } = objectValues(lowering, d.initializer!, object, scope);
-  checkFields(checker, d.initializer!, checker.getTypeFromTypeNode(type));
+  checkFields(checker, d.initializer!, actual);
   const loc = location(d);
   const name = lowering.introduce(d.name, scope);
   lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, objectNamed(lowering, name, object, scope));
@@ -440,6 +474,7 @@ function missingArray(
   nil: Nullable,
   scope: Scope,
   returning = false,
+  inferred?: { path: RecordPath; made: Stmt[] },
 ): Stmt[] {
   const { checker } = lowering;
   const node = strip(given);
@@ -468,7 +503,16 @@ function missingArray(
         loc,
       };
       const lower = () =>
-        missingArray(lowering, value!, own, of, nil, inner, returning && !(choice.op === '&&' && value === choice.no));
+        missingArray(
+          lowering,
+          value!,
+          own,
+          of,
+          nil,
+          inner,
+          returning && !(choice.op === '&&' && value === choice.no),
+          inferred,
+        );
       const missed = (): Stmt[] => [
         ...noElements(arraysOf(own, of), loc),
         { kind: 'const', name: presenceOf(own), expr: convert(nothing(false, loc), nil, node), loc },
@@ -525,7 +569,7 @@ function missingArray(
     }
     if (ts.isArrayLiteralExpression(node) && !node.elements.length)
       return parts.map(({ sort }) => ({ kind: 'elements', values: [], sort, loc }));
-    const own = created(lowering, node, hidden(lowering, 'part'), scope);
+    const own = inferred ?? created(lowering, node, hidden(lowering, 'part'), scope);
     before.push(...(own?.made ?? []));
     const path = own?.path ?? recordPath(lowering, node, scope, executable);
     if (!path?.array)
@@ -603,12 +647,30 @@ function scalarElements({ checker, policy }: Lowering, d: ts.Node, type: ts.Type
   return sort === 'unknown' || sort === 'object' ? undefined : { scalar: arrayOf(sort) };
 }
 
-/** A const for an array that can be null or undefined. Undefined for any other value. */
+// Infer the fields of an optional map from its callback, just as for a plain
+// map. Keep the statements with the inferred shape so they run only once,
+// in the arm where the source exists, including checks of other arrays.
+function optionalRecords(lowering: Lowering, given: ts.Expression, scope: Scope) {
+  const node = strip(given);
+  const skip = skippedArray(lowering, node);
+  if (!skip) return;
+  let path: RecordPath | undefined;
+  const made = lowering.proved(node, () =>
+    lowering.chain(skip.name, skip.link, () => {
+      const own = created(lowering, node, hidden(lowering, 'part'), new Map(scope));
+      path = own?.path;
+      return own?.made ?? [];
+    }),
+  );
+  return path?.array && typeof path.sort !== 'string' ? { path, made, shape: path.sort } : undefined;
+}
+
+/** A local for an array that can be null or undefined. Undefined for any other value. */
 export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const { checker, policy } = lowering;
   if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
   // `recordLocal` proves that a parse result has data.
-  if (lowering.fieldPath(d.initializer!)?.when) return;
+  if (d.initializer && lowering.fieldPath(d.initializer)?.when) return;
   const note = d.type ?? ts.getJSDocType(d);
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
   const nil = nilOf(type);
@@ -616,24 +678,48 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const present = presentType(note, checker);
   const shape = elementsShape(present, checker, policy);
   const scalar = shape ? undefined : arraySort(present, checker, policy, 'parameter');
-  const of = shape
+  const known = shape
     ? { shape }
     : scalar
       ? { scalar }
       : (elementsOf(lowering, d.initializer!, scope) ?? scalarElements(lowering, d, checker.getNonNullableType(type)));
+  const inferred = !known && !note ? optionalRecords(lowering, d.initializer!, scope) : undefined;
+  const of = known ?? (inferred && { shape: inferred.shape });
+  if (!of) {
+    const init = plainName(d.initializer!);
+    if (
+      ts.isConditionalExpression(init) &&
+      [init.whenTrue, init.whenFalse].some((arm) => isParse(plainName(arm), checker))
+    )
+      return fail(init, 'Store each parse result in a const inside its own branch before using the nullable array');
+  }
   if (!of) return fail(d, 'Declare the type of this local, as in const xs: readonly number[] | null = …');
-  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+  const variable = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let && 'scalar' in of;
+  if (!variable && (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    fail(d, 'Array locals must be const');
+  const kind = variable ? 'let' : 'const';
   const name = '#local' + d.pos;
   const sort = nullable('boolean', nil) as Nullable;
-  const made = missingArray(lowering, d.initializer!, name, of, sort, scope);
+  const made: Stmt[] = d.initializer
+    ? missingArray(lowering, d.initializer, name, of, sort, scope, false, inferred)
+    : [
+        ...noElements(arraysOf(name, of), location(d)),
+        {
+          kind: 'const',
+          name: presenceOf(name),
+          expr: convert(nothing(false, location(d)), sort, d),
+          loc: location(d),
+        },
+      ];
   const own = lowering.introduce(d.name, scope, true);
   const loc = location(d);
   const [from, to] = [arraysOf(name, of), arraysOf(own, of)];
   to.forEach((part, i) => {
     scope.set(part.name, part.sort);
-    made.push({ kind: 'const', name: part.name, expr: { kind: 'array', name: from[i]!.name, loc }, loc });
+    made.push({ kind, name: part.name, expr: { kind: 'array', name: from[i]!.name, loc }, loc });
   });
-  made.push({ kind: 'const', name: presenceOf(own), expr: { kind: 'var', name: presenceOf(name), loc }, loc });
+  made.push({ kind, name: presenceOf(own), expr: { kind: 'var', name: presenceOf(name), loc }, loc });
+  if (variable) lowering.reboundArrays.add(own);
   lowering.admit(own, sort, scope);
   if ('shape' in of)
     lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, {
@@ -727,10 +813,25 @@ function created(
   if (ts.isNonNullExpression(call)) return created(lowering, call.expression, name, scope, declared);
   const made: Stmt[] = [];
   const naming = chained(lowering, scope, made);
-  if (ts.isObjectLiteralExpression(call) && !lowering.methods) {
+  if (ts.isObjectLiteralExpression(call)) {
+    if (
+      lowering.methods &&
+      !(
+        ts.isVariableDeclaration(call.parent) &&
+        ts.isIdentifier(call.parent.name) &&
+        ts.isVariableDeclarationList(call.parent.parent) &&
+        call.parent.parent.flags & ts.NodeFlags.Const
+      )
+    )
+      return;
     const style = unsupportedStyle(call, lowering.checker);
     if (style) fail(call, style);
     const { array: _, ...path } = listed(lowering, [call], call, name, scope, naming, made, declared);
+    if (
+      lowering.methods &&
+      (typeof path.sort === 'string' || path.sort.some((field) => typeof field.sort !== 'string' || field.array))
+    )
+      fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
   if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
@@ -963,6 +1064,23 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
       return;
     }
     if (ts.isOptionalChain(node)) return visit(node.expression);
+    // An object argument must be evaluated once before the caller reads any
+    // of its fields. checkEarly verifies that no earlier obligation moves.
+    if (
+      ts.isCallExpression(node) &&
+      ts.isCallExpression(node.parent) &&
+      node.parent.arguments.includes(node) &&
+      lowering.signatureOf(node.parent.expression) &&
+      !lowering.parts.has(node)
+    ) {
+      const callee = lowering.signatureOf(node.expression)?.fn;
+      if (callee?.object || (callee?.recordResult && !callee.recordResult.array)) {
+        const name = hidden(lowering, 'part');
+        const { path, made } = created(lowering, node, name, scope)!;
+        keep(node, { name, records: path }, made);
+        return;
+      }
+    }
     if (ts.isPropertyAccessExpression(node)) {
       const call = plainName(node.expression);
       const object = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn.object;
@@ -1096,8 +1214,17 @@ export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, sc
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (fixed || !ts.isIdentifier(d.name) || (d.initializer && !isUndefined(lowering, d.initializer, scope))) return;
   const type = d.type ?? ts.getJSDocType(d);
-  if (!type || lowering.checker.isArrayType(lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(d))))
+  if (!type) return;
+  const actual = lowering.checker.getTypeFromTypeNode(type);
+  if (lowering.checker.isArrayType(lowering.checker.getNonNullableType(actual))) {
+    if (
+      !d.initializer &&
+      nilOf(actual).undefined &&
+      arraySort(presentType(type, lowering.checker), lowering.checker, lowering.policy, 'parameter')
+    )
+      return missingLocal(lowering, d, scope);
     return;
+  }
   if (!declaredObjects(lowering, d)) return;
   const symbol = lowering.checker.getSymbolAtLocation(d.name)!;
   return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, undefined, [], scope);
@@ -1137,6 +1264,23 @@ function movingLocal(
 export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
   const { left, right } = node;
   const symbol = ts.isIdentifier(left) ? lowering.checker.getSymbolAtLocation(left) : undefined;
+  const name = symbol && lowering.nameOf(left);
+  if (name && lowering.reboundArrays.has(name)) {
+    if (
+      node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      ts.findAncestor(node, (n) => ts.isIterationStatement(n, false))
+    )
+      fail(node, 'Only direct assignments outside loops can replace an optional array');
+    const nil = lowering.optionalArrays.get(name)!;
+    const temp = hidden(lowering, 'array');
+    const loc = location(node);
+    // Evaluate both parts before replacing either, even for x = x?.slice(1).
+    return [
+      ...missingArray(lowering, right, temp, { scalar: scope.get(name) as ArraySort }, nil, scope),
+      { kind: 'assign', name, expr: { kind: 'array', name: temp, loc }, loc },
+      { kind: 'assign', name: presenceOf(name), expr: { kind: 'var', name: presenceOf(temp), loc }, loc },
+    ];
+  }
   const to = symbol && moving.get(symbol);
   if (!to) return;
   if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) fail(node, 'Only = can give an object a new name');
@@ -1224,7 +1368,14 @@ export function returnedArms(
   scope: Scope,
   lower: (value: ts.Expression, scope: Scope) => Stmt[],
 ): Stmt[] | undefined {
-  const choice = choiceOf(given);
+  const binary = strip(given);
+  // An array is truthy even when empty, so || and ?? choose the same arm.
+  const choice =
+    ts.isBinaryExpression(binary) &&
+    binary.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    isChoice(lowering, binary)
+      ? { test: binary.left, yes: binary.left, no: binary.right, op: '??' as const }
+      : choiceOf(given);
   // The array that is missing is no array that a caller could change. `missingArray` lowers it.
   if (!choice || (choice.op === '&&' && lowering.missing(choice.test))) return;
   const { op } = choice;
@@ -1236,6 +1387,29 @@ export function returnedArms(
       skipped && value === choice.yes ? lowering.chain(skipped.name, skipped.link, made) : made(),
     );
   };
+  // Evaluate each call in a chain only after the previous one has returned no object.
+  if (op === '??' && choiceOf(choice.test)?.op === '??') {
+    const calls: ts.Expression[] = [];
+    const collect = (given: ts.Expression): void => {
+      const pair = choiceOf(given);
+      if (pair?.op === '??') {
+        collect(pair.test);
+        collect(pair.no);
+      } else calls.push(strip(given));
+    };
+    collect(choice.test);
+    if (calls.every((call) => ts.isCallExpression(call) && !!lowering.signatureOf(call.expression)?.fn.object)) {
+      const attempt = (i: number): Stmt[] => {
+        const call = calls[i];
+        if (!call) return arm(choice.no);
+        const made = nameLeft(lowering, call, scope);
+        const test = hasAny(lowering, call, scope, executable);
+        if (!test) return fail(call, 'Give this object a name before using ??');
+        return [...made, { kind: 'if', loc: location(call), test, yes: arm(call), else: attempt(i + 1) }];
+      };
+      return attempt(0);
+    }
+  }
   const test = skipped
     ? lowering.isThere(skipped.name, location(choice.test))
     : op === '??' && !lowering.missing(choice.test)
@@ -1278,7 +1452,14 @@ export function returnedRecords(
   const before = leftCall(lowering, node, scope);
   const arms = returnedArms(lowering, node, scope, lower);
   if (arms) return [...before, ...arms];
-  if (ts.isAsExpression(node)) fail(node, 'Return an object of an array, or an array of them, without as');
+  if (ts.isAsExpression(node)) {
+    // An assertion that repeats the inferred type cannot justify a read.
+    // Check the operand itself, including bounds and field refinements.
+    const input = checker.getTypeAtLocation(node.expression);
+    if (input === checker.getTypeFromTypeNode(node.type))
+      return returnedRecords(lowering, node.expression, scope, result, there);
+    fail(node, 'Return the array or its element without as. An assertion cannot change its type');
+  }
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
   if (tag && ts.isObjectLiteralExpression(node))
     fail(tag, literalProblem(lowering.declaration, checker, lowering.policy));
@@ -1366,6 +1547,78 @@ export function returnedRecords(
 }
 
 /**
+ * When every nonmissing return is the same unchanged, required parameter,
+ * result === p is exactly the presence test for the result. Compare symbols
+ * because an inner block can declare another p. This never infers identity
+ * from the values of the fields.
+ */
+function returnsParameter(
+  lowering: Lowering,
+  result: ts.Expression,
+  input: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+): Typed | undefined {
+  const { checker, declaration, fn, recordParams } = lowering;
+  if (
+    !mode.inContract ||
+    fn.trusted ||
+    fn.promise ||
+    lowering.methods ||
+    !(fn.object || (fn.recordResult && !fn.recordResult.array)) ||
+    !ts.isIdentifier(result) ||
+    !ts.isIdentifier(input)
+  )
+    return;
+  const output = checker.getSymbolAtLocation(result);
+  const value = output?.valueDeclaration;
+  if (
+    !output ||
+    !recordParams.has(output) ||
+    !value ||
+    !ts.isParameter(value) ||
+    !ts.isArrowFunction(value.parent) ||
+    !ts.isCallExpression(value.parent.parent) ||
+    marker(checker, value.parent.parent) !== 'ensures'
+  )
+    return;
+  const symbol = checker.getSymbolAtLocation(input);
+  const parameter = symbol?.valueDeclaration;
+  const path = symbol && recordParams.get(symbol);
+  if (
+    !parameter ||
+    !ts.isParameter(parameter) ||
+    parameter.parent !== declaration ||
+    symbol.declarations?.length !== 1 ||
+    !path ||
+    path.array ||
+    path.nil ||
+    parameter.initializer ||
+    parameter.questionToken ||
+    changedParameter(parameter)
+  )
+    return;
+  const direct = (expr: ts.Expression): boolean => {
+    const part = strip(expr);
+    if (ts.isConditionalExpression(part)) return direct(part.whenTrue) && direct(part.whenFalse);
+    return (
+      part.kind === ts.SyntaxKind.NullKeyword ||
+      isUndefined(lowering, part, scope) ||
+      (ts.isIdentifier(part) && checker.getSymbolAtLocation(part) === symbol)
+    );
+  };
+  const other = (node: ts.Node): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    if (ts.isTryStatement(node) && node.finallyBlock) return true;
+    if (ts.isReturnStatement(node)) return !!node.expression && !direct(node.expression);
+    return !!ts.forEachChild(node, other);
+  };
+  const body = declaration.body;
+  if (!body || (ts.isBlock(body) ? other(body) : !direct(body))) return;
+  return { sort: 'boolean', expr: hasObject(lowering, result, scope, mode) };
+}
+
+/**
  * Whether two expressions that name elements, such as `xs[i]` or `xs.find(...)`, give the same object or are both
  * undefined. Undefined for any other expressions. The fields follow from the identity, so the formula says it too.
  */
@@ -1376,28 +1629,31 @@ export function sameElement(
   scope: Scope,
   mode: Mode,
 ): Typed | undefined {
+  const direct =
+    returnsParameter(lowering, strip(left), strip(right), scope, mode) ??
+    returnsParameter(lowering, strip(right), strip(left), scope, mode);
+  if (direct) return direct;
   // A scalar such as `p.name.length` is no element, and no path either.
   if ([left, right].some((side) => allKinds(lowering.checker.getTypeAtLocation(side)))) return;
   const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
   if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
-  return samePaths(lowering, a, b, left);
+  const loose = ts.isBinaryExpression(left.parent) && left.parent.operatorToken.getText().length === 2;
+  return samePaths(lowering, a, b, left, loose);
 }
 
 /** As `sameElement`, for the paths of two elements. `node` is one of the two expressions. */
-export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node: ts.Expression): Typed {
+export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node: ts.Expression, loose = false): Typed {
   const left = node;
-  if (a.nil || b.nil)
-    fail(
-      node.parent,
-      'Elements that can be null or undefined cannot be compared with each other. Compare their fields',
-    );
   if (lowering.isMap(a) || lowering.isMap(b))
     fail(node.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>
     withIndex(lowering, b, (j) => {
-      const [here, there] = [inside({ ...a, index: i }, loc), inside({ ...b, index: j }, loc)];
+      const xPath = { ...a, index: i };
+      const yPath = { ...b, index: j };
+      const here = there(lowering, xPath, loc);
+      const other = there(lowering, yPath, loc);
       const id = ({ name }: RecordPath, index: Expr) => read(identities(name.slice(0, -2)), index, loc);
       const others = leaves(b.name, b.sort as Shape);
       const fields = leaves(a.name, a.sort as Shape).flatMap(({ name, sort }) => {
@@ -1415,10 +1671,18 @@ export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node
         return [join('is', as({ sort, expr: x }), as({ sort: other.sort, expr: y }))];
       });
       const same = fields.reduce((x, y) => join('&&', x, y), join('===', id(a, i), id(b, j)));
-      const neither: Expr = { kind: 'unary', op: '!', operand: there, loc };
+      // If the left object is missing, both must be missing. For strict
+      // equality, a null element differs from an out-of-bounds read too.
+      const isNull = (path: RecordPath): Expr =>
+        path.nil && sortParts(path.nil).null
+          ? join('===', whether(lowering, path, node).expr, { kind: 'literal', value: null, loc })
+          : { kind: 'literal', value: false, loc };
+      const absent: Expr = { kind: 'unary', op: '!', operand: other, loc };
+      const neither =
+        loose || !(a.nil || b.nil) ? absent : join('&&', absent, join('===', isNull(xPath), isNull(yPath)));
       return {
         sort: 'boolean',
-        expr: { kind: 'conditional', test: here, yes: join('&&', there, same), else: neither, loc },
+        expr: { kind: 'conditional', test: here, yes: join('&&', other, same), else: neither, loc },
       };
     }),
   );

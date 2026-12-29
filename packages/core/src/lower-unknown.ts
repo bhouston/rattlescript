@@ -4,6 +4,7 @@ import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { regexOf } from './module-scope.js';
 import { opaque, type Typed } from './scalar.js';
 import { tags } from './terms.js';
 import { fail, location } from './unsupported.js';
@@ -47,6 +48,43 @@ export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
   if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || ts.getJSDocType(d)) return;
   const value = inner(d.initializer);
   return ts.isTypeOfExpression(value) ? { operand: value.expression, name: '#typeof:' + d.pos } : undefined;
+}
+
+/**
+ * TypeScript does not narrow x in `const t = typeof x; if (t === 'string') Number(x)`.
+ * Use the comparison as a hint to prove the current operand primitive. The saved type
+ * describes the old value, so the engine must still rule out objects and symbols.
+ */
+export function guardedPrimitive(arg: ts.Expression, checker: ts.TypeChecker): boolean {
+  const value = inner(arg);
+  if (!ts.isIdentifier(value)) return false;
+  const symbol = checker.getSymbolAtLocation(value);
+  if (!symbol) return false;
+  const matches = (question: ts.Expression, answer: ts.Expression) => {
+    if (!ts.isStringLiteral(answer) || !['string', 'boolean', 'number', 'bigint', 'undefined'].includes(answer.text))
+      return false;
+    const stored = storedTypeof(question, checker);
+    return !!stored && checker.getSymbolAtLocation(inner(stored.operand)) === symbol;
+  };
+  for (let at: ts.Node = arg; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
+    const parent = at.parent;
+    if (!ts.isIfStatement(parent) && !ts.isConditionalExpression(parent)) continue;
+    const test = inner(ts.isIfStatement(parent) ? parent.expression : parent.condition);
+    if (!ts.isBinaryExpression(test) || !/^[!=]==?$/.test(test.operatorToken.getText())) continue;
+    const yes = test.operatorToken.getText()[0] === '=';
+    const branch = ts.isIfStatement(parent)
+      ? yes
+        ? parent.thenStatement
+        : parent.elseStatement
+      : yes
+        ? parent.whenTrue
+        : parent.whenFalse;
+    if (at !== branch) continue;
+    const left = inner(test.left);
+    const right = inner(test.right);
+    if (matches(left, right) || matches(right, left)) return true;
+  }
+  return false;
 }
 
 /** `const type = typeof x`. Only a comparison can use the name, so it gets no sort in the scope. */
@@ -103,6 +141,11 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     if (!asks(question)) return;
     if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
+    if (ts.isTypeOfExpression(question) && regexOf(value, checker, lowering.constants))
+      return {
+        sort: 'boolean',
+        expr: { kind: 'literal', loc, value: (answer.text === 'object') === (node.operatorToken.getText()[0] === '=') },
+      };
     if (platformGlobal(value, checker) && value.text !== 'NaN' && value.text !== 'Infinity') {
       if (answer.text !== 'undefined')
         fail(node, `The only test of a global is whether it exists, as in typeof ${value.text} === 'undefined'`);
@@ -120,6 +163,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       expr: node.operatorToken.getText()[0] === '!' ? { kind: 'unary', op: '!', operand: expr, loc } : expr,
     };
   }
+  if (ts.isTypeOfExpression(node) && regexOf(node.expression, checker, lowering.constants))
+    return { sort: 'string', expr: { kind: 'literal', loc, value: 'object' } };
   if (ts.isTypeOfExpression(node) || kept(node)) fail(node, typeofHint);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
     if (!platformGlobal(node.right, checker))

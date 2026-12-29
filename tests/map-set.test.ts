@@ -311,10 +311,6 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
       'export function f(m: ReadonlyMap<string, int>): int { const n = m; return n.size; }',
       'cannot be changed or aliased',
     ],
-    [
-      'export function f(): ReadonlyMap<string, int> { return new Map<string, int>(); }',
-      'Map and Set results are unsupported',
-    ],
     ["export function f(): int { const m = new Map<string, int>([['a', 1]]); return m.size; }", 'Create an empty Map'],
     ['export function f(): int { const m = new Map(); return m.size; }', 'Annotate the key and value types'],
     ['export function f(m: ReadonlyMap<{ x: int }, int>): int { return m.size; }', 'Object keys are unsupported'],
@@ -358,7 +354,7 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
 }, 120_000);
 
 test.each([
-  ['parameter', "export function f(m: ReadonlyMap<string, T>): boolean { return m.has('a'); }"],
+  ['mutable parameter', "export function f(m: Map<string, T>): boolean { return m.has('a'); }"],
   ['nullable value', "export function f(): void { const m = new Map<string, T | null>(); m.set('a', 1); }"],
   ['declared local', "export function f(): void { const m: Map<string, T> = new Map(); m.set('a', 1); }"],
   ['key', "export function f(): void { const m = new Map<T, string>(); m.set(1, 'a'); }"],
@@ -377,9 +373,197 @@ test.each([
   }
 });
 
-test('a range is rejected in the JSDoc type of a Map', async () => {
+test('a range is checked in the JSDoc type of a readonly Map', async () => {
   const source = `/** @param {ReadonlyMap<string, uint8>} m
  * @returns {boolean} */
 export function f(m) { return m.has('a'); }`;
-  expect(await messages(source, 'js')).toEqual([expect.stringContaining('cannot have the range of uint8')]);
+  expect(await messages(source, 'js')).toEqual([]);
+});
+
+test.each([
+  ['ReadonlyMap<string, uint8>', "m.get('k') ?? 0", 'new Map<string, int>()', "m.set('k', V);"],
+  ['ReadonlySet<uint8>', 'm.has(256) ? 256 : 0', 'new Set<int>()', 'm.add(V);'],
+  ['ReadonlyMap<uint8, string>', 'm.has(256) ? 256 : 0', 'new Map<int, string>()', "m.set(V, 'v');"],
+])('checks the range of every entry passed to %s', async (type, read, made, add) => {
+  const source = (value: string) => `import type {uint8, int} from '@verifyscript/core';
+/** @ensures result >= 0 && result <= 255 */
+function read(m: ${type}): int { return ${read}; }
+export function f(): int { const m = ${made}; ${add.replace('V', value)} return read(m); }`;
+  expect((await check(source('255'), 'ts')).diagnostics).toEqual([]);
+  const bad = await check(source('256'), 'ts');
+  expect(bad.verified).not.toContain('f');
+  expect(bad.diagnostics[0]?.message).toContain('Precondition failed');
+});
+
+test('checked exports reject out-of-range map and set entries', async () => {
+  const file = write(
+    `import type {uint8, uint32} from '@verifyscript/core';
+export function has(m:ReadonlySet<uint32>, k:uint32):boolean { return m.has(k); }
+export function valid(m:ReadonlyMap<string,uint8>):boolean { return m.has('k'); }`,
+    'ts',
+  );
+  const result = await compile([file], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { has, valid } = await execute(result.outputs[0]!.javascript);
+  expect(has(new Set([1]), 1)).toBe(true);
+  expect(valid(new Map([['k', 255]]))).toBe(true);
+  expect(() => has(new Set([-1]), 1)).toThrow();
+  expect(() => valid(new Map([['k', 256]]))).toThrow();
+});
+
+test('a loop can prove the size of its result, but adding two keys per step can exceed the bound', async () => {
+  const source = (extra: string) => `/** @ensures result.size <= words.length */
+export function lengths(words: readonly string[]): Map<string, number> {
+  const seen = new Map<string, number>();
+  for (const word of words) { seen.set(word, word.length); ${extra} }
+  return seen;
+}`;
+  expect(await check(source(''), 'ts')).toEqual({ verified: ['lengths'], diagnostics: [] });
+  const bad = source("seen.set('', 0);");
+  expect((await messages(bad, 'ts')).join()).toContain('Postcondition failed');
+  const { lengths } = await import(write(bad, 'ts'));
+  expect(lengths(['a']).size).toEqual(2);
+}, 120_000);
+
+test.each<[string, string, string, string, unknown[]]>([
+  [
+    '',
+    'Map<string,bigint>',
+    "const m = new Map<string,bigint>(); m.set('a', 1n); return m;",
+    "result.has('a') && result.get('a') === 1n",
+    [],
+  ],
+  ['', 'ReadonlyMap<string,boolean>', 'return new Map();', 'result.size === 0', []],
+  ['', 'Set<string>', "const s = new Set<string>(); s.add('x'); return s;", "result.has('x') && result.size === 1", []],
+  ['', 'ReadonlySet<number>', 'return new Set<number>();', 'result.size === 0', []],
+  [
+    '',
+    'Map<string | null | undefined, bigint>',
+    'const m = new Map<string | null | undefined, bigint>(); m.set(null, 3n); m.set(undefined, 5n); return m;',
+    'result.size === 2 && result.get(null) === 3n && result.get(undefined) === 5n',
+    [],
+  ],
+  [
+    'index: {readonly keys: ReadonlySet<string | null>}',
+    'boolean',
+    'return index.keys.has(null);',
+    'result === index.keys.has(null)',
+    [{ keys: new Set([null]) }],
+  ],
+  ['s: Set<string>', 'Set<string>', 'return s;', 'result.size === s.size', [new Set(['a'])]],
+  [
+    'm: ReadonlyMap<string,boolean> | null',
+    'ReadonlyMap<string,boolean> | null',
+    'return m;',
+    'm === null ? result === null : result !== null && result.size === m.size',
+    [null],
+  ],
+  [
+    'b: boolean',
+    'ReadonlySet<string> | undefined',
+    'return b ? new Set<string>() : undefined;',
+    'b ? result !== undefined && result.size === 0 : result === undefined',
+    [false],
+  ],
+  [
+    'index: {readonly names: ReadonlySet<string>}, name: string',
+    'boolean',
+    'return index.names.has(name);',
+    'result === index.names.has(name)',
+    [{ names: new Set(['a']) }, 'a'],
+  ],
+  [
+    'index: {names: Map<string,bigint>}',
+    'bigint',
+    "return index.names.get('x') ?? 0n;",
+    "result === (index.names.get('x') ?? 0n)",
+    [{ names: new Map([['x', 3n]]) }],
+  ],
+  [
+    'index: {names: Set<string>|null}',
+    'boolean',
+    "return index.names !== null && index.names.has('a');",
+    "result === (index.names !== null && index.names.has('a'))",
+    [{ names: null }],
+  ],
+  [
+    'list: readonly ReadonlySet<string>[]',
+    'number',
+    'return list.length ? list[0]!.size : 0;',
+    'result >= 0',
+    [[new Set(['a'])]],
+  ],
+  [
+    'list: readonly Map<string,number>[]',
+    'number',
+    'return list.length ? list[0]!.size : 0;',
+    'result === (list.length ? list[0]!.size : 0)',
+    [[new Map([['a', 2]])]],
+  ],
+])(
+  'checks f(%s): %s { %s }',
+  async (args, type, body, claim, sample) => {
+    const source = (post: string) => `/** @ensures ${post} */
+export function f(${args}): ${type} { ${body} }`;
+    expect(await check(source(claim), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+    const wrong = `!(${claim})`;
+    expect(await messages(source(wrong), 'ts')).toEqual(['Postcondition failed']);
+    const { f, fails } = await import(
+      write(source(wrong) + `\nexport function fails(result: ${type}, ${args}) {return ${wrong};}`, 'ts')
+    );
+    expect(fails(f(...sample), ...sample)).toBe(false);
+  },
+  120_000,
+);
+
+test('a returned Set may alias its argument', async () => {
+  const report = await check(
+    `/** @ensures result.size === s.size */
+export function same(s: Set<string>): Set<string> { return s; }
+/** @ensures result === 0 */
+export function f(): number {
+  const s = new Set<string>();
+  const a = same(s);
+  a.add('x');
+  return s.size;
+}`,
+    'ts',
+  );
+  expect(report.verified).toEqual(['same']);
+  expect(report.diagnostics[0]?.message).toContain('share storage');
+});
+
+test.each([
+  ['Set<string>', "s.add('x');"],
+  ['Map<string, boolean>', "s.set('x', true);"],
+])('finally cannot mutate a returned %s', async (type, update) => {
+  const source = `/** @ensures result.size === 0 */
+export function f(): ${type} {
+  const s = new ${type}();
+  try { return s; } finally { ${update} }
+}`;
+  expect((await messages(source, 'ts')).join()).toContain('A finally block cannot change a Map or Set');
+  const { f } = await import(write(source, 'ts'));
+  expect(f().size).toBe(1);
+});
+
+test.each(['Set<string>', 'Map<string, boolean>'])('non-null assertions on a %s must be proved', async (type) => {
+  const report = await check(
+    `/** @ensures result.size >= 0 */
+export function f(s: ${type} | null): ${type} { return s!; }
+/** @ensures result >= 0 */
+export function g(o: {s: ${type} | null}): number { return o.s!.size; }`,
+    'ts',
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('can be null'),
+    expect.stringContaining('can be null'),
+  ]);
+});
+
+test('a collection in an array exposes only its size', async () => {
+  const source = `/** @ensures result */
+export function f(xs: readonly Set<string>[]): boolean { return xs[0]!.has('x'); }`;
+  expect((await messages(source, 'ts')).join()).toContain('Only size can be read');
 });

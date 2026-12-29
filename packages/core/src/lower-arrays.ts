@@ -472,7 +472,10 @@ export function iterate(
       : method === 'filter'
         ? sort
         : undefined;
-  if (method === 'filter' && !(target && isNullable(target)) && dropsMissing(lowering, node)) {
+  if (
+    method === 'filter' &&
+    (records ? !(target && isNullable(target)) && dropsMissing(lowering, node) : isNullable(elementSort(sort)))
+  ) {
     // The callback has to keep only elements that are there.
     let kept: Expr | undefined;
     if (records) {
@@ -486,20 +489,28 @@ export function iterate(
           loc,
         );
     } else if (isNullable(elementSort(sort))) {
-      const { base } = sortParts(elementSort(sort));
-      result = arrayOf(base as Scalar);
+      const before = sortParts(elementSort(sort));
+      const after = lowering.checker.getIndexTypeOfType(lowering.checker.getTypeAtLocation(node), ts.IndexKind.Number);
+      const inferred = after ? nilOf(after) : before;
+      const requested = target && sortParts(target);
+      const next = nullable(before.base, {
+        null: before.null && (inferred.null || !!requested?.null),
+        undefined: before.undefined && (inferred.undefined || !!requested?.undefined),
+      });
+      result = arrayOf(next as Exclude<Sort, 'object'>);
       const present = narrowTo(
         { sort: elementSort(sort), expr: { kind: 'var', name: element, loc } },
-        base!,
+        next,
         keepsMissing(elementSort(sort)),
       );
-      kept = {
-        kind: 'binding',
-        name: lowering.freshCallbackBinding(),
-        value: present.expr,
-        body: { kind: 'literal', value: true, loc },
-        loc,
-      };
+      if (next !== elementSort(sort))
+        kept = {
+          kind: 'binding',
+          name: lowering.freshCallbackBinding(),
+          value: present.expr,
+          body: { kind: 'literal', value: true, loc },
+          loc,
+        };
     }
     if (kept) value = { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: value.expr, right: kept, loc } };
   }
@@ -674,22 +685,48 @@ export function reduce(
   };
 }
 
-// `[a, ...xs, b]`. Each run of plain elements between two spreads is an array of its own.
-function joined(
+// `[a, ...xs, b]` or the rest arguments of a call. Each run of plain elements between spreads is an array of its own.
+export function joined(
   lowering: Lowering,
-  node: ts.ArrayLiteralExpression,
+  node: ts.ArrayLiteralExpression | ts.CallExpression,
   scope: Scope,
   mode: Mode,
   target?: ArraySort,
+  start = 0,
 ): { sort: ArraySort; expr: Expr } {
   let sort = target;
-  const parts = node.elements.map((e) => {
+  const spreadArgs = ts.isCallExpression(node);
+  const elements = spreadArgs ? node.arguments.slice(start) : node.elements;
+  const parts = elements.map((e) => {
     if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
     if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
     const local = localLists(lowering, e.expression, scope)?.lists;
     if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
     const visited = lowering.listName(e.expression);
+    // In mixed mode a local initialized with integer literals may have an integer sort.
+    // A rest spread copies those values, so converting them cannot introduce an alias.
+    if (
+      spreadArgs &&
+      target === 'float64[]' &&
+      ts.isIdentifier(e.expression) &&
+      scope.get(lowering.irName(e.expression)) === 'number[]' &&
+      !lowering.isSet(e.expression)
+    ) {
+      const loc = location(e);
+      const element = lowering.freshCallbackBinding();
+      const body = convert({ sort: 'number', expr: { kind: 'var', name: element, loc } }, 'float64', e);
+      const array: Expr = {
+        kind: 'iterate',
+        method: 'map',
+        name: lowering.irName(e.expression),
+        element,
+        body,
+        sort: target,
+        loc,
+      };
+      return { node: e, array };
+    }
     const array = local
       ? { sort: arrayOf(local[0]!.sort as Scalar), expr: local[0]!.expr }
       : visited
@@ -698,6 +735,7 @@ function joined(
     if (!array) refuseUnclaimed(lowering, e.expression, scope, mode);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
+    if (spreadArgs && target && array.sort !== target) fail(e, `Expected readonly ${target}, got ${array.sort}`);
     ({ sort } = array);
     return { node: e, array: array.expr };
   });
@@ -713,7 +751,16 @@ function joined(
     if (last?.kind === 'elements') last.values.push(value);
     else arrays.push({ kind: 'elements', loc: location(part.node), sort: sort!, values: [value] });
   }
-  return { sort: sort!, expr: { kind: 'join', loc: location(node), sort: sort!, arrays } };
+  return {
+    sort: sort!,
+    expr: {
+      kind: 'join',
+      loc: location(spreadArgs ? elements[0]! : node),
+      sort: sort!,
+      arrays,
+      ...(spreadArgs && { spreadArgs: true }),
+    },
+  };
 }
 
 export function sliced(lowering: Lowering, node: ts.CallExpression, name: string, scope: Scope, mode: Mode): Expr {
@@ -739,7 +786,7 @@ export function withoutName(array: ts.Expression, mode: Mode): never {
 /** The length of `xs.filter(...)` or `xs.slice(...)` without a name for the new array. */
 export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const call = counted(node);
-  if (!call) return;
+  if (!call || lowering.chains(node) || lowering.chains(call)) return;
   const { expression: object, name: method } = call.expression;
   const source = receiver(lowering, object, scope, mode);
   if (!source) {
@@ -822,7 +869,8 @@ export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: t
 export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
   ts.isConditionalExpression(node) ||
   (ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      node.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
     !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
@@ -859,7 +907,13 @@ export function arrayValue(
     const { expr } = lowering.expression(node, scope, mode, { array: true });
     const types = expr.kind === 'call' && expr.types;
     result = { sort: types ? instantiateSort(sort, types) : sort, expr };
-  } else if (ts.isIdentifier(node) || lowering.fieldArray(node)) {
+  } else if (
+    ts.isIdentifier(node) ||
+    lowering.fieldArray(node) ||
+    (ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      lowering.parts.has(node))
+  ) {
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;

@@ -16,6 +16,8 @@ The five projects were chosen by kind and popularity before any of them was chec
 
 All five have the MIT license. The root `tsconfig.json` of date-fns and Hono only lists references, so the study uses the referenced project with the library source.
 
+The [PixiJS patch](pixijs.patch) records the earlier five-function experiment. All five now appear in the study branch through [the first eight additions](https://github.com/bhouston/pixijs/pull/1) and [the follow-up for `floatEqual`](https://github.com/bhouston/pixijs/pull/2). Use the branch directly to reproduce the current case study.
+
 ## Selection rule
 
 1. [select.mjs](select.mjs) lists the exported top-level functions of the source folder that have a body, are at most 15 lines long and return a number, boolean, string or bigint, possibly also `null` or `undefined`. It leaves out tests, benchmarks, declaration files, and the `locale` and `fp` folders. The list is in path order.

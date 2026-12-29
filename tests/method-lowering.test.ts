@@ -2124,11 +2124,11 @@ class Model {
     ],
     ['no constructor', 'Expected a class with one constructor and no base class', made, 'n = 1;'],
     [
-      'a base class without a constructor of its own',
+      'a derived class with its own field but no explicit constructor',
       'Expected a constructor in Far, which has a base class',
       'const q = new Far();',
       undefined,
-      'class Far extends Point {}',
+      'class Far extends Point { z = 1; }',
     ],
     ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
     ['a class that is not known', 'Unsupported expression: NewExpression', 'const q = new Date();'],
@@ -2640,15 +2640,17 @@ describe('a getter in a method', () => {
   ])('rejects: %s', async (_, rule, body, message) => {
     expect((await check(cart(rule, body), 'Cart.run'))?.message).toContain(message);
   });
+  test('a write to a property calls the setter and sees its other stores', async () => {
+    const body = 'this.price = 2; return true;';
+    const rule = '@ensures this._price === 2; @ensures this.count === 0';
+    expect(await check(cart(rule, body), 'Cart.run')).toBeUndefined();
+    expect((await check(cart(rule.replace('count === 0', 'count === 1'), body), 'Cart.run'))?.message).toContain(
+      'Postcondition',
+    );
+    await expect(check(cart(rule, body.replace('= 2', '= true')), 'Cart.run')).rejects.toThrow();
+  });
   const uses = 'return this.bad > 0;';
   test.each([
-    [
-      'a write to a property with a setter',
-      'this.price = 2; return true;',
-      '',
-      '',
-      'Accessor Cart.price cannot be written',
-    ],
     ['a compound write', 'this.price += 2; return true;', '', '', 'Accessor Cart.price cannot be written'],
     [
       'a constant, which needs no object',

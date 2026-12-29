@@ -20,6 +20,7 @@ import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
+import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { contains, isModule, varProblem } from './var-scope.js';
@@ -133,13 +134,52 @@ const scalarKeywords = new Set([
 const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
+/** String literals and earlier string constants in a module-level RegExp constructor. */
+function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (
+    !ts.isNewExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'RegExp' ||
+    !builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration) ||
+    node.typeArguments ||
+    !node.arguments ||
+    node.arguments.length > 2
+  )
+    return;
+  const literal = (e: ts.Expression) => {
+    const declaration = namedConstant(e, checker, constants);
+    if (declaration && (declaration.getSourceFile() !== node.getSourceFile() || declaration.end > node.pos)) return;
+    const value = unwrap(declaration?.initializer ?? e);
+    return ts.isStringLiteralLike(value) ? value.text : undefined;
+  };
+  const [pattern, flags] = node.arguments;
+  if (!pattern) return;
+  let source = literal(pattern);
+  if (ts.isTemplateExpression(pattern)) {
+    source = pattern.head.text;
+    for (const span of pattern.templateSpans) {
+      const part = literal(span.expression);
+      if (part === undefined) return;
+      source += part + span.literal.text;
+    }
+  }
+  const options = flags ? literal(flags) : '';
+  if (source === undefined || options === undefined) return;
+  try {
+    return ts.factory.createRegularExpressionLiteral(new RegExp(source, options).toString());
+  } catch {
+    return;
+  }
+}
+
 /** The regular expression literal that a top-level constant holds. */
 export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
   const node = unwrap(given);
   if (ts.isRegularExpressionLiteral(node)) return node;
   const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
   const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer && unwrap(d.initializer);
-  return value && ts.isRegularExpressionLiteral(value) ? value : undefined;
+  if (!value) return;
+  return ts.isRegularExpressionLiteral(value) ? value : constructedRegex(value, checker, constants);
 }
 
 const isRegex = (d: ts.Declaration): boolean =>
@@ -168,8 +208,12 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     let use = node;
     while (wrapper(use.parent)) use = use.parent;
     const { parent } = use;
+    if (ts.isTypeOfExpression(parent)) return !!(d.parent.flags & ts.NodeFlags.Const);
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
-      return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+      return (
+        (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
+        (parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
+      );
     return (
       ts.isCallExpression(parent) &&
       parent.arguments[0] === use &&
@@ -182,7 +226,7 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     // Another script can use the names of a script.
     !isModule(file, checker) ||
     contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
-    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.source, typeof ${name.text}, ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
     : undefined;
 }
 
@@ -296,7 +340,7 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
 
 /**
  * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
- * `earlier` admits a read of these parameters, and the length of one that is an array, for the default of a later one.
+ * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
  */
 export function closed(
   node: ts.Expression,
@@ -307,7 +351,12 @@ export function closed(
 ): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
-  const read = ts.isPropertyAccessExpression(node) && node.name.text === 'length' ? node.expression : node;
+  if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier.length)
+    return recurse(node.expression);
+  const read =
+    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
+      ? node.expression
+      : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
   if (declared && earlier.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
@@ -323,7 +372,28 @@ export function closed(
               ts.TypeFlags.Undefined)
           );
     const type = checker.getTypeAtLocation(read);
-    return read === node ? scalar(type) : checker.isArrayType(type);
+    if (ts.isElementAccessExpression(node)) {
+      const item = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      return (
+        !node.questionDotToken &&
+        checker.isArrayType(type) &&
+        !!item &&
+        scalar(item) &&
+        recurse(node.argumentExpression)
+      );
+    }
+    if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
+      return (
+        checker.isArrayType(checker.getNonNullableType(type)) &&
+        ts.isBinaryExpression(node.parent) &&
+        ts.isParameter(node.parent.parent) &&
+        node.parent.parent.initializer === node.parent &&
+        node.parent.left === node &&
+        node.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        ts.isNumericLiteral(node.parent.right)
+      );
+    return checker.isArrayType(type);
   }
   if (constantTable(node, checker, constants)) return false;
   if (
@@ -522,7 +592,10 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (isRegex(d)) {
+    else if (
+      isRegex(d) ||
+      (ts.isIdentifier(d.name) && d.initializer && constructedRegex(unwrap(d.initializer), checker, constants))
+    ) {
       const problem = regexProblem(d, checker);
       if (problem) unknown(d, problem);
       else constants.add(d);

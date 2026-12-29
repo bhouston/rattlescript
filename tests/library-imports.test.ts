@@ -334,7 +334,7 @@ describe('unreadable contracts are errors', () => {
     ['@requires y > 0n', "Cannot find name 'y'"],
     ['@requires x > 0', 'Expected bigint, got number'],
     ['@requires x', 'TS2345'],
-    ['@requires (x ^ 1n) > 0n', 'A bigint supports only << and >>'],
+    ['@requires (x ^ 1n) > 0n', 'A bigint supports & with a low-bit mask, and << and >>'],
     ['@invariant x > 0n', 'Expected a contract tag'],
     ['@ensures true\n * @param {int} y', 'Cannot match @param {int}'],
     ['@ensures true\n * @param {int} x', "type 'bigint' is not assignable"],
@@ -1169,11 +1169,15 @@ export function wrong(p: { b: int; a: int }): int { return f(p); }`,
   });
 
   test('two patterns without names are not confused', async () => {
-    const { verified } = await run(
+    const { verified, messages } = await run(
       '/** @ensures result <= 255 */\nexport declare function f({}: { readonly a: bigint }, {}: { readonly a: uint8 }): int;',
-      '/** @ensures result <= 255 */\nexport function g(): int { return f({ a: 1n }, { a: 300 }); }',
+      `/** @ensures result <= 255 */
+export function good(): int { return f({ a: 1n }, { a: 7 }); }
+/** @ensures result <= 255 */
+export function bad(): int { return f({ a: 1n }, { a: 300 }); }`,
     );
-    expect(verified).toEqual([]);
+    expect(verified).toEqual(['good']);
+    expect(messages.join()).toContain('Precondition failed');
   });
 
   test.each([

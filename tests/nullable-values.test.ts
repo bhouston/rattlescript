@@ -373,7 +373,7 @@ export function wrongField(p: { readonly a: int | void }): int | void { return p
   expect(await check(source)).toEqual(report);
   expect(await check(source.replaceAll('void', 'undefined'))).toEqual(report);
   const set = await check('export function f(x: ReadonlySet<string | void>): int { return 0; }');
-  expect(set.messages[0]).toContain('Map and Set keys cannot be undefined');
+  expect(set).toEqual({ verified: ['f'], messages: [] });
   // The wrong contracts are also wrong in Node.
   const run = (name: string, ...args: unknown[]) =>
     new Function(
@@ -422,14 +422,14 @@ export function wrongNull({ b = 3 }: { b?: int | null }): int | null { return b;
 export function wrongAbsent({ b }: { b?: int }): int { return 0; }
 export function forwards(p: { b?: uint8 | null }): int | null { return byte(p); }
 export function range({ b = 300 }: { b?: uint8 | null }): int { return 0; }
+/** @ensures p.b === undefined */
 export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
     { inlineCalls: true },
   );
-  expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses']);
+  expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses', 'changes']);
   expect(messages.sort()).toEqual([
     'Postcondition failed',
     'Postcondition failed',
-    'The field b can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field',
     'Type invariant failed: uint8',
     'p.b can be undefined',
   ]);
@@ -512,8 +512,6 @@ test.each([
     'return x.toString === undefined ? 0 : 1;',
     'Every object has a member toString',
   ],
-  ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
-  ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
   ['x: readonly (number | null)[]', 'const y: readonly number[] = x as number[]; return y.length;', ''],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
@@ -701,9 +699,10 @@ export declare function changes(p: { b?: bigint }): bigint;`,
     expect(node(body, o)).toBeLessThan(0n);
   }
 
-  // The field cannot change between the test and the call.
+  // Clearing the field invalidates the guard before calling the package.
+  expect(node('if (o.b === undefined) return 0n; o.b = undefined; return named(o);', { b: 1n })).toBe(-1n);
   for (const [change, message] of [
-    ['o.b = undefined;', 'The field b can be missing or belongs to a union'],
+    ['o.b = undefined;', 'Unverified callee acme.named'],
     ['delete o.b;', 'Object parameter o.b is changed here'],
   ])
     expect((await run(`if (o.b === undefined) return 0n; ${change} return named(o);`)).join()).toContain(message);
@@ -857,4 +856,42 @@ test('generated tests pass missing values', async () => {
   const run = spawnSync(process.execPath, ['--test', output], { encoding: 'utf8' });
   expect(run.status).toBe(1);
   expect(run.stdout).toContain('AssertionError');
+});
+
+test('an explicit test distinguishes a missing array element from an in-bounds read', async () => {
+  await verifies(`
+/** @ensures xs.length > 0 || result === 0 */
+export function first(xs: readonly number[]): number {
+  const x = xs[0];
+  if (x === undefined) return 0;
+  return x;
+}
+/** @ensures result === (xs.length === 0) */
+export function missing(xs: readonly string[]): boolean { return undefined === xs[0]; }
+/** @ensures result === (i >= 0 && i < xs.length) */
+export function present(xs: readonly bigint[], i: int): boolean { return xs[i] !== undefined; }
+/** @ensures result === 3n */
+export function before(xs: readonly bigint[]): bigint { return xs[-1] ?? 3n; }
+/** @ensures result === 'none' */
+export function fraction(xs: readonly string[]): string { return xs[1.5] ?? 'none'; }
+/** @ensures xs.length > 0 || result === 1 */
+export function fallback(xs: readonly (int | null | undefined)[]): int { return xs[0] ?? 1; }
+/** @ensures xs.length > 0 || result */
+export function empty(xs: readonly boolean[]): boolean { return !xs[0]; }
+`);
+});
+
+test('a missing, present or undefined element still refutes false claims', async () => {
+  expect(
+    await check(`
+/** @ensures result */
+export function always(xs: readonly int[]): boolean { return xs[0] !== undefined; }
+/** @requires xs.length > 0
+ * @ensures result */
+export function defined(xs: readonly (int | undefined)[]): boolean { return xs[0] !== undefined; }
+/** @ensures result === 1 */
+export function one(xs: readonly int[]): int { return xs[0] ?? 1; }
+export function unguarded(xs: readonly int[]): int { return xs[0]; }
+`),
+  ).toEqual({ verified: [], messages: [...Array(3).fill('Postcondition failed'), 'Array index out of bounds'] });
 });

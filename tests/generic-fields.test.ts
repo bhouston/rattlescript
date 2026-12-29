@@ -266,7 +266,7 @@ test.each([
   [
     'a write',
     'f<T extends { id: number }>(x: T): number { x.id = 1; return x.id; }',
-    'Assignment only supported for let locals and parameters',
+    'Assignment only supported for let locals and parameters. Move the field write to a top-level function with a concrete object type',
   ],
 ])('rejects %s of a type parameter', async (_, code, message) => {
   const { verified, messages } = await check(

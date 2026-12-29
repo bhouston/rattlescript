@@ -23,6 +23,12 @@ export function f(n) {
 `;
 
 test.each([
+  ['a chain', 'let y, w; y = w = 3; return y + w;', 'result === 6'],
+  ['a chain that reads its target', 'let y, w, v; w = 2; y = (w = v = w + 1); return y + w + v;', 'result === 9'],
+  ['a missing value', 'let y; y ??= 4; return y;', 'result === 4'],
+  ['a falsy value', 'let y; if (n > 1) y = 0; y ||= 4; return y;', 'result === 4'],
+  ['zero is present', 'let y; if (n > 1) y = 0; y ??= 4; return y;', 'result === (n > 1 ? 0 : 4)'],
+  ['a truthy value', 'let y; y = n; y &&= 4; return y;', 'result === (n > 0 ? 4 : 0)'],
   ['a value from each branch', 'let y; if (n > 1) y = n; else y = 1; return y;', 'result >= 1'],
   ['a test for a value', 'let y; if (n > 1) y = n; return y === undefined ? 1 : y;', 'result >= 1'],
   ['the first value', 'let y; return y === undefined ? 1 : 2;', 'result === 1'],
@@ -107,3 +113,37 @@ export function step(): bigint { ${start} y = 1n; ${op}; return y; }`,
     }
   },
 );
+
+test('a chain evaluates its right operand once', async () => {
+  const path = join(dir, 'chain.ts');
+  writeFileSync(
+    path,
+    `/** @trusted
+ * @ensures true */
+function draw(): number { return Math.random(); }
+/** @ensures result */
+export function same(): boolean {
+  let y: number, w: number;
+  y = w = draw();
+  return Object.is(y, w);
+}`,
+  );
+  expect(await verify([path])).toMatchObject({ verified: ['same'], diagnostics: [] });
+});
+
+test.each(['y: uint8, w: number', 'y: number, w: uint8'])('a chain respects each type in %s', async (declarations) => {
+  const path = join(dir, `case${++index}.ts`);
+  const source = (n: number) => `import type { uint8 } from '@verifyscript/core';
+/** @ensures result === ${n} */
+export function assign(): number {
+  let ${declarations};
+  y = w = ${n};
+  return y;
+}`;
+  writeFileSync(path, source(3));
+  expect(await verify([path])).toMatchObject({ verified: ['assign'], diagnostics: [] });
+  writeFileSync(path, source(256));
+  const report = await verify([path]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('uint8');
+});

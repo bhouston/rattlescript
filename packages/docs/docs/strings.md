@@ -158,7 +158,7 @@ export function fileName(path: string): string {
 | `parts.at(-1)`, `s.split('/').pop()` | The last part. Matches of the separator must not be able to overlap, as those of `'aa'` can. |
 | `s.split('/').shift()`               | The first part.                                                                              |
 
-The number of parts is exact for a string separator, and up to three parts for a regular expression. The solver connects it to the parts only for the first matches: two for a string separator, three for a regular expression. So after `const p = s.split(',')`, the test `p.length > 3` does not prove that `p[3]` exists, but `p[3] !== undefined` does. A failed contract about more parts of a regular expression can show an impossible model.
+For a string separator the count is exact. After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists. The same applies to a regular expression such as `/\r?\n/` whose matches consume exactly one occurrence of a single delimiter. Other regular expressions generally connect the length to only the first three matches. A failed contract about more parts can show an impossible model. For a literal string and one character set repeated one or more times, a direct expression such as `'a,b,c,d'.split(/[,]+/).length` computes the full count.
 
 An empty separator gives the code units, so `''.split('')` has no parts.
 
@@ -281,7 +281,11 @@ export function isSlug(s: string): boolean {
 }
 ```
 
-The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`. Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`. Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+
+The `source` property keeps the pattern text and escapes without the delimiters or flags. Reading it leaves `lastIndex` unchanged. The value of `typeof slug` is `"object"`.
+
+A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
 
 ### Search and match
 

@@ -92,8 +92,6 @@ test.each([
   ['(o: any)', count(), kind],
   ['<T extends object>(o: T | null)', count('o!'), kind],
   [point, 'for (const k of Object.keys(o)) o.x = 1; return 1;', kind],
-  [dictionary, 'let n = 0; for (const v of Object.values(o)) n++; return n;', 'Object.values is unsupported'],
-  [dictionary, 'let n = 0; for (const [k, v] of Object.entries(o)) n++; return n;', 'Object.entries is unsupported'],
   [dictionary, 'return Object.values(o).length;', 'Object.values is unsupported'],
   [dictionary, 'let i = 0; while (i < Object.keys(o).length) i++; return i;', 'Give this array a name'],
   ['(o: { x: number }, xs: readonly number[])', 'return xs.findIndex((x) => x < Object.keys(o).length);', 'a callback'],
@@ -138,4 +136,43 @@ test('what is proved holds in Node for objects that have other keys than their t
   expect(objects.map((o) => size(o))).toEqual([3, 1, 4, 1, 1, 1]);
   expect(objects.map((o) => long(o))).toEqual(['none', 'length', '10', 'length', 'length', 'length']);
   expect(objects.map((o) => others(o))).toEqual([['0', '1', '2'], [], ['2', '10', 'b'], [], [], []]);
+});
+
+test.each([point, dictionary])(
+  'visits values and entries of %s without assuming the types of extra fields',
+  async (param) => {
+    for (const source of ['v of Object.values(o)', '[k, v] of Object.entries(o)']) {
+      const count = `let n = 0; for (const ${source}) n++; return n;`;
+      expect(await one(param, 'number', count, 'result >= 0')).toEqual({ verified: ['f'], messages: [] });
+      const test = `for (const ${source}) if (typeof v !== 'number') return false; return true;`;
+      expect((await one(param, 'boolean', test, 'result')).messages).toEqual(['Postcondition failed']);
+    }
+    const body = "for (const [k, v] of Object.entries(o)) if (k.length > 1) return k; return 'none';";
+    expect(await one(param, 'string', body, 'result.length > 1')).toEqual({ verified: ['f'], messages: [] });
+  },
+);
+
+test('values need a type check and extra enumerable fields can change the result in Node', async () => {
+  const source = (guard: string, post: string) => `/** @ensures ${post} */
+export function first(o: { x: number }): number {
+  for (const [k, v] of Object.entries(o)) if (k === "extra" ${guard}) return v;
+  return 0;
+}`;
+  const valid = source("&& typeof v === 'number' && v > 0", 'result >= 0');
+  expect(await check(valid)).toEqual({ verified: ['first'], messages: [] });
+  expect((await check(source('', 'result >= 0'))).verified).toEqual([]);
+  const compiled = await compile([save(valid)], { checkedExports: true });
+  expect(compiled.diagnostics.map((d) => d.message).join()).toContain('getters on extra fields');
+  const wrong = source("&& typeof v === 'number' && v > 0", 'result === 0');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+  const { first } = await import(
+    'data:text/javascript,' + encodeURIComponent(wrong.replace('o: { x: number }', 'o').replace('): number', ')'))
+  );
+  expect(first({ x: 0, extra: 3 })).toBe(3);
+  expect(first({ x: 0, extra: 'str' })).toBe(0);
+});
+
+test('entries require a pair of simple names', async () => {
+  const bad = await one(point, 'number', 'for (const entry of Object.entries(o)) {} return 1;');
+  expect(bad.messages.join()).toContain('for (const [key, value]');
 });

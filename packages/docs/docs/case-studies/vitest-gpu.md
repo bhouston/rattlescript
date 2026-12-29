@@ -7,7 +7,9 @@ sidebar_label: vitest-gpu
 
 [vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest. Its screenshot matcher lets tests compare rendered pixels with a reference image.
 
-We added and verified contracts on **3 of 25 functions**.
+We added and verified contracts on **5 of 25 functions and accessors**.
+
+The [canvas getter contracts](https://github.com/bhouston/vitest-gpu/pull/128/files) bring the count from three to five. VerifyScript 0.0.19 reported a WebGPU type conflict on the getters. Version 0.0.20 checks both and retains the three original proofs.
 
 ## How it was integrated
 
@@ -42,4 +44,4 @@ We found no bugs while adding these contracts.
 
 ## Limits to further coverage
 
-The DOM and `@webgpu/types` disagree about the type of `maxStorageBuffersInVertexStage`. That [declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) still blocks a check of `clientWidth` when the canvas passes itself to its context.
+The two new checks require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. The DOM and `@webgpu/types` disagree about `maxStorageBuffersInVertexStage`. VerifyScript now [isolates that declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) from these getters. When we changed the width getter to return the height, [the verifier](https://github.com/bhouston/verifyscript/pull/1384) found a canvas with width 1 and height 0. These checks cover the dimensions independently of the device limits.

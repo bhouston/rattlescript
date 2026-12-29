@@ -17,7 +17,7 @@ The checker tracks each cell symbolically. A loop such as `for (let i = 0; i !==
 
 A void method with one `@param {Float64Array} buffer` can write in place. Use a fixed length and offsets, then specify the destination and untouched cells with `old(buffer[i])` and literal indices. Iterations see earlier writes, including overlaps. The Three.js PropertyMixer contracts check all 15 cells for two three-component layouts.
 
-Use `@requires float64View(this.array)` for one writable receiver view. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
+Use `@requires float64View(this.array)` for one writable receiver view. If an untyped field can hold either an ordinary `Array` or a `Float64Array` and the class stores both, this precondition limits the proof to calls with a `Float64Array`. A caller must establish the same layout with an explicit precondition. Other typed arrays and conflicting declarations remain unsupported. Supply a fixed length, item size and index. A precondition such as `@requires this.normalized === false` can exclude a normalization branch. A postcondition such as `@ensures Object.is(this.array[0], old(this.array[0]))` checks that a write to a different vertex leaves the first component untouched.
 
 ## Check interleaved views and update ranges
 

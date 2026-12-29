@@ -35,7 +35,7 @@ import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type 
 import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
-import { bindings, presentType, whenThere } from './records.js';
+import { bindings, parameterKey, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
@@ -388,9 +388,12 @@ export class Lowering {
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
+  readonly setResults = new Set<ts.Symbol>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
-  /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
+  /** A let can receive another array, so its presence must be checked on every read. */
+  readonly reboundArrays = new Set<string>();
+  /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
   readonly optionalArrays = new Map<string, Nullable>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
@@ -464,7 +467,7 @@ export class Lowering {
     this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
-      const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+      const { name } = this.declaration.parameters.find((p) => parameterKey(p) === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
       for (const [id, { sort, nil, array }] of bound)
@@ -507,7 +510,12 @@ export class Lowering {
     const visit = (node: ts.Node): void => {
       if (
         ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        [
+          ts.SyntaxKind.EqualsToken,
+          ts.SyntaxKind.QuestionQuestionEqualsToken,
+          ts.SyntaxKind.BarBarEqualsToken,
+          ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+        ].includes(node.operatorToken.kind) &&
         ts.isIdentifier(node.left) &&
         this.checker.getSymbolAtLocation(node.left) === local
       )
@@ -603,6 +611,7 @@ export class Lowering {
         field && {
           name: object.name + '.' + field.name,
           sort: field.sort,
+          ...(field.collection === 'Map' && { map: true as const }),
           // `missing` says whether an array is there.
           ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
           ...(when && { when }),
@@ -623,7 +632,9 @@ export class Lowering {
   /** Whether an expression is the name of a parameter that is a Set. */
   isSet(node: ts.Expression) {
     const id = plainName(node);
-    return ts.isIdentifier(id) && this.fn.params.some((p) => p.set && p.name === this.nameOf(id));
+    if (ts.isIdentifier(id) && this.setResults.has(this.checker.getSymbolAtLocation(id)!)) return true;
+    const name = ts.isIdentifier(id) ? this.nameOf(id) : this.fieldPath(id)?.name;
+    return !!name && this.fn.params.some((p) => p.set && p.name === name);
   }
 
   /** The entries of a parameter that is a Map, for code that reads them. */
@@ -636,8 +647,12 @@ export class Lowering {
   /** The same for a look at what the name stands for, which reads nothing. */
   mapNamed(node: ts.Expression) {
     const name = plainName(node);
-    const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
-    return path && path.array && this.isMap(path) ? path : undefined;
+    const path = ts.isIdentifier(name)
+      ? this.recordParams.get(this.checker.getSymbolAtLocation(name)!)
+      : this.fieldPath(name);
+    if (!path?.array || !this.isMap(path)) return;
+    if (path.when) fail(node, unprovedArray(node));
+    return path;
   }
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
@@ -729,6 +744,22 @@ export class Lowering {
     return !!node.questionDotToken && !this.decided.has(node);
   }
 
+  // Built-in array methods give another array if they run, so a later ?.
+  // here can skip only where the first optional access already skipped.
+  private afterArray(node: ts.AccessExpression) {
+    const call = node.expression;
+    return (
+      ts.isCallExpression(call) &&
+      ts.isOptionalChain(call) &&
+      !call.questionDotToken &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      ['filter', 'slice', 'map', 'flatMap', 'toSorted'].includes(call.expression.name.text) &&
+      this.checker.isArrayType(
+        this.checker.getNonNullableType(this.checker.getTypeAtLocation(call.expression.expression)),
+      )
+    );
+  }
+
   /** Whether `?.` can skip an expression. */
   chains(node: ts.Expression): boolean {
     let link = node;
@@ -743,7 +774,8 @@ export class Lowering {
   skipping(node: ts.Expression): { name: string; link: ts.AccessExpression } | undefined {
     if (!ts.isOptionalChain(node)) return;
     let link: ts.Expression = node;
-    while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+    while (ts.isCallExpression(link) || (isAccess(link) && (!link.questionDotToken || this.afterArray(link))))
+      link = link.expression;
     const name = isAccess(link) && this.skips(link) && this.missing(link.expression);
     return name ? { name, link: link as ts.AccessExpression } : undefined;
   }
@@ -756,11 +788,24 @@ export class Lowering {
 
   /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
   chain<T>(name: string, link: ts.Node, lower: () => T): T {
-    this.decided.add(link);
+    const decided = [link];
+    for (
+      let current = link;
+      ts.isOptionalChain(current.parent) && current.parent.expression === current;
+      current = current.parent
+    ) {
+      const next = current.parent;
+      if (ts.isCallExpression(next) && next.questionDotToken) break;
+      if (isAccess(next) && this.skips(next)) {
+        if (!this.afterArray(next)) break;
+        decided.push(next);
+      }
+    }
+    for (const node of decided) this.decided.add(node);
     try {
       return this.where(name, lower);
     } finally {
-      this.decided.delete(link);
+      for (const node of decided) this.decided.delete(node);
     }
   }
 
@@ -984,7 +1029,8 @@ export class Lowering {
     const before = this.there;
     // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
     const changes = (name: string) =>
-      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+      this.reboundArrays.has(name) ||
+      (name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name)));
     const arrays = [...this.optionalArrays.keys()].filter((name) => !changes(name));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;

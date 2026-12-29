@@ -220,7 +220,6 @@ test.each([
     'Schema.transform is unsupported in a schema',
   ],
   ['Schema.NumberFromString', 'Schema.NumberFromString is unsupported in a schema'],
-  ['Schema.Positive', 'Schema.Positive is unsupported in a schema'],
   [`Schema.optionalWith(${above}, { default: () => 0 })`, 'Schema.optionalWith is unsupported in a schema'],
   ['Schema.Literal(0)', 'Schema.Literal of 0 also accepts -0'],
   [`Schema.Union(${above}, Schema.Struct({ a: Schema.Number }))`, 'union'],
@@ -373,4 +372,22 @@ export function taken(v: typeof S.Type): number { return v.n; }`;
     expect(await installed('effect', 'effect', version), version).toEqual({ verified: ['parsed', 'taken'] });
   const old = await installed('@effect/schema', '@effect/schema', '0.75.5');
   expect(old.verified).toEqual([]);
+});
+
+test('a top-level decoder constant keeps the schema and the possibility of throwing', async () => {
+  const source = `${order}
+const decode = Schema.decodeUnknownSync(Order);
+ /** @ensures result >= 1 */
+ export function quantity(x: unknown): number { return decode(x).quantity; }
+ /** @ensures result > 1 */
+ export function wrong(x: unknown): number { const o = decode(x); return o.quantity; }`;
+  const result = await check(source);
+  expect(result.messages).toEqual(['Postcondition failed']);
+  expect(result.verified).toEqual(['quantity']);
+  const denied = await check(source, { approvedContracts: ['es'] });
+  expect(denied.messages.join(' ')).toContain('contracts of effect are not approved');
+  const report = await verify([fixture(source)]);
+  expect(report.mayThrow).toContain('quantity');
+  expect((await check(source.replace('const decode', 'let decode'))).verified).toEqual([]);
+  expect((await check(source.replace('Sync(Order)', 'Sync(Order, { exact: false })'))).verified).toEqual([]);
 });

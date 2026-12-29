@@ -66,6 +66,18 @@ test.each<[string, wrong: string, right: string, change: (a: Account) => void, .
     (a) => a.n++,
   ],
   [
+    'a competing write during a compound assignment',
+    method('this.n = 2n; this.n += await this.load(1n); return this.n === 4n;'),
+    method('this.n = 2n; this.n += await this.load(1n); return this.n === 3n;'),
+    (a) => a.n++,
+  ],
+  [
+    'a write to another field during a compound assignment',
+    method('this.child.v = 1n; this.n *= await this.load(2n); return this.child.v === 1n;'),
+    method('const n = this.n; this.n *= await this.load(2n); return this.n === n * 2n;'),
+    (a) => a.child.v++,
+  ],
+  [
     'what the method wrote',
     method('this.n = 1n; await null; return this.n === 1n;'),
     method('await null; this.n = 1n; return this.n === 1n;'),
@@ -274,7 +286,6 @@ export class Box {
 const name = 'Give the value a name first';
 const own = 'gives a promise. Read its value with await';
 test.each([
-  ['a compound write', '/** @ensures true */ async f(): Promise<void> { this.n += await this.load(1n); }', name],
   [
     'a write to a nested field',
     '/** @ensures true */ async f(): Promise<void> { this.child.v = await this.load(1n); }',
@@ -299,9 +310,9 @@ test.each([
     'around the whole path',
   ],
   [
-    'an object as a parameter',
-    '/** @ensures true */ async f(c: Child): Promise<void> { c.v = 1n; }',
-    'c is unsupported in an async method',
+    'a parameter field in a postcondition',
+    '/** @ensures c.v === 1n */ async f(c: Child): Promise<void> { c.v = 1n; }',
+    'old(...)',
   ],
   [
     'an object as the result',
@@ -320,9 +331,9 @@ test.each([
   ],
   ['a call of itself', '/** @ensures true */ async f(): Promise<void> { await this.f(); }', 'Recursive method call'],
   [
-    'a @snapshot',
-    '/** @snapshot a = this.n\n* @ensures result === a */ async f(): Promise<bigint> { return this.n; }',
-    '@snapshot is unsupported here',
+    'snapshot of an object',
+    '/** @snapshot a = this.child\n* @ensures result === a.v */ async f(): Promise<bigint> { return this.n; }',
+    'can only snapshot a scalar',
   ],
   [
     '@preserves',
@@ -337,11 +348,12 @@ test.each([
 
 test.each([
   [
-    'an array in a field',
-    `export class A { xs: number[] = []; 
-/** @ensures result >= 0 */
-async f(): Promise<number> { await null; return this.xs.length; } }`,
-    'An array, a Map or a Set in a field',
+    'an array index relying on an entry bound',
+    `export class A { xs: Array<number> = [1];
+/** @requires this.xs.length === 1
+ * @ensures true */
+async f(): Promise<number> { await null; return this.xs[0]; } }`,
+    'Reading an array element',
   ],
   [
     'a field with the name length',
@@ -446,9 +458,11 @@ export class Box {
   if (!use) return;
   const { verified, messages } = await check(text(`await null; return ${field} === null || ${field}.${use};`));
   expect(verified).toEqual([]);
-  expect(messages.join('\n')).toMatch(
-    /An array, a Map or a Set in a field|The value of the field \w+ cannot be used here/,
-  );
+  if (['m', 's'].includes(key)) {
+    expect(messages).toEqual([failed]);
+    return;
+  }
+  expect(messages.join('\n')).toMatch(/The value of the field \w+ cannot be used here/);
 });
 
 // `Holder.r` can be any R, also one that other code stores there during the wait. `make` can return a new object.
@@ -609,4 +623,145 @@ test('no test is generated for an async method', async () => {
   );
   expect(diagnostics.map(({ message }) => message)).toEqual([failed]);
   expect(none).toBeUndefined();
+});
+
+test.each(['this.n', 'c.v'])(
+  'an async snapshot of %s keeps its entry value while the object changes',
+  async (field) => {
+    const text = (returned: string) => `/** @snapshot before = ${field}
+   * @ensures result === before */ async f(c: Child): Promise<bigint> {
+    const saved = ${field}; await null; return ${returned};
+  }`;
+    const right = await check(source(text('saved')));
+    expect(right.messages).toEqual([]);
+    expect(right.verified).toContain('Account.f');
+    const wrong = text(field);
+    expect((await check(source(wrong))).messages).toEqual([failed]);
+    const a = account(wrong);
+    const result = a.f(a.child);
+    a.n = 1n;
+    a.child.v = 1n;
+    expect(await result).toBe(1n);
+  },
+);
+test.each([
+  ['Map<string, bigint>', "this.items.set('k', 1n);", "this.items.has('k')"],
+  ['Set<string>', "this.items.add('k');", "this.items.has('k')"],
+  ['Map<string, bigint>', "this.items.clear(); this.items.set('k', 1n);", 'this.items.size === 1'],
+  ['Set<string>', "this.items.clear(); this.items.add('k');", 'this.items.size === 1'],
+])('a wait forgets %s contents before testing %s and %s', async (type, write, read) => {
+  const text = `export class Box {
+    items: ${type} = new ${type}();
+    /** @ensures result */
+    async after(): Promise<boolean> { await null; ${write} return ${read}; }
+    /** @ensures result */
+    async before(): Promise<boolean> { ${write} await null; return ${read}; }
+  }`;
+  expect(await check(text)).toMatchObject({ verified: ['Box.after'], messages: [failed] });
+  const Box = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Box').Box as new () => {
+    items: { clear(): void };
+    after(): Promise<boolean>;
+    before(): Promise<boolean>;
+  };
+  for (const method of ['before', 'after'] as const) {
+    const box = new Box();
+    const pending = box[method]();
+    box.items.clear();
+    expect(await pending).toBe(method === 'after');
+  }
+});
+
+test('other code can make two map fields share one map during a wait', async () => {
+  const text = `export class Box {
+    left: Map<string, bigint> = new Map();
+    right: Map<string, bigint> = new Map();
+    /** @ensures result */
+    async wrong(): Promise<boolean> {
+      if (this.left === this.right) return true;
+      await null;
+      this.left.set('k', 1n);
+      this.right.clear();
+      return this.left.has('k');
+    }
+    /** @ensures result */
+    async rightOrder(): Promise<boolean> {
+      await null;
+      if (this.left === this.right) return true;
+      this.left.set('k', 1n);
+      this.right.clear();
+      return this.left.has('k');
+    }
+  }`;
+  expect(await check(text)).toMatchObject({ verified: ['Box.rightOrder'], messages: [failed] });
+  const Box = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Box').Box as new () => {
+    left: Map<string, bigint>;
+    right: Map<string, bigint>;
+    wrong(): Promise<boolean>;
+    rightOrder(): Promise<boolean>;
+  };
+  for (const name of ['rightOrder', 'wrong'] as const) {
+    const box = new Box();
+    const pending = box[name]();
+    box.right = box.left;
+    expect(await pending).toBe(name === 'rightOrder');
+  }
+});
+
+test('an old map entry can be read before a wait but cannot be assumed afterward', async () => {
+  const text = `export class Box {
+    table: Map<string, bigint> = new Map();
+    /** @ensures result === old(this.table.has('k')) */
+    async saved(): Promise<boolean> {
+      const had = this.table.has('k');
+      await null;
+      return had;
+    }
+    /** @ensures result === old(this.table.has('k')) */
+    async stale(): Promise<boolean> {
+      await null;
+      return this.table.has('k');
+    }
+  }`;
+  expect(await check(text)).toMatchObject({ verified: ['Box.saved'], messages: [failed] });
+  const Box = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Box').Box as new () => {
+    table: Map<string, bigint>;
+    saved(): Promise<boolean>;
+    stale(): Promise<boolean>;
+  };
+  const box = new Box();
+  box.table.set('k', 1n);
+  const saved = box.saved();
+  const stale = box.stale();
+  box.table.delete('k');
+  expect(await saved).toBe(true);
+  expect(await stale).toBe(false);
+});
+
+test('the length of an array field can change during an await', async () => {
+  const text = `export class Box {
+    xs: number[] = [];
+    /** @ensures result === old(this.xs.length) */
+    async saved(): Promise<number> {
+      const n = this.xs.length;
+      await null;
+      return n;
+    }
+    /** @ensures result === old(this.xs.length) */
+    async stale(): Promise<number> {
+      await null;
+      return this.xs.length;
+    }
+  }`;
+  expect(await check(text)).toMatchObject({ verified: ['Box.saved'], messages: [failed] });
+  const Box = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Box').Box as new () => {
+    xs: number[];
+    saved(): Promise<number>;
+    stale(): Promise<number>;
+  };
+  const box = new Box();
+  const saved = box.saved();
+  const stale = box.stale();
+  box.xs.push(42);
+  expect(await saved).toBe(0);
+  expect(await stale).toBe(1);
 });

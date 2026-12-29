@@ -39,15 +39,21 @@ interface Candidate {
   /** The function, arrow function or function expression. */
   node: ts.FunctionLikeDeclaration;
   /** The statement that carries the JSDoc comment. */
-  anchor: ts.Statement;
+  anchor: ts.Statement | ts.MethodDeclaration;
   params: Set<string>;
 }
 
-/** Top-level functions with a body and without any contract. */
+/** Top-level functions and class methods with a body and without any contract. */
 function candidates(source: ts.SourceFile): Candidate[] {
-  return source.statements.flatMap((anchor): Candidate[] => {
+  const anchors = source.statements.flatMap((s): Candidate['anchor'][] =>
+    ts.isClassDeclaration(s) && s.name ? s.members.filter(ts.isMethodDeclaration) : [s],
+  );
+  return anchors.flatMap((anchor): Candidate[] => {
     let node: ts.Node | undefined = anchor;
-    let name = ts.isFunctionDeclaration(anchor) ? anchor.name : undefined;
+    let name =
+      ts.isFunctionDeclaration(anchor) || (ts.isMethodDeclaration(anchor) && ts.isIdentifier(anchor.name))
+        ? anchor.name
+        : undefined;
     if (ts.isVariableStatement(anchor) && anchor.declarationList.declarations.length === 1) {
       const [declaration] = anchor.declarationList.declarations;
       node = declaration.initializer;
@@ -55,8 +61,14 @@ function candidates(source: ts.SourceFile): Candidate[] {
     }
     if (
       !name ||
+      !ts.isIdentifier(name) ||
       !node ||
-      !(ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+      !(
+        ts.isMethodDeclaration(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isFunctionExpression(node)
+      )
     )
       return [];
     // A call of requires or ensures in the body is a contract too. A @trusted function is not checked at all.
@@ -68,7 +80,9 @@ function candidates(source: ts.SourceFile): Candidate[] {
     )
       return [];
     const params = new Set(node.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
-    return [{ name: name.text, node, anchor, params }];
+    const owner =
+      ts.isMethodDeclaration(node) && ts.isClassDeclaration(node.parent) ? node.parent.name?.text : undefined;
+    return [{ name: owner ? owner + '.' + name.text : name.text, node, anchor, params }];
   });
 }
 
@@ -186,6 +200,14 @@ function remedies({ node, params }: Candidate, message: string, offset: number):
     if (n.getStart() !== offset) return;
     if (message === 'Division by zero' && ts.isBinaryExpression(n) && /^[/%]=?$/.test(n.operatorToken.getText())) {
       if (ok(n.right)) found.push(`${operand(n.right)} !== ${big(n.right, node) ? '0n' : '0'}`);
+    } else if (
+      message === 'Precondition failed calling Math.sqrt' &&
+      ts.isCallExpression(n) &&
+      n.expression.getText() === 'Math.sqrt' &&
+      n.arguments.length === 1 &&
+      ok(n.arguments[0])
+    ) {
+      found.push(operand(n.arguments[0]) + ' >= 0');
     } else if (message === 'Array index out of bounds' && ts.isElementAccessExpression(n)) {
       const index = bare(n.argumentExpression);
       if (!ok(n.expression, index)) return;
@@ -208,7 +230,7 @@ function remedies({ node, params }: Candidate, message: string, offset: number):
 /**
  * Suggest preconditions for functions that have no contract.
  *
- * Each top-level function without a contract is checked as it is. A built-in check that fails, such as a division by
+ * Each top-level function or class method without a contract is checked as it is. A built-in check that fails, such as a division by
  * zero or an array index out of bounds, becomes a suggestion with the counterexample. It carries a precondition when
  * a simple one makes the checker stop reporting the failure. An `if` at the start of a body that only throws becomes a
  * suggestion with the precondition that it states.
@@ -235,7 +257,9 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
   const ambient = paths.filter((path) => declarationFile.test(path));
   const report: ContractSuggestionReport = { suggestions: [], unsupported: [] };
   const seen = new Set<string>();
-  const unsupported = ({ file, line, column, message }: Diagnostic) => {
+  const unsupported = ({ file, line, column, message: originalMessage }: Diagnostic) => {
+    let message = originalMessage;
+    if (/TS\d{4}/.test(message)) message += ' Fix this TypeScript error and rerun suggest to check for more failures.';
     const key = [file, line, column, message].join(':');
     if (!seen.has(key)) report.unsupported.push({ file, line, column, message });
     seen.add(key);
@@ -260,6 +284,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
       let contractRejected = false;
       const located = (diagnostics as ProofDiagnostic[]).flatMap((d) => {
         if (resolve(d.file) !== file) return fn ? [] : [{ ...d, offset: -1 }];
+
         const position = ts.getPositionOfLineAndCharacter(lines, d.line - 1, d.column - 1);
         const within = position >= start && position < start + added.length;
         if (within) contractRejected = true;
@@ -275,14 +300,41 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
     const base = await check();
     const functions = candidates(source);
     for (const d of base.all)
-      if (!d.kind && !functions.some((fn) => d.offset >= fn.anchor.getFullStart() && d.offset < fn.anchor.end))
+      if (
+        !d.kind &&
+        !(
+          d.message.startsWith('Unsupported top-level class. Add JSDoc') &&
+          functions.some((fn) => ts.isMethodDeclaration(fn.node) && fn.node.parent.getStart() === d.offset)
+        ) &&
+        !functions.some((fn) => d.offset >= fn.anchor.getFullStart() && d.offset < fn.anchor.end)
+      )
         unsupported(d);
     for (const fn of functions) {
-      const own = base.all.filter((d) => d.offset >= fn.anchor.getFullStart() && d.offset < fn.anchor.end);
+      const trials = new Map<string, Awaited<ReturnType<typeof check>>>();
+      const trial = async (requires: string[]) => {
+        const key = JSON.stringify(requires);
+        if (!trials.has(key)) trials.set(key, await check(fn, requires));
+        return trials.get(key)!;
+      };
+      // Methods are only checked when annotated. A true precondition enables the same checks.
+      const own = ts.isMethodDeclaration(fn.node)
+        ? (await trial(['true'])).own
+        : base.all.filter((d) => d.offset >= fn.anchor.getFullStart() && d.offset < fn.anchor.end);
       own.filter((d) => !d.kind).forEach(unsupported);
       /** Whether the checker accepts the function with these tags, apart from failures of its built-in checks. */
       const accepted = async (requires: string[]) => {
-        const result = await check(fn, requires);
+        const result = await trial(requires);
+        const callers = result.all.filter(
+          (d) =>
+            !result.own.includes(d) &&
+            d.message.startsWith('Precondition failed calling ') &&
+            !base.all.some((b) => b.offset === d.offset && b.message === d.message),
+        );
+        const note = callers.length
+          ? 'Check callers on line(s) ' +
+            [...new Set(callers.map((d) => d.line))].join(', ') +
+            '. The proposed preconditions cause a new call failure.'
+          : undefined;
         const next = result.own.find((d) => d.kind);
         const rejected =
           result.contractRejected ||
@@ -290,7 +342,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
           next?.message.startsWith('Unsatisfiable preconditions');
         // A recursive call that cannot prove the suggested precondition says nothing about the original code.
         const recursive = next?.message === 'Precondition failed calling ' + fn.name;
-        return rejected ? undefined : { next: recursive ? undefined : next, recursive };
+        return rejected ? undefined : { next: recursive ? undefined : next, recursive, note };
       };
 
       let stated = guards(fn);
@@ -299,7 +351,15 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
         for (const guard of stated) if (await accepted([guard.requires])) kept.push(guard);
         stated = kept;
       }
+      const together = stated.length ? await accepted(stated.map((g) => g.requires)) : undefined;
       for (const { at, requires, inexact } of stated) {
+        const callers = (together ?? (await accepted([requires])))?.note;
+        const note = [
+          inexact && 'Stricter than the guard if an operand can be NaN, because the guard does not throw for NaN',
+          callers,
+        ]
+          .filter(Boolean)
+          .join('. ');
         const { line, character } = source.getLineAndCharacterOfPosition(at.getStart());
         report.suggestions.push({
           file,
@@ -309,9 +369,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
           kind: 'guard',
           message: 'A guard throws unless ' + requires,
           requires,
-          ...(inexact && {
-            note: 'Stricter than the guard if an operand can be NaN, because the guard does not throw for NaN',
-          }),
+          ...(note && { note }),
         });
       }
 
@@ -320,7 +378,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
       // ponytail: the checker stops at the first failure of a function, so each round finds one more. Eight is plenty.
       for (let round = 0; failure && round < 8; round++) {
         const { kind: _, offset, ...diagnostic } = failure;
-        let fix: { requires: string; next?: typeof failure } | undefined;
+        let fix: { requires: string; next?: typeof failure; note?: string } | undefined;
         const pool = [...remedies(fn, failure.message, offset), ...stated.map((guard) => guard.requires)];
         for (const requires of pool.filter((expression) => !added.includes(expression))) {
           const result = await accepted([...added, requires]);
@@ -330,10 +388,16 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
             next?.offset === offset && (next.message === failure.message || next.message.startsWith('Inconclusive'));
           // A recursive call that breaks the precondition can reach the failure again, so the precondition is no fix.
           if (!result || result.recursive || remains) continue;
-          fix = { requires, next };
+          fix = { requires, next, note: result.note };
           break;
         }
-        report.suggestions.push({ ...diagnostic, name: fn.name, kind: 'failure', requires: fix?.requires });
+        report.suggestions.push({
+          ...diagnostic,
+          name: fn.name,
+          kind: 'failure',
+          requires: fix?.requires,
+          ...(fix?.note && { note: fix.note }),
+        });
         if (!fix) break;
         added.push(fix.requires);
         failure = fix.next;

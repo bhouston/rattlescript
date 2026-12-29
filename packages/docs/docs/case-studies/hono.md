@@ -7,7 +7,7 @@ sidebar_label: Hono
 
 [Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. Its router matches requests to handlers and middleware.
 
-We added JSDoc contracts and verified **32 of 567 functions and methods**.
+We added JSDoc contracts and verified **34 of 567 functions and methods**.
 
 ## How it was integrated
 
@@ -31,10 +31,12 @@ pnpm verify
 
 The renderer preserves strings. A boolean, `null` or `undefined` contributes no text, so `false` never shows up as the word “false”.
 
+[Two IP address helpers](https://github.com/bhouston/hono/pull/1/files) now have contracts. The classifier returns `IPv6` exactly when the string contains a colon and returns `undefined` for empty input. The conversion from an IPv4-mapped IPv6 address keeps exactly the low 32 bits. Making the upper bound exclusive in a local contract gave a counterexample at `4294967295n`.
+
 ## Bugs found
 
 We found no bugs while adding these contracts.
 
 ## Limits to further coverage
 
-The CLI reports 33 verified functions. We exclude `getMediaType`, a helper without a contract. The command still exits with an error because `timing.ts` has a [side-effect import](https://github.com/bhouston/verifyscript/issues/1303), `import '../../context'`. Other handlers depend on [callbacks](https://github.com/bhouston/verifyscript/issues/491) and [async methods](https://github.com/bhouston/verifyscript/issues/1091).
+The [0.0.20 CLI](https://github.com/bhouston/hono/pull/2) reports 35 verified functions and zero diagnostics. We exclude `getMediaType`, a helper without a contract. The [side-effect import in the timing middleware](https://github.com/bhouston/verifyscript/issues/1303) now passes. The classifier contract describes how Hono chooses a family. It does not establish that the string is a valid address.

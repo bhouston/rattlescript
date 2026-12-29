@@ -112,7 +112,7 @@ const optionalScalar =
 
 /** The call in `xs.filter(...).length` or `xs.slice(...).length`, where the new array has no name. */
 export function counted(node: ts.Expression) {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || ts.isOptionalChain(node)) return;
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length') return;
   let call: ts.Expression = node.expression;
   while (ts.isParenthesizedExpression(call)) call = call.expression;
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
@@ -163,6 +163,27 @@ export function optionalPath(
     const path = binding && recordParams.get(binding);
     if (path?.array) lowering.reads(path.name);
     return path;
+  }
+  // An element chosen from one array can keep that array and a single selected position.
+  if (
+    stored &&
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    ts.isCallExpression(node.left) &&
+    ts.isPropertyAccessExpression(node.left.expression) &&
+    node.left.expression.name.text === 'find' &&
+    ts.isElementAccessExpression(node.right)
+  ) {
+    const a = optionalPath(lowering, node.left, scope, mode);
+    const b = a?.index && optionalPath(lowering, node.right, scope, mode);
+    if (a?.index && b?.index && isElement(a) && isElement(b) && a.name === b.name && !a.optional && !b.optional) {
+      const loc = location(node);
+      const chosen = withIndex(lowering, a, (index) => ({
+        sort: 'number',
+        expr: { kind: 'conditional', test: there(lowering, { ...a, index }, loc), yes: index, else: b.index!, loc },
+      }));
+      return { ...a, index: chosen.expr };
+    }
   }
   const map = lowering.entriesOf(node);
   if (map) return map;
@@ -222,7 +243,14 @@ export function optionalPath(
   if (pair && ts.isPropertyAccessExpression(node) && node.name.text === 'length') return;
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
-  const index = literalIndex(node);
+  // A canonical decimal string names the same element as the numeric index.
+  const index =
+    pair &&
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteral(node.argumentExpression) &&
+    /^(0|[1-9]\d*)$/.test(node.argumentExpression.text)
+      ? node.argumentExpression.text
+      : literalIndex(node);
   const key = lowering.isMap(parent) ? ['key', 'value'][Number(index)] : pair ? index : literalKey(node);
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
@@ -404,7 +432,7 @@ export function there(lowering: Lowering, path: RecordPath, loc: Location): Expr
 }
 
 /** A boolean if a path leads to an object, and otherwise null or undefined, as the path would give. */
-function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { sort: Nullable; expr: Expr } {
+export function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { sort: Nullable; expr: Expr } {
   const { nil, optional, index } = path;
   const loc = location(node);
   const parts = nil ? sortParts(nil) : { null: false, undefined: false };
@@ -673,7 +701,13 @@ export const existing = ({ name, sort, nil, index }: RecordPath, loc: Location) 
  * Let a name, or the names in an object pattern, stand for a record or parts of it. No checked function changes a
  * record, so a read through the name later gives the same value. The index must keep its value too.
  */
-export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordPath, scope: Scope): void {
+export function bindPath(
+  lowering: Lowering,
+  name: ts.BindingName,
+  path: RecordPath,
+  scope: Scope,
+  defaults?: Stmt[],
+): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
     // Each read of an entry gives a new array, so a name for one could be compared with another.
@@ -699,7 +733,7 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
   for (const element of name.elements) {
     if (
       element.dotDotDotToken ||
-      element.initializer ||
+      (element.initializer && !defaults) ||
       (element.propertyName && !ts.isIdentifier(element.propertyName))
     )
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
@@ -716,7 +750,52 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
     }
     if (field.nil && !ts.isIdentifier(element.name))
       fail(element, `${field.name} can be null or undefined. Give it a name and test it first`);
-    bindPath(lowering, element.name, fieldOf(path, field), scope);
+    const part = fieldOf(path, field);
+    const fallback = element.initializer;
+    if (!fallback || !defaults) {
+      bindPath(lowering, element.name, part, scope, defaults);
+      continue;
+    }
+    if (
+      !ts.isIdentifier(element.name) ||
+      typeof part.sort !== 'string' ||
+      part.array ||
+      !(
+        ts.isNumericLiteral(fallback) ||
+        ts.isBigIntLiteral(fallback) ||
+        ts.isStringLiteral(fallback) ||
+        fallback.kind === ts.SyntaxKind.TrueKeyword ||
+        fallback.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return fail(element, 'Use a literal default for a scalar field');
+    const { base, null: admitsNull, undefined: optional } = sortParts(part.sort);
+    if (!base || !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base))
+      return fail(element, 'Use a literal default for a scalar field');
+    const loc = location(element);
+    const sort = nullable(base, { null: admitsNull, undefined: false });
+    const yes = lowering.expected(fallback, scope, executable, sort);
+    const expr = readField(lowering, part, loc);
+    const local = lowering.introduce(element.name, scope);
+    scope.set(local, sort);
+    // The default replaces only undefined. A present null remains null.
+    const test: Expr =
+      base === 'unknown'
+        ? { kind: 'test', test: 'typeof', of: 'undefined', operand: expr, loc }
+        : {
+            kind: 'binary',
+            op: '===',
+            left: expr,
+            right: { kind: 'literal', value: undefined, loc },
+            loc,
+          };
+    const given = narrowTo({ sort: part.sort, expr }, sort);
+    defaults.push({
+      kind: 'const',
+      name: local,
+      loc,
+      expr: optional || base === 'unknown' ? { kind: 'conditional', test, yes, else: given.expr, loc } : expr,
+    });
   }
 }
 
@@ -755,8 +834,15 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
       const expr = checked(lowering.freshCallbackBinding(), made, test, onlyIf(path.name, when), at);
       return [{ kind: 'const', name: '#checked', expr, loc: at }];
     }
-    bindPath(lowering, d.name, path, scope);
-    return reached(lowering, path, at, !pattern).map((expr) => ({ kind: 'const', name: '#checked', expr, loc: at }));
+    const defaults: Stmt[] = [];
+    bindPath(lowering, d.name, path, scope, defaults);
+    const checks = reached(lowering, path, at, !pattern).map((expr) => ({
+      kind: 'const' as const,
+      name: '#checked',
+      expr,
+      loc: at,
+    }));
+    return [...checks, ...defaults];
   }
   const { index: expr } = path;
   // The variables in the index can change while the name is in use.
@@ -1068,8 +1154,24 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   if (ts.isParenthesizedExpression(value)) return effects(lowering, value.expression, scope, mode);
   if (ts.isObjectLiteralExpression(value))
     return dataFields(value).flatMap(([, inner]) => effects(lowering, inner, scope, mode));
-  if (ts.isArrayLiteralExpression(value))
+  if (ts.isArrayLiteralExpression(value)) {
+    // Copying one ordinary array preserves its length. Other iterables can run user code.
+    const [first] = value.elements;
+    if (value.elements.length === 1 && ts.isSpreadElement(first!)) {
+      const array = first.expression;
+      if (ts.isIdentifier(array) && isArray(scope.get(lowering.irName(array))))
+        return effects(lowering, array, scope, mode);
+    }
     return value.elements.flatMap((inner) => effects(lowering, inner, scope, mode));
+  }
+  if (
+    ts.isNewExpression(value) &&
+    !value.arguments?.length &&
+    ts.isIdentifier(value.expression) &&
+    (value.expression.text === 'Map' || value.expression.text === 'Set') &&
+    platformGlobal(value.expression, lowering.checker)
+  )
+    return [];
   // Nothing can call the function, because no checked function reads the field.
   if (ts.isArrowFunction(value)) return [];
   if (isStored(value, lowering.checker)) {
@@ -1081,6 +1183,9 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   const binding = ts.isIdentifier(value) && valueSymbol(value, lowering.checker);
   if (binding && lowering.ghosts.has(binding) && !lowering.proofContext(mode))
     fail(value, 'Ghost values cannot affect executable code');
+  // A local function declaration is already initialized. Imports could still be in a cycle.
+  const fn = binding && binding.valueDeclaration;
+  if (fn && ts.isFunctionDeclaration(fn) && fn.body && fn.parent === value.getSourceFile()) return [];
   const path = recordPath(lowering, value, scope, mode);
   // The index can fail, and so can a read of a field where the array has no such element.
   if (path?.index && typeof path.sort !== 'string')
@@ -1090,17 +1195,17 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
-/** Whether an expression is `Object.keys(o)`. It refuses the values and entries, which can have any type. */
+/** Whether the call makes an array of keys. A for-of loop can also bind the corresponding unknown values. */
 export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   const { expression: object, name } = node.expression;
   if (!['keys', 'values', 'entries'].includes(name.text) || !ts.isIdentifier(object) || object.text !== 'Object')
     return false;
   if (!platformGlobal(object, checker)) return false;
-  if (name.text !== 'keys')
+  if (name.text !== 'keys' && !(ts.isForOfStatement(node.parent) && node.parent.expression === node))
     fail(
       node,
-      `Object.${name.text} is unsupported, because an object can have more fields than its type lists, with values of any type. Use Object.keys, and read the fields by name`,
+      `Object.${name.text} is unsupported here. Iterate over it directly with for...of, and check the type of each value`,
     );
   return true;
 }
@@ -1118,13 +1223,25 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
   // Every value but null and undefined has an array of keys.
-  if (isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return keys([]);
+  if (
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'keys' &&
+    isGeneric(sort) &&
+    ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))
+  )
+    return keys([]);
   const path = object && recordPath(lowering, object, scope, mode);
   if (!path || path.array || typeof path.sort === 'string')
     return fail(
       node,
       'Object.keys needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported',
     );
+  if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text !== 'keys') {
+    const type = lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(object));
+    for (const arm of type.isUnion() ? type.types : [type])
+      if (arm.getProperties().some((field) => !plain(field)))
+        fail(object, 'Enumerating values can run a getter. Use Object.keys and read plain fields by name');
+  }
   return keys(path.index ? [existing(path, loc)] : reached(lowering, path, loc));
 }
 

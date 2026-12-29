@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import { numericConstructor } from './untrusted.js';
+import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
@@ -107,18 +107,38 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
       !cls.heritageClauses &&
       !cls.typeParameters &&
       cls.members.some(ts.isGetAccessorDeclaration) &&
-      cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m))
+      (numericGetters(cls) ||
+        cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m)))
     )
       continue;
     return optional;
   }
 }
 
-/** The classes that the JavaScript form of a file has. A checked class must be one of them, or there is no such form. */
+/** A member with no faithful translation to the JavaScript form of its class. */
+function unsupportedMember(cls: ts.ClassDeclaration) {
+  const optional = optionalMember(cls);
+  if (optional)
+    return {
+      unsupported: optional,
+      message: ts.isParameterPropertyDeclaration(optional, optional.parent)
+        ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
+        : 'Optional members are unsupported in checked classes',
+    };
+  for (const member of cls.members) {
+    if (
+      ts.isPropertyDeclaration(member) &&
+      isStaticMember(member) &&
+      member.initializer &&
+      hasContractTag(member.initializer)
+    )
+      return { unsupported: member.initializer, message: 'Contracts are unsupported in the value of a static field' };
+  }
+}
+
+/** Omitted classes remain in the context as unresolved references and possible overrides. */
 export const keptClasses = (source: ts.SourceFile): ts.ClassDeclaration[] =>
-  source.statements.some((s) => contractClass(s) && optionalMember(s))
-    ? []
-    : source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !optionalMember(s));
+  source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !unsupportedMember(s));
 
 /** Says how to import a class of another file, or nothing if that file has no JavaScript form with the class. */
 export type ImportClass = (cls: ts.ClassDeclaration) => { from: string; name: string } | undefined;
@@ -208,6 +228,28 @@ function context(
   const { bindings, properties, accessors, redefined } = moduleWrites(source);
   for (const c of program.statements)
     if (ts.isClassDeclaration(c) && c.name && kept.has(c.name.text)) classes.set(c.name.text, c);
+  // Keep only the signature of a synchronous scalar trusted helper. The projection links to
+  // the approved contract from the original TypeScript program, never to this stub's body.
+  const scalar = (type?: ts.TypeNode) => type && /^(number|bigint|string|boolean)$/.test(type.getText());
+  for (const fn of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.name ||
+      !trustedBody(fn) ||
+      !scalar(fn.type) ||
+      fn.asteriskToken ||
+      fn.typeParameters ||
+      fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+      bindings.has(fn.name.text) ||
+      !/^[a-zA-Z_]\w*$/.test(fn.name.text) ||
+      fn.parameters.some(
+        (p) => !ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer || p.questionToken || !scalar(p.type),
+      )
+    )
+      continue;
+    const params = fn.parameters.map((p, i) => ` * @param {${p.type!.getText()}} arg${i}\n`).join('');
+    text += `/** @trusted\n${params} * @returns {${fn.type!.getText()}} */\nfunction ${fn.name.text}(${fn.parameters.map((_, i) => 'arg' + i).join(',')}) { throw 0; }\n`;
+  }
   const writes = [
     ...[...accessors.keys()].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
     ...[...redefined.keys()].map(
@@ -237,17 +279,8 @@ export function classesAsJavaScript(
   program: ts.SourceFile,
   checker: ts.TypeChecker,
   importClass: ImportClass,
-): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node; message: string } {
-  for (const cls of source.statements.filter(contractClass)) {
-    const optional = optionalMember(cls);
-    if (optional)
-      return {
-        unsupported: optional,
-        message: ts.isParameterPropertyDeclaration(optional, optional.parent)
-          ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
-          : 'Optional members are unsupported in checked classes',
-      };
-  }
+) {
+  const problems = source.statements.filter(contractClass).flatMap((cls) => unsupportedMember(cls) ?? []);
   const classes = keptClasses(source);
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
@@ -331,11 +364,13 @@ export function classesAsJavaScript(
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause);
       else remove(clause);
     for (const member of cls.members) {
+      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
+        remove(member);
+        continue;
+      }
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
-      if (dropped && hasContractTag(dropped))
-        return { unsupported: dropped, message: 'Contracts are unsupported in the value of a static field' };
       if (!dropped) typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
@@ -412,6 +447,8 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays);
   return {
     text,
+    problems,
+    hasContracts: classes.some(contractClass),
     origin(offset: number) {
       const segment = segments.findLast((s) => s.from <= offset)!;
       return segment.origin + Math.min(offset - segment.from, segment.span);

@@ -158,6 +158,12 @@
   left: 0;
   display: inline-block;
 }
+.exampleLink {
+  display: block;
+  font-size: 0.85em;
+  line-height: 1.25;
+  margin-top: 0.2rem;
+}
 .yes,
 .partial,
 .no {

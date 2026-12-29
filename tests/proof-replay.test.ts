@@ -98,3 +98,86 @@ test('replay validates branch and row dimensions before accepting a witness', as
     expect(await replace(change)).toContain('Stale proof step');
   }
 });
+
+test('record the length-limited proof and recheck normal return feasibility on replay', async () => {
+  const file = join(dir, 'add.vts');
+  const files = [file];
+  const add = (requires = '') =>
+    writeFileSync(
+      file,
+      `export function add(xs: readonly int[], x: int): int
+    ${requires}
+    ensures result <= 4294967295;
+    {const ys = [...xs, x]; return ys.length;}`,
+    );
+  add();
+  expect((await verify(files, { requireCertificates: true })).diagnostics).toEqual([]);
+  const { proof, diagnostics } = await generateLinearProof(files);
+  expect(diagnostics).toEqual([]);
+  expect(proof!.steps.every((s) => s.limited)).toBe(true);
+  const categories: string[] = [];
+  expect((await replayLinearProof(files, proof, { onQuery: (q) => categories.push(q.category) })).diagnostics).toEqual(
+    [],
+  );
+  expect(categories).toEqual(['feasibility']);
+  expect((await replayLinearProof(files, { ...proof, steps: proof!.steps.slice(0, -1) })).verified).toEqual([]);
+  delete proof!.steps[0].limited;
+  expect((await replayLinearProof(files, proof)).verified).toEqual([]);
+  add('requires xs.length === 4294967295;');
+  expect((await verify(files, { requireCertificates: true })).verified).toEqual([]);
+});
+
+test('replay instantiates a quantified array bound at the read index', async () => {
+  const file = join(dir, 'read.vts');
+  const code = `export function pick(xs: readonly bigint[], i: int): bigint
+    requires 0 <= i && i < xs.length;
+    requires forall(0, xs.length, k => xs[k] >= 0n);
+    ensures result >= 0n;
+    { return xs[i]; }`;
+  writeFileSync(file, code);
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual(['pick']);
+  const { proof } = await generateLinearProof([file]);
+  expect((await replayLinearProof([file], JSON.parse(JSON.stringify(proof)))).verified).toEqual(['pick']);
+  writeFileSync(file, code.replace('xs[k] >= 0n', 'xs[k] >= -1n'));
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual([]);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});
+
+test('a string length certificate also needs a possible normal return', async () => {
+  const file = join(dir, 'duplicate.vts');
+  const code = `export function duplicate(s: string): int
+    ensures s.length < 2147483648;
+    { return (s + s).length; }`;
+  writeFileSync(file, code);
+  const { proof } = await generateLinearProof([file]);
+  expect(proof?.steps.every((s) => s.limited)).toBe(true);
+  expect((await replayLinearProof([file], proof)).verified).toEqual(['duplicate']);
+  writeFileSync(file, code.replace('ensures', 'requires s.length >= 2147483648; ensures'));
+  const report = await verify([file], { requireCertificates: true });
+  expect(report.diagnostics[0]?.message).toMatch(/^Every permitted input throws/);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});
+
+test('replay compares floating values by order and distinguishes NaN', async () => {
+  const file = join(dir, 'order.ts');
+  const code = `/** @requires x <= 0
+ * @ensures result >= 0 */
+export function reverse(x:number):number {return -x;}
+/** @requires x <= y && y <= z
+ * @ensures result <= z */
+export function lower(x:number,y:number,z:number):number {return x;}
+/** @requires x >= 0
+ * @ensures result >= 0 */
+export function square(x:number):number {return x*x;}
+/** @requires !Number.isNaN(x)
+ * @ensures result >= x */
+export function size(x:number):number {return Math.abs(x);}`;
+  writeFileSync(file, code);
+  const expected = ['reverse', 'lower', 'square', 'size'];
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual(expected);
+  const { proof } = await generateLinearProof([file]);
+  expect((await replayLinearProof([file], JSON.parse(JSON.stringify(proof)))).verified).toEqual(expected);
+  writeFileSync(file, code.replace('@requires !Number.isNaN(x)', ''));
+  expect((await verify([file], { requireCertificates: true })).verified).not.toContain('size');
+  expect((await replayLinearProof([file], proof)).diagnostics.length).toBeGreaterThan(0);
+});

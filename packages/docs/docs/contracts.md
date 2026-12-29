@@ -164,7 +164,7 @@ export function quantity(order: Order): number {
 
 A schema gives its rules in these places:
 
-- **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
+- **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too. A local such as `const order = Order.parse(input) satisfies Order` keeps the rules of the schema. Parentheses, a non-null assertion or a compatible type assertion add no facts. Check for missing values before using them.
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
 - **Optional fields in `parse` and `safeParse`** need Zod 3 or Zod 4.0.6 and later. Earlier Zod 4 versions, including `zod/v4` in Zod 3.25, can accept an invalid value if a getter deletes the field while Zod reads it without its generated parser.
 - **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported/async.md). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
@@ -312,7 +312,7 @@ export function order(total: number): Order {
 }
 ```
 
-- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together.
+- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together or declare an unannotated top-level `const decode = Schema.decodeUnknownSync(Order)` and call `decode(input)` in the same file.
 - **A parameter of type `typeof Order.Type`** or `Schema.Schema.Type<typeof Order>` has the rules as preconditions, and a result has them as postconditions.
 
 The module can also come from `effect/Schema`, as in `import * as Schema from 'effect/Schema'`. The facts are compared with every version of Effect from 3.10 to 3.22. A schema of another version, such as Effect 4, is an error, which names the version. So is one of the package `@effect/schema`.
@@ -333,15 +333,17 @@ The module can also come from `effect/Schema`, as in `import * as Schema from 'e
 | `Schema.Union(A, B)` with scalars                                                         | `x` meets the rules of a member. Test `typeof x` to use the rules of one kind.                     |
 | `Schema.Struct({ ... })` inside an object                                                 | The facts of its fields.                                                                           |
 
+`Schema.Int` gives the same safe integer check as `int()`, and `Schema.Positive` gives `x > 0`. A scalar from `Schema.NullOr(S)` is either `null` or a value of `S`. Each element of `Schema.NonEmptyArray(S)` meets the rules of `S`, and the length is at least one.
+
 `Schema.filter` after a `Struct` gives a [condition between its fields](#conditions-between-fields), as in `.pipe(Schema.filter((o) => o.min <= o.max))`. After a scalar it is accepted and gives no fact.
 
 The rules stand in `.pipe(...)`, and all of them hold together. A rule whose limit is not a literal gives no fact. A rule and `.annotations(...)` can have a `title`, a `description`, an `identifier` and a `message`, each with a text.
 
 Everything else is an error where a function uses that field, and the message names the part:
 
-- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
+- **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.suspend`.
 - **Other annotations.** With `decodingFallback`, `Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) })` accepts 0 and gives -5.
-- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, and one in a constant, as in `const decode = Schema.decodeUnknownSync(Order)`.
+- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, a mutable decoder binding or an imported decoder.
 - **`Schema.Literal(0)`,** because Effect accepts `-0` for it.
 
 The [limits of Zod schemas](#what-is-rejected) for arrays, objects that can be missing, results and safe-integer mode hold here too, and so does [what is trusted](#what-is-trusted). `--approved-contracts` names the package `effect`.
@@ -414,7 +416,7 @@ export function startTime(start: number): number {
 
 A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
 
-**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time. Add `--gen-tests contracts.test.mjs` to generate Node tests for exported trusted functions.
 
 You trust the same things as for a [package function](#contracts-of-packages):
 
@@ -428,13 +430,15 @@ The function has to be a top-level function declaration with a body, or a `const
 
 - It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported/values.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported/dates.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
-- A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported/dates.md).
+- A type parameter can stand for a whole value, as in `same<T>(value: T): T`. For values that may include NaN, a contract for this function can use `Object.is(result, value)`. A type parameter can also have a date constraint, as in `<D extends Date>(date: D | number): D`. See [Dates](supported/dates.md).
+- A trusted result can also use an interface or a type alias for a record of `readonly` scalar fields, including optional fields. Read a field directly with `getOptions().start ?? 0`, or save the result in a `const` to read several fields from the same call. Use a single declaration without type parameters or inherited fields. The result can also declare an optional inline object such as `readonly locale?: { readonly start?: number }`. A caller can read the scalar fields beside it. Reading the nested object on this result remains unsupported.
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
 - For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](vts/records.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. So is a write to an object of a module that a caller can have too, as in `items[0].id = 9` with `const items: Item[] = []`. The function can change a constant that no other code can get, such as a cache: `cache.set(key, value)` is accepted with `const cache = new Map()` if the file does not export it, pass it on or return it. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
-- A method cannot have the tag, and a method cannot call a trusted function.
+- A method can call a synchronous function declaration with `@trusted` in the same file. Supply every argument. The parameters and result must be `number`, `bigint`, `string` or `boolean`. The function must have a contract that stands on its own, without calls to other project functions. The method proves the preconditions and can use the postconditions on return. It also checks the class invariant if the call throws. The helper promises no observable writes, but the contract does not limit reads, so a method with `@reads` cannot rely on it.
+- A method itself cannot have the tag. Trusting the body would need a contract for its effects on the receiver, including what happens on a throw.
 
 #### Pass a named function
 

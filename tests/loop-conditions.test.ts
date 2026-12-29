@@ -50,6 +50,12 @@ test.each([
   ['a throw', 'result === 5n', '(): bigint', 'let i = 0n; while (i < 5n && small(i) > 0n) { i++; } return i;'],
   ['a trusted function', 'result === 10', '(): number', 'let i = 0; while (i < 10 && some() >= 0) { i++; } return i;'],
   [
+    'a parser',
+    'result <= 10',
+    '(s: string): number',
+    'let i = 0; while (i < 10 && i < parseInt(s)) { i++; } return i;',
+  ],
+  [
     'library functions',
     'result <= 10',
     '(d: Date, v: DataView): number',

@@ -23,7 +23,7 @@ import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, type Rejection } from './jsdoc.js';
+import { annotate, contractSpelling, tagWarnings, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -360,6 +360,7 @@ function rewriteProgram(
   const placed = new Set<Diagnostic>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
+  const spelling = new Map<string, ReturnType<typeof tagWarnings>>();
   const rejectedSources = new Map<string, ts.SourceFile>();
   host.getSourceFile = (givenPath, version, ...args) => {
     let path = givenPath;
@@ -371,15 +372,25 @@ function rewriteProgram(
     if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
     if (!parsed) {
-      const original = read(path, format, ...args);
-      if (original && definitions.includes(path)) {
-        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
-        packSources.set(path, original);
+      // Use the proposed text in both passes, including the original class
+      // declarations used to map method diagnostics back to the source.
+      const loaded =
+        proposal !== undefined && path === inputs.proposed
+          ? ts.createSourceFile(path, proposal, format, true)
+          : read(path, format, ...args);
+      if (loaded && definitions.includes(path)) {
+        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
+        packSources.set(path, loaded);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([original.impliedNodeFormat, path, ...libraries].join('\n'), () =>
-          packForChecker(original, (declared ??= libraryMembers(options, readLibrary))),
+        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () =>
+          packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
         );
       }
+      if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
+        spelling.set(path, tagWarnings(loaded));
+      // Read the same clauses for shadowing checks and for proof generation.
+      const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
+      const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
       if (!projected && original && implementationFile(path) && original.statements.some(ts.isClassDeclaration))
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
@@ -397,7 +408,7 @@ function rewriteProgram(
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       let annotated = annotate(
         path,
-        proposal !== undefined && path === inputs.proposed ? proposal : original.text,
+        original.text,
         projected,
         float64,
         fields,
@@ -448,11 +459,26 @@ function rewriteProgram(
     parsed.bind(source);
     return source;
   };
+  // An isolated projection has only ES declarations. Give it just the
+  // logging methods, without introducing the rest of the DOM globals.
+  const consoleLib = resolve(libraryFolder, 'lib.verifyscript.console.d.ts');
+  if (projected) {
+    const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
+    libraryFiles.set(
+      consoleLib,
+      ts.createSourceFile(
+        consoleLib,
+        'declare var console: { ' + methods.join(' ') + ' };',
+        ts.ScriptTarget.ES2022,
+        true,
+      ),
+    );
+  }
   const load = (others: string[], known?: ts.Program) =>
     ts.createProgram(
       // checkTypes reports a missing file.
-      [...inputs.files, ...definitions, ...(projected ? [] : [...others, ...inputs.ambient])].filter((path) =>
-        host.fileExists(path),
+      [...inputs.files, ...definitions, ...(projected ? [consoleLib] : [...others, ...inputs.ambient])].filter(
+        (path) => path === consoleLib || host.fileExists(path),
       ),
       options,
       known
@@ -487,6 +513,7 @@ function rewriteProgram(
     placed,
     suppressions,
     rejectedSources,
+    tagWarnings: [...spelling.values()].flat(),
     unmodeled: methodSources.unmodeled,
     used: methodSources.used,
   };
@@ -688,7 +715,8 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     indexed,
     () => request.acceptErrors?.(program, files),
   );
-  if (problems.length) return { rejected: [...diagnostics, ...problems], program, errorsBehind };
+  if (problems.length)
+    return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);
   /** The rewritten form of a file, which maps positions back to the original. */

@@ -431,3 +431,12 @@ export function unguarded(x: boolean): number { return make(x).items!.length; }`
   expect(messages.toSorted()).toEqual(['Postcondition failed', 'Postcondition failed', `items can be ${absent}`]);
   expect(verified.toSorted()).toEqual(['chain', 'local', 'make']);
 });
+
+test('an argument coalesces a missing array to null', async () => {
+  const code = (value: number) => `/** @ensures result === (xs?.length ?? 7) */
+function len(xs: readonly bigint[] | null): number {return xs?.length ?? 7;}
+/** @ensures result === (xs?.length ?? ${value}) */
+function probe(xs?: readonly bigint[] | null): number {return len(xs ?? null);}`;
+  expect((await verify([save(code(7))])).verified).toContain('probe');
+  expect((await verify([save(code(0))])).diagnostics[0]?.message).toContain('Postcondition failed');
+});

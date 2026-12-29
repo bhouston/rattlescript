@@ -35,7 +35,7 @@ import {
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
-import { binary as scalarBinary, common, compoundOperator, numeric, type Typed } from './scalar.js';
+import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
@@ -266,12 +266,27 @@ function appends({ expression, argumentExpression: index }: ts.ElementAccessExpr
 }
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
-export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
+export function assign(
+  lowering: Lowering,
+  update: ts.Expression,
+  node: ts.Node,
+  scope: Scope,
+  saved?: Typed,
+): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
+  const logical =
+    ts.isBinaryExpression(update) &&
+    ts.isIdentifier(update.left) &&
+    [
+      ts.SyntaxKind.QuestionQuestionEqualsToken,
+      ts.SyntaxKind.BarBarEqualsToken,
+      ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+    ].includes(update.operatorToken.kind) &&
+    lowering.unset.has(lowering.nameOf(update.left));
   const assignment =
     ts.isBinaryExpression(update) &&
-    (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
+    (logical || update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
       ? update
       : undefined;
   // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
@@ -281,6 +296,30 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
+  // Simple local references have no evaluation effects. Save the rightmost expression
+  // once and perform each write from right to left, checking every local's refinement.
+  if (!saved && assignment && ts.isBinaryExpression(unwrap(assignment.right))) {
+    const stores: ts.BinaryExpression[] = [];
+    let rhs: ts.Expression = assignment;
+    while (
+      ts.isBinaryExpression(rhs) &&
+      rhs.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(rhs.left) &&
+      lowering.unset.has(lowering.irName(rhs.left))
+    ) {
+      stores.push(rhs);
+      rhs = unwrap(rhs.right);
+    }
+    if (stores.length > 1) {
+      const value = lowering.expression(rhs, scope, executable);
+      const name = lowering.freshCallbackBinding();
+      const temp: Typed = { sort: value.sort, expr: { kind: 'var', name, loc } };
+      return [
+        { kind: 'const', name, expr: value.expr, loc },
+        ...stores.reverse().flatMap((store) => assign(lowering, store, node, scope, temp)!),
+      ];
+    }
+  }
   const stored = assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
@@ -296,7 +335,14 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
   if (!ts.isIdentifier(left))
-    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+    fail(
+      left,
+      unsupportedStyle(left, lowering.checker) ??
+        'Assignment only supported for let locals and parameters' +
+          (ts.isPropertyAccessExpression(left) && declaration.typeParameters?.length
+            ? '. Move the field write to a top-level function with a concrete object type'
+            : ''),
+    );
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
@@ -319,11 +365,12 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;
   let value: Typed;
-  if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-    value = lowering.expression(assignment.right, scope, executable);
+  if (assignment && (logical || assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {
+    value = saved ?? lowering.expression(assignment.right, scope, executable);
     // A direct store in the declaring block removes the extra undefined from an unset local.
     // T itself can still include undefined, so a non-null check would reject a valid value of T.
     if (
+      !logical &&
       lowering.unset.has(name) &&
       isGeneric(value.sort) &&
       sortParts(sort).base === value.sort &&
@@ -391,7 +438,25 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     ts.isVariableDeclaration(binding) || ts.isParameter(binding)
       ? (binding.type ?? ts.getJSDocType(binding))
       : undefined;
-  return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
+  const write = lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
+  if (!logical || !assignment) return write;
+  // Inspect the raw value, including the undefined of a local that has never been assigned.
+  // The right operand and its range obligations only run on the path that stores it.
+  const current: Expr = { kind: 'var', name, loc };
+  const op = assignment.operatorToken.kind;
+  const missing = (nil: null | undefined): Expr => ({
+    kind: 'binary',
+    op: '===',
+    left: current,
+    right: nothing(nil, loc).expr,
+    loc,
+  });
+  const test: Expr =
+    op === ts.SyntaxKind.QuestionQuestionEqualsToken
+      ? { kind: 'binary', op: '||', left: missing(null), right: missing(undefined), loc }
+      : truth({ sort, expr: current }, left, fail);
+  const invert = op === ts.SyntaxKind.BarBarEqualsToken;
+  return [{ kind: 'if', test, yes: invert ? [] : write, else: invert ? write : [], loc }];
 }
 
 /**

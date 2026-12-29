@@ -16,7 +16,7 @@ import { smtSort, type Coll } from './collections.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
-import type { Heap } from './heap.js';
+import type { FieldValue, Heap } from './heap.js';
 import {
   arrayName,
   elementName,
@@ -235,6 +235,8 @@ export interface Problem {
   args: (AnyTerm | Coll)[];
   /** The objects of a method at entry. */
   heap?: Heap;
+  /** Index of the first synthetic alias flag, after real input fields such as alias.x. */
+  firstAlias?: number;
   /** What the type alone says about each parameter. */
   domains: Bool[];
   /** A query may rely on every assumption before it. */
@@ -250,6 +252,7 @@ export interface Problem {
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
+  relaxFacts: Bool[];
   limits: Limit[];
   /** Whether to use the limits before the solver, for a loop that no written invariant helps with. */
   eager: boolean;
@@ -270,13 +273,13 @@ export interface Problem {
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
-  guardedCalls: { name: string; loc: Location; interrupted: Bool }[];
+  guardedCalls: { dateSetter: string; literalArguments: boolean; loc: Location; interrupted: Bool }[];
 }
 
 // Entry values and possible aliases take part in models like parameters.
 function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
-  const shown: [name: string, term: Term][] = [
-    ...inputs.map(({ name, value }): [string, Term] => [name, value]),
+  const shown: [name: string, term: FieldValue][] = [
+    ...inputs.map(({ name, value }): [string, FieldValue] => [name, value]),
     ...objects.flatMap((a, i) =>
       objects.slice(i + 1).map((b): [string, Term] => [`alias.${a.name}.${b.name}`, bool(a.value.z.eq(b.value.z))]),
     ),
@@ -284,7 +287,17 @@ function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
   const { fn, args } = problem;
   return {
     ...problem,
-    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort: sort as Sort }))] },
+    firstAlias: fn.params.length + inputs.length,
+    fn: {
+      ...fn,
+      params: [
+        ...fn.params,
+        ...shown.map(([name, value]) => ({
+          name,
+          sort: value.sort === 'nullable' ? value.type : (value.sort as Sort),
+        })),
+      ],
+    },
     args: [...args, ...shown.map(([, term]) => term)],
   };
 }
@@ -510,14 +523,22 @@ export class Answering {
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
         // The limits of loops are the same kind of term, but a model gives values that can be tried.
         const relax = async (limits: Limit[]): Promise<Answer> => {
-          const all = this.ctx.And(...solver.assertions(), q.formula, ...limits.map(({ facts }) => facts));
+          // The numeric branch of a Date argument can be expensive even if
+          // this goal only uses its time. Only drop premises for an unsat check.
+          let premises = [...solver.assertions()];
+          if (problem.relaxFacts.length && !limits.length) {
+            const named = unknownFloats(q.formula);
+            premises = premises.filter((fact) => unknownFloats(fact).every((z) => named.some((x) => x.eqIdentity(z))));
+          }
+          const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
           const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
           const unit = new this.ctx.Solver();
           try {
-            limitSolver(unit, resourceLimits.unit, timeoutMs);
+            const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
+            limitSolver(unit, steps, timeoutMs);
             unit.add(relaxed as Bool);
-            const outcome = await attempt('boolean', resourceLimits.unit, () => unit.check(), unit);
+            const outcome = await attempt('boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
             if (!model) return 'unknown';
@@ -569,6 +590,7 @@ export class Answering {
         const alike = q.expectSat && !tape ? await this.alike(problem) : undefined;
         const units =
           q.short ||
+          problem.hasExpensiveMath ||
           mistake ||
           problem.hasGuardedIntegers ||
           fn.params.some((p) => p.sort === 'float32') ||
@@ -615,6 +637,13 @@ export class Answering {
             if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
           }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          // For optional Date feasibility queries, a component of zero
+          // avoids solving the conversion of an unknown integer back to a
+          // float. Keep the ordinary samples if preconditions exclude zero.
+          if (q.optional && q.brief && args.some((arg) => arg.sort === 'float64')) {
+            const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
+            attempts.unshift([values.map(([term, value]) => [term, value.eqIdentity(one) ? zero : value]), []]);
+          }
           if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
           for (const [given, extra] of attempts) {
@@ -743,6 +772,17 @@ export class Answering {
           for (const chosen of [absent, ...allButOne, mixed])
             if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
               status = 'sat';
+          // A unit input cannot enter a branch guarded by a strict
+          // fraction, and equal inputs can hide a difference. Try distinct
+          // signed powers of two, keeping the original argument equalities.
+          if (status === 'unknown' && args.length > 1) {
+            const dyadic = args.flatMap((arg, i): [Z3Expr, Z3Expr][] =>
+              arg.sort === 'float64' && this.ctx.isConst(arg.z)
+                ? [[arg.z, this.ctx.Float.val(-((-0.5) ** i), this.ctx.Float.sort64())]]
+                : [],
+            );
+            if (dyadic.length > 1 && (await search(withValues(dyadic), fresh)) === 'sat') status = 'sat';
+          }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
@@ -811,18 +851,39 @@ export class Answering {
               Object.entries(counterexample).map(([name, value]) => [written(name), value]),
             );
             if (cells.size) replayArrays.set(model, cells);
+            // Only synthetic alias flags can mean two object parameters are identical.
+            // A real field may also have a name such as alias.a.b.
+            if (
+              !q.hint &&
+              q.kind === 'postcondition' &&
+              problem.firstAlias !== undefined &&
+              !fn.params.some((p) => p.name === 'this' || p.name === 'alias')
+            ) {
+              for (const { name } of fn.params.slice(problem.firstAlias)) {
+                if (counterexample[name] !== 'true') continue;
+                const parts = name.split('.');
+                if (parts.length !== 3) continue;
+                const [, a, b] = parts;
+                if (![a, b].every((id) => fn.params.some((p) => p.name === id && p.sort === 'object'))) continue;
+                return {
+                  ...rest,
+                  counterexample: model,
+                  hint: `The model uses the same object for ${a} and ${b}. Handle that case, or write @requires !Object.is(${a}, ${b}) if callers always pass distinct objects`,
+                };
+              }
+            }
             return { ...rest, counterexample: model };
           };
           const describe = (model: Model) => {
             const complete = new Map<string, readonly string[]>();
             // Objects are different unless a line says otherwise.
-            const distinct = (name: string, i: number) =>
-              !!problem.heap &&
-              name.startsWith('alias.') &&
+            const distinct = (i: number) =>
+              problem.firstAlias !== undefined &&
+              i >= problem.firstAlias &&
               !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range, set }, i) =>
-                sort === 'object' || (range && range.min === range.max) || distinct(name, i)
+                sort === 'object' || (range && range.min === range.max) || distinct(i)
                   ? []
                   : [
                       [
@@ -971,12 +1032,15 @@ export class Answering {
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = !fn.object || none ? display(this.ctx, model, q.result) : '{…}';
             }
-            for (const { name, loc, interrupted } of problem.guardedCalls) {
+            for (const { dateSetter, literalArguments, loc, interrupted } of problem.guardedCalls) {
               if (!this.ctx.isTrue(model.eval(interrupted, false))) continue;
               let key = '$throw';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
+              const reason = literalArguments
+                ? 'if the stack is full'
+                : 'while evaluating an argument or if the stack is full';
               counterexample[key] =
-                `${name} at line ${loc.line} may throw while evaluating an argument or if the stack is full`;
+                `${dateSetter} at line ${loc.line} may throw ${reason}. On this path the Date keeps its previous time`;
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(

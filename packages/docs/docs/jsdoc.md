@@ -4,11 +4,11 @@ description: Add preconditions, postconditions and loop invariants to JavaScript
 
 # JavaScript and TypeScript with JSDoc
 
-Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
+Write one contract expression per line. Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon immediately after the tag produces a warning. On top-level functions and constant arrows, the checker still checks preconditions and postconditions written this way. A named postcondition keeps its colon after the name, as in `@ensures positive: result > 0`. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
 The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
-The first two sections check one function, in JavaScript and in TypeScript. [Tag lookup](#tag-lookup) lists every tag in one table.
+The first two sections check one function, in JavaScript and in TypeScript. For syntax and examples by tag, see the [JSDoc Reference](jsdoc-reference.md).
 
 ## Check a discount
 
@@ -90,20 +90,7 @@ The caller must pay at least the price. Returning `0n` would satisfy the first g
 
 ## Tag lookup
 
-The links lead to the rules and an example.
-
-| Tag                                            | Where it goes                                         | What it means                                                                                                                                   |
-| ---------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@requires`                                    | The comment of a function or method                   | What callers must provide. The checker only considers inputs that satisfy it                                                                    |
-| `@ensures`                                     | The comment of a function or method                   | What the function promises. `result` is the return value                                                                                        |
-| `@decreases`                                   | The comment of a recursive function, or before a loop | A measure: an integer that stays at or above zero and shrinks in every call or [iteration](#loop-invariants-and-assertions)                     |
-| `@invariant`                                   | Before a loop or the callback of `reduce`             | What [holds before the loop and after every iteration](#loop-invariants-and-assertions). On a class, what [every method keeps true](classes.md) |
-| `@assert`                                      | Before a statement or a closing brace                 | What [must hold each time execution gets there](#loop-invariants-and-assertions). Later code can use it                                         |
-| `@lemma`                                       | Alone on a line of the comment of a function          | Makes the function a [lemma](#state-and-use-a-lemma): a fact with a proof of its own                                                            |
-| `@lemma name(a, b)`                            | Before a statement or a closing brace                 | [Uses the lemma](#state-and-use-a-lemma) there for these arguments                                                                              |
-| `@trusted`                                     | The comment of a function                             | Callers rely on its contract [without a check of its body](contracts.md#trust-a-function-of-your-own)                                           |
-| `@pure`                                        | The comment of a function that takes a function       | Names a [function parameter](supported/functions.md#function-parameters) without effects                                                        |
-| `@snapshot`, `@reads`, `@writes`, `@preserves` | The comment of a class or method                      | Contracts for fields. See [Class methods](classes.md)                                                                                           |
+The [JSDoc Reference](jsdoc-reference.md) lists VerifyScript tags by purpose, with examples and placement rules.
 
 - **Name a clause** with `@ensures inRange: low <= result`. A failure then prints [`Postcondition failed [inRange]`](diagnostics.md#name-individual-guarantees).
 - **Write a condition** with [`implies(condition, consequence)`](#state-a-conditional-guarantee).
@@ -296,6 +283,24 @@ The comment starts with `/**`. Before a loop, a statement or a closing brace it 
 
 A comment that the checker cannot use is an error, for example before another statement, inside the callback of an array method, before the callback of another method than `reduce`, in a class inside a function, or in a function that is not checked. Inside a function that is inside a checked one, a comment is read where a call of `assert(...)`, `invariant(...)` or `decreases(...)` could stand, and is an error where that function is unsupported, as in a method or with `--isolated`, and where nothing calls that function. Before a closing brace or a `case`, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements or a `switch`. A comment at the end of an object, a class or the body of a callback is an error, and so is one before the first `case` of a `switch`, and one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. That holds also after the braces of a `case` that end with one of them, as in `case 1: { n = 1; break; }`. An `@assert`, `@lemma` or `@invariant` comment, or a call of `assert(...)`, `invariant(...)` or a lemma, is an error with `Nothing gets to this` at any place that the code before it always leaves: after an `if` whose two branches leave, after a `try` whose block and `catch` leave, after a `switch` with a `default` whose last `case` leaves and that has no `break`, and in a block after one of these. Only the form of the code decides this. A condition that is never true, a loop that never ends and a function that nothing reachable calls get no message. A comment before a branch without braces is an error when the branch is a `let`, `const`, function or class declaration, when it shares the line of the `if`, `else` or loop head, and before the statement of a label. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
+## Name a property with a specification
+
+Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas. In isolated JavaScript, a top-level function declaration can call a specification from the same file in its contract.
+
+```ts
+/** @spec */
+function nonnegative(n: bigint): boolean {
+  return n >= 0n;
+}
+
+/** @ensures nonnegative(result) */
+export function square(n: bigint): bigint {
+  return n * n;
+}
+```
+
+Give the function one return expression defined for all inputs. It can call earlier specifications. Recursive specifications, executable calls to specifications and `@trusted` specifications are rejected. As with a lemma, the original function remains in the source and TypeScript may flag it as unused.
+
 ## State and use a lemma
 
 A lemma is a fact with a proof of its own. Use one where the solver does not find a proof alone, which the report shows as `Inconclusive solver result`. Save this as `spread.js`. Without the comment in `spread`, the check of its guarantee is inconclusive: that each element is at most its right neighbor does not directly say that the first is at most the last.
@@ -396,6 +401,17 @@ vsc build --checked-exports --outDir checked discount.js
 ```
 
 The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.
+
+To generate Node tests for the [trusted functions](contracts.md) that a TypeScript or JavaScript module exports, give the build a new `.mjs` file name. Only run generated tests for code you trust to execute.
+
+```sh
+vsc build --checked-exports --gen-tests contracts.test.mjs --outDir checked conversions.ts
+node --test contracts.test.mjs
+```
+
+The build leaves an existing test file alone and reports an error. The test imports the checked copy. For each trusted export it tries a fixed set of sample inputs, including `NaN`, `-0`, fractions, empty strings and invalid dates where the type allows them. It tries corresponding samples together and up to 256 combinations. It discards inputs that fail the entry checks. If none qualify, Node marks the test skipped. Otherwise, a thrown error or failed result check fails the test and prints the arguments. Add cases of your own for rare preconditions.
+
+For a trusted Date factory marked `@fresh`, the test calls it twice with the same inputs. It rejects a result that is an argument, a value returned by a sampled callback or the same Date as the other result. A callback parameter that the contract does not mention can have one plain call signature returning a Date, such as `(x: Date) => Date`. The checked copy checks that the argument is a function. The generated test tries callbacks that create a Date and one that returns its Date argument, and tries `undefined` for an optional callback. These samples can expose shared objects. They cannot rule out other aliases or references kept elsewhere.
 
 An exported function in the copy checks each call in this order:
 

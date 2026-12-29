@@ -103,7 +103,8 @@ export function pixels(text: string): number {
 }
 ```
 
-- The argument has the type `string`. A value that can be `null`, `undefined` or of another type needs a test first.
+- A parser takes a string. For `Number(x)` with an unknown argument, a saved test such as `const t = typeof x; if (t === 'string') return Number(x);` can prove that the conversion cannot throw. VerifyScript checks the value of `x` at the conversion, even if it changed after the test.
+- To store the result in a `uint8`, check `Number.isInteger(value) && value >= 0 && value <= 255`.
 - A contract cannot call these functions. State what the code does with the number instead.
 
 ## Dates
