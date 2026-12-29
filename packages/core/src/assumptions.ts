@@ -35,7 +35,14 @@ export function numericAssumptions(policy: Signature['policy']): NumericAssumpti
 /** Conservative inventory of inputs to a successful proof, including transitive dependencies. */
 export interface Assumptions extends Location, NumericAssumptions {
   /** Additional runtime accuracy assumption for Math.sin and Math.cos, with input in radians. */
-  smallAngleTrig?: { implementation: string; maxAbsInput: number; maxAbsError: number };
+  smallAngleTrig?: {
+    /** Runtime and version named by the caller. */
+    implementation: string;
+    /** Largest absolute argument in radians covered by the assumption. */
+    maxAbsInput: number;
+    /** Maximum absolute error relative to the real sine or cosine. */
+    maxAbsError: number;
+  };
   /** Verified function or method. */
   name: string;
   /** Whole-module analysis or an isolated JavaScript projection. */
