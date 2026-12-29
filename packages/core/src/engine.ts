@@ -3184,6 +3184,8 @@ class Execution {
           // Avoid bit-blasting a complete binary64 product for a sign check.
           if (e.op === '<=' || e.op === '>=') {
             const [lower, upper] = e.op === '<=' ? [a, b] : [b, a];
+            if (fp.magnifies(upper.z, lower.z)) return bool(lower.z.ge(0).or(lower.z.isInf()));
+            if (fp.magnifies(lower.z, upper.z)) return bool(upper.z.le(0).or(upper.z.isInf()));
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
             if (upper.nonnegativeOrNaN && lower.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
               return bool(fp.classify('isNaN', upper).not());
@@ -3269,7 +3271,7 @@ class Execution {
             }
           }
           if (result && e.op === '/' && !a.integer && !this.quantifierDepth && floatingLiteral(e.left) === undefined) {
-            const divisor = floatingLiteral(e.right);
+            const divisor = floatingLiteral(e.right) ?? fp.constantFactor(b.z);
             if (divisor !== undefined && Number.isFinite(divisor) && divisor >= 1) {
               // See integerQuotient. Date fields are safe integers or NaN.
               if (a.whole && Number.isSafeInteger(divisor) && a.whole.limit <= Number.MAX_SAFE_INTEGER)

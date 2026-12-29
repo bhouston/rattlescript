@@ -457,6 +457,47 @@ export function hue2rgb(p, q, t) {
   }
 });
 
+test('a positive scale can be a chain or a rounded product of constants', async () => {
+  const file = join(directory, 'power.js');
+  const code = `export class PointLight {
+  constructor() { this.intensity = 1; }
+  /** @ensures implies(this.intensity >= 0, result >= this.intensity)
+   * @ensures implies(this.intensity <= 0, result <= this.intensity) */
+  get power() { return this.intensity * 4 * Math.PI; }
+  /** @param {number} power
+   * @ensures implies(power >= 0, 0 <= this.intensity && this.intensity <= power) */
+  set power(power) { this.intensity = power / (4 * Math.PI); }
+}`;
+  const run = async (source: string) => {
+    writeFileSync(file, source);
+    return verify([file], { isolated: true, numericMode: 'float64', queryResourceLimit: 300_000 });
+  };
+  expect((await run(code)).verified).toHaveLength(2);
+  expect((await run(code.replace('* 4 * Math.PI', '* (Math.PI * 4)'))).verified).toHaveLength(2);
+  const wrong = code.replace('* 4 * Math.PI', '* 0.25').replace('/ (4 * Math.PI)', '/ (0.25 * 2)');
+  expect((await run(wrong)).verified).toEqual([]);
+});
+
+test('comparison with a scaled value preserves both infinities, zeros, NaN and subnormals', async () => {
+  const file = join(directory, 'scale.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === (x >= 0 || x === -Infinity) */
+export function larger(x:number): boolean {return 2 * x >= x;}
+/** @ensures result === (x <= 0 || x === Infinity) */
+export function smaller(x:number): boolean {return x * 2 <= x;}
+/** @requires x === -Number.MIN_VALUE
+ * @ensures result === false */
+export function subnormal(x:number): boolean {return x * 1.25 >= x;}
+/** @requires x === 0
+ * @ensures result */
+export function overflow(x:number): boolean {return x * (Number.MAX_VALUE * 2) >= x;}`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.verified).toEqual(['larger', 'smaller']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
 test('an isolated field of view and exponential interpolation use their input guards', async () => {
   const file = join(directory, 'interpolation.js');
   const fov = `class Lens {
