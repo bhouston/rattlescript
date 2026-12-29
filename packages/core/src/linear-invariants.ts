@@ -56,7 +56,9 @@ function steps(body: Stmt[], scope: Scope): Map<string, Step> {
 }
 
 /** Candidate range of literal steps. Walk backwards so continue discards the remaining steps. */
-function stepBounds(body: Stmt[], name: string, low = 0n, high = 0n): [bigint, bigint] | undefined {
+function stepBounds(body: Stmt[], name: string, min = 0n, max = 0n): [bigint, bigint] | undefined {
+  let low = min;
+  let high = max;
   for (const s of body.toReversed()) {
     if (s.kind === 'continue') low = high = 0n;
     else if (s.kind === 'if') {
