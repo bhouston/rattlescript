@@ -110,6 +110,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { isGlobal, namesOf } from './scopes.js';
@@ -634,6 +635,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
   if (updated) return updated;
+  const matched = matchRead(lowering, node, scope);
+  if (matched) return matched;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
@@ -1274,6 +1277,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
+  ...matchReads(lowering, node, scope),
   ...withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope)),
   ...afterStatement(lowering, node),
 ];
@@ -1343,6 +1347,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  // `matchReads` has lowered `it.next();`.
+  if (update && lowering.matches.has(unwrap(update))) return [];
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);

@@ -24,6 +24,7 @@ import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { heldRecord } from './generic-fields.js';
+import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import {
   chained,
@@ -80,6 +81,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
+    const matches = !ghost && matchLocal(lowering, d, scope);
+    if (matches) return matches;
     const note = d.type ?? ts.getJSDocType(d);
     const record =
       !ghost &&

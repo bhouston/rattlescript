@@ -70,6 +70,10 @@ export type StringMethod =
   | 'toUpperCase'
   | 'test'
   | 'search'
+  // The text of the first match of a pattern without ^ and $ that is never empty, or '' without a match, and the text
+  // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
+  | 'match'
+  | 'afterMatch'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String'
   | 'encodeURIComponent';

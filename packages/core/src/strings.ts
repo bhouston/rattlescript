@@ -353,6 +353,10 @@ export function stringOperation(
       const { found, before } = firstMatch(ctx, s, regex!, define);
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
+    case 'match':
+      return str(firstMatch(ctx, s, regex!, define).match);
+    case 'afterMatch':
+      return str(firstMatch(ctx, s, regex!, define).after);
     case 'toFixed':
       throw new Error('The engine evaluates numeric formatting');
     case 'test':
