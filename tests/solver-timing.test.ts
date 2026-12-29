@@ -628,3 +628,72 @@ export function wrongNegative(n:number):number {
   const report = await verify([file], { queryResourceLimit: 300_000 });
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
+
+test('compare Date and numeric inputs through a trusted conversion with a single guard (#393)', async () => {
+  const file = join(directory, 'date-order.ts');
+  const conversion = `type Arg = Date | number | string;
+/** @trusted
+ * @fresh
+ * @ensures implies(d instanceof Date, Object.is(+result, +d))
+ * @ensures implies(typeof d === 'number', Object.is(+result, +new Date(d))) */
+export function toDate(d:Arg):Date {return new Date(d);}
+`;
+  const both = "typeof a !== 'string' && typeof b !== 'string'";
+  const numbers = "typeof a === 'number' && typeof b === 'number'";
+  const difference = '+new Date(a) - +new Date(b)';
+  const code = ['asc', 'desc']
+    .map((name, i) => {
+      const less = i ? 1 : -1;
+      const order = `${difference} < 0 ? result === ${less} : ${difference} > 0 ? result === ${-less} : Object.is(result, ${difference})`;
+      return `/** @ensures implies(${both}, ${order}) */
+export function ${name}(a:Arg,b:Arg):number {
+  const diff = +toDate(a) - +toDate(b);
+  if(diff < 0) return ${less};
+  if(diff > 0) return ${-less};
+  return diff;
+}`;
+    })
+    .join('\n');
+  const relations = ['<', '>', '===']
+    .map(
+      (op, i) => `/** @ensures implies(${both}, result === (+new Date(a) ${op} +new Date(b))) */
+export function compare${i}(a:Arg,b:Arg):boolean {return +toDate(a) ${op} +toDate(b);}`,
+    )
+    .join('\n');
+  writeFileSync(
+    file,
+    conversion +
+      code +
+      '\n' +
+      relations +
+      `
+/** @ensures implies(${both}, Object.is(result,${difference})) */
+export function diff(a:Arg,b:Arg):number {return +toDate(a) - +toDate(b);}`,
+  );
+  const check = () => verify([file], { queryResourceLimit: 300_000 });
+  expect((await check()).verified).toEqual(['asc', 'desc', 'compare0', 'compare1', 'compare2', 'diff']);
+  writeFileSync(file, conversion + code.replaceAll(both, numbers));
+  expect((await check()).verified).toEqual(['asc', 'desc']);
+  writeFileSync(
+    file,
+    conversion +
+      code.replaceAll('/** @ensures', `/** @requires ${numbers}\n * @ensures`).replaceAll('return diff;', 'return 0;'),
+  );
+  expect((await check()).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('different exact Date differences can round to the same binary64', async () => {
+  const file = join(directory, 'rounded-dates.ts');
+  writeFileSync(
+    file,
+    `/** @requires +a === 8640000000000000 && +b === -8640000000000000 && +c === -8639999999999999
+ * @ensures result */
+export function coincide(a:Date,b:Date,c:Date):boolean {return Object.is(+a - +b, +a - +c);}
+/** @requires +a === 8640000000000000 && +b === -8640000000000000 && +c === -8639999999999999
+ * @ensures !result */
+export function wrong(a:Date,b:Date,c:Date):boolean {return Object.is(+a - +b, +a - +c);}`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['coincide']);
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
