@@ -2,12 +2,12 @@ const clidoc = require('@clidoc/docusaurus');
 
 function codeTheme(dark) {
   return {
-    plain: { color: dark ? '#faf9f5' : '#141413', backgroundColor: dark ? '#2c2b28' : '#f0eee6' },
+    plain: { color: dark ? '#f9faff' : '#14162b', backgroundColor: dark ? '#212642' : '#edeffb' },
     styles: [
-      { types: ['comment', 'prolog'], style: { color: dark ? '#b0aea5' : '#68665f' } },
-      { types: ['keyword', 'boolean', 'number'], style: { color: dark ? '#f19b7e' : '#993f24' } },
-      { types: ['function', 'class-name', 'builtin'], style: { color: dark ? '#6a9bcc' : '#315f88' } },
-      { types: ['string', 'attr-value'], style: { color: dark ? '#a4bb87' : '#4a6132' } },
+      { types: ['comment', 'prolog'], style: { color: dark ? '#aeb8d7' : '#59617b' } },
+      { types: ['keyword', 'boolean', 'number'], style: { color: dark ? '#b6afff' : '#5648bd' } },
+      { types: ['function', 'class-name', 'builtin'], style: { color: dark ? '#85baff' : '#2558b3' } },
+      { types: ['string', 'attr-value'], style: { color: dark ? '#83dbd3' : '#10685f' } },
     ],
   };
 }

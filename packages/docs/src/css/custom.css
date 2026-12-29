@@ -1,48 +1,52 @@
-/* Warm palette, with higher-contrast variants for text on light surfaces. */
+/* Violet accents and blue links on cool neutral surfaces. */
 :root {
-  --verify-ink: #141413;
-  --verify-paper: #faf9f5;
-  --verify-clay: #d97757;
-  --verify-glow: #d977571c;
-  --ifm-color-primary: #993f24;
-  --ifm-color-primary-dark: #893820;
-  --ifm-color-primary-darker: #82351f;
-  --ifm-color-primary-darkest: #6b2c19;
-  --ifm-color-primary-light: #a84528;
-  --ifm-color-primary-lighter: #b04929;
-  --ifm-color-primary-lightest: #c7522f;
+  --verify-ink: #14162b;
+  --verify-paper: #f9faff;
+  --verify-violet: #7042c4;
+  --verify-blue: #285ac8;
+  --verify-gradient: linear-gradient(115deg, var(--verify-violet), var(--verify-blue));
+  --ifm-color-primary: #5648bd;
+  --ifm-color-primary-dark: #493bac;
+  --ifm-color-primary-darker: #4436a1;
+  --ifm-color-primary-darkest: #392d87;
+  --ifm-color-primary-light: #6455cc;
+  --ifm-color-primary-lighter: #6e60d4;
+  --ifm-color-primary-lightest: #8175e3;
   --ifm-background-color: var(--verify-paper);
-  --ifm-background-surface-color: #fffefa;
+  --ifm-background-surface-color: #ffffff;
   --ifm-font-color-base: var(--verify-ink);
+  --ifm-link-color: var(--verify-blue);
+  --ifm-link-hover-color: var(--verify-violet);
   --ifm-heading-color: var(--ifm-font-color-base);
   --ifm-font-family-base: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ifm-code-font-size: 0.92rem;
-  --ifm-color-emphasis-300: #e8e6dc;
-  --ifm-color-emphasis-600: #68665f;
-  --ifm-pre-background: #f0eee6;
+  --ifm-color-emphasis-300: #dfe3f3;
+  --ifm-color-emphasis-600: #59617b;
+  --ifm-pre-background: #edeffb;
   --ifm-navbar-background-color: var(--ifm-background-color);
   --ifm-menu-color: var(--ifm-font-color-base);
   --ifm-toc-link-color: var(--ifm-font-color-base);
   --ifm-code-background: var(--ifm-pre-background);
-  --docusaurus-highlighted-code-line-bg: #fbe6dc;
+  --docusaurus-highlighted-code-line-bg: #dedfff;
 }
 
 html[data-theme='dark'] {
-  --verify-glow: #d9775714;
-  --ifm-color-primary: #f19b7e;
-  --ifm-color-primary-dark: #e98c6d;
-  --ifm-color-primary-darker: #e48363;
-  --ifm-color-primary-darkest: var(--verify-clay);
-  --ifm-color-primary-light: #f6aa91;
-  --ifm-color-primary-lighter: #f8b39c;
-  --ifm-color-primary-lightest: #fbcab9;
+  --verify-violet: #c8aaff;
+  --verify-blue: #8fbaff;
+  --ifm-color-primary: #b6afff;
+  --ifm-color-primary-dark: #a79dfb;
+  --ifm-color-primary-darker: #9f95f5;
+  --ifm-color-primary-darkest: #8982ee;
+  --ifm-color-primary-light: #c4bfff;
+  --ifm-color-primary-lighter: #cecaff;
+  --ifm-color-primary-lightest: #e2dfff;
   --ifm-background-color: var(--verify-ink);
-  --ifm-background-surface-color: #21211f;
+  --ifm-background-surface-color: #1b1e37;
   --ifm-font-color-base: var(--verify-paper);
-  --ifm-color-emphasis-300: #45443e;
-  --ifm-color-emphasis-600: #b0aea5;
-  --ifm-pre-background: #2c2b28;
-  --docusaurus-highlighted-code-line-bg: #4a2f25;
+  --ifm-color-emphasis-300: #373c60;
+  --ifm-color-emphasis-600: #aeb8d7;
+  --ifm-pre-background: #212642;
+  --docusaurus-highlighted-code-line-bg: #353866;
 }
 
 .navbar {
@@ -51,15 +55,13 @@ html[data-theme='dark'] {
 }
 
 .button.button--primary:not(.button--outline) {
-  --ifm-button-background-color: var(--verify-clay);
-  --ifm-button-border-color: var(--verify-clay);
-  --ifm-button-color: var(--verify-ink);
+  background: var(--verify-gradient);
+  border-color: transparent;
+  color: var(--ifm-background-color);
 }
 
 .button.button--primary:not(.button--outline):hover {
-  --ifm-button-background-color: #e68a6b;
-  --ifm-button-border-color: #e68a6b;
-  color: var(--verify-ink);
+  background: var(--verify-violet);
 }
 
 .button.button--outline:hover {
@@ -69,4 +71,6 @@ html[data-theme='dark'] {
 .footer {
   background: var(--verify-ink);
   color: var(--verify-paper);
+  --ifm-footer-link-color: #c3cbff;
+  --ifm-footer-link-hover-color: #ffffff;
 }

@@ -38,6 +38,15 @@
   color: var(--ifm-color-primary);
   font-style: normal;
 }
+@supports (background-clip: text) {
+  @media screen and (forced-colors: none) {
+    .hero em {
+      background: var(--verify-gradient);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+}
 .lead {
   font-size: 1.2rem;
 }
@@ -67,9 +76,9 @@
 }
 .terminal {
   margin-bottom: 0.75rem;
-  background: #141413;
-  border: 1px solid #45443e;
-  color: #faf9f5;
+  background: var(--verify-ink);
+  border: 1px solid #373c60;
+  color: var(--verify-paper);
   font-size: 0.82rem;
   white-space: pre-wrap;
 }
@@ -78,10 +87,10 @@
   white-space: inherit;
 }
 .prompt {
-  color: #b0aea5;
+  color: #aeb8d7;
 }
 .fail {
-  color: #f19b7e;
+  color: #ffadbf;
 }
 
 .columns {
