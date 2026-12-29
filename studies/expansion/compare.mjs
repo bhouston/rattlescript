@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -23,14 +24,14 @@ else if (manager?.startsWith('yarn@'))
   run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
 else if (manager) run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 
-if (strip) {
-  const source = readFileSync(join(cwd, strip.source), 'utf8');
-  writeFileSync(join(cwd, strip.output), stripTypeScriptTypes(source));
+for (const { source: input, output } of strip ?? []) {
+  const source = readFileSync(join(cwd, input), 'utf8');
+  writeFileSync(join(cwd, output), stripTypeScriptTypes(source));
 }
 
 mkdirSync('study-results', { recursive: true });
-function verify(label) {
-  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
+function verify(label, params = args) {
+  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 50 * 1024 * 1024,
@@ -46,6 +47,20 @@ function verify(label) {
 
 if (projects[name].proofs) {
   checkInventory(cwd, projects[name], verify('fork'));
+  // These supplementary checks omit the return statement. Keep their
+  // results separate from the count of directly verified functions.
+  if (name === 'gl-matrix') {
+    run(process.execPath, [
+      '--permission',
+      '--allow-fs-read=src',
+      '--allow-fs-read=verification',
+      '--allow-fs-write=verification/writes.ts',
+      'verification/writes.mjs',
+    ]);
+    const writes = verify('writes', ['verification/writes.ts']);
+    deepStrictEqual(writes.diagnostics, []);
+    deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
+  }
 } else {
   const baseline = verify('baseline');
   run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);

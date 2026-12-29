@@ -37,7 +37,9 @@ export function checkInventory(cwd, project, report) {
   const contracts = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
   const proofs = contracts.map((s) => {
     const path = relative(cwd, s.file);
-    const source = project.strip?.output === path ? project.strip.source : path;
+    let source = project.strip?.find((file) => file.output === path)?.source ?? path;
+    // Class checks may report the virtual JavaScript module for a TS file.
+    if (!files.has(join(cwd, source)) && source.endsWith('.ts.js')) source = source.slice(0, -3);
     if (!files.has(join(cwd, source))) throw new Error('Proof outside production inventory ' + path);
     return source + '#' + s.name;
   });
