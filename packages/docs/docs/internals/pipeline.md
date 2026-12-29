@@ -124,6 +124,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 - Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method.
 - `attempt` joins these paths for the `catch` and the `finally` block. At the root of a method, the class invariants must hold on each of them.
 
+**Async generators.** The `ensures` clauses of a generator describe each value that it yields. A `yield` leaves the function on a path of its own, like a return, but no `finally` runs on it. The other path goes on, and `yields` in `frontend.ts` splits it into the next step, a throw and a return for a consumer that stops. A return ends the body and has nothing to check. `forAwait` in `lower-loops.ts` saves the arguments of the call before the loop and calls the generator once for each value. The engine takes such a call by its contract, never by its body.
+
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
@@ -157,9 +159,11 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
+A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and with each other. A quotient of two integers is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
+
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 
-**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs.
+**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs. The check that some input satisfies the preconditions tries simple inputs, such as 1 for each number. It can also set the calls of a function without an exact model, such as `Math.tan`, to 1, because the solver may choose their value.
 
 ## 6. Report or compile
 

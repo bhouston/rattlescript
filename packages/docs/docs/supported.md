@@ -98,7 +98,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `throw`                             | Supported   | With a [standard error class](supported/statements.md#functions-that-throw)                                                                               |
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](supported/statements.md#try-catch-and-finally).                                                                             |
 | `async` and `await`                 | Partial     | [Async functions](supported/async.md), with [`Promise.all`](supported/async.md#promiseall)                                                                |
-| Generators                          | Unsupported | Checked functions [return one value](supported/functions.md).                                                                                             |
+| Generators                          | Partial     | [Async generators](supported/async.md#async-generators) of scalars that a `for await` loop reads. Others are unsupported.                                 |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](supported/statements.md#variables-declared-with-var)                                                    |
 | Locals without an initial value     | Supported   | [Scalars](supported/statements.md#locals-without-an-initial-value)                                                                                        |
 | Module-level `let`                  | Unsupported | Use a module-level [constant](supported/statements.md), except for [arrow functions](supported/functions.md#let-arrows).                                  |

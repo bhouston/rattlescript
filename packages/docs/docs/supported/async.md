@@ -41,7 +41,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
 - Rejected are a local promise that escapes or is left unobserved, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
 - Loops need a measure as in any function. VerifyScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
-- Not checked: async functions inside a function, async generators, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
+- Not checked: async functions inside a function, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
 - [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
 ## Bounded async iteration
@@ -66,7 +66,49 @@ export async function collect(events: AsyncIterable<bigint>): Promise<bigint> {
 
 Each request can reject, finish or yield any scalar of the declared type. Each wait forgets shared fields and elements, including the first request and the one that reports completion. A `continue` requests another value. A `break` or early return can await cleanup and see another rejection. As with direct awaits, progress assumes that each awaited operation eventually settles.
 
-This checks the consumer alone. Calls to a function taking an iterator, a nested async reconnect handler and the body of an async generator such as `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md) remain unsupported.
+This checks the consumer alone. Calls to a function taking an iterator and a nested async reconnect handler are unsupported.
+
+## Async generators
+
+A top-level `async function*` can supply such a loop. Its `@ensures` describes each value that it yields, and `result` is that value. The loop calls it directly and learns the guarantee about each value.
+
+```ts
+/** @requires first > 0n
+ * @ensures result >= first */
+export async function* steps(first: bigint): AsyncGenerator<bigint> {
+  yield first;
+  yield first + 1n;
+}
+
+/** @ensures result >= 0n */
+export async function sum(): Promise<bigint> {
+  let total = 0n;
+  let left = 3n;
+  /** @invariant total >= 0n && left >= 0n
+   * @decreases left */
+  for await (const step of steps(1n)) {
+    left--;
+    total += step;
+    if (left <= 0n) break;
+  }
+  return total;
+}
+```
+
+- Every `yield` must meet the `@ensures`, also one in a `finally` or a `catch`. A `finally` cannot take back a value that the consumer has.
+- After a `yield`, the consumer can ask for the next value, stop, which runs each `finally` around the `yield`, or throw an error there. All three are checked.
+- The loop evaluates the arguments once, before the first step, and they must meet the `@requires`.
+- The consumer learns nothing about the number or the order of the values, and nothing when the generator ends. It needs its own bound. Each step can reject, and so can the cleanup after a `break` or a `return`.
+- Each step and the cleanup forget shared fields and elements of the consumer.
+
+**Termination.** Every loop of the generator needs a measure, so a generator that never ends is rejected. The proof assumes that each promise that the generator awaits settles. Then each step and the cleanup settle too. A pending promise can block the consumer forever, whatever its bound is.
+
+**Limits.**
+
+- The result type is `AsyncGenerator<T>`, `AsyncIterableIterator<T>` or `AsyncIterable<T>`, where `T` is `number`, `bigint`, `boolean` or `string`. A parameter can only be a number, a bigint, a boolean or a string. So the body of `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md), which reads a stream, is unsupported.
+- `yield x;` is a statement of its own. The value of a `yield`, `yield*` and `return x` are rejected.
+- Only `for await (const x of steps(...))` can call a generator. A generator in a local, as an argument or in a method of a class is rejected, and so is a call of `next`.
+- Generators without `async`, inside a function, in a class, with `@trusted` or with type parameters are rejected.
 
 ## Promise.all
 
