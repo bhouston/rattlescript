@@ -236,6 +236,8 @@ function always(node: ts.Node, within: ts.Node): boolean {
     const { parent } = at;
     const calculates =
       wrapper(parent) ||
+      // The walk visits both arms independently and intersects the fields guaranteed by them.
+      ts.isConditionalExpression(parent) ||
       ts.isExpressionStatement(parent) ||
       ts.isReturnStatement(parent) ||
       (ts.isBinaryExpression(parent) &&
@@ -903,6 +905,8 @@ function walk(
   let body: ts.Node | undefined;
   /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
   let checked = false;
+  /** The unmodified parameter of a setter called with a value known to be present. */
+  let setterValue: ts.Symbol | undefined;
   const invariant = chain.some((at) => ts.isClassDeclaration(at) && classInvariants(at).length > 0);
   /** Whether a member has a contract, or has to keep the invariant of its class. */
   const isChecked = (code: ts.Node) =>
@@ -1379,7 +1383,12 @@ function walk(
       : value;
 
   /** Run code with its arguments. */
-  function run({ code, self, guess, also, weak, bound }: Run, given: (Known | undefined)[], sure = false): void {
+  function run(
+    { code, self, guess, also, weak, bound }: Run,
+    given: (Known | undefined)[],
+    sure = false,
+    present?: ts.Symbol,
+  ): void {
     if (!set || found) return;
     const args = bound ? [...bound, ...given] : given;
     if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }) }, args));
@@ -1409,6 +1418,7 @@ function walk(
       self,
       sure,
       guess,
+      !!present,
       checked,
     ].join();
     // A recursive call may see different arguments or captured values. A
@@ -1435,7 +1445,8 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked] as const;
+    const outer = [exits, breaks, body, checked, setterValue] as const;
+    setterValue = present;
     checked ||= isChecked(code);
     body = sure ? code.body : undefined;
     exits = [];
@@ -1456,7 +1467,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked] = outer;
+    [exits, breaks, body, checked, setterValue] = outer;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
     if (key === undefined) running.delete(code);
@@ -1510,9 +1521,29 @@ function walk(
         if ((holds ? unequal : equal).includes(kind) && !(strict && field && hidden.has(field)))
           assume(left, true, self);
       }
+      // A field read before its first store can still be undefined despite its declared type.
+      // Comparing two such reads (including a saved local) cannot establish either one.
+      if (missingField(right, self) !== undefined) return;
       const other = nilOf(checker.getTypeAtLocation(right));
-      if ((holds ? equal : unequal).includes(kind) && strict && !other.undefined && !other.null)
+      if ((holds ? equal : unequal).includes(kind) && strict && !other.undefined && !other.null) {
         assume(left, true, self);
+        // If the setter returns here because the field already equals its argument,
+        // this path supplies the field just as surely as the assignment on the other path.
+        if (
+          setterValue &&
+          self &&
+          field &&
+          ts.isIfStatement(node.parent) &&
+          node.parent.parent === body &&
+          ts.isPropertyAccessExpression(left) &&
+          left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          left.name.text === field &&
+          !isGetter(field) &&
+          ts.isIdentifier(right) &&
+          symbolOf(right) === setterValue
+        )
+          set?.add(certainly(field));
+      }
     }
   }
 
@@ -1700,8 +1731,25 @@ function walk(
         parent.left === target &&
         surely(parent) &&
         (above > 0 || isThis(node.expression));
-      if (m && ts.isSetAccessorDeclaration(m) && hasBody(m)) run({ code: m, self: true }, [value], exact);
-      else if (!ts.isBinaryExpression(parent) || parent.left !== target || !hides(key, parent.right)) {
+      if (m && ts.isSetAccessorDeclaration(m) && hasBody(m)) {
+        const input = exact && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right;
+        const source = input && ts.isIdentifier(input) && symbolOf(input);
+        const param = source && source.valueDeclaration;
+        const present =
+          input &&
+          (ts.isNumericLiteral(input) ||
+            (param &&
+              ts.isParameter(param) &&
+              ts.isConstructorDeclaration(param.parent) &&
+              param.parent.body === body &&
+              !param.questionToken &&
+              !param.initializer &&
+              !!(checker.getTypeOfSymbol(source).flags & ts.TypeFlags.NumberLike) &&
+              isFixed(source, checker)));
+        const name = m.parameters.at(0)?.name;
+        const argument = present && name && ts.isIdentifier(name) && symbolOf(name);
+        run({ code: m, self: true }, [value], exact, argument && isFixed(argument, checker) ? argument : undefined);
+      } else if (!ts.isBinaryExpression(parent) || parent.left !== target || !hides(key, parent.right)) {
         set?.add(key);
         if (exact) set?.add(certainly(key));
         replaced.add(key);
