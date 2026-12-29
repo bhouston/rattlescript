@@ -119,8 +119,27 @@ export function parsed(
 /** `const order = Schema.parse(input)`, `const { total } = Schema.parse(input)` and the same with the other methods. */
 export function parsedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   let node = d.initializer!;
-  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  // These wrappers have no runtime effect. Retain the original schema,
+  // including nullability, even under a non-null assertion.
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAssertionExpression(node)
+  )
+    node = node.expression;
   if (!isParse(node, lowering.checker)) return;
+  for (let at: ts.Node = node; at !== d.initializer; at = at.parent) {
+    const outer = at.parent;
+    if (
+      ts.isAssertionExpression(outer) &&
+      !lowering.checker.isTypeAssignableTo(
+        lowering.checker.getTypeAtLocation(node),
+        lowering.checker.getTypeAtLocation(outer),
+      )
+    )
+      fail(outer, 'A type assertion cannot narrow a parse result. Check the parsed fields first');
+  }
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, 'Store the result of a parse in a const');
   if (!ts.isIdentifier(d.name)) {
