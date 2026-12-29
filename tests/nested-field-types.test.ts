@@ -810,3 +810,13 @@ test.each([true, false])('checks stores into an inline record field, isolated: %
 test('an unrelated store does not invalidate a read from an inline record field', async () => {
   expect(await check(inlinePoint('const q = this.p; q.y = "a";'))).toEqual({ verified: ['C.f'], messages: [] });
 });
+
+test.each([true, false])('keeps float64 on inline record fields, isolated: %s', async (isolated) => {
+  const code = (store: string) => inlinePoint(store).replace('x: number', 'x: float64');
+  expect(await check(code('this.p.x = 0.5;'), isolated)).toEqual({ verified: ['C.f'], messages: [] });
+  const bad = await check(code('const q = this.p; q.x = "bad";'), isolated);
+  expect(bad.verified).not.toContain('C.f');
+  expect(bad.messages.join()).toContain('Field p.x is given a value of another type');
+  const wrong = code('').replace('result <= 0 || result > 0 || Number.isNaN(result)', 'result === 1');
+  expect((await check(wrong, isolated)).messages).toContain('Postcondition failed');
+});

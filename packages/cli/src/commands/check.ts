@@ -131,7 +131,7 @@ export const command = defineCommand({
         return;
       }
       const report = await verifyWithLoopProof(files[0]!, proof, options);
-      printReport({ ...report, ...rest }, json, github);
+      printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
       if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
       return;
     }
@@ -140,7 +140,7 @@ export const command = defineCommand({
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport({ ...report, ...rest }, json, github);
+      printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
       if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
       return;
     }
@@ -148,7 +148,7 @@ export const command = defineCommand({
       const report = await verifyWithClauseCoverage(files, options);
       const required = report.clauses.filter((clause) => !['assumed', 'trusted'].includes(clause.status));
       const missing = required.filter((clause) => clause.status !== 'proved');
-      printReport({ ...report, ...rest }, json, github);
+      printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
       if (!json) {
         for (const item of report.clauses)
           console.log(
@@ -168,7 +168,7 @@ export const command = defineCommand({
           ? reviewContracts
           : verify;
     const report = await run(files, options);
-    printReport({ ...report, ...rest }, args.evidence || args.assumptions || json, github);
+    printReport({ ...report, ...rest }, args.evidence || args.assumptions || json, github, options.warnNumberTypes);
     if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
   },
 });

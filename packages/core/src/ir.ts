@@ -810,8 +810,11 @@ export interface Report {
     /** Number of functions and class members with a contract. */
     contracts: number;
   }[];
-  /** With `warnNumberTypes`, the numbers without a numeric type. They change neither `verified` nor `diagnostics`. */
-  warnings?: Diagnostic[];
+  /** JSDoc tag formatting and, with `warnNumberTypes`, unrefined numbers. Warnings do not fail verification. */
+  warnings?: (Diagnostic & {
+    /** Original JSDoc tag name without the leading at sign, when applicable. */
+    tag?: string;
+  })[];
 }
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];

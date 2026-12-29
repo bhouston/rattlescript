@@ -1692,3 +1692,20 @@ test('transparent wrappers around a parse preserve only the schema facts', async
   );
   expect(narrow.messages.join(' ')).toContain('cannot narrow a parse result');
 });
+
+test('a conditional parse of nullable arrays needs a separate name in each branch', async () => {
+  const source = (body: string) => `import { z } from 'zod';
+const S = z.object({ x: z.number() });
+const A = z.array(S).nullable();
+const B = z.array(S).nullable();
+/** @ensures true */
+export function f(c: boolean, x: unknown): boolean { ${body} }`;
+  const { messages } = await check(source('const l = c ? (A.parse(x)) : B.parse(x); return l !== null;'));
+  expect(messages).toEqual([
+    'Store each parse result in a const inside its own branch before using the nullable array',
+  ]);
+  const good = await check(
+    source('if (c) { const a = A.parse(x); return a !== null; } const b = B.parse(x); return b !== null;'),
+  );
+  expect(good.verified).toEqual(['f']);
+});

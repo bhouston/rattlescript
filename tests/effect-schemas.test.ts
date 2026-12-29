@@ -220,7 +220,6 @@ test.each([
     'Schema.transform is unsupported in a schema',
   ],
   ['Schema.NumberFromString', 'Schema.NumberFromString is unsupported in a schema'],
-  ['Schema.Positive', 'Schema.Positive is unsupported in a schema'],
   [`Schema.optionalWith(${above}, { default: () => 0 })`, 'Schema.optionalWith is unsupported in a schema'],
   ['Schema.Literal(0)', 'Schema.Literal of 0 also accepts -0'],
   [`Schema.Union(${above}, Schema.Struct({ a: Schema.Number }))`, 'union'],

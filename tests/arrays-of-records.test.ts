@@ -653,7 +653,7 @@ test.each([
 
 const element = 'Expected an element of an array of objects, or a new object';
 test.each([
-  ['S', 'return xs[0] as S;', 'without as'],
+  ['Wide', 'return xs[0] as Wide;', 'without as'],
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],
   ['readonly S[]', 'return xs.concat(xs);', 'Array method concat is unsupported'],
@@ -1264,4 +1264,36 @@ export function g(xs: readonly Readonly<A>[], ys: readonly Partial<A>[]): number
   const [one, seven] = [1, 7].map((a) => ({ a, b: '' }));
   expect(g([one, seven], [{}, { a: 1 }])).toBe(2);
   expect(() => g([one, seven], [{ a: 1 }, { a: 2 }])).toThrow(/precondition failed/);
+});
+
+test('a repeated type assertion on an element still checks bounds and the postcondition', async () => {
+  const source = (requires: string, value: string) => `/** @requires ${requires}
+ * @ensures result.a === ${value} */
+export function f(xs: readonly S[]): S { return xs[0] as S; }`;
+  const good = await check(source('xs.length > 0', 'xs[0].a'));
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toContain('f');
+  const bad = await check('export function f(xs: readonly S[]): S { return xs[0] as S; }');
+  expect(bad.diagnostics[0]?.message).toContain('Array index out of bounds');
+  expect((await check(source('xs.length > 0', 'xs[0].b'))).diagnostics[0]?.message).toContain('Postcondition failed');
+});
+
+test('choose an optional record parameter before reading a fallback element', async () => {
+  const source = (condition: string) => `/** @requires hit !== undefined || xs.length > 0
+ * @ensures ${condition} */
+export function f(xs: readonly S[], hit?: S): S { return hit ?? xs[0]; }`;
+  const report = await check(source('hit === undefined ? result.a === xs[0].a : result.a === hit.a'));
+  expect(report.diagnostics).toEqual([]);
+  expect((await check(source('result.a === xs[0].a'))).verified).not.toContain('f');
+});
+
+test.each(['number', 'string', 'boolean', 'bigint'])('infer a sliced %s array result', async (type) => {
+  const source = (claim: string) => `/** @ensures ${claim} */
+ export function f(xs: readonly ${type}[]) { return xs.slice(1); }`;
+  const good = await check(source('result.length <= xs.length'));
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toContain('f');
+  expect((await check(source('result.length === xs.length'))).diagnostics[0]?.message).toContain(
+    'Postcondition failed',
+  );
 });

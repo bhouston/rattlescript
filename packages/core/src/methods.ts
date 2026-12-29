@@ -81,7 +81,7 @@ export type ClassRef = {
   name: string;
   hidden?: string;
   element?: ClassRef;
-  record?: ReadonlySet<string>;
+  record?: ReadonlyMap<string, ts.TypeNode>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
   made?: boolean;
@@ -182,19 +182,20 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
-  const record = new Set<string>();
+  const record = new Map<string, ts.TypeNode>();
   for (const field of type.members) {
     if (
       !ts.isPropertySignature(field) ||
       !ts.isIdentifier(field.name) ||
       field.questionToken ||
       field.modifiers?.length ||
-      field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+      !field.type ||
+      (field.type.kind !== ts.SyntaxKind.NumberKeyword && jsdocNumericName(field.type) !== 'float64') ||
       record.has(field.name.text) ||
       field.name.text === '__proto__'
     )
       return;
-    record.add(field.name.text);
+    record.set(field.name.text, field.type);
   }
   return { file: type.getSourceFile(), name: '<record>', record };
 }
@@ -2067,6 +2068,7 @@ export class Methods {
   // The declared type of a field. It must cover every other type that the
   // checked code gives the field, since the field may hold any of them.
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
+    if (type.record) return type.record.get(key);
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = this.initialTypeNode(type, key);
