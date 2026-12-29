@@ -202,27 +202,20 @@ export default function Home() {
 
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Case studies</h2>
-          <div className={styles.columns}>
-            <div>
-              <h3>
-                <Link to="/docs/case-studies/threejs">Verifying Three.js with VerifyScript</Link>
-              </h3>
-              <p>
-                Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
-                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. VerifyScript found it when we wrote a
-                contract for the method.
-              </p>
-            </div>
-            <div>
-              <h3>
-                <Link to="/docs/case-studies/zstdify">Verifying zstdify with VerifyScript</Link>
-              </h3>
-              <p>
-                Ask for a compression dictionary of at most 64 bytes and zstdify could return 256. We verified that the
-                corrected size calculation respects the limit.
-              </p>
-            </div>
-          </div>
+          <ul>
+            <li>
+              <Link to="/docs/case-studies/threejs">Verifying Three.js</Link>
+            </li>
+            <li>
+              <Link to="/docs/case-studies/zstdify">Verifying zstdify</Link>
+            </li>
+            <li>
+              <Link to="/docs/case-studies/lodash">Verifying lodash</Link>
+            </li>
+            <li>
+              <Link to="/docs/case-studies/axios-eventsource">Verifying axios-eventsource</Link>
+            </li>
+          </ul>
           <Link to="/docs/case-studies">All case studies</Link>
         </section>
 
