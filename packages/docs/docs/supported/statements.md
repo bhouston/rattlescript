@@ -23,7 +23,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
 | Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
-| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                                                                                                                      |
+| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and `x ** 2`.                                                                                                                                                        |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
 
@@ -262,7 +262,8 @@ export function latest(): number {
 **Limits.**
 
 - In the initializer of a constant, the operands must come from its own file.
-- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 2` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` with a variable and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
+- In a function, `x ** 2` is a number from 0 to `Infinity`, or NaN for NaN. [Its exact value is unknown](../numbers.md#supported-operations).
 - In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 
 ## Variables declared with `var`

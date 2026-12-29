@@ -12,7 +12,9 @@ function source(text: string) {
   writeFileSync(file, text);
   return file;
 }
-const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
+// An integer token above 2^53 is rejected, so write it with an exponent.
+const literal = (x: number) =>
+  Object.is(x, -0) ? '-0' : Number.isInteger(x) && !Number.isSafeInteger(x) ? x.toExponential() : String(x);
 
 test('integer remainder agrees with JavaScript at sign and safe-integer boundaries', async () => {
   const pairs = [
@@ -192,7 +194,7 @@ test.each([
   60000,
 );
 
-test.each(['x % 2', 'x % 0', 'x % -1', 'x % 1.5', 'x % x', '1 % x', '(x + 0.5) % (x > 0 ? 1 : 2)'])(
+test.each(['x % 0', 'x % -1', 'x % x', '1 % x', '(x + 0.5) % (x > 0 ? 1 : 2)'])(
   'refuses the floating remainder %s',
   async (returned) => {
     const report = await verify([source(remainder(returned, 'true'))]);
@@ -200,11 +202,104 @@ test.each(['x % 2', 'x % 0', 'x % -1', 'x % 1.5', 'x % x', '1 % x', '(x + 0.5) %
     // An int helps unless the other operand is a fraction.
     const hint = /^(?:x|1) % (?:-?\d|x)$/.test(returned) ? '. Declare x as int if it is always whole' : '';
     expect(report.diagnostics[0]?.message).toBe(
-      'Unsupported float64 remainder. Use x % 1 for a fraction or a positive integer literal after rounding to a safe integer' +
-        hint,
+      'Unsupported float64 remainder. Use a positive finite literal as the divisor' + hint,
     );
   },
 );
+
+const divisors = [2, 4, 2 ** 40, 0.5, 0.1, 1.5, 3, 180, 1e6, 2 ** 53 - 1, 1e300, Number.MAX_VALUE, 5e-324, 2 ** -1022];
+const power = (d: number) => d >= 1 && 2 ** Math.round(Math.log2(d)) === d;
+// The model of these is exact. Elsewhere it only knows the range and the sign.
+const exact = (x: number, d: number) => !Number.isFinite(x) || power(d) || Math.abs(x) < 2 * d;
+let state = 1425;
+const random = () => {
+  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+  return state / 2 ** 32;
+};
+const samples = [-0.5, 90, 100, 180, 270, 360, 540, -180, -360, 719.9999999999999, 3 * 2 ** 40, 1e308]
+  .flatMap((x) => [x, -x])
+  .concat(Array.from({ length: 30 }, () => (random() - 0.5) * 2 ** Math.floor(random() * 80 - 20)));
+
+test.each(['mixed', 'float64'] as const)(
+  'the remainder by a literal agrees with JavaScript in %s mode',
+  async (numericMode) => {
+    const code = [...doubles, ...samples].map((x, i) => {
+      const facts = divisors.map((d) => {
+        const r = x % d;
+        const term = `x % ${literal(d)}`;
+        if (exact(x, d)) return `Object.is(${term}, ${literal(r)}) && (${term} === 0) === ${r === 0}`;
+        expect(Math.abs(r) < d && (x < 0 ? r <= 0 : r >= 0)).toBe(true);
+        return x < 0 ? `(-${literal(d)} < ${term} && ${term} <= 0)` : `(0 <= ${term} && ${term} < ${literal(d)})`;
+      });
+      return `/** @param {float64} x
+ * @requires Object.is(x, ${literal(x)})
+ * @ensures result === true
+ */
+export function f${i}(x) { return ${facts.join(' && ')}; }`;
+    });
+    const report = await verify([source(code.join('\n'))], { numericMode });
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toHaveLength(code.length);
+  },
+  120_000,
+);
+
+test.each([
+  ['((x % 180) + 180) % 180', 'Number.isFinite(x) ? result >= 0 && result < 180 : Number.isNaN(result)'],
+  ['(x + 360) % 360', 'result >= 0 && result < 360', 'x >= -360 && x <= 1e9'],
+  ['x % 360 - 180', 'result >= -540 && result < 180', 'Number.isFinite(x)'],
+  ['x % 0.1', 'Math.abs(result) < 0.1 && (x < 0 ? result <= 0 : result >= 0)', 'Number.isFinite(x)'],
+  ['x % 180', 'Object.is(result, x)', 'Math.abs(x) < 180'],
+  ['x % 180', 'Object.is(result, x % 180)'],
+  ['x % 180', 'Number.isNaN(result) === !Number.isFinite(x)'],
+  ['x % 2 === 0', 'result === !(x % 2) && (!result || Number.isInteger(x))', 'Number.isFinite(x)'],
+])(
+  'proves for %s that %s',
+  async (returned, ensures, requires?: string) => {
+    const queries: number[] = [];
+    const report = await verify([source(remainder(returned, ensures, requires))], {
+      onQuery: (q) => queries.push(q.resources),
+    });
+    expect(report).toEqual({ verified: ['f'], diagnostics: [] });
+    expect(queries.reduce((a, b) => a + b, 0)).toBeLessThan(1_000_000);
+  },
+  60_000,
+);
+
+test.each([
+  ['((x % 180) + 180) % 180', 'result <= 90', 'x === 100'],
+  ['((x % 180) + 180) % 180', 'result >= 0 && result < 180'],
+  ['x % 180', 'result >= 0', 'Number.isFinite(x)'],
+  ['x % 180', '!Object.is(result, -0)', 'x === -180'],
+  ['x % 180', 'result > -80', '-300 < x && x < 0'],
+  ['x % 2 === 0', 'result === Number.isInteger(x)'],
+  ['x % 1.5', 'result !== 1', 'x > 0'],
+])(
+  'rejects for %s that %s',
+  async (returned, ensures, requires?: string) => {
+    const report = await verify([source(remainder(returned, ensures, requires))]);
+    expect(report.verified).toEqual([]);
+    const { message, counterexample } = report.diagnostics[0]!;
+    expect(message).toBe('Postcondition failed');
+    const run = (code: string, x: number, result?: unknown) => new Function('x', 'result', `return ${code}`)(x, result);
+    const x = Number(counterexample!.x);
+    expect(run(requires ?? 'true', x)).toBe(true);
+    expect(run(ensures, x, run(returned, x))).toBe(false);
+  },
+  60_000,
+);
+
+test('a local that starts at an integer keeps its integer remainder', async () => {
+  const code = `/** @param {int} n
+ * @requires 0 <= n && n < 1000
+ * @returns {int}
+ * @ensures 0 <= result && result < 7
+ */
+export function f(n) {
+/** @type {number} */
+let i = 0; if (n > 5) i = n; return (i + 1) % 7; }`;
+  expect(await verify([source(code)])).toEqual({ verified: ['f'], diagnostics: [] });
+});
 
 test('checks the lodash isLength and runs its emitted JavaScript', async () => {
   const file = join(directory, 'length.vts');
@@ -227,7 +322,7 @@ export function isLength(value: unknown): boolean
     expect(isLength(x)).toBe(Number.isSafeInteger(x) && (x as number) >= 0);
 }, 60000);
 
-test('evaluates the dividend of x % 1 once and keeps the integer remainder', async () => {
+test('evaluates a dividend and the base of a square once and keeps the integer remainder', async () => {
   const file = source(`
 export class Counter {
   constructor() {
@@ -246,6 +341,18 @@ export class Counter {
    * @returns {boolean}
    */
   once() { return this.next() % 1 === 0; }
+  /** @requires this.n >= 0 && this.n < 100
+   * @modifies this.n
+   * @ensures this.n === old(this.n) + 1
+   * @returns {float64}
+   */
+  twice() { return this.next() % 180; }
+  /** @requires this.n >= 0 && this.n < 100
+   * @modifies this.n
+   * @ensures this.n === old(this.n) + 1 && result >= 0
+   * @returns {float64}
+   */
+  square() { return this.next() ** 2; }
 }
 /** @param {int} n
  * @ensures result === 0
@@ -258,7 +365,14 @@ export function big(n) { return n % 1n; }
 `);
   const report = await verify([file]);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified.toSorted()).toEqual(['Counter.next', 'Counter.once', 'big', 'int']);
+  expect(report.verified.toSorted()).toEqual([
+    'Counter.next',
+    'Counter.once',
+    'Counter.square',
+    'Counter.twice',
+    'big',
+    'int',
+  ]);
 }, 60000);
 
 test('rounded seconds give a bounded remainder', async () => {
@@ -323,4 +437,56 @@ test('an integral parameter does not justify a fractional dividend', async () =>
 test('guarded remainder preserves negative zero for a negative multiple', async () => {
   const code = remainder('x % 180', 'Object.is(result, -0)', 'Number.isSafeInteger(x) && x === -180');
   expect((await verify([source(code)])).verified).toEqual(['f']);
+});
+
+const squares = [...doubles, ...samples, 1e154, 1.4e154, 1e-170];
+test('x ** 2 agrees with JavaScript where the specification fixes it', async () => {
+  const code = squares.map((x, i) => {
+    const value = x ** 2;
+    expect(Number.isNaN(x) ? Number.isNaN(value) : value >= 0 && !Object.is(value, -0)).toBe(true);
+    const fixed = x === 0 || !Number.isFinite(x);
+    return `/** @param {float64} x
+ * @requires Object.is(x, ${literal(x)})
+ * @ensures ${fixed ? `Object.is(result, ${literal(value)})` : 'result >= 0 && Object.is(result, x ** 2)'}
+ */
+export function f${i}(x) { return x ** 2; }`;
+  });
+  const report = await verify([source(code.join('\n'))]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(code.length);
+}, 60_000);
+
+const distance = (ensures: string, requires: string) => `
+/** @param {number} ax
+ * @param {number} ay
+ * @param {number} bx
+ * @param {number} by
+ * @requires ${requires}
+ * @ensures ${ensures}
+ */
+export function f(ax, ay, bx, by) { return Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2); }`;
+const finite = ['ax', 'ay', 'bx', 'by'].map((name) => `Number.isFinite(${name})`).join(' && ');
+
+test('checks a distance with squares', async () => {
+  for (const ensures of ['result >= 0', 'implies(ax === bx && ay === by, Object.is(result, 0))'])
+    expect(await verify([source(distance(ensures, finite))]), ensures).toEqual({ verified: ['f'], diagnostics: [] });
+  for (const ensures of ['Number.isFinite(result)', 'result > 0']) {
+    const report = await verify([source(distance(ensures, finite))]);
+    expect(
+      report.diagnostics.map((d) => d.message),
+      ensures,
+    ).toEqual(['Postcondition failed']);
+  }
+  const { ax, ay, bx, by } = (await verify([source(distance('result > 0', finite))])).diagnostics[0]!.counterexample!;
+  expect(Math.sqrt((Number(ax) - Number(bx)) ** 2 + (Number(ay) - Number(by)) ** 2)).toBe(0);
+}, 60_000);
+
+test('does not take a square for a product, and rejects other powers', async () => {
+  const messages = async (returned: string, ensures = 'true') =>
+    (await verify([source(remainder(returned, ensures))])).diagnostics.map((d) => d.message);
+  expect(await messages('x ** 2', 'Number.isNaN(x) || result === x * x')).toEqual(['Postcondition failed']);
+  expect(await messages('x ** 2', 'result >= 0')).toEqual(['Postcondition failed']);
+  expect(await messages('(x) ** (2)', 'Number.isNaN(x) || result >= 0')).toEqual([]);
+  for (const returned of ['x ** 3', 'x ** 0.5', 'x ** x', '2 ** x', 'x ** -2'])
+    expect((await messages(returned))[0], returned).toContain('A power works only on integer constants');
 });

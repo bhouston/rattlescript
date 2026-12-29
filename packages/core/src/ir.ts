@@ -40,8 +40,10 @@ export function nullable(base: Sort | undefined, nil: { null: boolean; undefined
   if (base === 'unknown') return base;
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
+export const numberFormats = ['toFixed', 'toExponential', 'toPrecision'] as const;
 export type StringMethod =
-  | 'toFixed'
+  // args[0] is the number, and args[1] the digits. Only toFixed always has it.
+  | (typeof numberFormats)[number]
   | 'length'
   | 'index'
   | 'charAt'

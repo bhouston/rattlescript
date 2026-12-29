@@ -207,7 +207,7 @@ test.each([
   ['function f(x:int):float64{return x+1n;}', /TS2365/],
   ['/** @numeric real */ function f():number{return 1;}', /@numeric/],
   ['function f(x:float64):float64 decreases x; {return x;}', /termination/],
-  ['function f(x:float64):float64 {return x%0.5;}', /remainder/],
+  ['function f(x:float64):float64 {return x%-0.5;}', /remainder/],
 ] as const)('rejects unsupported numeric code %s', async (source, pattern) => {
   const report = await compile([fixture(source)]);
   expect(report.outputs).toEqual([]);
@@ -355,7 +355,7 @@ export function mod(a, b) { return a % ${divisor}; }`;
   ]) {
     const report = await verify([fixture(source(left, right, 'b'), 'js')]);
     expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      `Unsupported ${expected} remainder. Use x % 1 for a fraction or a positive integer literal after rounding to a safe integer. Declare ${name} as int if it is always whole`,
+      `Unsupported ${expected} remainder. Use a positive finite literal as the divisor. Declare ${name} as int if it is always whole`,
     );
   }
 });

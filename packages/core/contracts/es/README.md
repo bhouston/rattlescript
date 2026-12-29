@@ -35,7 +35,7 @@ With `--safe-integer`, VerifyScript assumes every `number` input is a safe integ
 | `Math.min`, `Math.max`                                        | Minimum or maximum of one or more safe integers                          |
 | `Math.abs`, `Math.sign`                                       | Absolute value and sign                                                  |
 | `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`         | Identity on integers                                                     |
-| `Math.imul`                                                   | Low 32 bits of the product interpreted as a signed integer               |
+| `Math.imul`                                                   | Low 32 bits of the product of any numbers, as a signed integer           |
 | `Math.clz32`                                                  | Leading zero bits in the low 32 bits, including 32 for zero              |
 
 The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` are also modeled without this pack. These expressions work in contracts. VerifyScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.
@@ -76,7 +76,7 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 #### Powers
 
-[Math.pow](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-exponentiate) returns NaN for a base of 1 or −1 and an infinite exponent, so the exponent must be finite. The `**` operator is unsupported.
+[Math.pow](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-exponentiate) returns NaN for a base of 1 or −1 and an infinite exponent, so the exponent must be finite. The `**` operator has no contract here. The checker supports it for integer constants and as `x ** 2`.
 
 | When                                       | `Math.pow(x, y)` |
 | ------------------------------------------ | ---------------- |
@@ -93,7 +93,7 @@ A negative base has no guarantee, because a fractional exponent gives NaN. A zer
 
 ### Numbers from text
 
-`parseFloat(s)`, `parseInt(s)`, `parseInt(s, radix)`, their forms on `Number`, and `Number(s)` take a string in executable code, in float64 and mixed mode. The result can be any number: `NaN` for `''` or `'px'`, an infinity for `'Infinity'`, a negative zero for `'-0'`, and a value past the safe integers for long digits. Two calls with the same text give unrelated values in a proof. Test the result before use:
+`parseFloat(s)`, `parseInt(s)`, `parseInt(s, radix)`, their forms on `Number`, and `Number(s)` take a string in executable code, in float64 and mixed mode. The result can be any number: `NaN` for `''` or `'px'`, an infinity for `'Infinity'`, a negative zero for `'-0'`, and a value past the safe integers for long digits. `Number(s)` of a constant with at most 20 digits is exact. Otherwise two calls with the same text give unrelated values in a proof. Test the result before use:
 
 ```ts
 /** @ensures result >= 0 */

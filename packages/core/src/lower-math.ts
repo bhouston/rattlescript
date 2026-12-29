@@ -19,6 +19,7 @@ import {
   truth,
   untested,
   convertAny,
+  word,
   type Typed,
 } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -266,8 +267,15 @@ export function mathCall(
       return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
     const floating =
       method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
-    if (floating && !['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil'].includes(method))
-      fail(node, 'Unsupported float64 Math.' + method);
+    const known = ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil', 'imul'];
+    if (floating && !known.includes(method)) fail(node, 'Unsupported float64 Math.' + method);
+    // Each operand converts from its own sort, as for the 32-bit operators.
+    if (floating && method === 'imul') {
+      const at = operands.findIndex((value) => !numeric(value.sort));
+      if (at >= 0) fail(node.arguments[at]!, 'Math.imul requires number operands');
+      const args = operands.map((value) => value.expr);
+      return word({ kind: 'math', loc, method, args }, float64 && !mixed);
+    }
     const args = operands.map((value, i) => convert(value, floating ? 'float64' : 'number', node.arguments[i]));
     return {
       sort: method === 'fround' ? 'float32' : floating ? 'float64' : 'number',

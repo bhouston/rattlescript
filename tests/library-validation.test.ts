@@ -116,10 +116,10 @@ test.each([
   ).toThrow(reason);
 });
 
-test('rejects floating remainder even with a positive integer divisor', () => {
+test('rejects floating remainder with a divisor that is not a positive literal', () => {
   expect(() =>
     load(`interface Sensor {
-    /** @requires x % 2 === 0 */
+    /** @requires x % -2 === 0 */
     sample(x:float64):float64
   }`),
   ).toThrow('Unsupported float64 remainder');
