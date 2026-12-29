@@ -2,7 +2,7 @@ import { rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads } from './array-reads.js';
+import { checkArrayReads, namesInput, returnsInput } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
 import { suggestIntegers } from './number-types.js';
@@ -177,6 +177,7 @@ import {
   returnedMissing,
   returnedObject,
   returnedRecords,
+  returnsArray,
   sameElement,
   unnamed,
 } from './record-results.js';
@@ -763,7 +764,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const differs = node.operatorToken.getText()[0] === '!';
-    const same = sameElement(lowering, node.left, node.right, scope, mode);
+    const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
     const missing = (side: ts.Expression) =>
       side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
@@ -1101,7 +1102,9 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
     noteArrays(lowering, before);
-    if (!isNewArray(lowering, array.expr)) refuseSharedArray(lowering, value);
+    const { expr } = array;
+    const input = fn.sharesInput && expr.kind === 'array' && namesInput(value, lowering.declaration, lowering.checker);
+    if (!input && !isNewArray(lowering, expr)) refuseSharedArray(lowering, value);
     return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
@@ -1694,7 +1697,7 @@ function refuseUnreached(lowering: Lowering, root: ts.Node) {
 
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
-    checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
+    checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
@@ -3106,7 +3109,10 @@ export function lower(
             ...(collectionResult && { collectionResult }),
             ...(!collectionResult &&
               (arrayResult || recordsResult?.array) &&
-              checker.getNonNullableType(result).getSymbol()?.name !== 'ReadonlyArray' && { newArray: true }),
+              checker.getNonNullableType(result).getSymbol()?.name !== 'ReadonlyArray' &&
+              (arrayResult && !missing && !trusted && !givesPromise(node) && returnsInput(node, checker)
+                ? { sharesInput: true }
+                : { newArray: true })),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
             ...(callbackContract && { callbackContract }),

@@ -20,6 +20,7 @@ interface ArrayConstructor {
   isArray(arg: ReadonlyArray<any> | any): arg is ReadonlyArray<any>;
 }
 `;
+const arrayTest = (signature: string) => `interface ArrayConstructor { ${signature}; }`;
 
 async function check(globals: string, code: string, more: Record<string, string> = {}) {
   const dir = join(root, String(++id));
@@ -49,7 +50,6 @@ test('a project can add overloads to Array, and only their uses are rejected', a
   expect(first).toEqual({ verified: ['positive'], messages: [] });
   for (const body of [
     'const ys = xs.filter(Boolean); return ys.length;',
-    'return Array.isArray(xs) ? 1 : 2;',
     'const { filter } = xs; return 1;',
     "const f = xs['filter']; return 1;",
     'const f = xs.filter; return 1;',
@@ -57,9 +57,60 @@ test('a project can add overloads to Array, and only their uses are rejected', a
     const report = await check(recharts, `${positive}export function f(xs: readonly number[]): number { ${body} }\n`);
     expect(report.verified, body).toEqual(['positive']);
     expect(report.messages, body).toHaveLength(1);
-    expect(report.messages[0], body).toMatch(/^a\.ts:3 f depends on the overload of (filter|isArray) in /);
+    expect(report.messages[0], body).toMatch(/^a\.ts:3 f depends on the overload of filter in /);
     expect(report.messages[0], body).toMatch(replaced);
   }
+});
+
+// Recharts getSliced
+const sliced = (ensures: string) => `/**
+ * @ensures result.length <= arr.length
+ * @ensures target: ${ensures}
+ */
+export function subject<T>(arr: ReadonlyArray<T>, startIndex: number, endIndex: number): ReadonlyArray<T> {
+  if (!Array.isArray(arr)) return arr;
+  return arr.slice(startIndex, endIndex + 1);
+}
+`;
+const full = 'implies(startIndex === 0 && endIndex === arr.length - 1, result.length === arr.length)';
+
+test.each([
+  ['no overload', ''],
+  ['the overload of Recharts', arrayTest('isArray(arg: ReadonlyArray<any> | any): arg is ReadonlyArray<unknown>')],
+  ['elements of type any', recharts],
+])(
+  'Array.isArray keeps its meaning with %s',
+  async (_, globals) => {
+    expect(await check(globals, sliced(full))).toEqual({ verified: ['subject'], messages: [] });
+    // A partial range is shorter than the array.
+    const { verified, messages } = await check(globals, sliced('result.length === arr.length'));
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([expect.stringMatching(/^a\.ts:3 Postcondition failed/)]);
+  },
+  60_000,
+);
+
+test.each([
+  'isArray(arg: unknown): arg is string[]',
+  'isArray(arg: any): arg is ReadonlyArray<string>',
+  'isArray(arg: any): arg is [unknown]',
+  'isArray(arg: any): false',
+  'isArray<T>(arg: T): arg is T & unknown[]',
+  'isArray(arg?: any): arg is unknown[]',
+])('an overload that says more is rejected where it is used: %s', async (signature) => {
+  const use = `export function f(x: unknown): boolean { return Array.isArray(x); }\n`;
+  const { verified, messages } = await check(arrayTest(signature), positive + use);
+  expect(verified).toEqual(['positive']);
+  expect(messages).toEqual([expect.stringMatching(/^a\.ts:3 f depends on the overload of isArray in /)]);
+});
+
+test('another Array is not the built-in one', async () => {
+  const code = `const Array = { isArray: (x: unknown): x is unknown[] => false };
+/** @ensures result === 1 */
+export function f(xs: readonly number[]): number { return Array.isArray(xs) ? 1 : 0; }\n`;
+  const { verified, messages } = await check('', code);
+  expect(verified).toEqual([]);
+  expect(messages).not.toEqual([]);
 });
 
 test('a call that resolves to the built-in declaration keeps its meaning', async () => {

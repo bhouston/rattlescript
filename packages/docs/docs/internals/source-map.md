@@ -88,6 +88,8 @@ In `engine.ts`, start at `solve` near the end, then read `build`, `invoke`, `blo
 
 **Missing values.** `expr` rejects a `NullableTerm`, so a form that does not handle one cannot read its value by mistake. A `convert` to the plain sort proves that the value is there. A nullable field of an object has the same states, but the heap holds only plain values, so `method-lowering.ts` keeps them in a hidden integer field beside the value.
 
+**Arrays.** An array is an `ArrayValue`: a length and a function that reads an element. A postcondition that compares the result with a parameter also asks which array it is. `identityOf` gives an array that the function made a number of its own, and a parameter an unknown one, because two parameters can be the same array. A function that can return its own mutable parameter has `sharesInput` in place of `newArray`, so its callers never take the result for a new array.
+
 **Unknown values.** Only the view of the actual type counts. TypeScript says where a test has narrowed such a value, and the `convert` there proves it.
 
 **Type parameters.** A call replaces the sort with that of the argument (`instantiate` in `generics.ts`). A field that the constraint declares is an unknown function of the code (`generic-fields.ts`), like a function parameter with `@pure`. The engine names it after the type parameter that the value has in the function being checked, so a call connects the field of the called function with that of the caller. If a call gives a type parameter a record parameter of the caller, `givenRecord` in `generic-fields.ts` makes a `record` expression for it: a new code whose fields the engine assumes to be the inputs of the record.

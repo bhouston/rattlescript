@@ -26,7 +26,7 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 
 **Limits.**
 
-- An array parameter has the type `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias such as `type Row = readonly number[]` works, also from another file, unless it has type parameters.
+- An array parameter has the type `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array, pass it directly to another checked function or [return it](#return-an-array). An alias such as `type Row = readonly number[]` works, also from another file, unless it has type parameters.
 - Elements are numbers, bigints, booleans or strings, also under an alias such as `type Id = number`, and can be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). They can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values).
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. In TypeScript and JavaScript files it can also be the name of a `const` with such an arrow, [declared in the function](../supported/functions.md#functions-inside-functions). It can read captured bindings and other arrays, but cannot call executable functions or library methods.
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match, and `findLast` and `findLastIndex` at the last one.
@@ -118,7 +118,7 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 **Limits.**
 
 - `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
-- `xs.slice(start, end)` takes zero to two safe integers.
+- `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
 - A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`.
@@ -181,12 +181,25 @@ export function tail<T>(xs: readonly T[]): T[] {
 }
 ```
 
-With `readonly number[]`, the function can return any array, also a parameter. With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result.
+With `readonly number[]`, the function can return any array, also a parameter. With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one or a parameter of the same type. A new one is an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function that always makes one.
+
+A postcondition can say with `===` or `!==` whether the result is a parameter itself:
+
+```ts
+/**
+ * @ensures implies(lines.length % 2 === 0, result === lines)
+ * @ensures implies(lines.length % 2 !== 0, result !== lines && result.length === 2 * lines.length)
+ */
+export function dashes(lines: number[]): number[] {
+  return lines.length % 2 !== 0 ? [...lines, ...lines] : lines;
+}
+```
 
 **Limits.**
 
 - Only the array is new. Objects in it are the same objects as in the array that they come from.
-- To return a parameter as `number[]`, copy it, as in `[...xs]`, or `xs.slice()` for an array of objects.
+- A caller cannot return the result of `dashes` as `number[]` itself, because that array can be its own argument. Copy it, as in `[...dashes(xs)]`.
+- Copy a parameter first to return it from an `async` function, in an array of objects as `T[]`, or where the result can be missing.
 - Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected.
 - A function with `@trusted` and a function that a class method calls need `readonly number[]`.
 - A `readonly` result can also be [`null` or `undefined`](../supported/values.md#arrays-and-objects-that-can-be-missing), and a result can be [an object that holds arrays](records.md#return-an-object-with-an-array).

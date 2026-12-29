@@ -1,6 +1,7 @@
 import ts from 'typescript';
+import { isArrayTest } from './array-reads.js';
 import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
-import { isGeneric, isNullable, sortParts, type Expr, type Stmt } from './ir.js';
+import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt } from './ir.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -228,18 +229,20 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       );
     return test('instanceof', node.right.text, tested(lowering, 'instanceof', node.left, scope, mode));
   }
-  if (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === 'isArray' &&
-    platformGlobal(node.expression.expression, checker) &&
-    node.expression.expression.text === 'Array' &&
-    !node.questionDotToken &&
-    !node.expression.questionDotToken
-  ) {
+  if (isArrayTest(node, checker)) {
     const [value] = node.arguments;
     if (!value || node.arguments.length !== 1 || ts.isSpreadElement(value))
       return fail(node, 'Expected one argument to Array.isArray');
+    // The name of an array says that it is one, unless its type admits null or undefined. Then the test asks the same as
+    // `if (xs)`. A Set is modeled as an array too, but it has another type.
+    const name = inner(value);
+    if (
+      ts.isIdentifier(name) &&
+      checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(name))) &&
+      (isArray(scope.get(lowering.nameOf(name))) ||
+        lowering.recordParams.get(checker.getSymbolAtLocation(name)!)?.array)
+    )
+      return { sort: 'boolean', expr: lowering.condition(name, scope, mode) };
     return test('isArray', 'Array', tested(lowering, 'isArray', value, scope, mode));
   }
   // A cast in a comment, which checkClaims has seen.

@@ -1028,7 +1028,15 @@ export function arrayValue(
     result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
-  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
+  // Array.isArray(xs) gives the elements of a readonly T[] the type any. For the checker they still have the type T, which
+  // fits no other result.
+  const same =
+    returning &&
+    result.sort === target &&
+    isGeneric(sortParts(elementSort(target)).base) &&
+    (result.expr.kind === 'slice' || result.expr.kind === 'array');
+  if (lowering.nullable && !same)
+    for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
   if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
@@ -1076,7 +1084,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
 
 /** Refuse to return an array that is not new, if the result type lets a caller change it. */
 export function refuseSharedArray({ fn }: Lowering, node: ts.Expression) {
-  if (fn.newArray)
+  if (fn.newArray ?? fn.sharesInput)
     fail(
       node,
       `A caller can change a result of this type, but ${fn.name} may not have made this array. Return a copy, as in ${fn.recordResult ? 'xs.slice()' : '[...xs]'}, or declare the result as a readonly array`,
