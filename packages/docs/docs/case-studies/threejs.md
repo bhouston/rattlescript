@@ -1,15 +1,16 @@
 ---
-title: 'Three.js: 885 of 3,909 declarations'
+title: Verifying Three.js with VerifyScript
+sidebar_label: Three.js
 ---
 
-# Three.js: 885 of 3,909 declarations
+# Verifying Three.js with VerifyScript
 
 We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with VerifyScript.
 
-- **Verified:** 885 of 3,909 eligible declarations (22.6%), among them 377 of the 541 functions and methods in `src/math` (69.7%).
-- **Found:** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
+- **Verified** 885 of 3,909 eligible declarations (22.6%), among them 377 of the 541 functions and methods in `src/math` (69.7%).
+- **Found** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-We call these findings because the Three.js maintainers may consider a separate target a reasonable requirement. The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) includes programs to reproduce the contract failures.
+The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) lists the cases and includes examples. Some methods may require a separate output object.
 
 We also reproduced [six shared-input cases](#shared-inputs-to-try-in-node) and [a rounding error](#why-the-upper-bound-matters) by running unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1).
 
@@ -31,7 +32,7 @@ Of the 885, 411 are among the 3,178 functions and methods outside math, and 97 a
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
 - **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
-## What it found
+## Bugs found
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
@@ -269,15 +270,9 @@ The contracts and the fixes are on the fork, [bhouston/three.js](https://github.
 
 Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/verifyscript/issues/871) tracks the fixes in the full report.
 
-## What was not proved
-
-- The other 3,024 eligible declarations, including most of the code outside math.
-- That anything renders correctly.
-- That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
-
-To try shared objects at runtime on your own code, `vsc explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
-
 ## Run it yourself
+
+On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run §npm ci§ and §npm run verify§ to check §Line3.js§.
 
 From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
 
@@ -291,3 +286,13 @@ pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
 It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
 
 `pnpm check:three` checks the whole fork. For the study total, substitute the [four annotated files](#study-annotations-for-four-files) when tallying the results.
+
+## Limits to further coverage
+
+- The other 3,024 eligible declarations, including most of the code outside math.
+- That anything renders correctly.
+- That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
+
+To try shared objects at runtime on your own code, `vsc explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
+
+See [floating-point solver limits](https://github.com/bhouston/verifyscript/issues/235) and [the Three.js findings](https://github.com/bhouston/verifyscript/issues/871).

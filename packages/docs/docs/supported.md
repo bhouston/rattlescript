@@ -157,7 +157,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ## How much code verifies
 
-A [small study](https://github.com/bhouston/verifyscript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/open-source.md) added contracts to five whole TypeScript projects. In them, 506 of 5,500 functions verify, 396 of them with the original code.
+A [small study](https://github.com/bhouston/verifyscript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/index.md) added contracts to five whole TypeScript projects. In them, 588 of 5,500 functions verify, 436 of them with the original code.
 
 ## Report a wrong result
 

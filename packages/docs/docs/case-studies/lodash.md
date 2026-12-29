@@ -1,29 +1,27 @@
 ---
-title: 'lodash: 107 of 478 functions'
+title: Verifying lodash with VerifyScript
+sidebar_label: lodash
 ---
 
-# lodash: 107 of 478 functions
+# Verifying lodash with VerifyScript
 
 We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/f35254a68bab355bdb5817645367f9a575ee1815) and checked them with one project file.
 
-- **Verified:** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
-- **Found:** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
+- **Verified** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
+- **Found** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
 [lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before VerifyScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
 ## How it was integrated
 
-Check out the fork of lodash-es 4.18.1. Before running the checker, [restore the upstream trimming loops](#trimming-loops) and [add the study contracts](#prefix-and-reduction-contracts) to the project.
+Run the check on [the lodash-es study branch](https://github.com/bhouston/lodash/tree/rattlescript-contracts). To reproduce the full study, [restore the original trimming loops](#trimming-loops) and [add the three study contracts](#prefix-and-reduction-contracts) before running §npm run verify§.
 
 ```sh
-git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
-cd lodash
-git checkout f35254a68bab355bdb5817645367f9a575ee1815
-# Apply the edits below, then run
-npx verifyscript check -p rattlescript.tsconfig.json
+npm ci
+npm run verify
 ```
 
-The check ends with `107 verified, 11 trusted, 0 diagnostics`.
+The branch verifies 104 functions and trusts 11 helpers. The three additional contracts bring the verified total to 107.
 
 A trusted helper is a function whose contract is assumed and not proved, because VerifyScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
 
@@ -88,7 +86,7 @@ Both helpers prove where trimming stops. Every symbol they skip belongs to the s
 
 ## Prefix and reduction contracts
 
-In the same copy, add `startsWith.js`, `_arrayReduce.js` and `_arrayReduceRight.js` to `files` in `rattlescript.tsconfig.json`. Add the comments below before running the project check.
+In the same copy, add `startsWith.js`, `_arrayReduce.js` and `_arrayReduceRight.js` to `files` in `verifyscript.tsconfig.json`. Add the comments below before running the project check.
 
 ### A prefix check for strings
 
@@ -143,7 +141,7 @@ For `_arrayReduceRight.js`, use the same function comment with `iteratee(array[1
 
 As a control, we swapped the first two arguments of the callback in both loops, reversed the comparison in `startsWith`, and changed `> -1` to `> 0` in both trim loops. The checker rejected all five changes. The reductions broke their loop invariants and the other three functions failed their postconditions.
 
-## What it found
+## Bugs found
 
 ### lastIndexOf returns an index outside the array
 
@@ -201,7 +199,7 @@ function lastIndexOf(array, value, fromIndex) {
 **The error.**
 
 ```console
-$ vsc check -p rattlescript.tsconfig.json
+$ vsc check -p verifyscript.tsconfig.json
 lastIndexOf.js:52:7  Precondition failed calling strictLastIndexOf
   52 |     ? strictLastIndexOf(array, value, index)
      |       ^
@@ -240,8 +238,10 @@ We made 403 copies across a sample of 104 functions with one small change each, 
 
 This is evidence for these functions, not a proof that VerifyScript is sound. The 61 verified copies also show where a contract is weak: a changed `isFunction` that is wrong for functions still satisfies it.
 
-## Limits of this study
+## Limits to further coverage
 
 - The functions come from trying candidates, not from a complete search, so more may verify.
 - For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 13 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. The single file `lodash.js` cannot be checked, because all its functions are inside another function.
+
+See [callback and closure support](https://github.com/bhouston/verifyscript/issues/491).
