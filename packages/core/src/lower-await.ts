@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { trustedBody } from './contract-expression.js';
+import { marker, trustedBody } from './contract-expression.js';
 import { scalarSort, type Policy } from './declared-sorts.js';
 import { isEntryCall } from './entry-value.js';
 import { builtIn } from './extensions.js';
@@ -165,7 +165,7 @@ export function checkAsync(
   checker: ts.TypeChecker,
   trusted: boolean,
   /** The function is lowered with objects of classes: a method, or a function that one calls. */
-  method = false,
+  method?: (param: ts.ParameterDeclaration) => boolean,
 ) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
@@ -197,10 +197,12 @@ export function checkAsync(
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
       const type = checker.getTypeAtLocation(id);
+      // A class parameter uses the same heap as this. A wait forgets its fields too.
+      if (method?.(param)) continue;
       if (method && !immutable(type) && !fulfilled(type, checker))
         fail(
           param,
-          `${id.text} is unsupported in an async method, and in an async function that a method calls. A parameter can be a number, a bigint, a boolean or a string there, or a promise of one`,
+          `${id.text} is unsupported in an async method, and in an async function that a method calls. A parameter can be a number, a bigint, a boolean, a string, a promise of one or an instance of a class there`,
         );
       const unknown = !!(type.flags & ts.TypeFlags.Unknown);
       if (
@@ -291,6 +293,9 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
   );
   if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end, startsOrWaits))) return;
   if (d.initializer && fromParse(d.initializer, checker)) return;
+  // The generated snapshot call has no useful TypeScript type. Method lowering checks its operand.
+  if (methods && d.initializer && ts.isCallExpression(d.initializer) && marker(checker, d.initializer) === 'snapshot')
+    return;
   for (const id of boundNames(d.name)) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);

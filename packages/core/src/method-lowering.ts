@@ -1042,7 +1042,11 @@ function lowerWith(
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const waits = isAsync(method);
     if (waits) {
-      checkAsync(declaration, checker, false, true);
+      checkAsync(declaration, checker, false, (param) => {
+        const originalParam = method.parameters[declaration.parameters.indexOf(param)]!;
+        const declared = annotated(method, originalParam)?.declared;
+        return !!declared?.type && !declared.union && !declared.nil && realClass(declared.type, method.getSourceFile());
+      });
       if (part)
         fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
       waiting ??= method;
@@ -1059,8 +1063,6 @@ function lowerWith(
     const permissions = [
       ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
       ...(ts.isMethodDeclaration(method) && !waits ? [] : ['preserves']),
-      // The snapshot of an object would show what other code changes before the caller goes on.
-      ...(waits ? ['snapshot'] : []),
     ];
     // A helper function can have a measure of its own, which is checked where the function is.
     const unknown = ['invariant', 'numeric', 'assert', ...(isMethod ? ['decreases'] : []), ...permissions];
@@ -2391,7 +2393,12 @@ function lowerWith(
         (sequenceFact(lowering, node, scope, mode, slot(node)) ?? viewFact(lowering, node, scope, mode, slot(node)));
       if (fact) return fact;
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
-      if (entry) return lowering.expression(entry, scope, { ...mode, post: true, entry: true });
+      if (entry) {
+        const value = lowering.expression(entry, scope, { ...mode, post: true, entry: true });
+        if (waits && ts.isCallExpression(node) && marker(checker, node) === 'snapshot' && value.sort === 'object')
+          fail(node, 'An async method can only snapshot a scalar. Name the field as in @snapshot n = this.child.v');
+        return value;
+      }
       if (ts.isCallExpression(node) && builtInText(node, checker)) return;
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         return (!lowering.proofContext(mode) && ts.isCallExpression(node) && isHelper(node)) ||
