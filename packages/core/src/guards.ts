@@ -16,6 +16,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  statements,
   type Diagnostic,
   type Expr,
   type Fn,
@@ -348,6 +349,16 @@ export function guardExports(
     output += javascript.slice(cursor, at) + text;
     cursor = at;
   };
+  // The guard checks only named fields. An extra enumerable getter could run even if the loop ignores its value.
+  for (const fn of functions)
+    for (const s of statements(fn.body))
+      if (s.kind === 'const' && s.expr.kind === 'keys' && s.expr.valuesOf)
+        diagnostics.push(
+          parsed.original({
+            ...s.loc,
+            message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
+          }),
+        );
   for (const { name, parameters, body } of exportedFunctions(source)) {
     const fn = functions.find((f) => declaredName(f.name) === name);
     // A function with a parameter of type never is not checked.

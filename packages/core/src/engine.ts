@@ -2207,6 +2207,8 @@ class Execution {
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
+        if (e.valuesOf)
+          return freshArray(this.ctx, 'unknown[]', 'values' + this.fresh++, this.array(e.valuesOf, env)!.length);
         for (const check of e.checks) this.expr(check, env, path);
         // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
         const name = 'keys' + this.fresh++;

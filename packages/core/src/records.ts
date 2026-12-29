@@ -145,6 +145,21 @@ function fieldType(
   };
 }
 
+/** A named result of a trusted call can use the same scalar fields as a literal result.
+ * No inherited or merged fields, and no type substitution that could change their refinements. */
+function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
+  if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
+  let symbol = checker.getSymbolAtLocation(type.typeName);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  if (symbol?.declarations?.length !== 1) return;
+  const declaration = symbol.declarations[0]!;
+  if (platformFile(declaration.getSourceFile())) return;
+  if (ts.isInterfaceDeclaration(declaration) && !declaration.heritageClauses && !declaration.typeParameters)
+    return declaration;
+  if (ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters && ts.isTypeLiteralNode(declaration.type))
+    return declaration.type;
+}
+
 // Inline records have no aliases, index signatures, getters or inherited fields.
 // A two-arm union uses a literal ok flag. Only the success arm carries data.
 export function recordFields(
@@ -152,20 +167,22 @@ export function recordFields(
   checker: ts.TypeChecker,
   numeric: Sort,
   fail: Fail,
+  trusted = false,
 ): Field[] | undefined {
   if (!type) return;
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
-  if (!arms.some(ts.isTypeLiteralNode)) return;
+  const named = trusted && !tagged ? namedResult(type, checker) : undefined;
+  if (!named && !arms.some(ts.isTypeLiteralNode)) return;
   // An element of an array, or none. See `recordResult`.
   if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
   if (tagged && arms.length !== 2) fail(type, 'Expected two record variants');
   const fields: Field[] = [];
   const tags = new Set<boolean>();
   for (const arm of arms) {
-    if (!ts.isTypeLiteralNode(arm)) return fail(arm, 'Expected inline record type');
+    const record = named ?? (ts.isTypeLiteralNode(arm) ? arm : fail(arm, 'Expected inline record type'));
     let tag: boolean | undefined;
-    for (const prop of arm.members) {
+    for (const prop of record.members) {
       if (
         !ts.isPropertySignature(prop) ||
         !ts.isIdentifier(prop.name) ||
@@ -210,7 +227,7 @@ export function recordFields(
         ...(tagged && { payload: true }),
       });
     }
-    if (tagged && (tag === undefined || (!tag && arm.members.length !== 1)))
+    if (tagged && (tag === undefined || (!tag && record.members.length !== 1)))
       fail(arm, 'Expected a success record and a bare false ok tag');
   }
   if (!fields.length || (tagged && tags.size !== 2)) fail(type, 'Invalid record result');

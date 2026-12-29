@@ -728,6 +728,33 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return ofParameter;
+  // Read one scalar from a trusted result in place. Keep the call on its original path,
+  // including the right of ??, so neither throws nor preconditions are hoisted.
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isCallExpression(node.expression)) {
+    const call = node.expression;
+    const target = lowering.signatureOf(call.expression);
+    const fields = target?.fn.fields;
+    if (
+      target?.fn.trusted &&
+      !target.fn.promise &&
+      !target.declaration.getSourceFile().isDeclarationFile &&
+      fields &&
+      !fields.some((field) => field.payload)
+    ) {
+      const field = fields.find((f) => f.name === node.name.text);
+      if (field) {
+        const name = lowering.freshCallbackBinding();
+        const value = lowering.expression(call, scope, mode, { bind: name });
+        const body: Expr = { kind: 'var', loc, name: name + '.' + field.name };
+        return narrowed(
+          lowering,
+          node,
+          { sort: field.sort, expr: { kind: 'binding', loc, name, value: value.expr, body } },
+          mode,
+        );
+      }
+    }
+  }
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
@@ -1805,6 +1832,15 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
+// ArrayLike promises a numeric length, not array bounds, integer length or a value at any index.
+// Keep only its named data field. Strings satisfy ArrayLike<string> too.
+function arrayLikeShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  if (!type || !ts.isTypeReferenceNode(type) || type.typeArguments?.length !== 1) return;
+  const symbol = checker.getTypeFromTypeNode(type).getSymbol();
+  if (symbol?.name !== 'ArrayLike' || !symbol.declarations?.length || !symbol.declarations.every(builtIn)) return;
+  return [{ name: 'length', sort: policy.defaultSort }];
+}
+
 const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
@@ -2440,6 +2476,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, {
@@ -2470,6 +2507,7 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              arrayLikeShape(array, checker, numericPolicy) ??
               pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, { ...reading(keys), ...withUnions(checker, numericPolicy) }) ??
               taggedShape(type, checker, numericPolicy, true))
@@ -2591,7 +2629,7 @@ export function lower(
             ? resultFields(object)
             : missing
               ? [{ name: presenceOf(''), sort: missing }]
-              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail);
+              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable

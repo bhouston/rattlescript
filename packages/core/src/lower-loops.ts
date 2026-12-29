@@ -230,8 +230,14 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  // Names what is wrong with `Object.entries(o)`, before the pattern does.
-  isObjectKeys(node.expression, lowering.checker);
+  const enumeration =
+    isObjectKeys(node.expression, lowering.checker) &&
+    ts.isCallExpression(node.expression) &&
+    ts.isPropertyAccessExpression(node.expression.expression)
+      ? node.expression.expression.name.text
+      : undefined;
+  const values = enumeration && enumeration !== 'keys' ? '#values' + node.pos : undefined;
+  let key: ts.Identifier | undefined;
   const binding = list.declarations[0]!.name;
   let source = node.expression;
   let index: ts.Identifier | undefined;
@@ -240,7 +246,26 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   const entries: RecordPath | undefined = local?.lists[1]
     ? { name: '#visit' + node.pos, sort: local.lists.map(({ name, sort }) => ({ name, sort })), array: true, map: true }
     : lowering.entriesOf(source);
-  if (ts.isArrayBindingPattern(binding) && !entries && !local) {
+  if (enumeration === 'entries') {
+    const [k, v] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
+    if (
+      !ts.isArrayBindingPattern(binding) ||
+      binding.elements.length !== 2 ||
+      !k ||
+      !ts.isBindingElement(k) ||
+      k.initializer ||
+      k.dotDotDotToken ||
+      !ts.isIdentifier(k.name) ||
+      !v ||
+      !ts.isBindingElement(v) ||
+      v.initializer ||
+      v.dotDotDotToken ||
+      !ts.isIdentifier(v.name)
+    )
+      fail(binding, 'Write for (const [key, value] of Object.entries(o))');
+    key = k.name;
+    element = v.name;
+  } else if (ts.isArrayBindingPattern(binding) && !entries && !local) {
     const [i, x] = binding.elements;
     if (
       binding.elements.length !== 2 ||
@@ -294,6 +319,11 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       node.expression,
       'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
     );
+  // Extra own fields may have any type, even when all the listed fields are numbers.
+  if (values) {
+    scope.set(values, 'unknown[]');
+    before.push({ kind: 'const', name: values, expr: { kind: 'keys', valuesOf: name, checks: [], loc }, loc });
+  }
   const inner = new Map(scope);
   const first = index && lowering.introduce(index, inner);
   // An object has no value, so the names in the loop stand for its fields at the counter.
@@ -320,15 +350,21 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     loc: at,
     kind: 'const',
     name: item,
-    expr: { loc: at, kind: 'index', name, index: counter },
+    expr: { loc: at, kind: 'index', name: values ?? name, index: counter },
   };
   const head = (body: Scope) => {
     if (records) {
       bindPath(lowering, element, visitedPath(records, counter, element), body);
       return [];
     }
-    body.set(item, elementSort(array));
-    return [read];
+    body.set(item, values ? 'unknown' : elementSort(array));
+    if (!key) return [read];
+    const id = lowering.introduce(key, body);
+    body.set(id, 'string');
+    return [
+      { kind: 'const' as const, name: id, expr: { kind: 'index' as const, name, index: counter, loc }, loc },
+      read,
+    ];
   };
   const made = loop(lowering, node, inner, test, head, [next], true);
   if (local && [...allStatements(made)].some((s) => s.kind === 'assign' && s.name === local.name))

@@ -834,3 +834,34 @@ export function f(p: { v: ${type}; w: string }): number { return p.v; }`);
   expect(report.verified).toEqual(verified);
   expect(messages(report)).toEqual(verified.length ? [] : [expect.stringMatching(/^TS2322 /)]);
 });
+
+test('ArrayLike has an arbitrary numeric length', async () => {
+  const source = `
+/** @ensures Object.is(result, xs.length) */
+export function length(xs: ArrayLike<number>): number { return xs.length; }
+/** @ensures result */
+export function wrong(xs: ArrayLike<number>): boolean { return Number.isInteger(xs.length) && xs.length >= 0; }
+/** @ensures result */
+export function caller(xs: ArrayLike<number>): boolean { return Object.is(length(xs), xs.length); }
+/** @ensures result === (xs === undefined ? false : xs.length > 0) */
+export function positive(xs?: ArrayLike<string>): boolean { return xs !== undefined && xs.length > 0; }
+`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['length', 'caller', 'positive']);
+  const module = await load(source);
+  for (const n of [-1, 0.5, NaN, Infinity]) expect(module.wrong({ length: n })).toBe(false);
+  expect(module.positive('x')).toBe(true);
+});
+test('ArrayLike does not promise that an element exists or allow a local type to pose as the standard one', async () => {
+  const read = await verify([
+    save('/** @ensures true */\nexport function f(xs: ArrayLike<number>): number { return xs[0]; }'),
+  ]);
+  expect(read.verified).toEqual([]);
+  const own = await verify([
+    save(`interface ArrayLike<T> { length: string; x: T }
+  /** @ensures result.length >= 0 */
+  export function f(xs: ArrayLike<number>): string { return xs.length; }`),
+  ]);
+  expect(own.verified).toEqual(['f']);
+});
