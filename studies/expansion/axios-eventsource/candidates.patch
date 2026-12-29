@@ -11,7 +11,16 @@
  function getOrigin(url: string): string {
    try {
      return new URL(url).origin;
-@@ -157,10 +161,12 @@
+@@ -97,6 +101,8 @@
+  * @ensures ct !== 'text/event-stream' || result
+  * @ensures !ct.startsWith('text/event-stream;') || result
+  * @ensures ct !== 'application/json' || !result
++ * @ensures ct !== ' TEXT/EVENT-STREAM ; charset=utf-8' || result
++ * @ensures ct !== 'text/event-streaming' || !result
+  */
+ function isEventStreamContentType(ct: string): boolean {
+   const base = ct.split(';')[0]?.trim().toLowerCase() ?? '';
+@@ -155,10 +161,12 @@
      this._onerror = _options.onerror ?? null;
    }
  
@@ -24,7 +33,7 @@
    get url(): string {
      return this._url;
    }
-@@ -194,6 +200,7 @@
+@@ -192,6 +200,7 @@
      return this._abortController.signal.aborted;
    }
  

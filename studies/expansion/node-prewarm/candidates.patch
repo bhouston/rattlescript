@@ -26,7 +26,15 @@
  function getDirectorySize(dirPath: string): number {
    try {
      if (!fs.existsSync(dirPath)) {
-@@ -293,6 +298,10 @@
+@@ -261,6 +266,7 @@
+ /**
+  * @requires Number.isFinite(seconds) && seconds >= 0 && seconds <= 2147483.647
+  * @ensures seconds >= 1 || result.endsWith('ms')
++ * @ensures seconds >= 1 || result === String(Math.round(seconds * 1000)) + 'ms'
+  * @ensures seconds < 1 || Math.round(seconds) >= 60 || result === seconds.toFixed(seconds < 10 ? 1 : 0) + 's'
+  * @ensures result.endsWith('s') || result.endsWith('m')
+  */
+@@ -292,6 +298,10 @@
    return Math.max(0, timeoutMs - elapsedMs);
  }
  

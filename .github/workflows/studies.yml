@@ -16,7 +16,7 @@ jobs:
           persist-credentials: false
       - id: projects
         run: |
-          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("clidoc","hdrify","ies-tools","zstdify","fastify-file-router","tanstack-router-ga4","humanize-units","yargs-file-commands"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
+          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("clidoc", "three.js", "pixijs", "hono", "lodash", "es-toolkit", "axios-eventsource", "jest-gpu", "vitest-gpu", "node-prewarm"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
   study:
     needs: list
     runs-on: ubuntu-latest

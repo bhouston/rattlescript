@@ -35,6 +35,6 @@
 @@ -16,4 +16,5 @@
   * @ensures result.length <= name.length
   * @ensures name.includes('/') || result === name
-+ * @ensures name.startsWith('@') || result === name
++ * @ensures name.startsWith('\x40') || result === name
   */
  function unscopedName(name: string): string {

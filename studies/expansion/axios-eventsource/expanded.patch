@@ -1,16 +1,3 @@
-diff --git a/packages/axios-eventsource/src/index.ts b/packages/axios-eventsource/src/index.ts
-index 95b9b577f9d0..3ef2dda162d2 100644
---- a/packages/axios-eventsource/src/index.ts
-+++ b/packages/axios-eventsource/src/index.ts
-@@ -97,6 +97,8 @@ function getResponseUrl(response: AxiosResponse): string | undefined {
-  * @ensures ct !== 'text/event-stream' || result
-  * @ensures !ct.startsWith('text/event-stream;') || result
-  * @ensures ct !== 'application/json' || !result
-+ * @ensures ct !== ' TEXT/EVENT-STREAM ; charset=utf-8' || result
-+ * @ensures ct !== 'text/event-streaming' || !result
-  */
- function isEventStreamContentType(ct: string): boolean {
-   const base = ct.split(';')[0]?.trim().toLowerCase() ?? '';
 diff --git a/packages/axios-eventsource/src/reconnect.ts b/packages/axios-eventsource/src/reconnect.ts
 index 9c6eaa8f81bc..83467d06f0b9 100644
 --- a/packages/axios-eventsource/src/reconnect.ts

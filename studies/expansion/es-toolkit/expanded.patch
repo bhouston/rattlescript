@@ -1,27 +1,14 @@
-diff --git a/src/compat/_internal/isEven.ts b/src/compat/_internal/isEven.ts
-index 0361e64..1a63a9b 100644
---- a/src/compat/_internal/isEven.ts
-+++ b/src/compat/_internal/isEven.ts
-@@ -1,4 +1,9 @@
--export function isEven(value: any) {
-+/**
-+ * @requires Number.isSafeInteger(value)
-+ * @ensures result === (value % 2 === 0)
-+ * @ensures implies(value === 0, result)
-+ */
-+export function isEven(value: number): boolean {
-   // eslint-disable-next-line eqeqeq
-   return value % 2 == 0;
- }
 diff --git a/src/compat/util/gt.ts b/src/compat/util/gt.ts
-index 1166d8a..1d37742 100644
+index 1166d8a..0cca48a 100644
 --- a/src/compat/util/gt.ts
 +++ b/src/compat/util/gt.ts
-@@ -12,6 +12,11 @@ import { toNumber } from './toNumber.ts';
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
   * gt(3, 3); // false
   * gt(1, 3); // false
   */
 +/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
 + * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value > other))
 + * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value > other))
 + * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
@@ -30,14 +17,16 @@ index 1166d8a..1d37742 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value > other;
 diff --git a/src/compat/util/gte.ts b/src/compat/util/gte.ts
-index af71c8e..a078bf2 100644
+index af71c8e..5571da3 100644
 --- a/src/compat/util/gte.ts
 +++ b/src/compat/util/gte.ts
-@@ -12,6 +12,11 @@ import { toNumber } from './toNumber.ts';
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
   * gte(3, 3); // => true
   * gte(1, 3); // => false
   */
 +/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
 + * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value >= other))
 + * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value >= other))
 + * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
@@ -46,14 +35,16 @@ index af71c8e..a078bf2 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value >= other;
 diff --git a/src/compat/util/lt.ts b/src/compat/util/lt.ts
-index f42cbb5..bda288d 100644
+index f42cbb5..a6bbca7 100644
 --- a/src/compat/util/lt.ts
 +++ b/src/compat/util/lt.ts
-@@ -12,6 +12,11 @@ import { toNumber } from './toNumber.ts';
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
   * lt(3, 3); // false
   * lt(3, 1); // false
   */
 +/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
 + * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value < other))
 + * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value < other))
 + * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
@@ -62,14 +53,16 @@ index f42cbb5..bda288d 100644
    if (typeof value === 'string' && typeof other === 'string') {
      return value < other;
 diff --git a/src/compat/util/lte.ts b/src/compat/util/lte.ts
-index faa9905..773851d 100644
+index faa9905..a8926a3 100644
 --- a/src/compat/util/lte.ts
 +++ b/src/compat/util/lte.ts
-@@ -12,6 +12,11 @@ import { toNumber } from './toNumber.ts';
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
   * lte(3, 3); // => true
   * lte(3, 1); // => false
   */
 +/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
 + * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value <= other))
 + * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value <= other))
 + * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
@@ -77,46 +70,16 @@ index faa9905..773851d 100644
  export function lte(value: any, other: any): boolean {
    if (typeof value === 'string' && typeof other === 'string') {
      return value <= other;
-diff --git a/src/compat/util/toFinite.ts b/src/compat/util/toFinite.ts
-index 2693ec8..331ce12 100644
---- a/src/compat/util/toFinite.ts
-+++ b/src/compat/util/toFinite.ts
-@@ -14,6 +14,11 @@ import { toNumber } from './toNumber.ts';
-  * toFinite(Symbol.iterator); // => 0
-  * toFinite(NaN); // => 0
-  */
-+/**
-+ * @ensures Number.isFinite(result)
-+ * @ensures implies(typeof value === 'number' && Number.isFinite(value), Object.is(result, value))
-+ * @ensures implies(value == null, result === 0)
-+ */
- export function toFinite(value: any): number {
-   if (!value) {
-     return value === 0 ? value : 0;
-diff --git a/src/compat/util/toInteger.ts b/src/compat/util/toInteger.ts
-index 31ec414..f7ad295 100644
---- a/src/compat/util/toInteger.ts
-+++ b/src/compat/util/toInteger.ts
-@@ -17,6 +17,10 @@ import { toFinite } from './toFinite.ts';
-  * toInteger(Symbol.iterator); // => 0
-  * toInteger(NaN); // => 0
-  */
-+/**
-+ * @ensures Number.isInteger(result)
-+ * @ensures implies(typeof value === 'number' && Number.isSafeInteger(value), result === value)
-+ */
- export function toInteger(value: any): number {
-   const finite = toFinite(value);
-   const remainder = finite % 1;
 diff --git a/src/compat/util/toNumber.ts b/src/compat/util/toNumber.ts
-index 205795d..2fa53bd 100644
+index 205795d..997bee1 100644
 --- a/src/compat/util/toNumber.ts
 +++ b/src/compat/util/toNumber.ts
-@@ -16,6 +16,12 @@ import { isSymbol } from '../predicate/isSymbol.ts';
+@@ -16,6 +16,13 @@ import { isSymbol } from '../predicate/isSymbol.ts';
   * toNumber(Symbol.iterator); // => NaN
   * toNumber(NaN); // => NaN
   */
 +/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
 + * @ensures implies(typeof value === 'number', Object.is(result, value))
 + * @ensures implies(typeof value === 'symbol' || value === undefined, Number.isNaN(result))
 + * @ensures implies(value === null || value === false, result === 0)

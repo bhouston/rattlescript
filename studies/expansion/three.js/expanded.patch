@@ -1,24 +1,28 @@
 diff --git a/src/cameras/PerspectiveCamera.js b/src/cameras/PerspectiveCamera.js
-index 2d1ccea06274..6f897f2fcb10 100644
+index 2d1ccea06274..f96b07495ea4 100644
 --- a/src/cameras/PerspectiveCamera.js
 +++ b/src/cameras/PerspectiveCamera.js
-@@ -191,6 +191,8 @@ class PerspectiveCamera extends Camera {
+@@ -191,6 +191,10 @@ class PerspectiveCamera extends Camera {
  	 * Returns the current vertical field of view angle in degrees considering {@link PerspectiveCamera#zoom}.
  	 *
  	 * @return {float64} The effective FOV.
++	 * @requires Number.isFinite( ( Math.PI / 180 ) * 0.5 * this.fov )
++	 * @requires Number.isFinite( Math.tan( ( Math.PI / 180 ) * 0.5 * this.fov ) / this.zoom )
 +	 * @snapshot slope = Math.tan( ( Math.PI / 180 ) * 0.5 * this.fov )
 +	 * @ensures Object.is( result, ( 180 / Math.PI ) * 2 * Math.atan( slope / this.zoom ) )
  	 */
  	getEffectiveFOV() {
  
 diff --git a/src/extras/PMREMGenerator.js b/src/extras/PMREMGenerator.js
-index d3484eea96f4..e436cd2c0de0 100644
+index d3484eea96f4..f38426a664df 100644
 --- a/src/extras/PMREMGenerator.js
 +++ b/src/extras/PMREMGenerator.js
-@@ -204,6 +204,9 @@ class PMREMGenerator {
+@@ -204,6 +204,11 @@ class PMREMGenerator {
  	 * @param {NonNegativeInteger} lod - The mip level.
  	 * @param {NonNegativeInteger} maxLod - The last mip level of the PMREM.
  	 * @return {float64} The roughness.
++	 * @requires lod <= maxLod
++	 * @requires maxLod === 0 || 1 - lod / maxLod >= 0
 +	 * @ensures implies( maxLod === 0 || lod === 0, result === 0 )
 +	 * @ensures implies( maxLod > 0 && lod === maxLod, result === 1 )
 +	 * @ensures Object.is( result, maxLod > 0 ? 1 - Math.sqrt( 1 - lod / maxLod ) : 0 )
@@ -81,156 +85,286 @@ index b14c48690cb5..c1b9545c77f2 100644
  	 */
  	static extractUrlBase( url ) {
  
-diff --git a/src/materials/MeshPhysicalMaterial.js b/src/materials/MeshPhysicalMaterial.js
-index 5254f2c4375d..fcf538c254ce 100644
---- a/src/materials/MeshPhysicalMaterial.js
-+++ b/src/materials/MeshPhysicalMaterial.js
-@@ -548,6 +548,11 @@ class MeshPhysicalMaterial extends MeshStandardMaterial {
- 
- 	}
- 
-+	/**
-+	 * @param {float64} reflectivity - The reflectivity of the material.
-+	 * @ensures Object.is( this.ior, ( 1 + 0.4 * reflectivity ) / ( 1 - 0.4 * reflectivity ) )
-+	 * @ensures implies( reflectivity === 0, this.ior === 1 )
-+	 */
- 	set reflectivity( reflectivity ) {
- 
- 		this.ior = ( 1 + 0.4 * reflectivity ) / ( 1 - 0.4 * reflectivity );
-diff --git a/src/materials/nodes/NodeMaterialInstance.js b/src/materials/nodes/NodeMaterialInstance.js
-index e488d05c9280..eaf498f2f4c4 100644
---- a/src/materials/nodes/NodeMaterialInstance.js
-+++ b/src/materials/nodes/NodeMaterialInstance.js
-@@ -95,6 +95,7 @@ class NodeMaterialInstance extends Material {
- 	 * updates all its instances, while setting it on an instance has no effect.
- 	 *
- 	 * @type {NonNegativeInteger}
-+	 * @ensures result === this.nodeMaterial.version
- 	 */
- 	get version() {
- 
-diff --git a/src/materials/nodes/PointsNodeMaterial.js b/src/materials/nodes/PointsNodeMaterial.js
-index 15c0cc2fa5b1..1c1f6123df9f 100644
---- a/src/materials/nodes/PointsNodeMaterial.js
-+++ b/src/materials/nodes/PointsNodeMaterial.js
-@@ -181,6 +181,7 @@ class PointsNodeMaterial extends SpriteNodeMaterial {
- 	 *
- 	 * @type {boolean}
- 	 * @default false
-+	 * @ensures result === this._useAlphaToCoverage
- 	 */
- 	get alphaToCoverage() {
- 
 diff --git a/src/math/Ray.js b/src/math/Ray.js
-index c86c63a3b7ad..5a410acbd947 100644
+index c86c63a3b7ad..a6c1818bbfd0 100644
 --- a/src/math/Ray.js
 +++ b/src/math/Ray.js
-@@ -180,6 +180,11 @@ class Ray {
+@@ -180,6 +180,17 @@ class Ray {
  	 *
  	 * @param {Vector3} point - A point in 3D space to compute the distance to.
  	 * @return {float64} The distance.
++	 * @requires Number.isFinite( this.origin.x ) && Number.isFinite( this.origin.y ) && Number.isFinite( this.origin.z )
++	 * @requires Number.isFinite( point.x ) && Number.isFinite( point.y ) && Number.isFinite( point.z )
++	 * @requires Number.isFinite( this.origin.x + this.direction.x * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
++	 * @requires Number.isFinite( this.origin.y + this.direction.y * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
++	 * @requires Number.isFinite( this.origin.z + this.direction.z * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
 +	 * @snapshot t = ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z
 +	 * @snapshot dx = ( t < 0 ? this.origin.x : this.origin.x + this.direction.x * t ) - point.x
 +	 * @snapshot dy = ( t < 0 ? this.origin.y : this.origin.y + this.direction.y * t ) - point.y
 +	 * @snapshot dz = ( t < 0 ? this.origin.z : this.origin.z + this.direction.z * t ) - point.z
++	 * @ensures result >= 0
 +	 * @ensures Object.is( result, Math.sqrt( dx * dx + dy * dy + dz * dz ) )
  	 */
  	distanceToPoint( point ) {
  
-@@ -192,6 +197,11 @@ class Ray {
+@@ -192,6 +203,17 @@ class Ray {
  	 *
  	 * @param {Vector3} point - A point in 3D space to compute the distance to.
  	 * @return {float64} The squared distance.
++	 * @requires Number.isFinite( this.origin.x ) && Number.isFinite( this.origin.y ) && Number.isFinite( this.origin.z )
++	 * @requires Number.isFinite( point.x ) && Number.isFinite( point.y ) && Number.isFinite( point.z )
++	 * @requires Number.isFinite( this.origin.x + this.direction.x * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
++	 * @requires Number.isFinite( this.origin.y + this.direction.y * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
++	 * @requires Number.isFinite( this.origin.z + this.direction.z * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
 +	 * @snapshot t = ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z
 +	 * @snapshot dx = ( t < 0 ? this.origin.x : this.origin.x + this.direction.x * t ) - point.x
 +	 * @snapshot dy = ( t < 0 ? this.origin.y : this.origin.y + this.direction.y * t ) - point.y
 +	 * @snapshot dz = ( t < 0 ? this.origin.z : this.origin.z + this.direction.z * t ) - point.z
++	 * @ensures result >= 0
 +	 * @ensures Object.is( result, dx * dx + dy * dy + dz * dz )
  	 */
  	distanceSqToPoint( point ) {
  
-@@ -399,6 +409,11 @@ class Ray {
+diff --git a/src/math/SphericalHarmonics3.js b/src/math/SphericalHarmonics3.js
+index abe21bceda7d..e9648d8aec48 100644
+--- a/src/math/SphericalHarmonics3.js
++++ b/src/math/SphericalHarmonics3.js
+@@ -209,6 +209,72 @@ class SphericalHarmonics3 {
  	 *
- 	 * @param {Plane} plane - The plane to compute the distance to.
- 	 * @return {?float64} The distance from the ray's origin to the plane, or `null` if there is no intersection.
-+	 * @snapshot distance = plane.normal.x * this.origin.x + plane.normal.y * this.origin.y + plane.normal.z * this.origin.z + plane.constant
-+	 * @snapshot slope = plane.normal.x * this.direction.x + plane.normal.y * this.direction.y + plane.normal.z * this.direction.z
-+	 * @ensures result === null || result >= 0
-+	 * @ensures implies( slope === 0 && distance === 0, result === 0 )
-+	 * @ensures implies( slope === 0 && distance !== 0, result === null )
- 	 */
- 	distanceToPlane( plane ) {
- 
-diff --git a/src/math/Triangle.js b/src/math/Triangle.js
-index e237bff30dff..33eefcb5676f 100644
---- a/src/math/Triangle.js
-+++ b/src/math/Triangle.js
-@@ -64,6 +64,15 @@ class Triangle {
- 	 * @param {Vector3} c - The third corner of the triangle.
- 	 * @param {Vector3} target - The target vector that is used to store the method's result.
- 	 * @return {Vector3} The triangle's normal.
-+	 * @requires target !== a && target !== b
-+	 * @snapshot nx = ( c.y - b.y ) * ( a.z - b.z ) - ( c.z - b.z ) * ( a.y - b.y )
-+	 * @snapshot ny = ( c.z - b.z ) * ( a.x - b.x ) - ( c.x - b.x ) * ( a.z - b.z )
-+	 * @snapshot nz = ( c.x - b.x ) * ( a.y - b.y ) - ( c.y - b.y ) * ( a.x - b.x )
-+	 * @snapshot squared = nx * nx + ny * ny + nz * nz
-+	 * @ensures result === target
-+	 * @ensures Object.is( target.x, squared > 0 ? nx * ( 1 / Math.sqrt( squared ) ) : 0 )
-+	 * @ensures Object.is( target.y, squared > 0 ? ny * ( 1 / Math.sqrt( squared ) ) : 0 )
-+	 * @ensures Object.is( target.z, squared > 0 ? nz * ( 1 / Math.sqrt( squared ) ) : 0 )
- 	 */
- 	static getNormal( a, b, c, target ) {
- 
-@@ -222,6 +231,10 @@ class Triangle {
- 	 * @param {Vector3} c - The third corner of the triangle.
- 	 * @param {Vector3} direction - The (normalized) direction vector.
- 	 * @return {boolean} Whether the triangle is front facing when viewed along the given direction or not.
-+	 * @snapshot nx = ( c.y - b.y ) * ( a.z - b.z ) - ( c.z - b.z ) * ( a.y - b.y )
-+	 * @snapshot ny = ( c.z - b.z ) * ( a.x - b.x ) - ( c.x - b.x ) * ( a.z - b.z )
-+	 * @snapshot nz = ( c.x - b.x ) * ( a.y - b.y ) - ( c.y - b.y ) * ( a.x - b.x )
-+	 * @ensures result === ( nx * direction.x + ny * direction.y + nz * direction.z < 0 )
- 	 */
- 	static isFrontFacing( a, b, c, direction ) {
- 
-@@ -402,6 +415,15 @@ class Triangle {
- 	 *
- 	 * @param {Vector3} target - The target vector that is used to store the method's result.
- 	 * @return {Vector3} The triangle's normal.
-+	 * @requires target !== this.a && target !== this.b
-+	 * @snapshot nx = ( this.c.y - this.b.y ) * ( this.a.z - this.b.z ) - ( this.c.z - this.b.z ) * ( this.a.y - this.b.y )
-+	 * @snapshot ny = ( this.c.z - this.b.z ) * ( this.a.x - this.b.x ) - ( this.c.x - this.b.x ) * ( this.a.z - this.b.z )
-+	 * @snapshot nz = ( this.c.x - this.b.x ) * ( this.a.y - this.b.y ) - ( this.c.y - this.b.y ) * ( this.a.x - this.b.x )
-+	 * @snapshot squared = nx * nx + ny * ny + nz * nz
-+	 * @ensures result === target
-+	 * @ensures Object.is( target.x, squared > 0 ? nx * ( 1 / Math.sqrt( squared ) ) : 0 )
-+	 * @ensures Object.is( target.y, squared > 0 ? ny * ( 1 / Math.sqrt( squared ) ) : 0 )
-+	 * @ensures Object.is( target.z, squared > 0 ? nz * ( 1 / Math.sqrt( squared ) ) : 0 )
- 	 */
- 	getNormal( target ) {
- 
-@@ -484,6 +506,10 @@ class Triangle {
- 	 *
- 	 * @param {Vector3} direction - The (normalized) direction vector.
- 	 * @return {boolean} Whether the triangle is front facing when viewed along the given direction or not.
-+	 * @snapshot nx = ( this.c.y - this.b.y ) * ( this.a.z - this.b.z ) - ( this.c.z - this.b.z ) * ( this.a.y - this.b.y )
-+	 * @snapshot ny = ( this.c.z - this.b.z ) * ( this.a.x - this.b.x ) - ( this.c.x - this.b.x ) * ( this.a.z - this.b.z )
-+	 * @snapshot nz = ( this.c.x - this.b.x ) * ( this.a.y - this.b.y ) - ( this.c.y - this.b.y ) * ( this.a.x - this.b.x )
-+	 * @ensures result === ( nx * direction.x + ny * direction.y + nz * direction.z < 0 )
- 	 */
- 	isFrontFacing( direction ) {
- 
-diff --git a/src/nodes/accessors/ReferenceNode.js b/src/nodes/accessors/ReferenceNode.js
-index d9c3c1a20bdf..1789d4a827fe 100644
---- a/src/nodes/accessors/ReferenceNode.js
-+++ b/src/nodes/accessors/ReferenceNode.js
-@@ -151,6 +151,8 @@ class ReferenceNode extends Node {
- 	 *
- 	 * @param {string} name - The label to set.
- 	 * @return {ReferenceNode} A reference to this node.
+ 	 * @param {SphericalHarmonics3} sh - The SH to add.
+ 	 * @return {SphericalHarmonics3} A reference to this spherical harmonics.
++	 * @requires this.coefficients.length === 9
++	 * @requires sh.coefficients.length === 9
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 1 ] && this.coefficients[ 0 ] !== sh.coefficients[ 1 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 2 ] && this.coefficients[ 0 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 2 ] && this.coefficients[ 1 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 3 ] && this.coefficients[ 0 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 3 ] && this.coefficients[ 1 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 3 ] && this.coefficients[ 2 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 4 ] && this.coefficients[ 0 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 4 ] && this.coefficients[ 1 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 4 ] && this.coefficients[ 2 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 4 ] && this.coefficients[ 3 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 5 ] && this.coefficients[ 0 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 5 ] && this.coefficients[ 1 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 5 ] && this.coefficients[ 2 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 5 ] && this.coefficients[ 3 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 5 ] && this.coefficients[ 4 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 6 ] && this.coefficients[ 0 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 6 ] && this.coefficients[ 1 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 6 ] && this.coefficients[ 2 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 6 ] && this.coefficients[ 3 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 6 ] && this.coefficients[ 4 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 6 ] && this.coefficients[ 5 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 7 ] && this.coefficients[ 0 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 7 ] && this.coefficients[ 1 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 7 ] && this.coefficients[ 2 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 7 ] && this.coefficients[ 3 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 7 ] && this.coefficients[ 4 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 7 ] && this.coefficients[ 5 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 7 ] && this.coefficients[ 6 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 8 ] && this.coefficients[ 0 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 8 ] && this.coefficients[ 1 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 8 ] && this.coefficients[ 2 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 8 ] && this.coefficients[ 3 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 8 ] && this.coefficients[ 4 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 8 ] && this.coefficients[ 5 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 8 ] && this.coefficients[ 6 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 7 ] !== this.coefficients[ 8 ] && this.coefficients[ 7 ] !== sh.coefficients[ 8 ]
 +	 * @ensures result === this
-+	 * @ensures this.name === name
++	 * @ensures Object.is( this.coefficients[ 0 ].x, old( this.coefficients[ 0 ].x ) + old( sh.coefficients[ 0 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 0 ].y, old( this.coefficients[ 0 ].y ) + old( sh.coefficients[ 0 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 0 ].z, old( this.coefficients[ 0 ].z ) + old( sh.coefficients[ 0 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 1 ].x, old( this.coefficients[ 1 ].x ) + old( sh.coefficients[ 1 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 1 ].y, old( this.coefficients[ 1 ].y ) + old( sh.coefficients[ 1 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 1 ].z, old( this.coefficients[ 1 ].z ) + old( sh.coefficients[ 1 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 2 ].x, old( this.coefficients[ 2 ].x ) + old( sh.coefficients[ 2 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 2 ].y, old( this.coefficients[ 2 ].y ) + old( sh.coefficients[ 2 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 2 ].z, old( this.coefficients[ 2 ].z ) + old( sh.coefficients[ 2 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 3 ].x, old( this.coefficients[ 3 ].x ) + old( sh.coefficients[ 3 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 3 ].y, old( this.coefficients[ 3 ].y ) + old( sh.coefficients[ 3 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 3 ].z, old( this.coefficients[ 3 ].z ) + old( sh.coefficients[ 3 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 4 ].x, old( this.coefficients[ 4 ].x ) + old( sh.coefficients[ 4 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 4 ].y, old( this.coefficients[ 4 ].y ) + old( sh.coefficients[ 4 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 4 ].z, old( this.coefficients[ 4 ].z ) + old( sh.coefficients[ 4 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 5 ].x, old( this.coefficients[ 5 ].x ) + old( sh.coefficients[ 5 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 5 ].y, old( this.coefficients[ 5 ].y ) + old( sh.coefficients[ 5 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 5 ].z, old( this.coefficients[ 5 ].z ) + old( sh.coefficients[ 5 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 6 ].x, old( this.coefficients[ 6 ].x ) + old( sh.coefficients[ 6 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 6 ].y, old( this.coefficients[ 6 ].y ) + old( sh.coefficients[ 6 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 6 ].z, old( this.coefficients[ 6 ].z ) + old( sh.coefficients[ 6 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 7 ].x, old( this.coefficients[ 7 ].x ) + old( sh.coefficients[ 7 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 7 ].y, old( this.coefficients[ 7 ].y ) + old( sh.coefficients[ 7 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 7 ].z, old( this.coefficients[ 7 ].z ) + old( sh.coefficients[ 7 ].z ) )
++	 * @ensures Object.is( this.coefficients[ 8 ].x, old( this.coefficients[ 8 ].x ) + old( sh.coefficients[ 8 ].x ) )
++	 * @ensures Object.is( this.coefficients[ 8 ].y, old( this.coefficients[ 8 ].y ) + old( sh.coefficients[ 8 ].y ) )
++	 * @ensures Object.is( this.coefficients[ 8 ].z, old( this.coefficients[ 8 ].z ) + old( sh.coefficients[ 8 ].z ) )
  	 */
- 	setName( name ) {
+ 	add( sh ) {
+ 
+@@ -229,6 +295,72 @@ class SphericalHarmonics3 {
+ 	 * @param {SphericalHarmonics3} sh - The SH to add.
+ 	 * @param {float64} s - The scale factor.
+ 	 * @return {SphericalHarmonics3} A reference to this spherical harmonics.
++	 * @requires this.coefficients.length === 9
++	 * @requires sh.coefficients.length === 9
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 1 ] && this.coefficients[ 0 ] !== sh.coefficients[ 1 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 2 ] && this.coefficients[ 0 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 2 ] && this.coefficients[ 1 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 3 ] && this.coefficients[ 0 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 3 ] && this.coefficients[ 1 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 3 ] && this.coefficients[ 2 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 4 ] && this.coefficients[ 0 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 4 ] && this.coefficients[ 1 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 4 ] && this.coefficients[ 2 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 4 ] && this.coefficients[ 3 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 5 ] && this.coefficients[ 0 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 5 ] && this.coefficients[ 1 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 5 ] && this.coefficients[ 2 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 5 ] && this.coefficients[ 3 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 5 ] && this.coefficients[ 4 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 6 ] && this.coefficients[ 0 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 6 ] && this.coefficients[ 1 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 6 ] && this.coefficients[ 2 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 6 ] && this.coefficients[ 3 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 6 ] && this.coefficients[ 4 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 6 ] && this.coefficients[ 5 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 7 ] && this.coefficients[ 0 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 7 ] && this.coefficients[ 1 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 7 ] && this.coefficients[ 2 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 7 ] && this.coefficients[ 3 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 7 ] && this.coefficients[ 4 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 7 ] && this.coefficients[ 5 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 7 ] && this.coefficients[ 6 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 8 ] && this.coefficients[ 0 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 8 ] && this.coefficients[ 1 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 8 ] && this.coefficients[ 2 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 8 ] && this.coefficients[ 3 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 8 ] && this.coefficients[ 4 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 8 ] && this.coefficients[ 5 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 8 ] && this.coefficients[ 6 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 7 ] !== this.coefficients[ 8 ] && this.coefficients[ 7 ] !== sh.coefficients[ 8 ]
++	 * @ensures result === this
++	 * @ensures Object.is( this.coefficients[ 0 ].x, old( this.coefficients[ 0 ].x ) + old( sh.coefficients[ 0 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 0 ].y, old( this.coefficients[ 0 ].y ) + old( sh.coefficients[ 0 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 0 ].z, old( this.coefficients[ 0 ].z ) + old( sh.coefficients[ 0 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 1 ].x, old( this.coefficients[ 1 ].x ) + old( sh.coefficients[ 1 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 1 ].y, old( this.coefficients[ 1 ].y ) + old( sh.coefficients[ 1 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 1 ].z, old( this.coefficients[ 1 ].z ) + old( sh.coefficients[ 1 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 2 ].x, old( this.coefficients[ 2 ].x ) + old( sh.coefficients[ 2 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 2 ].y, old( this.coefficients[ 2 ].y ) + old( sh.coefficients[ 2 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 2 ].z, old( this.coefficients[ 2 ].z ) + old( sh.coefficients[ 2 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 3 ].x, old( this.coefficients[ 3 ].x ) + old( sh.coefficients[ 3 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 3 ].y, old( this.coefficients[ 3 ].y ) + old( sh.coefficients[ 3 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 3 ].z, old( this.coefficients[ 3 ].z ) + old( sh.coefficients[ 3 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 4 ].x, old( this.coefficients[ 4 ].x ) + old( sh.coefficients[ 4 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 4 ].y, old( this.coefficients[ 4 ].y ) + old( sh.coefficients[ 4 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 4 ].z, old( this.coefficients[ 4 ].z ) + old( sh.coefficients[ 4 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 5 ].x, old( this.coefficients[ 5 ].x ) + old( sh.coefficients[ 5 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 5 ].y, old( this.coefficients[ 5 ].y ) + old( sh.coefficients[ 5 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 5 ].z, old( this.coefficients[ 5 ].z ) + old( sh.coefficients[ 5 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 6 ].x, old( this.coefficients[ 6 ].x ) + old( sh.coefficients[ 6 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 6 ].y, old( this.coefficients[ 6 ].y ) + old( sh.coefficients[ 6 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 6 ].z, old( this.coefficients[ 6 ].z ) + old( sh.coefficients[ 6 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 7 ].x, old( this.coefficients[ 7 ].x ) + old( sh.coefficients[ 7 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 7 ].y, old( this.coefficients[ 7 ].y ) + old( sh.coefficients[ 7 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 7 ].z, old( this.coefficients[ 7 ].z ) + old( sh.coefficients[ 7 ].z ) * s )
++	 * @ensures Object.is( this.coefficients[ 8 ].x, old( this.coefficients[ 8 ].x ) + old( sh.coefficients[ 8 ].x ) * s )
++	 * @ensures Object.is( this.coefficients[ 8 ].y, old( this.coefficients[ 8 ].y ) + old( sh.coefficients[ 8 ].y ) * s )
++	 * @ensures Object.is( this.coefficients[ 8 ].z, old( this.coefficients[ 8 ].z ) + old( sh.coefficients[ 8 ].z ) * s )
+ 	 */
+ 	addScaledSH( sh, s ) {
+ 
+@@ -332,6 +464,72 @@ class SphericalHarmonics3 {
+ 	 * @param {SphericalHarmonics3} sh - The SH to interpolate with.
+ 	 * @param {float64} alpha - The alpha factor.
+ 	 * @return {SphericalHarmonics3} A reference to this spherical harmonics.
++	 * @requires this.coefficients.length === 9
++	 * @requires sh.coefficients.length === 9
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 1 ] && this.coefficients[ 0 ] !== sh.coefficients[ 1 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 2 ] && this.coefficients[ 0 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 2 ] && this.coefficients[ 1 ] !== sh.coefficients[ 2 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 3 ] && this.coefficients[ 0 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 3 ] && this.coefficients[ 1 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 3 ] && this.coefficients[ 2 ] !== sh.coefficients[ 3 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 4 ] && this.coefficients[ 0 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 4 ] && this.coefficients[ 1 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 4 ] && this.coefficients[ 2 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 4 ] && this.coefficients[ 3 ] !== sh.coefficients[ 4 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 5 ] && this.coefficients[ 0 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 5 ] && this.coefficients[ 1 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 5 ] && this.coefficients[ 2 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 5 ] && this.coefficients[ 3 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 5 ] && this.coefficients[ 4 ] !== sh.coefficients[ 5 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 6 ] && this.coefficients[ 0 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 6 ] && this.coefficients[ 1 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 6 ] && this.coefficients[ 2 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 6 ] && this.coefficients[ 3 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 6 ] && this.coefficients[ 4 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 6 ] && this.coefficients[ 5 ] !== sh.coefficients[ 6 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 7 ] && this.coefficients[ 0 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 7 ] && this.coefficients[ 1 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 7 ] && this.coefficients[ 2 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 7 ] && this.coefficients[ 3 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 7 ] && this.coefficients[ 4 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 7 ] && this.coefficients[ 5 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 7 ] && this.coefficients[ 6 ] !== sh.coefficients[ 7 ]
++	 * @requires this.coefficients[ 0 ] !== this.coefficients[ 8 ] && this.coefficients[ 0 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 1 ] !== this.coefficients[ 8 ] && this.coefficients[ 1 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 2 ] !== this.coefficients[ 8 ] && this.coefficients[ 2 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 3 ] !== this.coefficients[ 8 ] && this.coefficients[ 3 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 4 ] !== this.coefficients[ 8 ] && this.coefficients[ 4 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 5 ] !== this.coefficients[ 8 ] && this.coefficients[ 5 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 6 ] !== this.coefficients[ 8 ] && this.coefficients[ 6 ] !== sh.coefficients[ 8 ]
++	 * @requires this.coefficients[ 7 ] !== this.coefficients[ 8 ] && this.coefficients[ 7 ] !== sh.coefficients[ 8 ]
++	 * @ensures result === this
++	 * @ensures Object.is( this.coefficients[ 0 ].x, alpha === 0 ? old( this.coefficients[ 0 ].x ) : alpha === 1 ? old( sh.coefficients[ 0 ].x ) : old( this.coefficients[ 0 ].x ) + ( old( sh.coefficients[ 0 ].x ) - old( this.coefficients[ 0 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 0 ].y, alpha === 0 ? old( this.coefficients[ 0 ].y ) : alpha === 1 ? old( sh.coefficients[ 0 ].y ) : old( this.coefficients[ 0 ].y ) + ( old( sh.coefficients[ 0 ].y ) - old( this.coefficients[ 0 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 0 ].z, alpha === 0 ? old( this.coefficients[ 0 ].z ) : alpha === 1 ? old( sh.coefficients[ 0 ].z ) : old( this.coefficients[ 0 ].z ) + ( old( sh.coefficients[ 0 ].z ) - old( this.coefficients[ 0 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 1 ].x, alpha === 0 ? old( this.coefficients[ 1 ].x ) : alpha === 1 ? old( sh.coefficients[ 1 ].x ) : old( this.coefficients[ 1 ].x ) + ( old( sh.coefficients[ 1 ].x ) - old( this.coefficients[ 1 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 1 ].y, alpha === 0 ? old( this.coefficients[ 1 ].y ) : alpha === 1 ? old( sh.coefficients[ 1 ].y ) : old( this.coefficients[ 1 ].y ) + ( old( sh.coefficients[ 1 ].y ) - old( this.coefficients[ 1 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 1 ].z, alpha === 0 ? old( this.coefficients[ 1 ].z ) : alpha === 1 ? old( sh.coefficients[ 1 ].z ) : old( this.coefficients[ 1 ].z ) + ( old( sh.coefficients[ 1 ].z ) - old( this.coefficients[ 1 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 2 ].x, alpha === 0 ? old( this.coefficients[ 2 ].x ) : alpha === 1 ? old( sh.coefficients[ 2 ].x ) : old( this.coefficients[ 2 ].x ) + ( old( sh.coefficients[ 2 ].x ) - old( this.coefficients[ 2 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 2 ].y, alpha === 0 ? old( this.coefficients[ 2 ].y ) : alpha === 1 ? old( sh.coefficients[ 2 ].y ) : old( this.coefficients[ 2 ].y ) + ( old( sh.coefficients[ 2 ].y ) - old( this.coefficients[ 2 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 2 ].z, alpha === 0 ? old( this.coefficients[ 2 ].z ) : alpha === 1 ? old( sh.coefficients[ 2 ].z ) : old( this.coefficients[ 2 ].z ) + ( old( sh.coefficients[ 2 ].z ) - old( this.coefficients[ 2 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 3 ].x, alpha === 0 ? old( this.coefficients[ 3 ].x ) : alpha === 1 ? old( sh.coefficients[ 3 ].x ) : old( this.coefficients[ 3 ].x ) + ( old( sh.coefficients[ 3 ].x ) - old( this.coefficients[ 3 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 3 ].y, alpha === 0 ? old( this.coefficients[ 3 ].y ) : alpha === 1 ? old( sh.coefficients[ 3 ].y ) : old( this.coefficients[ 3 ].y ) + ( old( sh.coefficients[ 3 ].y ) - old( this.coefficients[ 3 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 3 ].z, alpha === 0 ? old( this.coefficients[ 3 ].z ) : alpha === 1 ? old( sh.coefficients[ 3 ].z ) : old( this.coefficients[ 3 ].z ) + ( old( sh.coefficients[ 3 ].z ) - old( this.coefficients[ 3 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 4 ].x, alpha === 0 ? old( this.coefficients[ 4 ].x ) : alpha === 1 ? old( sh.coefficients[ 4 ].x ) : old( this.coefficients[ 4 ].x ) + ( old( sh.coefficients[ 4 ].x ) - old( this.coefficients[ 4 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 4 ].y, alpha === 0 ? old( this.coefficients[ 4 ].y ) : alpha === 1 ? old( sh.coefficients[ 4 ].y ) : old( this.coefficients[ 4 ].y ) + ( old( sh.coefficients[ 4 ].y ) - old( this.coefficients[ 4 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 4 ].z, alpha === 0 ? old( this.coefficients[ 4 ].z ) : alpha === 1 ? old( sh.coefficients[ 4 ].z ) : old( this.coefficients[ 4 ].z ) + ( old( sh.coefficients[ 4 ].z ) - old( this.coefficients[ 4 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 5 ].x, alpha === 0 ? old( this.coefficients[ 5 ].x ) : alpha === 1 ? old( sh.coefficients[ 5 ].x ) : old( this.coefficients[ 5 ].x ) + ( old( sh.coefficients[ 5 ].x ) - old( this.coefficients[ 5 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 5 ].y, alpha === 0 ? old( this.coefficients[ 5 ].y ) : alpha === 1 ? old( sh.coefficients[ 5 ].y ) : old( this.coefficients[ 5 ].y ) + ( old( sh.coefficients[ 5 ].y ) - old( this.coefficients[ 5 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 5 ].z, alpha === 0 ? old( this.coefficients[ 5 ].z ) : alpha === 1 ? old( sh.coefficients[ 5 ].z ) : old( this.coefficients[ 5 ].z ) + ( old( sh.coefficients[ 5 ].z ) - old( this.coefficients[ 5 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 6 ].x, alpha === 0 ? old( this.coefficients[ 6 ].x ) : alpha === 1 ? old( sh.coefficients[ 6 ].x ) : old( this.coefficients[ 6 ].x ) + ( old( sh.coefficients[ 6 ].x ) - old( this.coefficients[ 6 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 6 ].y, alpha === 0 ? old( this.coefficients[ 6 ].y ) : alpha === 1 ? old( sh.coefficients[ 6 ].y ) : old( this.coefficients[ 6 ].y ) + ( old( sh.coefficients[ 6 ].y ) - old( this.coefficients[ 6 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 6 ].z, alpha === 0 ? old( this.coefficients[ 6 ].z ) : alpha === 1 ? old( sh.coefficients[ 6 ].z ) : old( this.coefficients[ 6 ].z ) + ( old( sh.coefficients[ 6 ].z ) - old( this.coefficients[ 6 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 7 ].x, alpha === 0 ? old( this.coefficients[ 7 ].x ) : alpha === 1 ? old( sh.coefficients[ 7 ].x ) : old( this.coefficients[ 7 ].x ) + ( old( sh.coefficients[ 7 ].x ) - old( this.coefficients[ 7 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 7 ].y, alpha === 0 ? old( this.coefficients[ 7 ].y ) : alpha === 1 ? old( sh.coefficients[ 7 ].y ) : old( this.coefficients[ 7 ].y ) + ( old( sh.coefficients[ 7 ].y ) - old( this.coefficients[ 7 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 7 ].z, alpha === 0 ? old( this.coefficients[ 7 ].z ) : alpha === 1 ? old( sh.coefficients[ 7 ].z ) : old( this.coefficients[ 7 ].z ) + ( old( sh.coefficients[ 7 ].z ) - old( this.coefficients[ 7 ].z ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 8 ].x, alpha === 0 ? old( this.coefficients[ 8 ].x ) : alpha === 1 ? old( sh.coefficients[ 8 ].x ) : old( this.coefficients[ 8 ].x ) + ( old( sh.coefficients[ 8 ].x ) - old( this.coefficients[ 8 ].x ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 8 ].y, alpha === 0 ? old( this.coefficients[ 8 ].y ) : alpha === 1 ? old( sh.coefficients[ 8 ].y ) : old( this.coefficients[ 8 ].y ) + ( old( sh.coefficients[ 8 ].y ) - old( this.coefficients[ 8 ].y ) ) * alpha )
++	 * @ensures Object.is( this.coefficients[ 8 ].z, alpha === 0 ? old( this.coefficients[ 8 ].z ) : alpha === 1 ? old( sh.coefficients[ 8 ].z ) : old( this.coefficients[ 8 ].z ) + ( old( sh.coefficients[ 8 ].z ) - old( this.coefficients[ 8 ].z ) ) * alpha )
+ 	 */
+ 	lerp( sh, alpha ) {
+ 
+diff --git a/src/math/Vector3.js b/src/math/Vector3.js
+index 0990de9a87f5..c01d2bb69855 100644
+--- a/src/math/Vector3.js
++++ b/src/math/Vector3.js
+@@ -1124,6 +1124,13 @@ class Vector3 {
+ 	 *
+ 	 * @param {Vector3} planeNormal - The plane normal.
+ 	 * @return {Vector3} A reference to this vector.
++	 * @requires !Number.isNaN( planeNormal.x ) && !Number.isNaN( planeNormal.y ) && !Number.isNaN( planeNormal.z )
++	 * @snapshot squared = planeNormal.x * planeNormal.x + planeNormal.y * planeNormal.y + planeNormal.z * planeNormal.z
++	 * @snapshot numerator = planeNormal.x * this.x + planeNormal.y * this.y + planeNormal.z * this.z
++	 * @ensures result === this
++	 * @ensures Object.is( this.x, old( this.x ) - ( squared === 0 ? 0 : old( planeNormal.x ) * ( numerator / squared ) ) )
++	 * @ensures Object.is( this.y, old( this.y ) - ( squared === 0 ? 0 : old( planeNormal.y ) * ( numerator / squared ) ) )
++	 * @ensures Object.is( this.z, old( this.z ) - ( squared === 0 ? 0 : old( planeNormal.z ) * ( numerator / squared ) ) )
+ 	 */
+ 	projectOnPlane( planeNormal ) {
  
 diff --git a/src/nodes/core/InputNode.js b/src/nodes/core/InputNode.js
 index aae56b6552d8..67a00df392cb 100644
@@ -244,30 +378,6 @@ index aae56b6552d8..67a00df392cb 100644
 +	 * @ensures this.precision === precision
  	 */
  	setPrecision( precision ) {
- 
-diff --git a/src/renderers/WebGLRenderer.js b/src/renderers/WebGLRenderer.js
-index 3d115ee7be62..e689755265bf 100644
---- a/src/renderers/WebGLRenderer.js
-+++ b/src/renderers/WebGLRenderer.js
-@@ -3693,6 +3693,7 @@ class WebGLRenderer {
- 	 * @type {WebGLCoordinateSystem|WebGPUCoordinateSystem}
- 	 * @default WebGLCoordinateSystem
- 	 * @readonly
-+	 * @ensures result === 2000
- 	 */
- 	get coordinateSystem() {
- 
-diff --git a/src/renderers/common/XRManager.js b/src/renderers/common/XRManager.js
-index feae54cadf21..0a0e6b7dd005 100644
---- a/src/renderers/common/XRManager.js
-+++ b/src/renderers/common/XRManager.js
-@@ -474,6 +474,7 @@ class XRManager extends EventDispatcher {
- 	 * Returns the foveation value.
- 	 *
- 	 * @return {float64|undefined} The foveation value.
-+	 * @ensures result !== undefined && Object.is( result, this._foveation )
- 	 */
- 	getFoveation() {
  
 diff --git a/src/renderers/webgl/WebGLPrograms.js b/src/renderers/webgl/WebGLPrograms.js
 index 88e74b6cefa1..f85884a33f30 100644
