@@ -247,6 +247,28 @@ export function round(value: number, precision: number): number {
   for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
 });
 
+test('sampling a zero component finds a normal return for a fractional Date setter', async () => {
+  const file = join(directory, 'zero-component.ts');
+  writeFileSync(
+    file,
+    `type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15 && n >= 0 && n < 24, Math.abs(+result - +date) <= 75*3600000) */
+export function setHours<T extends Date>(date:DateArg<T>, n:number):T {const d=toDate(date);d.setHours(n);return d;}`,
+  );
+  const events: QueryTiming[] = [];
+  const report = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(report.verified).toEqual(['setHours']);
+  const checks = events.filter(({ message }) => message.startsWith('Every permitted input'));
+  expect(checks.map(({ strategy, outcome }) => [strategy, outcome])).toEqual([['sample', 'sat']]);
+  expect(checks[0]!.resources).toBeLessThan(100_000);
+});
+
 // The contract of `toDate` for a number is about a float64, and the goals are about a Date.
 test('facts about a float64 that a goal does not name leave it provable and refutable', async () => {
   const file = join(directory, 'unrelated.ts');

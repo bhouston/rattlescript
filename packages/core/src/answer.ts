@@ -625,6 +625,13 @@ export class Answering {
             if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
           }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          // For optional Date feasibility queries, a component of zero
+          // avoids solving the conversion of an unknown integer back to a
+          // float. Keep the ordinary samples if preconditions exclude zero.
+          if (q.optional && q.brief && args.some((arg) => arg.sort === 'float64')) {
+            const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
+            attempts.unshift([values.map(([term, value]) => [term, value.eqIdentity(one) ? zero : value]), []]);
+          }
           if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
           for (const [given, extra] of attempts) {
