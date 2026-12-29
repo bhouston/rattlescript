@@ -66,7 +66,7 @@ Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a meth
 
 ## Name an entry value
 
-An isolated instance method can use `@snapshot name = expression` to name a scalar value before the first write. Later snapshots and postconditions may refer to it. The name must be fresh and cannot be used in executable code or preconditions.
+An isolated instance method can use `@snapshot name = expression` to name a scalar value before the first write. Later snapshots and preconditions can refer to it, and postconditions can use any snapshot. Use a fresh name and keep it out of executable code. When a precondition uses a snapshot, write the requirements that make the expression safe before the snapshot. For example, put `@requires d !== 0n` before `@snapshot q = n / d`, followed by `@requires q > 0n`. A call reads those values at the time of the call, including any earlier writes by the caller.
 
 ```js
 class Pair {

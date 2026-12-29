@@ -273,10 +273,12 @@ function insertClauses(file: string, input: string, functions: readonly Contract
           .filter(
             (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
           ));
-    // A postcondition can use a snapshot that is declared after it, and a precondition can use none.
+    // Postconditions can use any snapshot. Keep the order of the entry clauses.
     if (method || loop) {
       const order = loop ? loopMarkers : [...methodMarkers];
-      tags.sort((a, b) => order.indexOf(a.tagName.text) - order.indexOf(b.tagName.text));
+      const rank = (tag: ts.JSDocTag) =>
+        method ? Number(tag.tagName.text === 'ensures') : order.indexOf(tag.tagName.text);
+      tags.sort((a, b) => rank(a) - rank(b));
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
