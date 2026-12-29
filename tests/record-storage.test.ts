@@ -918,6 +918,30 @@ test(
         body: 'const s = xs.toSorted((a, b) => b.price - a.price); return s[0] === xs[0] && s[1] === xs[1];',
       },
       {
+        name: 'rightThreeWay',
+        params: xs,
+        result: 'boolean',
+        ensures: 'r',
+        body: 'const s = xs.toSorted((a,b) => a.price < b.price ? -1 : a.price > b.price ? 1 : 0); return s.length < 2 || s[0].price <= s[1].price;',
+      },
+      {
+        name: 'rightThreeWayStable',
+        params: xs,
+        result: 'boolean',
+        ensures: 'r',
+        requires: 'xs.length === 2 && xs[0].id === xs[1].id',
+        body: 'return xs.toSorted((a,b) => { return b.id === a.id ? 0 : b.id > a.id ? 1 : -1; })[0] === xs[0];',
+      },
+      {
+        name: 'wrongThreeWay',
+        params: xs,
+        result: 'boolean',
+        ensures: 'r',
+        requires: 'xs.length === 2',
+        body: 'return xs.toSorted((a,b) => a.id > b.id ? -1 : b.id > a.id ? 1 : 0)[0] === xs[0];',
+        breaks: `[[${one}, ${two}]]`,
+      },
+      {
         name: 'rightNamed',
         params: rs,
         result: 'boolean',
@@ -1372,6 +1396,8 @@ test.each([
   // Each read of an entry of a Map gives a new array.
   ['let e = [...m][0]; const g = [...m][0]; return e === g ? 1 : 2;', 'Name the key and the value of an entry'],
   // Comparisons without an exact meaning here.
+  ['return xs.toSorted((a,b) => a.id < b.id ? -1 : a.price > b.price ? 1 : 0).length;', 'Expected toSorted('],
+  ['return xs.toSorted((a,b) => a.id < b.id ? -1 : a.id > b.id ? -1 : 0).length;', 'Expected toSorted('],
   ['return xs.toSorted().length;', 'Expected toSorted('],
   ['return xs.toSorted((a, b) => a.price - b.id).length;', 'Expected toSorted('],
   ['return xs.toSorted((a, b) => a.price - a.price).length;', 'Expected toSorted('],

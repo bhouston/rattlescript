@@ -416,8 +416,10 @@ export function sortedPositions(
     fail(call, 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field');
   const arrow = callbackArgument(lowering, call.arguments[0], scope);
   if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 2) return refuse();
-  const body = strip(arrow.body as ts.Expression);
-  if (!ts.isBinaryExpression(body) || body.operatorToken.kind !== ts.SyntaxKind.MinusToken) return refuse();
+  const body = ts.isBlock(arrow.body) ? arrow.body.statements[0] : arrow.body;
+  if (!body || (ts.isBlock(arrow.body) && arrow.body.statements.length !== 1)) return refuse();
+  const value = ts.isReturnStatement(body) ? body.expression : body;
+  if (!value || !ts.isExpression(value)) return refuse();
   const loc = location(call);
   const inner = new Map(scope);
   // No name in the source starts with a digit, so these say which of the two objects a side reads.
@@ -426,10 +428,51 @@ export function sortedPositions(
     const index: Expr = { kind: 'literal', value: 0, loc };
     bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
   });
-  const [left, right] = [body.left, body.right].map((side) => recordPath(lowering, side, inner, executable));
-  const field = left?.name.slice(1);
-  const same = right?.name === (left?.name[0] === '0' ? '1' : '0') + field;
-  if (!left || !right || !same || !/^[01]\[/.test(left.name) || left.when) return refuse();
-  if (left.sort !== 'number' && left.sort !== 'float64' && left.sort !== 'float32') return refuse();
-  return { kind: 'sorted', name: name + field, descending: left.name[0] === '1', loc };
+  // Compute the sign for a smaller, equal and larger first key. The sorted array model
+  // separately requires that no key is NaN. Every test must read the same pair of fields.
+  let field: string | undefined;
+  function order(node: ts.BinaryExpression) {
+    const [left, right] = [node.left, node.right].map((side) => {
+      let root = strip(side);
+      while (ts.isPropertyAccessExpression(root) && !root.questionDotToken) root = strip(root.expression);
+      if (!ts.isIdentifier(root)) return refuse();
+      return recordPath(lowering, side, inner, executable);
+    });
+    if (!left || !right || !/^[01]\[/.test(left.name) || left.when || right.when) return refuse();
+    if (left.sort !== 'number' && left.sort !== 'float64' && left.sort !== 'float32') return refuse();
+    field ??= left.name.slice(1);
+    const reversed = left.name[0] === '1';
+    if (left.name.slice(1) !== field || right.name !== (reversed ? '0' : '1') + field) return refuse();
+    return reversed ? [1, 0, -1] : [-1, 0, 1];
+  }
+  function signs(expression: ts.Expression): number[] {
+    const node = strip(expression);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken) return order(node);
+    if (ts.isConditionalExpression(node)) {
+      const test = strip(node.condition);
+      if (!ts.isBinaryExpression(test)) return refuse();
+      const yes = signs(node.whenTrue);
+      const no = signs(node.whenFalse);
+      return order(test).map((sign, i) => {
+        const op = test.operatorToken.kind;
+        const matches =
+          op === ts.SyntaxKind.LessThanToken
+            ? sign < 0
+            : op === ts.SyntaxKind.GreaterThanToken
+              ? sign > 0
+              : op === ts.SyntaxKind.EqualsEqualsEqualsToken
+                ? sign === 0
+                : refuse();
+        return matches ? yes[i]! : no[i]!;
+      });
+    }
+    const negative = ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken;
+    const literal = negative ? strip(node.operand) : node;
+    if (!ts.isNumericLiteral(literal)) return refuse();
+    const sign = Math.sign(Number(literal.text)) * (negative ? -1 : 1);
+    return [sign, sign, sign];
+  }
+  const [less, equal, greater] = signs(value);
+  if (!field || equal !== 0 || !less || greater !== -less) return refuse();
+  return { kind: 'sorted', name: name + field, descending: less > 0, loc };
 }
