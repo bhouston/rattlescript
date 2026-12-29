@@ -63,6 +63,13 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
+  mayWrite: (
+    file: ts.SourceFile,
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: 'foreign' | 'accessors' | 'redefined',
+  ) => boolean;
   /** The classes in other files that override a member of a class. */
   overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, as the names in the program say. */
@@ -350,6 +357,7 @@ function rewriteProgram(
     classes?.overridden,
     classes?.mayDerive,
     classes?.indirectStores,
+    classes?.mayWrite,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

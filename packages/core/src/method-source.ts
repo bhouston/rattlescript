@@ -157,6 +157,8 @@ export class MethodSources {
     /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
     readonly mayDerive?: ClassInputs['mayDerive'],
     readonly indirectStores?: ClassInputs['indirectStores'],
+    /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
+    readonly mayWrite?: ClassInputs['mayWrite'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

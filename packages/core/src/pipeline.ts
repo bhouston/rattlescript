@@ -41,6 +41,7 @@ import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
+import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { Review } from './review.js';
@@ -490,6 +491,9 @@ function stoppedFunctions(
   });
 }
 
+/** Whether an expression can have an object of a class as its value. */
+type MayBe = (object: ts.Expression, cls: ts.ClassDeclaration) => boolean;
+
 type TrustedHelper = (file: string, name: string) => CheckedSignature | undefined;
 
 // Type check, lower and solve one group of connected modules.
@@ -503,6 +507,7 @@ async function checkGroup(
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
   library: LibraryImports,
+  mayBe: MayBe,
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
   trustedHelper?: TrustedHelper,
@@ -555,7 +560,9 @@ async function checkGroup(
       elsewhere,
       trustedElsewhere,
       (object, cls) =>
-        (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls),
+        elsewhere.has(object.getSourceFile())
+          ? (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls)
+          : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
     );
@@ -898,6 +905,7 @@ interface Checked {
     running: string[];
     /** The other files that run. No import connects them with a group. */
     apart: string[];
+    mayBe: MayBe;
   };
 }
 
@@ -999,6 +1007,9 @@ async function checkProgram(
   const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
+  // An alias or a cast in any of the files can give an object the type of another class.
+  const stores = outsideStores([], loaded.checker, new Map(), all);
+  const mayBe: MayBe = (object, cls) => stores.mayBe(object, cls);
   for (const files of connected) {
     const others = sourcesOf(runs(files));
     const own = new Set([...sourcesOf(files), ...others]);
@@ -1012,6 +1023,7 @@ async function checkProgram(
       loaded,
       names,
       library,
+      mayBe,
       config,
       collectors,
       trustedHelper,
@@ -1093,7 +1105,7 @@ async function checkProgram(
       replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
   if (!kinds) for (const d of original) delete d.kind;
-  return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running, apart } };
+  return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running, apart, mayBe } };
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
@@ -1110,6 +1122,7 @@ function classInputs(
   /** The classes in other files that override a member, in the same way. */
   overriders: ReadonlyMap<string, readonly Overrider[]>,
   builtinWrites: BuiltinWrite[],
+  mayBe: MayBe,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -1203,7 +1216,9 @@ function classInputs(
     ts.isSourceFile(parent)
       ? program
           .getSourceFile(written(resolve(parent.fileName)))
-          ?.statements.find((s) => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text)
+          ?.statements.find(
+            (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
+          )
       : undefined;
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
@@ -1222,10 +1237,15 @@ function classInputs(
       indirectStores: indirectStores(program),
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
+      mayWrite: (file, cls, key, kind) => {
+        const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
+        const objects = source && namedWrites(source)[kind].get(key);
+        return !named || !objects || objects.some((object) => mayBe(object, named));
+      },
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
       mayDerive: (...classes) => {
-        const [cls, from] = classes.map(inProgram) as (ts.ClassDeclaration | undefined)[];
+        const [cls, from] = classes.map(inProgram);
         return !cls || !from || mayDerive(cls, from, checker);
       },
       seenAs: seenAs(sources, checker),
@@ -1554,6 +1574,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
     new Map(checked.groups.flatMap((group) => [...group.overriders])),
     checked.groups.flatMap((group) => group.builtinWrites),
+    checked.mayBe,
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
