@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
-import { verify, type Options } from '../packages/core/src/verify.js';
+import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-jsx-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -356,3 +356,139 @@ export function f(n) { return n; }
     expect(report.problems.join('\n')).toContain(own('uintRange'));
   }
 }, 60_000);
+
+// Reduced from the empty points/path check in Recharts CurveImpl.
+const curve = `/** @ensures (result === null) === (points.length === 0 && path === '') */
+export function CurveImpl(points: readonly number[], path: string) {
+  if (points.length === 0 && path === '') return null;
+  return <path d={path} />;
+}
+`;
+
+test('a JSX result can be compared to null, with the factory assumption visible', async () => {
+  const good = await check({ 'a.tsx': curve });
+  expect(good).toMatchObject({ verified: ['CurveImpl'], problems: [] });
+  const report = await verifyWithAssumptions([join(good.dir, 'a.tsx')]);
+  expect(report.assumptions[0]?.trusted).toContainEqual(
+    expect.objectContaining({ name: 'react/jsx-runtime', declaration: expect.stringContaining('may throw') }),
+  );
+  const wrong = await check({ 'a.tsx': curve.replace('result === null', 'result !== null') });
+  expect(wrong.problems.join()).toContain('Postcondition failed');
+});
+
+const dot = `/** @ensures (result !== null) === visible */
+export const DotImpl = (visible: boolean, cx: number) => {
+  if (visible) return (<circle cx={cx}>{cx}</circle>);
+  return null;
+};
+`;
+
+test('a classic JSX factory must be the imported React.createElement', async () => {
+  const classic = {
+    'node_modules/react/package.json': '{"name":"react","type":"module","main":"index.js"}',
+    'node_modules/react/index.d.ts': `export ${jsxTypes}\nexport function createElement(...args: unknown[]): JSX.Element;`,
+    'a.tsx': "import * as React from 'react';\n" + dot,
+  };
+  expect(await check(classic, { jsx: 'react' })).toMatchObject({ verified: ['DotImpl'], problems: [] });
+  const custom = await check(
+    { 'a.tsx': dot, 'global.d.ts': 'declare ' + jsxTypes },
+    { jsx: 'react', jsxFactory: 'String' },
+  );
+  expect(custom.problems.join()).toContain('custom factories');
+});
+
+test.each(['cx={value(cx)}', '>{value(cx)}<'])('checks calls in JSX props and children: %s', async (use) => {
+  const helper = `/** @requires n > 0
+ * @ensures result === n */
+function value(n: number): number { return n; }
+`;
+  const component = dot.replace(use.replace('value(cx)', 'cx'), use);
+  const checkCode = (code: string) => check({ 'a.tsx': helper + code });
+  expect((await checkCode(component)).problems.join()).toContain('Precondition failed');
+  expect((await checkCode(component.replace('/** @ensures', '/** @requires cx > 0\n * @ensures'))).problems).toEqual(
+    [],
+  );
+});
+
+test.each([
+  [dot.replace('cx={cx}', '{...{cx}}'), 'JSX spreads'],
+  [
+    dot.replace('if (visible)', 'try { if (visible)').replace('return null;', '} catch {} return null;'),
+    'Catching a JSX',
+  ],
+  [dot.replace('>{cx}<', '><path /><'), 'scalar JSX child'],
+  [dot.replace('(result !== null)', "(typeof result === 'object')"), 'Compare the JSX result'],
+])('refuses effects or observations outside the JSX model', async (code, message) => {
+  expect((await check({ 'a.tsx': code })).problems.join()).toContain(message);
+});
+
+test('the internal JSX presence flag cannot become a scalar in another proof', async () => {
+  const use = `/** @ensures result === visible */
+export function rendered(visible: boolean): boolean {
+  return DotImpl(visible, 0) !== null;
+}`;
+  for (const files of [{ 'a.tsx': dot + use }, { 'a.tsx': dot, 'b.ts': "import { DotImpl } from './a.js';\n" + use }]) {
+    const report = await check(files);
+    expect(report.verified).not.toContain('rendered');
+    expect(report.problems.join()).toContain('Calls to JSX components are unsupported');
+  }
+});
+
+// Preserve the return paths from Recharts v3.11.3 src/shape/{Curve,Dot}.tsx.
+// Local declarations stand in for the dependencies. No React or chart code runs.
+const shapeHelpers = `
+declare function clsx(...args: unknown[]): string;
+declare function svgPropertiesNoEvents(props: unknown): object;
+declare function adaptEventHandlers(props: unknown): object;
+declare function useChartLayout(): string;
+declare function isNumber(x: unknown): x is number;
+`;
+const shapeCurve = `type Props = {
+  className: string; points?: readonly number[]; path?: string; pathRef: unknown;
+};
+/** @ensures true */
+export const CurveImpl = (props: Props) => {
+  const { className, points, path, pathRef } = props;
+  const layout = useChartLayout();
+  if ((!points || !points.length) && !path) {
+    return null;
+  }
+  const realPath = path;
+  return (
+    <path
+      {...svgPropertiesNoEvents(props)}
+      {...adaptEventHandlers(props)}
+      className={clsx('recharts-curve', className)}
+      d={realPath === null ? undefined : realPath}
+      ref={pathRef}
+    />
+  );
+};`;
+const shapeDot = `type Props = { cx?: number; cy?: number; r?: number | string; className?: string };
+/** @ensures true */
+export const DotImpl = (props: Props) => {
+  const { cx, cy, r, className } = props;
+  const layerClass = clsx('recharts-dot', className);
+  if (isNumber(cx) && isNumber(cy) && isNumber(r)) {
+    return (
+      <circle
+        {...svgPropertiesNoEvents(props)}
+        {...adaptEventHandlers(props)}
+        className={layerClass}
+        cx={cx}
+        cy={cy}
+        r={r}
+      />
+    );
+  }
+  return null;
+};`;
+
+test.each([
+  ['CurveImpl', shapeCurve],
+  ['DotImpl', shapeDot],
+])('Recharts %s still needs SVG prop and event handler spreads', async (_, code) => {
+  const report = await check({ 'a.tsx': shapeHelpers + code });
+  expect(report.verified).toEqual([]);
+  expect(report.problems.join()).toContain('JSX spreads');
+});

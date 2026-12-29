@@ -744,3 +744,42 @@ test('uses the class binding of a static call even when subclasses declare the s
     expect((await check(staticTurn.replace('return a + a;', body))).verified).toEqual([]);
   }
 });
+
+const computed = `export class Cart {
+  quantity = 1;
+  price = 5;
+  /** @returns {number}
+   * @ensures Object.is(result, this.quantity * this.price)
+   */
+  get total() { const cost = this.quantity * this.price; return cost; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.quantity * this.price)
+   */
+  read() { return this.total; }
+}`;
+
+test('a read uses only the proven postcondition of a getter that computes a local', async () => {
+  expect(await check(computed)).toMatchObject({ verified: ['Cart.get.total', 'Cart.read'], diagnostics: [] });
+  const weak = computed.replace('Object.is(result, this.quantity * this.price)', 'true');
+  expect((await failure(weak))?.message).toBe('Postcondition failed');
+  const wrong = computed.replace('const cost = this.quantity *', 'const cost = this.quantity +');
+  const failed = await check(wrong);
+  expect(failed.verified).not.toContain('Cart.read');
+  expect(failed.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+});
+
+test('a getter postcondition describes the fields at the time of the read', async () => {
+  const stale = computed.replace('return this.total;', 'const before = this.total; this.quantity = 2; return before;');
+  expect((await failure(stale))?.message).toBe('Postcondition failed');
+  expect((await check(stale.replace('return before;', 'return this.total;'))).diagnostics).toEqual([]);
+});
+
+test.each([
+  computed.replace('const cost = this.quantity', 'const cost = ++this.quantity'),
+  computed + "\nObject.defineProperty(Cart.prototype, 'total', { get() { return 0; } });",
+  computed + '\nclass Free extends Cart { get total() { return 0; } }',
+])('a changed or effectful getter cannot discharge the caller contract', async (changed) => {
+  const report = await check(changed);
+  expect(report.verified).not.toContain('Cart.read');
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});

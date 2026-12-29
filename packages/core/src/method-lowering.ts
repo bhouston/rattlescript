@@ -1098,7 +1098,8 @@ function lowerWith(
     if (!owner || !methods.classDeclaration(owner)) return;
     if (callee === value) {
       const getter = methods.accessor(owner, callee.name.text, true);
-      if (getter && methods.overriding(methods.resolve(owner), getter).length) return annotated(getter)?.declared;
+      if (getter && (methods.overriding(methods.resolve(owner), getter).length || localGetter(getter, owner)))
+        return annotated(getter)?.declared;
       const line = getter?.body?.statements.at(-1);
       if (!getter || !line) {
         const key = callee.name.text;
@@ -1124,6 +1125,43 @@ function lowerWith(
   function original(method: Callable) {
     const { declaration, checker } = withContract(sources, method);
     return [declaration, checker] as const;
+  }
+
+  /** A checked getter may compute a local before returning. Keep direct expansion for single expressions.
+   * The separate proof of the getter checks the field types and postcondition. Only allow plain field
+   * reads here, so that obtaining the local cannot run another getter or change the receiver. */
+  function localGetter(getter: ts.GetAccessorDeclaration, type: ClassRef): boolean {
+    const lines = getter.body?.statements;
+    if (!lines || lines.length !== 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
+      return false;
+    const [first, last] = lines;
+    if (!first || !ts.isVariableStatement(first) || !(first.declarationList.flags & ts.NodeFlags.Const)) return false;
+    const [local] = first.declarationList.declarations;
+    if (
+      first.declarationList.declarations.length !== 1 ||
+      !local?.initializer ||
+      !ts.isIdentifier(local.name) ||
+      !last ||
+      !ts.isReturnStatement(last) ||
+      !last.expression ||
+      !ts.isIdentifier(last.expression) ||
+      last.expression.text !== local.name.text
+    )
+      return false;
+    const pure = (expr: ts.Expression): boolean => {
+      if (ts.isParenthesizedExpression(expr)) return pure(expr.expression);
+      if (ts.isBinaryExpression(expr))
+        return /^(\+|-|\*|\/|%)$/.test(expr.operatorToken.getText()) && pure(expr.left) && pure(expr.right);
+      if (ts.isPrefixUnaryExpression(expr))
+        return (
+          (expr.operator === ts.SyntaxKind.MinusToken || expr.operator === ts.SyntaxKind.ExclamationToken) &&
+          pure(expr.operand)
+        );
+      if (ts.isPropertyAccessExpression(expr) && expr.expression.kind === ts.SyntaxKind.ThisKeyword)
+        return !expr.questionDotToken && !methods.accessor(type, expr.name.text);
+      return ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr);
+    };
+    return pure(local.initializer) && some(local.initializer, (node) => node.kind === ts.SyntaxKind.ThisKeyword);
   }
 
   function lowerCallable(
@@ -2138,6 +2176,8 @@ function lowerWith(
       const overrides = methods.overriding(methods.resolve(type), getter);
       if (overrides.length) return any(readAny(lowering, node, mode, object, getter, overrides));
       methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
+      // An empty override list still links the read to the checked body via Fn.relies.
+      if (localGetter(getter, type)) return any(readAny(lowering, node, mode, object, getter, overrides));
       // The copy maps the position of a failed check to the source. Its contract comes before the return.
       const line = withContract(sources, getter).declaration.body?.statements.at(-1);
       const single = getter.body?.statements.length === 1;
@@ -2193,7 +2233,7 @@ function lowerWith(
       }
     }
 
-    /** The value of a getter that subclasses override. Only its contract says what it is. */
+    /** A getter read that relies only on the checked contract. */
     function readAny(
       lowering: Lowering,
       node: ts.PropertyAccessExpression,
@@ -2204,7 +2244,12 @@ function lowerWith(
     ): Typed {
       const label = labelOf(getter);
       if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback || mode.entry)
-        fail(node, `A subclass overrides ${label}, so only executable code can read it, outside a callback`);
+        fail(
+          node,
+          overrides.length
+            ? `A subclass overrides ${label}, so only executable code can read it, outside a callback`
+            : `Only executable code can read the multi-statement getter ${label}, outside a callback`,
+        );
       if (getter === root && !base) fail(node, `Getter ${label} reads itself`);
       const type = object.object!.type!;
       const before = lowered.find((body) => body.method === getter && same(body.part, { overrides }));
