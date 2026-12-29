@@ -64,7 +64,7 @@ test('reports proof inputs, goals and alternative returns', async () => {
   expect(evidence.json()).toMatchObject({ evidence: [{ name: 'refund', goals: expect.any(Array) }] });
   expect(JSON.parse(evidence.stderr.split('\n')[0])).toHaveProperty('argv');
   const review = await cli.run(['check', refund, '--review']);
-  expect(review).toHaveStdout(/alternative returns checked/);
+  expect(review).toHaveStdout(/1 verified: 1 (?:exact|loose)/);
 });
 
 test('creates a loop proof once and checks its annotations without changing the source', async () => {
@@ -234,9 +234,9 @@ test('reports concrete and abstract models and review detail', () => {
         { ...d, abstract: true, clause: 'positive' },
       ],
     });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('differs from implementation'));
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('difference may be abstract'));
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('inconclusive (timeout)'));
+    expect(log).toHaveBeenCalledWith('  refund: return 0 is allowed');
+    expect(log).toHaveBeenCalledWith('  refund: return 0 is allowed (difference may be abstract)');
+    expect(log).toHaveBeenCalledWith('  refund: return 0 is inconclusive (timeout)');
     expect(error).toHaveBeenCalledWith('  Counterexample  x = 0');
     expect(error).toHaveBeenCalledWith('  Solver model (may be abstract)  x = 0');
     expect(error).toHaveBeenCalledWith(join('examples', 'refund.js') + ':2:3  failed [positive]');

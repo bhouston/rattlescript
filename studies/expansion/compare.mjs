@@ -21,8 +21,8 @@ else if (manager.startsWith('yarn@'))
 else run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 
 mkdirSync('study-results', { recursive: true });
-function verify(label) {
-  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
+function verify(label, ...flags) {
+  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...flags, ...args], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 50 * 1024 * 1024,
@@ -53,3 +53,13 @@ for (const diagnostic of report.diagnostics) {
     baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
   if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
 }
+
+const { strength } = verify('strength', '--review');
+const counts = Object.groupBy(strength, ({ status }) => status);
+const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
+console.log(
+  'contract strength:',
+  Object.entries(counts)
+    .map(([status, items]) => items.length + ' ' + status)
+    .join(', ') + `, ${restated} exact ones repeat the body`,
+);

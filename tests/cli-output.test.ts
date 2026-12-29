@@ -284,12 +284,12 @@ test('the action counts functions and enforces coverage without masking failures
 export function assumed(): number { return eval('1') as number; }
 export function other(): number { return 2; }`,
   });
-  const run = (minimum: string) => {
+  const run = (minimum: string, ...flags: string[]) => {
     const output = join(cwd, 'output');
     const summary = join(cwd, 'summary');
     writeFileSync(output, '');
     writeFileSync(summary, '');
-    const result = spawnSync(process.execPath, [...cli, 'check', '--format', 'github'], {
+    const result = spawnSync(process.execPath, [...cli, 'check', '--format', 'github', ...flags], {
       cwd,
       encoding: 'utf8',
       env: { ...process.env, RTS_MINIMUM_COVERAGE: minimum, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
@@ -300,6 +300,11 @@ export function other(): number { return 2; }`,
     status: 0,
     output: 'verified=1\ntrusted=1\nchecked=1\ncoverage=33.33\n',
     summary: expect.stringContaining('1 verified, 1 trusted, 1 checked, 1 skipped'),
+  });
+  expect(run('0', '--review')).toMatchObject({
+    status: 0,
+    output: expect.stringMatching(/coverage=33\.33\nexact=1\nloose=0\nnone=0\ninconclusive=0\nunsupported=0\n$/),
+    summary: expect.stringMatching(/\n1 verified: 1 exact/),
   });
   expect(run('33.34')).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::Verified coverage') });
   expect(run('101').status).toBe(2);

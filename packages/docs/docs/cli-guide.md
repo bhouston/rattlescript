@@ -31,6 +31,7 @@ vsc check search.js
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
+- [`--review`](ai-agents.md#review-the-contract) says whether each verified contract determines the result. `--review-changes` also tries small changes of the bodies.
 - `--init-proof` and `--proof` keep [loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file).
 
 [Diagnostics](diagnostics.md) explains each kind of result.

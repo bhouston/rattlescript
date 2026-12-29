@@ -35,7 +35,7 @@ Trace each precondition back to where the input enters the program, including un
 2. Derive the contract from the request, API documentation and caller needs. Flag any ambiguity in the expected behavior.
 3. Run `vsc check --isolated --json <file.js>`. For TypeScript or a fully typed module, leave out `--isolated`.
 4. Investigate surprising behavior even if the check passes. For a confirmed bug, capture a failing regression test and fix the cause when in scope. Otherwise report the reproducer.
-5. Run `vsc check --isolated --review <file.js>`. A replacement marked `allowed` usually means a missing `@ensures`.
+5. Run `vsc check --isolated --review <file.js>`. A `loose` contract comes with an input and two allowed results. If a caller would not accept both, an `@ensures` is missing. `repeats the body` means that the contract copies the code, including its mistakes.
 6. Rerun verification on the final code and run the project's tests.
 7. Report the guarantee in plain words and give expected and actual behavior for confirmed bugs. Distinguish solver counterexamples from bugs found by inspecting callers or running tests. Include unresolved risks, unchecked code and who guarantees each `@requires`.
 
