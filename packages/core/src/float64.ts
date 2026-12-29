@@ -36,7 +36,7 @@ export interface FloatTerm {
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
   /** Exact integer sum or difference when both the operand and result are safe integers. */
-  guardedSum?: { guard: Bool; z: Arith };
+  guardedSum?: { guard: Bool; z: Arith; partly?: boolean };
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
@@ -815,6 +815,15 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
     ? ctx.Float.val(Number(x.value()), sort)
     : (ctx.substitute(conversions(ctx).promote, [ctx.Int.const('value'), x]) as FP);
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
+}
+
+/** The integer that `promote` made this value from. The two are equal if the integer is safe. */
+export function promoted(x: FP): Arith | undefined {
+  const { ctx } = x;
+  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_TO_FP) return;
+  const bits = x.children().at(-1)!;
+  const z = ctx.isApp(bits) && bits.decl().kind() === Op.Z3_OP_INT2BV ? (bits.arg(0) as Arith) : undefined;
+  return z && promote(z).eqIdentity(x) ? z : undefined;
 }
 
 /** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */

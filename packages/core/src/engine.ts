@@ -492,6 +492,19 @@ function compareIntegers(op: string, a: Arith, b: Arith) {
   }
 }
 
+/** The value of a formula that only its constants decide. */
+function settled(test: Bool): boolean | undefined {
+  const { ctx } = test;
+  if (ctx.isTrue(test) || ctx.isFalse(test)) return ctx.isTrue(test);
+  const kind = ctx.isApp(test) && test.decl().kind();
+  if (kind !== Op.Z3_OP_AND && kind !== Op.Z3_OP_OR && kind !== Op.Z3_OP_NOT) return;
+  const parts = (test.children() as Bool[]).map(settled);
+  if (kind === Op.Z3_OP_NOT) return parts[0] === undefined ? undefined : !parts[0];
+  const decides = kind === Op.Z3_OP_OR;
+  if (parts.includes(decides)) return decides;
+  return parts.includes(undefined) ? undefined : !decides;
+}
+
 function predicate(term: AnyTerm, loc: Location): Bool {
   if (term.sort !== 'boolean') throw new Unsupported(loc, 'Expected a boolean');
   return term.z;
@@ -726,6 +739,7 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   private readonly ratios: Problem['ratios'] = [];
+  private readonly rounded: Problem['rounded'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -1322,6 +1336,8 @@ class Execution {
   private readonly comparisonBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
+  /** The function that the queries are about. */
+  private checking!: Fn;
   /** An integer that the assumption determines for the value of a term. */
   private readonly defined = {
     time: new Map<number, Arith>(),
@@ -1772,14 +1788,34 @@ class Execution {
     return this.ctx.If(b.z.eq(0), quotient, this.ctx.If(a.z.eq(0), zero, other));
   }
 
+  /** What the bits of a float64 say in place of a known integer. See `Problem.rounded`. */
+  private orFree<T extends Bool | Arith>(bits: T, free: T): T {
+    if (!this.quantifierDepth) this.rounded.push([bits, free]);
+    return bits;
+  }
+
+  /** Whether some arm of a conditional is a known integer. See `sameInteger`. */
+  private partly(x: fp.FloatTerm): boolean {
+    let some = !!x.guardedSum?.partly;
+    fp.each(x.z, (z) => {
+      some ||= !!fp.promoted(z);
+      return this.ctx.Bool.val(true);
+    });
+    return some;
+  }
+
   // Totalize the projection outside the guarded safe range. The conversion
   // obligation still rejects every reachable non-integer or out-of-range input.
-  private project(x: FP): Arith {
+  private project(x: FP, partial = this.partly(fp.floating(x))): Arith {
     return fp.each(x, (value) => {
       const known = fp.constant(value);
       if (Number.isSafeInteger(known)) return this.ctx.Int.val(known!);
       const n = this.ctx.ToInt(value.toReal());
-      return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+      const cut = this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+      if (!partial) return cut;
+      const whole = fp.promoted(value);
+      const rest = this.orFree(cut, this.ctx.Int.const('#cut' + value.id()));
+      return whole ? this.ctx.If(safe(whole), whole, rest) : rest;
     });
   }
 
@@ -1847,15 +1883,24 @@ class Execution {
 
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
-    return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z)) : this.project(x.z);
+    return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z, true)) : this.project(x.z);
   }
 
-  private isSafe(x: fp.FloatTerm): Bool {
+  private isSafe(x: fp.FloatTerm, partial = this.partly(x)): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
+    if (x.guardedSum) {
+      const { guard, z } = x.guardedSum;
+      return this.ctx.If(guard, safe(z), this.isSafe(fp.floating(x.z), true));
+    }
     return fp.each(x.z, (z) => {
+      const known = fp.constant(z);
+      if (partial && known !== undefined) return this.ctx.Bool.val(Number.isSafeInteger(known));
       const test = fp.classify('isSafeInteger', fp.floating(z));
       this.loopLimits.whole('isSafeInteger', z, test);
-      return test;
+      if (!partial) return test;
+      const whole = fp.promoted(z);
+      const rest = this.orFree(test, this.ctx.Bool.const('#safe' + z.id()));
+      return whole ? safe(whole).or(rest) : rest;
     });
   }
 
@@ -2016,22 +2061,37 @@ class Execution {
    * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
    * an integer, or that `result === xs.length` gives. With only the equality, the solver has to go through the bits of the result to get that integer back.
    */
-  private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
+  private sameInteger(
+    e: Expr,
+    name: string,
+    result: fp.FloatTerm,
+    env: Env,
+    symbol: string,
+    holds?: Bool,
+  ): fp.FloatTerm | undefined {
     if (e.kind !== 'binary') return;
     const { op, left, right } = e;
     const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
     if (op === '&&') return within(left) ?? within(right);
-    const value = (part: Expr) => this.clause(part, new Map(env).set(name, result), this.ctx.Bool.val(false));
-    if (op === '||')
-      return left.kind === 'unary' && left.op === '!' && this.ctx.isTrue(predicate(value(left.operand), left.loc))
-        ? within(right)
-        : undefined;
+    const scope = new Map(env).set(name, result);
+    const value = (part: Expr) =>
+      this.executingIn(undefined, () => this.unexecuted(() => this.anyExpr(part, scope, this.ctx.Bool.val(false))));
+    if (op === '||') {
+      if (left.kind !== 'unary' || left.op !== '!') return;
+      const when = predicate(value(left.operand), left.loc);
+      const known = settled(when);
+      if (known) return within(right);
+      const same = holds && known === undefined && within(right);
+      return same ? fp.floating(this.ctx.If(holds.and(when), same.z, result.z)) : undefined;
+    }
     if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
     const whole = right.kind === 'convert' ? right.operand : right;
-    const read = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
-    if (!['var', 'length', 'size'].includes(read.kind)) return;
-    const same = value(right);
-    if (same.sort !== 'float64' || !same.integer) return;
+    const from = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
+    if (!['var', 'length', 'size'].includes(from.kind)) return;
+    const read = value(right);
+    // A value that equals the result is not null or undefined.
+    const same = read.sort === 'nullable' ? read.value : read;
+    if (same?.sort !== 'float64' || !same.integer) return;
     if (op === 'is') return same;
     const { z } = same.integer;
     // The two zeros are equal.
@@ -3209,7 +3269,9 @@ class Execution {
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             hint: e.hint,
-            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(this.isSafe(fp.floating(value)).not()),
+            formula: path
+              .and(guard ? guard.not() : this.ctx.Bool.val(true))
+              .and(this.isSafe(source.sort === 'float64' ? source : fp.floating(value)).not()),
           });
           return {
             sort: 'number',
@@ -3561,11 +3623,13 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
+              const partly = this.partly(x);
+              if (!partly && !this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
               const left = a.integer?.z ?? this.projected(a);
               const right = b.integer?.z ?? this.projected(b);
               const exact = compareIntegers(e.op, left, right);
-              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, test));
+              const rest = partly ? this.orFree(test, this.ctx.Bool.const('#compared' + test.id())) : test;
+              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, rest));
             }
             return bool(test);
           }
@@ -3667,10 +3731,12 @@ class Execution {
             const operand = leftPart ? b : a;
             // Seeing an isSafeInteger test does not mean it held. Under the guard, the
             // exact integer sum agrees with the rounded result whenever that result is safe.
-            if (this.checked(operand.z)) {
+            const partly = this.partly(operand);
+            if (partly || this.checked(operand.z)) {
               const left = leftPart?.z ?? this.project(a.z);
               const right = rightPart?.z ?? this.project(b.z);
-              result.guardedSum = { guard: this.isSafe(operand), z: e.op === '+' ? left.add(right) : left.sub(right) };
+              const z = e.op === '+' ? left.add(right) : left.sub(right);
+              result.guardedSum = { guard: this.isSafe(operand), z, partly };
             }
           }
           if (result)
@@ -5260,6 +5326,12 @@ class Execution {
       } else result = given?.result ?? this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
         for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+      // Otherwise one that holds only under a condition, such as `implies(low <= x && x <= high, result === x)`.
+      if (result.sort === 'float64' && !this.inClause && !result.integer && narrowsNumbers(this.checking)) {
+        const free = result;
+        for (const post of fn.ensures)
+          if (result === free) result = this.sameInteger(post.expr, post.result, free, env, symbol, holds) ?? result;
+      }
       // Evidence keeps a variable so that support can name the callee.
       if (this.evidence && result.sort === 'float64' && result.integer) {
         const { z, negativeZero } = result.integer;
@@ -5648,6 +5720,7 @@ class Execution {
     this.evidence = evidence;
     this.words = words;
     this.imagined = !!(fn.lemma || fn.spec);
+    this.checking = fn;
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
@@ -5732,7 +5805,8 @@ class Execution {
         return coll;
       }
       // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
-      if (sort === 'float64' && (this.wholeTimes || remainder) && this.integers.allowed && isWhole(fn.requires, name)) {
+      const exact = this.wholeTimes || remainder || narrowsNumbers(fn);
+      if (sort === 'float64' && exact && this.integers.allowed && isWhole(fn.requires, name)) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         narrow(safe(integer.z));
@@ -5803,6 +5877,7 @@ class Execution {
       touched,
       relaxed,
       ratios,
+      rounded,
       zeroTests,
       universals,
       free,
@@ -5824,6 +5899,7 @@ class Execution {
       touched,
       relaxed,
       ratios,
+      rounded,
       zeroTests,
       relaxFacts: this.relaxFacts,
       limits,

@@ -209,9 +209,14 @@ export function stringOperation(
     case 'endsWith': {
       const t = text(1);
       const end = optional(2);
-      if (!end) return { sort: 'boolean', z: border(t, false) };
-      const start = clamp(end).sub(t.length());
-      return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
+      if (end) {
+        const start = clamp(end).sub(t.length());
+        return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
+      }
+      // The solver does not relate a suffix that is not a literal to the equal slice, so compare the slice itself.
+      if (ctx.isConst(s) && constant(t) === undefined)
+        return { sort: 'boolean', z: n.ge(t.length()).and(s.extract(n.sub(t.length()), t.length()).eq(t)) };
+      return { sort: 'boolean', z: border(t, false) };
     }
     case 'slice': {
       const from = slicePosition(int(1), n);

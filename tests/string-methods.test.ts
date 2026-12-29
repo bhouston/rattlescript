@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -531,4 +532,161 @@ export function component(id: string): string {
 }`);
   expect(report.messages[0]).toContain('Postcondition failed');
   expect((await one('s', 'encodeURIComponent(s) === result')).messages[0]).toContain('can throw');
+});
+
+// The helpers of startsWith and endsWith in Lodash, with the contracts that the study gives them.
+const positions = `/**
+ * @param {number} value
+ * @returns {number}
+ * @ensures Number.isInteger(result)
+ * @ensures implies(Number.isSafeInteger(value), Number.isSafeInteger(result) && result === value)
+ * @ensures implies(Number.isInteger(value), result === value)
+ * @trusted
+ */
+export function toInteger(value) {
+  return Number.isNaN(value) ? 0 : Math.trunc(value);
+}
+/**
+ * @param {number} number
+ * @param {number|undefined} lower
+ * @param {number|undefined} upper
+ * @returns {number}
+ * @ensures nan: implies(Number.isNaN(number), Number.isNaN(result))
+ * @ensures noBounds: implies(lower === undefined && upper === undefined, Object.is(result, number))
+ * @ensures atLeastLower: implies(!Number.isNaN(number) && lower !== undefined && !Number.isNaN(lower), result >= lower)
+ * @ensures atMostUpper: implies(!Number.isNaN(number) && upper !== undefined && (lower === undefined || lower <= upper) && !Number.isNaN(upper), result <= upper)
+ * @ensures unchanged: implies((lower === undefined || lower <= number) && (upper === undefined || number <= upper), Object.is(result, number))
+ * @ensures tooLow: implies(lower !== undefined && number < lower, result === lower)
+ * @ensures tooHigh: implies(upper !== undefined && number > upper && (lower === undefined || lower <= upper), result === upper)
+ * @ensures oneOfInputs: Object.is(result, number) || result === lower || result === upper || Number.isNaN(result)
+ */
+function baseClamp(number, lower, upper) {
+  if (number === number) {
+    if (upper !== undefined) {
+      number = number <= upper ? number : upper;
+    }
+    if (lower !== undefined) {
+      number = number >= lower ? number : lower;
+    }
+  }
+  return number;
+}
+/**
+ * @param {string} string
+ * @param {string} target
+ * @param {number} position
+ * @returns {boolean}
+ * @requires Number.isSafeInteger(position) && 0 <= position && position <= string.length
+ * @ensures implies(target.length === 0, result)
+ * @ensures implies(target.length > string.length - position, !result)
+ * @ensures implies(position === 0, result === string.startsWith(target))
+ */
+export function startsWith(string, target, position) {
+  position = position == null
+    ? 0
+    : baseClamp(toInteger(position), 0, string.length);
+  return string.slice(position, position + target.length) == target;
+}
+/**
+ * @param {string} string
+ * @param {string} target
+ * @param {number} position
+ * @returns {boolean}
+ * @requires Number.isSafeInteger(position) && 0 <= position && position <= string.length
+ * @ensures implies(target.length === 0, result)
+ * @ensures implies(target.length > position, !result)
+ * @ensures implies(position === string.length, result === string.endsWith(target))
+ */
+export function endsWith(string, target, position) {
+  var length = string.length;
+  position = position === undefined
+    ? length
+    : baseClamp(toInteger(position), 0, length);
+  var end = position;
+  position -= target.length;
+  return position >= 0 && string.slice(position, end) == target;
+}`;
+
+test('a position that a call returns stays an integer in a slice', async () => {
+  const file = join(dir, `input${++id}.js`);
+  writeFileSync(file, positions);
+  const steps: number[] = [];
+  const { verified, diagnostics } = await verify([file], {
+    onQuery: ({ functionName, outcome, resources }) => {
+      if (functionName.endsWith('sWith') && outcome === 'unsat') steps.push(resources);
+    },
+  });
+  expect(diagnostics).toEqual([]);
+  expect(verified).toEqual(expect.arrayContaining(['baseClamp', 'startsWith', 'endsWith']));
+  expect(Math.max(...steps)).toBeLessThan(500_000);
+
+  // The contracts agree with Node on every position.
+  const code = (await import(pathToFileURL(file).href)) as Record<
+    'startsWith' | 'endsWith',
+    (string: string, target: string, position: number) => boolean
+  >;
+  for (const string of ['', 'a', 'abc', 'aab'])
+    for (const target of ['', 'a', 'b', 'c', 'ab', 'bc', 'abc', 'abcd'])
+      for (let position = 0; position <= string.length; position++) {
+        expect(code.startsWith(string, target, position)).toBe(string.startsWith(target, position));
+        expect(code.endsWith(string, target, position)).toBe(string.endsWith(target, position));
+      }
+}, 60000);
+
+test.each([
+  ['startsWith', 'target.length > string.length - position', 'target.length >= string.length - position'],
+  ['endsWith', 'target.length > position', 'target.length >= position'],
+])(
+  'rejects a false claim about the target of %s',
+  async (name, claim, wrong) => {
+    expect(positions.split(claim)).toHaveLength(2);
+    const file = join(dir, `input${++id}.js`);
+    writeFileSync(file, positions.replace(claim, wrong));
+    const { verified, diagnostics } = await verify([file]);
+    expect(verified).not.toContain(name);
+    expect(diagnostics).toMatchObject([
+      { message: expect.stringMatching(/^Postcondition failed/), counterexample: { position: expect.any(String) } },
+    ]);
+  },
+  60000,
+);
+
+test('a conversion to int needs a safe integer on every path of a call', async () => {
+  const program = (requires: string, value: string) => `/**
+ * @trusted
+ * @ensures implies(x <= 5, result === x)
+ */
+function cut(x: number): number { return Math.min(x, 5); }
+/** @requires ${requires} */
+export function f(position: number, text: string): number { const i: int = ${value}; return i; }`;
+  const bounded = 'Number.isSafeInteger(position) && position >= 0';
+  expect(await check(program(`${bounded} && position <= 5`, 'cut(position)'))).toMatchObject({ messages: [] });
+  expect(await check(program(`${bounded} && position <= text.length`, 'position + text.length'))).toMatchObject({
+    messages: [],
+  });
+  for (const [requires, value] of [
+    ['position >= 0 && position <= 10', 'position'],
+    ['Number.isInteger(position)', 'position'],
+    [bounded, 'position + text.length'],
+    ['position >= 0 && position <= 5', 'cut(position)'],
+    [bounded, 'cut(position)'],
+  ] as const) {
+    const { verified, diagnostics } = await check(program(requires, value));
+    expect(verified, value).not.toContain('f');
+    expect(diagnostics, value).toMatchObject([
+      { message: 'Conversion to int requires a safe integer', counterexample: { position: expect.any(String) } },
+    ]);
+  }
+}, 120000);
+
+test('endsWith agrees with the slice of the same length', async () => {
+  expect(
+    await check(`/** @requires t.length <= s.length
+ * @ensures result === s.endsWith(t) */
+export function f(s: string, t: string): boolean { return s.slice(s.length - t.length) === t; }`),
+  ).toMatchObject({ verified: ['f'], messages: [] });
+  const wrong = await check(`/** @requires t.length < s.length
+ * @ensures result === s.endsWith(t) */
+export function f(s: string, t: string): boolean { return s.slice(0, t.length) === t; }`);
+  expect(wrong.messages).toEqual(['Postcondition failed']);
 });
