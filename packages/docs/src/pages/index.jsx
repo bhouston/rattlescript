@@ -112,10 +112,10 @@ const comparison = [
   [
     'Property-based testing',
     [
-      ['Custom generators for nested data', 'No', '—', '—', '—', '—', '—', 'Yes'],
-      ['Shrinking failing arrays and records', 'No', '—', '—', '—', '—', '—', 'Yes'],
-      ['Generated sequences of model commands', 'No', '—', '—', '—', '—', '—', 'Yes'],
-      ['Randomized promise resolution order', 'No', '—', '—', '—', '—', '—', 'Yes'],
+      ['Custom generators for nested data', 'Yes', '—', '—', '—', '—', '—', 'Yes'],
+      ['Shrinking failing arrays of scalars or records', 'Yes', '—', '—', '—', '—', '—', 'Yes'],
+      ['Generated sequences of model commands', 'Yes', '—', '—', '—', '—', '—', 'Yes'],
+      ['Randomized delivery of wrapped promises', 'Yes', '—', '—', '—', '—', '—', 'Yes'],
     ],
   ],
   [
@@ -160,6 +160,13 @@ const openIssues = {
 };
 
 const verifiedExamples = {
+  'Custom generators for nested data': ['Dependent indices', '/docs/comparisons/fast-check#dependent-inputs'],
+  'Shrinking failing arrays of scalars or records': [
+    'Replay a price',
+    '/docs/comparisons/fast-check#smaller-counterexamples',
+  ],
+  'Generated sequences of model commands': ['Account balances', '/docs/comparisons/fast-check#command-sequences'],
+  'Randomized delivery of wrapped promises': ['Stale results', '/docs/comparisons/fast-check#promise-order'],
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
   'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
@@ -304,8 +311,9 @@ export default function Home() {
           <h2 id="comparison">Compare verification and property-based testing</h2>
           <p>
             VerifyScript checks a contract for every permitted input in its model.{' '}
-            <Link to="/docs/comparisons/fast-check">fast-check</Link> runs JavaScript on generated inputs. Its
-            checkmarks describe what you can test at runtime.
+            <Link to="/docs/comparisons/fast-check">fast-check</Link> runs JavaScript on generated inputs. The
+            property-based testing rows describe runtime checks for both tools. A passing test covers only the inputs it
+            exercised.
           </p>
           <p className={styles.scrollHint}>
             Scroll for more tools <span aria-hidden="true">→</span>

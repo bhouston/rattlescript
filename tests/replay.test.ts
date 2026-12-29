@@ -64,7 +64,7 @@ export function lengthOf(a: readonly number[]): number { return a.length; }
     { diagnostic: 2, status: 'error', reason: expect.stringContaining('missingInput') },
     { diagnostic: 3, status: 'timeout' },
     { diagnostic: 4, status: 'skipped', reason: 'abstract-model' },
-    { diagnostic: 5, status: 'skipped', reason: 'unsupported-input' },
+    { diagnostic: 5, status: 'confirmed', actual: '0' },
   ]);
   expect(readFileSync(mark, 'utf8')).toBe('x');
 });
@@ -97,4 +97,85 @@ test('invalid witnesses cannot trigger calls and a loader failure is a replay er
 test('rejects a missing file list or invalid timeout', async () => {
   expect(cli('replay').status).toBe(2);
   await expect(verifyWithReplay([], {}, 0)).rejects.toThrow(/timeout/);
+});
+
+test('replays a complete array of records in the CLI and keeps the clause and actual result', () => {
+  const file = join(dir, 'nested.ts');
+  writeFileSync(
+    file,
+    `type Item = { price: number };
+/** @ensures nonnegative: result >= 0 */
+export function first(items: Item[]): number { return items.length === 0 ? 0 : items[0].price; }`,
+  );
+  const before = cli('replay', file);
+  expect(before.status).toBe(1);
+  expect(before.stderr).toContain('Postcondition failed [nonnegative]');
+  expect(before.stderr).toContain('confirmed  result = -');
+  const report = JSON.parse(cli('replay', file, '--json').stdout);
+  expect(report.replays[0]).toMatchObject({
+    diagnostic: 0,
+    status: 'confirmed',
+    actual: report.diagnostics[0].counterexample.$result,
+  });
+  expect(Number(report.replays[0].actual)).toBeLessThan(0);
+});
+
+test('preserves record identities and checks dependent array guards and a named input', async () => {
+  const file = join(dir, 'identities.ts');
+  writeFileSync(
+    file,
+    `type Item = { price: number };
+/** @requires items.length === 2
+ * @ensures !result */
+export function same(items: Item[]): boolean { return items[0] === items[1]; }
+/** @requires items.length === 1 && items.every(item => Object.is(item.price, -0))
+ * @ensures !Object.is(result, -0) */
+export function negative(items: Item[]): number { return items[0].price; }
+/** @requires items.length === 1 && items[0].price === value && value === 10
+ * @ensures result !== items[0].price */
+export function get(value: number, items: Item[]): number { return items[0].price; }`,
+  );
+  const report = await verifyWithReplay([file]);
+  expect(report.diagnostics[0]?.counterexample?.['items[0] === items[1]']).toBe('true');
+  expect(report.replays).toMatchObject([
+    { status: 'confirmed', actual: 'true' },
+    { status: 'confirmed', actual: '-0' },
+    { status: 'confirmed', actual: '10' },
+  ]);
+});
+
+test('preserves nonfinite and bigint fields and rejects incomplete or ambiguous input models', async () => {
+  const file = join(dir, 'multiple.ts');
+  writeFileSync(
+    file,
+    `type Item = { x: number; y: number; z: bigint; label: string };
+/** @requires items.length === 1 && Number.isNaN(items[0].x) && items[0].y === Infinity && items[0].z === 9007199254740993n && items[0].label === "quote\\""
+ * @ensures result !== 9007199254740993n */
+export function big(items: Item[]): bigint { return items[0].z; }
+/** @requires items.length > 99
+ * @ensures result < 0 */
+export function long(items: Item[]): number { return items.length; }
+/** @ensures result < 0 */
+export function pair(items: Item[], other: Item[]): number { return items.length; }`,
+  );
+  const report = await verifyWithReplay([file]);
+  expect(report.replays).toMatchObject([
+    { status: 'confirmed', actual: '9007199254740993n' },
+    { status: 'skipped', reason: 'incomplete-model' },
+    { status: 'skipped', reason: 'unknown-aliasing' },
+  ]);
+});
+
+test('skips a record array when the precondition cannot be reconstructed', async () => {
+  const file = join(dir, 'unsupported.ts');
+  writeFileSync(
+    file,
+    `type Item = { price: number };
+/** @requires items.length === 1 && Math.abs(items[0].price) <= 10
+ * @ensures result === 1 */
+export function guarded(items: Item[]): number { return 2; }`,
+  );
+  expect((await verifyWithReplay([file])).replays).toEqual([
+    { diagnostic: 0, status: 'skipped', reason: 'unsupported-precondition' },
+  ]);
 });
