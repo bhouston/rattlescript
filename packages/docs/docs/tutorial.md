@@ -191,7 +191,7 @@ $ vsc check --isolated pages.js
 1 verified, 0 diagnostics
 ```
 
-Isolation has a cost. An isolated function cannot use imports, or helpers that have no contract, and `--gen-tests` skips it. [Supported JavaScript](supported.md#default-and-isolated-mode) compares the two modes.
+Isolation has a cost. An isolated function can use [classes and named helpers from relative modules](classes/isolated.md#check-a-function-with-a-class-argument). Package helpers remain unsupported, and `--gen-tests` skips isolated functions. [Supported JavaScript](supported.md#default-and-isolated-mode) compares the two modes.
 
 ## 8. Run it in CI
 

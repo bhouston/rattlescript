@@ -141,7 +141,7 @@ const reference = ({
 
 /** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
 export interface LoweredMethod {
-  declaration: Member | ts.ConstructorDeclaration;
+  declaration: Callable;
   /** What `Fn.relies` calls this proof. */
   key: string;
   /** The files with the proofs that the functions rely on. */
@@ -162,7 +162,9 @@ export interface LoweredMethod {
 class Again extends Error {}
 
 const labelOf = (method: ts.Node) =>
-  `${(method.parent as ts.ClassDeclaration).name?.text}.${(method as Member).name?.getText() ?? 'constructor'}`;
+  ts.isFunctionDeclaration(method)
+    ? method.name!.text
+    : `${(method.parent as ts.ClassDeclaration).name?.text}.${(method as Member).name?.getText() ?? 'constructor'}`;
 
 /**
  * The name of a proof while the names of a run are not known: that a method keeps its contract, or that it keeps the one
@@ -1010,8 +1012,22 @@ function lowerWith(
     return value.expr;
   }
 
-  /** The type of the first value that a method without a declared type returns. Lowering checks every value. */
+  // Imported helpers can be parsed more than once. Detect a cycle before trying to infer
+  // the result of another call from its first return.
+  const inferring = new Set<string>();
   function resultOf(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
+    const key = proofKey(method);
+    if (inferring.has(key)) fail(method, 'Recursive calls need a declared result type');
+    inferring.add(key);
+    try {
+      return inferredResult(type, method, declaration, checker);
+    } finally {
+      inferring.delete(key);
+    }
+  }
+
+  /** The type of the first value that a method without a declared type returns. Lowering checks every value. */
+  function inferredResult(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
     let value: ts.Expression | undefined;
     some(declaration.body!, (node) => ts.isReturnStatement(node) && !!(value = node.expression));
     if (value!.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
@@ -1047,7 +1063,7 @@ function lowerWith(
     }
     const callee = ts.isCallExpression(value) ? value.expression : value;
     if (callee !== value && ts.isIdentifier(callee)) {
-      const cls = { file: value.getSourceFile(), name: callee.text };
+      const cls = { file: method.getSourceFile(), name: callee.text };
       const fn = methods.helper(cls);
       return returnType(fn) ? annotated(fn)?.declared : resultOf(cls, fn, ...original(fn));
     }
@@ -1096,6 +1112,15 @@ function lowerWith(
     const sizes = [...inherited].map(String).sort().join();
     const known = lowered.find((body) => body.method === method && body.sizes === sizes && same(body.part, part));
     if (known) return known;
+    if (
+      ts.isFunctionDeclaration(root) &&
+      ts.isFunctionDeclaration(method) &&
+      (isAsync(method) ||
+        method.typeParameters ||
+        ts.getJSDocTags(method).some(ts.isJSDocTemplateTag) ||
+        some(method, (n) => n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.SuperKeyword))
+    )
+      fail(method, 'Expected a synchronous function without type parameters or this');
     const isMethod = !ts.isFunctionDeclaration(method) && !isStaticMember(method);
     const constructs = ts.isConstructorDeclaration(method);
     const receiverClass = code || !isMethod ? undefined : classOf(type, method);
@@ -1245,12 +1270,13 @@ function lowerWith(
         continue;
       }
       const given = annotated(method, param);
-      // A setter expanded at the assignment can use a plain numeric argument.
-      // assigned() checks that the value actually supplied is a number.
-      const numericSetter =
+      // At a call of an unannotated setter or helper, assigned() checks that
+      // the caller actually supplies a number. A root still needs its signature.
+      const numericArgument =
         expanded &&
         !given &&
-        ts.isSetAccessorDeclaration(method) &&
+        (ts.isSetAccessorDeclaration(method) ||
+          (ts.isFunctionDeclaration(root) && ts.isFunctionDeclaration(method) && !hasContractTag(method))) &&
         ts.isIdentifier(param.name) &&
         !param.initializer &&
         !param.dotDotDotToken;
@@ -1317,7 +1343,7 @@ function lowerWith(
         !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(ts.getJSDocType(param))?.text);
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
-      if ((!given?.supported && !optional && !numericSetter) || omitted || (declared?.nullable && !nil))
+      if ((!given?.supported && !optional && !numericArgument) || omitted || (declared?.nullable && !nil))
         fail(
           param,
           omitted
@@ -1352,7 +1378,7 @@ function lowerWith(
         sort:
           views.integers.has(name) && isPlain(declared) && !optional
             ? 'number'
-            : numericSetter
+            : numericArgument
               ? plainSort
               : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
         ...(declared?.class && { class: declared.class }),
@@ -2518,6 +2544,7 @@ function lowerWith(
                 ? methods.helper(cls)
                 : methods.method(cls, callee.name.text, true, superUser(callee, method)));
       if (target === root && !base) fail(node, 'Recursive method call');
+      if (ts.isFunctionDeclaration(root) && active.has(target)) fail(node, 'Recursive function call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
       // Only its contract says what a method does that an object of a subclass can have another one for.
       const overrides =
@@ -2526,6 +2553,7 @@ function lowerWith(
         !(ts.isPropertyAccessExpression(callee) && superUser(callee, method))
           ? methods.overriding(methods.resolve(cls), target)
           : [];
+      if (overrides.length && ts.isFunctionDeclaration(root)) fail(node, 'A subclass overrides ' + name);
       const part = overrides.length ? { overrides } : undefined;
       const before = lowered.find((body) => body.method === target && same(body.part, part));
       // Each class can declare the fields of an inherited method in its own way.
@@ -2670,7 +2698,8 @@ function lowerWith(
         fallbackObject(lowering, node, scope, mode) ??
         chained(lowering, node, scope, mode, condition);
       if (chosen) return chosen;
-      if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
+      if ((isMethod || getters.size) && node.kind === ts.SyntaxKind.ThisKeyword)
+        return { ...self, expr: { ...self.expr, loc } };
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;
       if (node.kind === ts.SyntaxKind.NullKeyword) {
@@ -3210,25 +3239,31 @@ function lowerWith(
   }
 
   const [className, methodName] = name.split('.') as [string, string];
-  const cls = source.statements.find(
-    (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === className,
-  );
-  if (!cls) throw new Error('No class ' + className);
-  stable(cls);
   const type = { file: source, name: className };
-  const [, kind, key] = /^([gs]et)\$(\w+)$/.exec(methodName) ?? [];
-  const accessor = cls.members.find(
-    (m): m is ts.AccessorDeclaration =>
-      (kind === 'get' ? ts.isGetAccessorDeclaration(m) : ts.isSetAccessorDeclaration(m)) && m.name?.getText() === key,
-  );
-  if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
-  if (accessor) methods.checkMember(cls, accessor, cls, true);
-  const member =
-    accessor ??
-    (methodName === 'constructor'
-      ? methods.creator(type, false)
-      : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
-  if (ts.isConstructorDeclaration(member)) rejectLostType(member);
+  function rootDeclaration() {
+    if (!methodName) return methods.helper(type);
+    const cls = source.statements.find(
+      (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === className,
+    );
+    if (!cls) throw new Error('No class ' + className);
+    stable(cls);
+
+    const [, kind, key] = /^([gs]et)\$(\w+)$/.exec(methodName) ?? [];
+    const accessor = cls.members.find(
+      (m): m is ts.AccessorDeclaration =>
+        (kind === 'get' ? ts.isGetAccessorDeclaration(m) : ts.isSetAccessorDeclaration(m)) && m.name?.getText() === key,
+    );
+    if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
+    if (accessor) methods.checkMember(cls, accessor, cls, true);
+    const member =
+      accessor ??
+      (methodName === 'constructor'
+        ? methods.creator(type, false)
+        : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
+    if (ts.isConstructorDeclaration(member)) rejectLostType(member);
+    return member;
+  }
+  const member = rootDeclaration();
   const root = base ?? member;
   const checked = lowerCallable(
     type,
