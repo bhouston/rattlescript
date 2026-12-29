@@ -20,6 +20,7 @@ import {
   reading,
   readableField,
   readsFieldArray,
+  jsdocFields,
   recordFields,
   presentType,
   recordShape,
@@ -949,7 +950,13 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
-    const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
+    const fields = recordValues(
+      value,
+      fn.fields,
+      (e, sort) => lowering.expected(e, scope, executable, sort),
+      fail,
+      !!(lowering.declaration.flags & ts.NodeFlags.JavaScriptFile) && !!ts.getJSDocReturnType(lowering.declaration),
+    );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
   if (fn.fresh) refuseShared(lowering, value, scope);
@@ -2585,13 +2592,17 @@ export function lower(
         // TypeScript also calls `any` an array.
         const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const missing = list && (nullable('boolean', nil) as Nullable);
+        const freshFields =
+          projected && node.flags & ts.NodeFlags.JavaScriptFile && !trusted && !callback && !proofOnly(node)
+            ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
+            : undefined;
         const fields = uncallable
           ? undefined
           : object
             ? resultFields(object)
             : missing
               ? [{ name: presenceOf(''), sort: missing }]
-              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts);
+              : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
@@ -2609,7 +2620,8 @@ export function lower(
             : undefined;
         if (list && !arrayResult && !recordsResult) fail(list, 'The elements of an array result need a supported type');
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
-        const returnTag = !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
+        const returnTag =
+          !freshFields && !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
           fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
         const sort =
