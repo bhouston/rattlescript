@@ -383,6 +383,27 @@ export const DotImpl = (visible: boolean, cx: number) => {
 };
 `;
 
+test('an index can update a counter in a child, which always runs once', async () => {
+  const code = (child: string, length = 2) => `/** @requires xs.length === ${length}
+ * @ensures (result !== null) === visible */
+export function List(visible: boolean, xs: readonly string[]) {
+  let i = 0;
+  if (visible) return <p>{${child}}</p>;
+  return null;
+}
+`;
+  expect(await check({ 'a.tsx': code('xs[i++]') })).toMatchObject({ verified: ['List'], problems: [] });
+  expect(await check({ 'a.tsx': code('xs[++i]') })).toMatchObject({ verified: ['List'], problems: [] });
+  expect(await check({ 'a.tsx': code('xs[++i]', 1) })).toMatchObject({
+    verified: [],
+    problems: [expect.stringContaining('Array index out of bounds')],
+  });
+  expect(await check({ 'a.tsx': code("visible ? xs[i++] : ''") })).toMatchObject({
+    verified: [],
+    problems: [expect.stringContaining('Unsupported ++ as a value')],
+  });
+});
+
 test('a classic JSX factory must be the imported React.createElement', async () => {
   const classic = {
     'node_modules/react/package.json': '{"name":"react","type":"module","main":"index.js"}',

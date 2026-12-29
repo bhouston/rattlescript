@@ -70,6 +70,15 @@ const captured = (use: ts.Node, within: ts.Node, checker: ts.TypeChecker) =>
       ),
   );
 
+/** Whether a function inside the one that declares a variable uses it. A variable of the module counts as used. */
+export function isCaptured(use: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const [d] = declarationsOf(use, checker);
+  const owner = d && ts.findAncestor(d.parent, ts.isFunctionLike);
+  const name = d && ts.getNameOfDeclaration(d);
+  if (!owner || !name || !ts.isIdentifier(name)) return true;
+  return uses(owner, name, checker).some((at) => captured(at, owner, checker));
+}
+
 /**
  * Reject a local `var` that could differ from `let`. Its declaration runs before every use that follows it in its own
  * block, and one with an initializer runs again in each iteration of a loop around that block.
