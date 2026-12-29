@@ -299,9 +299,9 @@ test.each([
     'around the whole path',
   ],
   [
-    'an object as a parameter',
-    '/** @ensures true */ async f(c: Child): Promise<void> { c.v = 1n; }',
-    'c is unsupported in an async method',
+    'a parameter field in a postcondition',
+    '/** @ensures c.v === 1n */ async f(c: Child): Promise<void> { c.v = 1n; }',
+    'old(...)',
   ],
   [
     'an object as the result',
@@ -320,9 +320,9 @@ test.each([
   ],
   ['a call of itself', '/** @ensures true */ async f(): Promise<void> { await this.f(); }', 'Recursive method call'],
   [
-    'a @snapshot',
-    '/** @snapshot a = this.n\n* @ensures result === a */ async f(): Promise<bigint> { return this.n; }',
-    '@snapshot is unsupported here',
+    'snapshot of an object',
+    '/** @snapshot a = this.child\n* @ensures result === a.v */ async f(): Promise<bigint> { return this.n; }',
+    'can only snapshot a scalar',
   ],
   [
     '@preserves',
@@ -610,3 +610,23 @@ test('no test is generated for an async method', async () => {
   expect(diagnostics.map(({ message }) => message)).toEqual([failed]);
   expect(none).toBeUndefined();
 });
+
+test.each(['this.n', 'c.v'])(
+  'an async snapshot of %s keeps its entry value while the object changes',
+  async (field) => {
+    const text = (returned: string) => `/** @snapshot before = ${field}
+   * @ensures result === before */ async f(c: Child): Promise<bigint> {
+    const saved = ${field}; await null; return ${returned};
+  }`;
+    const right = await check(source(text('saved')));
+    expect(right.messages).toEqual([]);
+    expect(right.verified).toContain('Account.f');
+    const wrong = text(field);
+    expect((await check(source(wrong))).messages).toEqual([failed]);
+    const a = account(wrong);
+    const result = a.f(a.child);
+    a.n = 1n;
+    a.child.v = 1n;
+    expect(await result).toBe(1n);
+  },
+);

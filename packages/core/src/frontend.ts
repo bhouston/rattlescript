@@ -226,6 +226,7 @@ import {
   plainAlias,
   scalarSort,
   changedCollection,
+  collectionParameter,
   mapShape,
   setSort,
   type Policy,
@@ -2311,7 +2312,12 @@ export function lower(
               ? !declaredName(name).includes('$') &&
                 (node.parameters.some((p) => {
                   const type = parameterType(p, checker);
-                  return array(type, 'parameter') || readsFieldArray(p, type, checker);
+                  const present = presentType(type, checker);
+                  return (
+                    array(type, 'parameter') ||
+                    readsFieldArray(p, type, checker) ||
+                    ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
+                  );
                 }) ||
                   array(resultType(node, checker)) ||
                   (forceMixed === 'results' && givesArrays(node, checker)))

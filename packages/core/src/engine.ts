@@ -435,7 +435,7 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 
 // A field map has the key '.' + its name, which no binding has.
 type Env = Map<string, AnyTerm | Cells | Coll | FieldMap | Shared>;
-/** An array parameter that other code can change while the function waits. Branches merge it like a local. */
+/** An array reference that can change across an await or a local assignment. Branches merge both parts. */
 type Shared = { sort: 'shared'; array: ArrayValue };
 /** What a function parameter of a callee is in a call: a function parameter of the checked function, or what the caller wrote. */
 type Given =
@@ -2023,9 +2023,17 @@ class Execution {
     this.queries.push({ assume: facts });
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
-    if (!isNullable(array.sort) || isNullable(sort)) return { length, sort: array.sort, read };
-    // The callback has the obligation to keep no null and no undefined.
-    return { length, sort, read: (i) => (read(i) as NullableTerm).value! };
+    if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
+    // The callback proves the excluded cases cannot occur at any retained index.
+    return {
+      length,
+      sort,
+      read: (i) => {
+        const item = read(i) as NullableTerm | GenericTerm;
+        if (item.sort === 'generic') return { ...item, type: sort };
+        return isNullable(sort) ? { ...item, type: sort } : item.value!;
+      },
+    };
   }
 
   /**
@@ -2036,9 +2044,9 @@ class Execution {
     const { ctx } = this;
     const array = this.array(name, env)!;
     const wanted = this.anyExpr(key, env, path);
-    const keyAt = (i: Arith) => keyOf(ctx, array.read(i) as Term) as Arith;
+    const keyAt = (i: Arith) => keyOf(ctx, array.read(i)) as Arith;
     if (wanted.sort !== array.read(ctx.Int.val(0)).sort) return;
-    const k = keyOf(ctx, wanted as Term) as Arith;
+    const k = keyOf(ctx, wanted) as Arith;
     // A Set parameter gives its own name, and none starts with `#`.
     const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.fresh++;
     this.positions.set(array, known);
@@ -2486,7 +2494,7 @@ class Execution {
     const name = known?.name ?? 'order' + this.fresh++;
     const { key, value } = collectionParts(coll.type);
     const keys = known?.arrays['.key'] ?? freshArray(this.ctx, arrayOf(key as Scalar), name, coll.z);
-    const read = (i: Arith) => valueAt(this.ctx, coll, keyOf(this.ctx, keys.read(i) as Term));
+    const read = (i: Arith) => valueAt(this.ctx, coll, keyOf(this.ctx, keys.read(i)));
     const arrays = known?.arrays ?? {
       '.key': keys,
       ...(value && {
@@ -2724,7 +2732,7 @@ class Execution {
     const coll = env.get(update.name) as Coll;
     if (update.method === 'clear') return emptied(this.ctx, coll);
     // JavaScript evaluates the key, then the value, then updates the entry.
-    const key = keyOf(this.ctx, this.expr(update.key!, env, path));
+    const key = keyOf(this.ctx, this.anyExpr(update.key!, env, path));
     const value = update.value && this.content(update.value, collectionParts(coll.type).value!, env, path);
     if (update.method === 'delete') return removed(this.ctx, coll, key);
     return inserted(this.ctx, coll, key, value, (fact) => this.queries.push({ assume: path.implies(fact) }));
@@ -3808,11 +3816,11 @@ class Execution {
         return { sort: 'number', z: (env.get(e.name) as Coll).z };
       case 'has': {
         const coll = env.get(e.name) as Coll;
-        return bool(has(coll, keyOf(this.ctx, evaluate(e.key))));
+        return bool(has(coll, keyOf(this.ctx, this.anyExpr(e.key, env, path))));
       }
       case 'get': {
         const coll = env.get(e.name) as Coll;
-        const key = keyOf(this.ctx, evaluate(e.key));
+        const key = keyOf(this.ctx, this.anyExpr(e.key, env, path));
         return this.stored(valueAt(this.ctx, coll, key), path);
       }
       // Local array and collection updates are statements, handled by `block`.
@@ -4184,6 +4192,12 @@ class Execution {
         for (const value of stmt.values) this.anyExpr(value, env, path);
         this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
+      }
+      if ((stmt.kind === 'let' || stmt.kind === 'assign') && stmt.expr.kind === 'array') {
+        // A rebindable reference to a readonly array follows control flow
+        // in the environment, independently of its presence flag.
+        env.set(stmt.name, { sort: 'shared', array: this.arrayValue(stmt.expr, env, path) });
+        continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
         const array = this.arrayValue(stmt.expr, env, path);

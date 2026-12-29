@@ -500,7 +500,7 @@ export interface Reading {
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
-  unions?: (type: ts.TypeNode, reading: Reading) => Shape | undefined;
+  unions?: (type: ts.TypeNode, reading: Reading, nil: boolean) => Shape | undefined;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -723,7 +723,7 @@ function recordField(
   const nested =
     array && reading?.lengths?.().has(name)
       ? length
-      : ((written && !names ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }) : undefined) ??
+      : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
         shapeOf(
           written ? members(written, checker) : membersIn(member, checker),
           value,

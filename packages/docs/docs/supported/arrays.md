@@ -23,6 +23,24 @@ Which array methods, `Map` and `Set` operations and lookup tables are supported.
 | `Map` and `Set`                                                                    | Partial     | `has`, `size`, `get(k) ?? fallback` and [updates to a local](../vts/collections.md#use-map-and-set) or to a [field of a class](../classes/fields.md#keep-a-map-or-a-set-in-a-field). `for...of` and spreads over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order, and over a [`Set`](../vts/collections.md#read-a-set-parameter) or [`Map` parameter](../vts/collections.md#read-a-map-parameter). `forEach` is rejected.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Typed arrays                                                                       | Partial     | Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript). A read from a `Uint8Array` parameter needs a proof that the index is in bounds. Assignments to another array’s length do not replace the typed array’s length getter. Deleting or redefining `length` may invalidate the check.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+## Optional array methods
+
+When `items` can be `null` or `undefined`, `items?.filter(item => item.active).length` is `undefined` for either missing value. The callback runs only when the array is present. VerifyScript can infer the fields of an object returned by `map` in the same kind of chain.
+
+```ts
+interface Item {
+  readonly id: bigint;
+}
+
+/** @ensures result === (items?.length ?? 0) */
+export function count(items?: readonly Item[] | null): number {
+  const copies = items?.map((item) => ({ id: item.id }));
+  return copies?.length ?? 0;
+}
+```
+
+In `items?.filter(item => item.id > 0n)?.slice(1) || []`, a successful filter always returns an array. Even an empty array is truthy, so `||` and `??` choose the same branch here. That rule does not apply to a scalar such as `length`, which can be zero.
+
 ## Arrays with a fixed length
 
 A parameter or a result can be an array whose type lists each element, also beside `null` and `undefined`:
