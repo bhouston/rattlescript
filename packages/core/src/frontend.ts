@@ -801,6 +801,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     lowering.fn.requires,
   );
   if (simple) return simple;
+  // The result of || has one type where only a false value can have another, as in `(s && n) || 0` for a string s.
+  if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
+    return narrowed(lowering, node, simple, mode);
   const string = text(lowering, node, scope, mode);
   if (string) return string;
   const converted = conversion(lowering, node, scope, mode);

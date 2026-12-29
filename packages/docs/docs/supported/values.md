@@ -193,7 +193,7 @@ export function css(value: string | bigint): string {
 
 - **Precondition.** The type is a precondition, like a [literal type](#literal-types). A result, a declared local, each assignment to one and an argument for a record field are proved too.
 - **Uses.** `typeof`, `===`, `??`, conditions and text need no test, as for a value [of any type](#values-of-any-type). For arithmetic, `<`, properties and methods, test the type first. A test can also leave some of the types, as in ``if (typeof x === 'number') return 'n'; return `${x}`;`` with `x: string | number | null`. `x!` proves that `x` is neither `null` nor `undefined`.
-- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union.
+- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union. If TypeScript finds one type for the result of `||`, as in `(s && parseFloat(s)) || 0`, where only `''` could be a string, the check proves that type.
 - **Same value.** `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Loops.** For a local such as `let v: string | number = 0`, the verifier tries to prove that the type stays the same on every iteration. If it needs help, write an invariant such as `@invariant typeof v === 'number'`.
 - **Keys.** `PropertyKey` means `string | number | symbol`. Test `typeof key === 'symbol'` before converting the other keys to text. A symbol compares by identity. A union such as `string | symbol` works too.
