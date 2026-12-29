@@ -536,3 +536,27 @@ function damp(x,y,lambda,dt) { const t=1 - Math.exp(-lambda * dt); return (1-t) 
     expect(wrong.verified).toEqual([]);
   }
 });
+
+test('rounded square roots compare at both sides of a power of two', async () => {
+  const file = join(directory, 'root.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === (x >= 4) */
+export function guarded(x:number):boolean {return x >= 4 && Math.sqrt(x) > 1;}
+/** @requires x >= 0
+ * @ensures result === (x >= 1.0000000000000004) */
+export function strict(x:number):boolean {return Math.sqrt(x) > 1;}
+/** @requires x >= 0
+ * @ensures result === (x >= 4) */
+export function inclusive(x:number):boolean {return 2 <= Math.sqrt(x);}
+/** @requires x === 1.0000000000000002
+ * @ensures result */
+export function wrong(x:number):boolean {return 1 < Math.sqrt(x);}
+/** @requires x === 0.9999999999999999
+ * @ensures result */
+export function below(x:number):boolean {return Math.sqrt(x) >= 1;}`,
+  );
+  const report = await verify([file], { numericMode: 'float64', queryResourceLimit: 100_000 });
+  expect(report.verified).toEqual(['guarded', 'strict', 'inclusive']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});

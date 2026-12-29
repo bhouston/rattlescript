@@ -3193,6 +3193,8 @@ class Execution {
             if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
               return bool(fp.classify('isNaN', upper).not());
           }
+          const root = fp.rootLowerBound(e.op, a.z, b.z);
+          if (root) return bool(root);
           const rounded = fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
