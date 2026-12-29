@@ -315,7 +315,13 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 
 ## Small angles on a known runtime
 
-Set `smallAngleTrigImplementation` in the core API only if you have independent evidence that **both** sine and cosine on the named runtime differ from their real values by at most $2^{-52}$ in absolute value for inputs in $[-2^{-10}, 2^{-10}]$ radians. Give the runtime and version as a string. The verifier trusts this claim. It does not test the runtime. The assumption appears as `smallAngleTrig` in proof evidence.
+Set `smallAngleTrigImplementation` in the core API only if you have independent evidence that **both** sine and cosine on the named runtime differ from their real values by at most 2⁻⁵² in absolute value for inputs in `[−2⁻¹⁰, 2⁻¹⁰]` radians. Give the runtime and version as a string. The verifier trusts this claim. It does not test the runtime. The assumption appears as `smallAngleTrig` in proof evidence.
+
+```js
+const report = await verifyWithEvidence(['angles.ts'], {
+  smallAngleTrigImplementation: 'example runtime v1',
+});
+```
 
 For example, with that assumption the following contract verifies. Raising the lower bound to `0.9999999` fails at the edge of the interval.
 
@@ -329,4 +335,4 @@ export function near(x: number): number {
 }
 ```
 
-The real cosine differs from one by at most $x^2/2$. Allowing for implementation error gives a conservative lower bound of $1-2^{-20}$. For sine, the real error from replacing sine by its argument is at most $|x|^3/6$, so the verifier uses the binary64 endpoints `x ± 2 ** -32`. Executable calls outside the interval retain their ordinary abstract ranges. Nonfinite inputs still fail the call precondition. No identity between rounded sine and cosine is assumed.
+The real cosine differs from one by at most `x²/2`. Allowing for implementation error gives a conservative lower bound of `1 − 2⁻²⁰`. For sine, the real error from replacing sine by its argument is at most `|x|³/6`, so the verifier uses the binary64 endpoints `x ± 2 ** -32`. Executable calls outside the interval retain their ordinary abstract ranges. Nonfinite inputs still fail the call precondition. No identity between rounded sine and cosine is assumed.
