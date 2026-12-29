@@ -35,7 +35,7 @@ import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { canBe, checked, present, wherePresent } from './tagged-unions.js';
+import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
 import { bindings, parameterKey, presentType, whenThere } from './records.js';
 import { booleanOrLiterals, listedValues } from './string-tokens.js';
@@ -310,9 +310,15 @@ export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope
   };
 }
 
-/** The checks of a tag are on scalar fields, so an array behind one is read through a name that has the check. */
-export const unprovedArray = (node: ts.Expression) =>
-  `Read an array of a parse result through a name for its data, as in const data = result.data, where success is known to be true. ${node.getText()} is unsupported`;
+/** A value that an object that can be missing holds. The tag of a parse result is the only one that a read proves. */
+const behindMissing = (node: ts.Node) =>
+  `${node.getText()} is in an object that can be missing, which is unsupported here. Give it to the function as a parameter of its own`;
+
+/** What an array needs before code can read it, and what to report if it is not proved. */
+interface Needed {
+  when: When;
+  message: string;
+}
 
 /** The declarations that every function of a module group is lowered with. */
 export interface Environment {
@@ -419,8 +425,12 @@ export class Lowering {
   readonly optionalArrays = new Map<string, Presence>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
-  /** Those that the code being lowered reads without a proof so far. */
-  private unproved = new Set<string>();
+  /** The arrays in the data of a parse result, with the tag that says whether there is data. */
+  private readonly parsedArrays = new Map<string, When>();
+  /** The tags that a statement around the code being lowered has proved. */
+  private provedTags: ReadonlySet<string> = new Set();
+  /** What has to be there for the arrays that the code being lowered reads without a proof so far, by its input. */
+  private unproved = new Map<string, Needed>();
   /** The `?.` whose array is there wherever the code being lowered runs. */
   private readonly decided = new Set<ts.Node>();
   /** The library fields that the function or a method contract mentions. */
@@ -604,6 +614,8 @@ export class Lowering {
     for (const array of this.optionalArrays.keys())
       if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))
         this.optionalArrays.delete(array);
+    for (const array of this.parsedArrays.keys())
+      if (array === name || array.startsWith(name + '.')) this.parsedArrays.delete(array);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }
@@ -611,11 +623,18 @@ export class Lowering {
   /** The array that a field of an object holds, as in `order.items`. */
   fieldArray(node: ts.Expression): RecordPath | undefined {
     const path = this.fieldPath(node);
-    if (path?.when) fail(node, unprovedArray(node));
+    if (path) this.guard(path, node);
     return path;
   }
 
-  /** The same for a look at what the field is. */
+  /** Let each read of an array in the data of a parse result prove that there is data. This does not read it. */
+  guard({ name, array, when }: RecordPath, node: ts.Node) {
+    if (!array || !when) return;
+    if (isNullable(when.sort)) fail(node, behindMissing(node));
+    this.parsedArrays.set(name, when);
+  }
+
+  /** The same as `fieldArray` for a look at what the field is. */
   fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
@@ -629,7 +648,8 @@ export class Lowering {
       if (!object || typeof object.sort === 'string' || object.array) return;
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
-      const when = field?.when ?? (nil ? whenThere(state, nil) : object.when);
+      const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
+      const when = own ?? (nil ? whenThere(state, nil) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,
@@ -674,7 +694,7 @@ export class Lowering {
       ? this.recordParams.get(this.checker.getSymbolAtLocation(name)!)
       : this.fieldPath(name);
     if (!path?.array || !this.isMap(path)) return;
-    if (path.when) fail(node, unprovedArray(node));
+    if (path.when) fail(node, behindMissing(node));
     return path;
   }
 
@@ -749,6 +769,7 @@ export class Lowering {
     const part = this.parts.get(node);
     const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
+    if (path) this.guard(path, node);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -760,6 +781,7 @@ export class Lowering {
 
   /** The value that says whether there is such an array. */
   presence(name: string, loc: Location): Typed {
+    this.needsData(name);
     return { sort: this.optionalArrays.get(name)!, expr: { kind: 'var', name: presenceOf(name), loc } };
   }
 
@@ -846,42 +868,75 @@ export class Lowering {
 
   /** Note that the code being lowered reads an array. The expression or statement around it proves that it is there. */
   reads(name: string): string {
-    if (this.optionalArrays.has(name) && !this.there.has(name)) this.unproved.add(name);
+    this.needsData(name);
+    if (this.optionalArrays.has(name) && !this.there.has(name)) this.unproved.set(presenceOf(name), this.array(name));
     return name;
   }
 
-  /** The arrays that `lower` reads without a proof that they are there. */
-  private collect<T>(lower: () => T): [T, string[]] {
+  private needsData(name: string) {
+    const when = this.parsedArrays.get(name);
+    if (when && !this.provedTags.has(when.tag)) this.unproved.set(when.tag, { when, message: onlyIf(name, when) });
+  }
+
+  /** What a read of an array that can be null or undefined needs. */
+  private array(name: string): Needed {
+    const nil = this.optionalArrays.get(name)!;
+    return { when: whenThere(presenceOf(name), nil), message: canBe(name, nil) };
+  }
+
+  /** What has to be there for the arrays that `lower` reads without a proof. */
+  private collect<T>(lower: () => T): [T, Needed[]] {
     const before = this.unproved;
-    this.unproved = new Set();
+    this.unproved = new Map();
     try {
-      return [lower(), [...this.unproved]];
+      return [lower(), [...this.unproved.values()]];
     } finally {
       this.unproved = before;
     }
   }
 
   /** An expression with a value that exists only where the arrays are there. */
-  private proving(names: string[], value: Expr): Expr {
+  private proving(needed: Needed[], value: Expr): Expr {
     const { loc } = value;
-    return names.reduce((body, name) => {
-      const nil = this.optionalArrays.get(name)!;
-      return checked(this.freshCallbackBinding(), body, this.isThere(name, loc), canBe(name, nil), loc);
+    // The first one is proved first: whether there is data, and then whether it has the array.
+    return needed.reduceRight((body, { when, message }) => {
+      const test = present(when, { kind: 'var', name: when.tag, loc });
+      return checked(this.freshCallbackBinding(), body, test, message, loc);
     }, value);
   }
 
-  private proofs(names: string[], node: ts.Node): Stmt[] {
+  private proofs(needed: Needed[], node: ts.Node): Stmt[] {
     const loc = location(node);
-    return names.map((name) => {
-      const expr = this.proving([name], { kind: 'literal', value: true, loc });
+    return needed.map((one) => {
+      const expr = this.proving([one], { kind: 'literal', value: true, loc });
       return { kind: 'const', name: '#checked', expr, loc };
     });
   }
 
   /** Lower code to statements, which start with a proof that the arrays that it reads are there. */
   proved(node: ts.Node, lower: () => Stmt[]): Stmt[] {
-    const [made, names] = this.collect(lower);
-    return [...this.proofs(names, node), ...made];
+    const [made, needed] = this.collect(lower);
+    return [...this.proofs(needed, node), ...made];
+  }
+
+  /**
+   * What the arrays of parse results need that the start of a loop always reads. One proof before the loop keeps the
+   * reads in it plain, so that its invariant can be found. Nothing changes the tag of a parse result.
+   */
+  private loopStart(node: ts.Statement): Needed[] {
+    const found = new Map<string, Needed>();
+    const visit = (at: ts.Node | undefined): void => {
+      if (!at || ts.isFunctionLike(at) || ts.isOptionalChain(at)) return;
+      if (ts.isConditionalExpression(at)) return visit(at.condition);
+      if (ts.isBinaryExpression(at) && /^(?:&&|\|\||\?\?)=?$/.test(at.operatorToken.getText())) return visit(at.left);
+      const path = ts.isPropertyAccessExpression(at) && this.fieldPath(at);
+      if (path && path.when && !isNullable(path.when.sort))
+        found.set(path.when.tag, { when: path.when, message: onlyIf(path.name, path.when) });
+      ts.forEachChild(at, visit);
+    };
+    if (ts.isForStatement(node)) [node.initializer, node.condition].forEach(visit);
+    if (ts.isWhileStatement(node)) visit(node.expression);
+    return [...found.values()];
   }
 
   /** Whether TypeScript has ruled out null and undefined wherever a statement names an array. */
@@ -1038,10 +1093,10 @@ export class Lowering {
   }
 
   expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
-    const [value, names] = this.collect(() => this.lowerExpression(this, node, scope, mode, use));
+    const [value, needed] = this.collect(() => this.lowerExpression(this, node, scope, mode, use));
     // A call that gives an array or a record has to stay a call. The statement around it has the proof.
-    if (use.array || use.bind || use.statement) for (const name of names) this.unproved.add(name);
-    else value.expr = this.proving(names, value.expr);
+    if (use.array || use.bind || use.statement) for (const one of needed) this.unproved.set(one.when.tag, one);
+    else value.expr = this.proving(needed, value.expr);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
     // The checker does not know the default of a parameter in another file, or a getter there.
@@ -1065,8 +1120,20 @@ export class Lowering {
   }
 
   statement(node: ts.Statement, scope: Scope): Stmt[] {
+    const before = this.provedTags;
+    const start = this.loopStart(node).filter(({ when }) => !before.has(when.tag));
+    if (!start.length) return this.provedStatement(node, scope);
+    this.provedTags = new Set([...before, ...start.map(({ when }) => when.tag)]);
+    try {
+      return [...this.proofs(start, node), ...this.provedStatement(node, scope)];
+    } finally {
+      this.provedTags = before;
+    }
+  }
+
+  private provedStatement(node: ts.Statement, scope: Scope): Stmt[] {
     const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
-    if (!this.optionalArrays.size) return lower();
+    if (!this.optionalArrays.size) return this.proved(node, lower);
     const before = this.there;
     // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
     const changes = (name: string) =>
@@ -1085,7 +1152,11 @@ export class Lowering {
       if (!ts.isCaseOrDefaultClause(node.parent)) scope.set(known(name), 'boolean');
     }
     try {
-      return [...this.proofs(first, node), ...this.proved(node, lower)];
+      const proofs = this.proofs(
+        first.map((name) => this.array(name)),
+        node,
+      );
+      return [...proofs, ...this.proved(node, lower)];
     } finally {
       this.there = before;
     }
@@ -1093,7 +1164,7 @@ export class Lowering {
 
   /** Reject a read of an array that no expression or statement around it has proved to be there. */
   checkReads() {
-    for (const name of this.unproved) fail(this.declaration, `${canBe(name, this.optionalArrays.get(name)!)} here`);
+    for (const { message } of this.unproved.values()) fail(this.declaration, `${message} here`);
   }
 
   /** Lower statements, and mark them if the source has a call outside the statements in it. */

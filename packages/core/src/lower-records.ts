@@ -36,7 +36,6 @@ import {
   type Mode,
   type RecordPath,
   once,
-  unprovedArray,
 } from './lowering.js';
 import {
   arraysOf,
@@ -53,7 +52,7 @@ import {
   refuseKey,
   whenThere,
 } from './records.js';
-import { canBe, checked, present, shown, tagValues } from './tagged-unions.js';
+import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
@@ -261,7 +260,7 @@ export function optionalPath(
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
-    if (field.when ?? whenOf(parent)) return fail(node, unprovedArray(node));
+    lowering.guard(fieldOf(parent, field), node);
     lowering.reads(name + '.' + key);
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
@@ -349,11 +348,6 @@ function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
 
 export const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
-
-const onlyIf = (name: string, when: When) =>
-  isNullable(when.sort)
-    ? canBe(when.tag, when.sort)
-    : `${shown(name)} can be read only if ${shown(when.tag)} is ${tagValues(when)}`;
 
 /**
  * An expression that proves that the object which a path leads to is there. Without one, a read of a field would throw.
@@ -698,6 +692,7 @@ export function bindPath(
 ): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
+    lowering.guard(path, name);
     // Each read of an entry gives a new array, so a name for one could be compared with another.
     if (typeof path.sort !== 'string' && lowering.isMap(path)) fail(name, mapEntries);
     const values = path.array && typeof path.sort === 'string';

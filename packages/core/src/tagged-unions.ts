@@ -288,6 +288,12 @@ export const canBe = (name: string, sort: Sort) => {
   return `${text.startsWith('#') ? 'This value' : text} can be ${sort === 'unknown' ? 'a value that is not an array' : [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
 };
 
+/** What to report for a read of a field that its object may not have. */
+export const onlyIf = (name: string, when: When) =>
+  isNullable(when.sort)
+    ? canBe(when.tag, when.sort)
+    : `${shown(name)} can be read only if ${shown(when.tag)} is ${tagValues(when)}`;
+
 /** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
   const trivial: Expr = { kind: 'literal', value: true, loc };
