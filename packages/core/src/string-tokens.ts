@@ -80,7 +80,7 @@ export function constructorFieldType(ctor: ts.ConstructorDeclaration, statement:
     return explicit;
   const name = store.right.text;
   if (
-    ctor.parameters.some((p) => p.initializer || !ts.isIdentifier(p.name)) ||
+    ctor.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name)) ||
     ctor.body.statements.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === name)
   )
     return;
