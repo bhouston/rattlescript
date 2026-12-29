@@ -316,7 +316,7 @@ test.each([
   ['x: string | number', 'string', 'return x.toString();', test1('toString()')],
   ['x: string | int', 'number', 'return 0;', 'Use a numeric annotation directly, without aliases or unions'],
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
-  ['x: string | symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
+  ['x: symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   ['x: number | `a${string}`', 'number', 'return 0;', here],
   ['x: number | { readonly a: number }', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   [
@@ -773,4 +773,43 @@ export function f(): string { return \`\${get(true)}\`; }`;
   expect(bad.verified).not.toContain('f');
   expect(bad.messages).toEqual(['Conversion to string requires a value of type string | number']);
   expect((await check(source("'ok'"))).verified).toContain('f');
+});
+
+test('PropertyKey accepts a symbol and guards the whole union', async () => {
+  const source = `/** @ensures result === (typeof key === 'symbol') */
+export function isSymbol(key: PropertyKey): boolean { return typeof key !== 'number' && typeof key !== 'string'; }
+/** @ensures result === (typeof key === 'symbol') */
+export function fromPair(key: string | symbol): boolean { return isSymbol(key); }
+/** @ensures Object.is(result, key) */
+export function identity(key: PropertyKey): PropertyKey { return key; }`;
+  expect(await check(source)).toEqual({ verified: ['isSymbol', 'fromPair', 'identity'], messages: [] });
+  expect((await check(source.replace("typeof key !== 'number' && ", ''))).messages).toContain('Postcondition failed');
+  const report = await compile([fixture(source)], { checkedExports: true });
+  expect(report.diagnostics).toEqual([]);
+  const js = await load(report.outputs[0]!.javascript);
+  const key = Symbol('id');
+  expect(js.identity!(key)).toBe(key);
+  expect(js.isSymbol!(key)).toBe(true);
+  expect(js.isSymbol!('id')).toBe(false);
+  expect(js.isSymbol!(1)).toBe(false);
+  for (const value of [{}, null, undefined, true, 0n]) expect(() => js.isSymbol!(value)).toThrow();
+});
+
+test('a symbol can be distinct from another and a union containing a unique symbol is refused', async () => {
+  const source = `/** @ensures typeof a !== 'symbol' || typeof b !== 'symbol' || result */
+export function equal(a: PropertyKey, b: PropertyKey): boolean { return a === b; }`;
+  expect((await check(source)).messages).toEqual(['Postcondition failed']);
+  expect(
+    (await check('declare const key: unique symbol;\n' + source.replaceAll('PropertyKey', 'string | typeof key')))
+      .verified,
+  ).toEqual([]);
+});
+
+test('a caller must prove the value is a PropertyKey', async () => {
+  const source = `function hasKey(key: PropertyKey): boolean { return key !== undefined; }
+/** @ensures true */
+export function bad(value: any): boolean { return hasKey(value); }`;
+  const report = await check(source);
+  expect(report.verified).not.toContain('bad');
+  expect(report.messages.join()).toContain('Precondition failed calling hasKey');
 });
