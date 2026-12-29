@@ -109,11 +109,11 @@ The [reconnect configuration contract](https://github.com/bhouston/axios-eventso
 
 ## Additional study guarantees
 
-We checked five [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/axios-eventsource) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
+We checked five [additional study contracts](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/reconnect.ts) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
 
 ## Run it yourself
 
-From the project’s repository root, run the contract checks used in its CI. The VerifyScript study applies the additional contracts in a separate run.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

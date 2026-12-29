@@ -142,7 +142,7 @@ const openIssues = {
   'Arrays of objects': [598, 'Nested array reads'],
   'Generic functions': [1409, 'Destructured fields'],
   'Closures and function parameters': [491, 'Writes to captured variables'],
-  Classes: [782, 'Trusted methods'],
+  Classes: [1424, 'Unrelated methods with the same name'],
   await: [1407, 'Delayed awaits'],
 };
 
@@ -154,6 +154,8 @@ const verifiedExamples = {
   'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
   'null and undefined': ['Nullable array elements', '/docs/supported/values#missing-elements-and-fields'],
+  'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
+  'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
   'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
   'Writes to object parameters': ['Async writes', '/docs/supported/async'],
   Classes: ['Getter contracts', '/docs/classes/accessors'],

@@ -26,11 +26,15 @@ The 20 studies below cover **1,818 verified functions and methods**, and each on
 | [Recharts](recharts.md)                       | [Study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts)   |                   173 of 1,167 | Interpolation missed its endpoint and zoom windows could be too narrow.                        |
 | [tanstack-router-ga4](tanstack-router-ga4.md) | [Upstream CI](https://github.com/bhouston/tanstack-router-ga4)                     |                        4 of 11 | Page views could reach a previous analytics stream.                                            |
 | [Three.js](threejs.md)                        | [Study branch](https://github.com/bhouston/three.js/tree/proofscript-math)         |                   908 of 3,909 | Aliasing broke 41 methods and large angles stalled ellipse sampling.                           |
-| [VerifyScript](verifyscript.md)               | [Upstream CI](https://github.com/bhouston/verifyscript)                            |                    43 of 1,889 | Moving one function raised coverage from 50% to 100%.                                          |
+| [VerifyScript](verifyscript.md)               | [Upstream CI](https://github.com/bhouston/verifyscript)                            |                    43 of 1,891 | Moving one function raised coverage from 50% to 100%.                                          |
 | [vitest-gpu](vitest-gpu.md)                   | [Upstream CI](https://github.com/bhouston/vitest-gpu)                              |                        5 of 25 | No bugs found.                                                                                 |
 | [yargs-file-commands](yargs-file-commands.md) | [Upstream CI](https://github.com/bhouston/yargs-file-commands)                     |                        5 of 25 | Hidden commands and test fixtures were discovered, and array exports lost handlers.            |
 | [zstdify](zstdify.md)                         | [Upstream CI](https://github.com/bhouston/zstdify)                                 |                      11 of 172 | A 64-byte dictionary limit allowed 256 bytes.                                                  |
 
-The counts include the [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) applied to pinned source revisions. The integration column describes where the underlying project checks run. Each function counts once, even if it has several contracts. A proof covers the stated properties for inputs that meet the preconditions.
+## Reproduce the results
+
+The [VerifyScript 0.0.21 study run](https://github.com/bhouston/verifyscript/actions/runs/52561929979) checks 18 projects at pinned revisions, first with their existing contracts and then with the [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). Download a project’s artifact to compare the two JSON reports. The [Three.js study](threejs.md#run-it-yourself) checks its full inventory separately. [VerifyScript](verifyscript.md#run-it-yourself) checks its own core and CLI helpers with `pnpm check:core`.
+
+The counts include the additional contracts and exclude unannotated helpers that the CLI verifies while checking a caller. Each function counts once, even if it has several contracts. A proof covers the stated properties for inputs that meet the preconditions.
 
 Across date-fns, es-toolkit, Hono, PixiJS and Recharts, we verified 626 of 5,500 functions.

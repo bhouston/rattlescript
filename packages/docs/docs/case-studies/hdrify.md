@@ -30,11 +30,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#297](https://github.com/bhouston/hdrify/pull/297/files), [#301](https://github.com/bhouston/hdrify/pull/301)) cover PIZ sample widths, EXR block counts, Radiance run-length markers and three JPEG XL helpers. For example, reflecting a coordinate just outside an image maps `-1` to `0` and the width to the last column. The permutation context must reach 7 starting at 64, and lowering the cap to 6 fails for input 64.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hdrify) check the central values of the sinc, Lanczos and triangle kernels, the support of the latter two, pixel limits, rectangle bounds and the endpoints of byte quantization.
+The [study contracts](https://github.com/bhouston/hdrify/tree/main/packages/hdrify/src) check the central values of the sinc, Lanczos and triangle kernels, the support of the latter two, pixel limits, rectangle bounds and the endpoints of byte quantization.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

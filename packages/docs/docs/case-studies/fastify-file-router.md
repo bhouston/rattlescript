@@ -33,11 +33,11 @@ sidebar_label: fastify-file-router
 
 We wrote the [contracts](https://github.com/bhouston/fastify-file-router/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`. GitHub Actions checks pull requests.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/fastify-file-router) check the component prefix of schema errors and require an empty list of path segments to stay empty when merging literal dots.
+The [study contracts](https://github.com/bhouston/fastify-file-router/tree/main/packages/fastify-file-router/src) check the component prefix of schema errors and require an empty list of path segments to stay empty when merging literal dots.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile
