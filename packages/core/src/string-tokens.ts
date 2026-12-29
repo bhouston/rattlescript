@@ -66,6 +66,37 @@ export function checkStringField(name: string, type: ts.TypeNode) {
     throw new Error('Only plain string or string literal union fields are supported. Check the type of ' + name);
 }
 
+/** A direct copy of a string parameter at constructor entry also declares a string field. */
+export function constructorFieldType(ctor: ts.ConstructorDeclaration, statement: ts.ExpressionStatement) {
+  const explicit = declaredType(statement);
+  const store = statement.expression;
+  if (
+    explicit ||
+    ctor.body?.statements[0] !== statement ||
+    !ts.isBinaryExpression(store) ||
+    store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isIdentifier(store.right)
+  )
+    return explicit;
+  const name = store.right.text;
+  if (
+    ctor.parameters.some((p) => p.initializer || !ts.isIdentifier(p.name)) ||
+    ctor.body.statements.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === name)
+  )
+    return;
+  const parameter = ctor.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === name);
+  if (
+    !parameter ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    parameter.questionToken ||
+    ts.getJSDocParameterTags(parameter).some((tag) => tag.isBracketed)
+  )
+    return;
+  const type = ts.getJSDocType(parameter);
+  if (type?.kind === ts.SyntaxKind.StringKeyword) return type;
+}
+
 export function stringFields(cls: ts.ClassDeclaration) {
   const fields = new Set<string>();
   const other = new Set<string>();
@@ -87,7 +118,7 @@ export function stringFields(cls: ts.ClassDeclaration) {
       if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression)) continue;
       const target = s.expression.left;
       if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) continue;
-      declare(target.name.text, declaredType(s));
+      declare(target.name.text, constructorFieldType(m, s));
     }
   }
   return fields;
