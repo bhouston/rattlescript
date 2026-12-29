@@ -1,5 +1,6 @@
 import { validSchemaLength } from './verified-es.js';
 import ts from 'typescript';
+import { schemaConst } from './schema-calls.js';
 import { resolveSymbol } from './module-scope.js';
 import { fail } from './unsupported.js';
 import {
@@ -231,8 +232,13 @@ const decoders = /^(?:decode|validate|encode|is$|asserts$)/;
 
 /** The call in `Schema.decodeUnknownSync(Order)(input)`, with the expression for the schema. */
 export function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
-  if (!ts.isCallExpression(node) || !ts.isCallExpression(node.expression)) return;
-  const made = node.expression;
+  if (!ts.isCallExpression(node)) return;
+  const alias = ts.isIdentifier(node.expression) && schemaConst(node.expression, checker);
+  // Follow only a local, immutable binding to the package factory itself.
+  // A decoded value is still checked against the original schema at each call.
+  if (alias && (alias.getSourceFile() !== node.getSourceFile() || alias.type || ts.getJSDocType(alias))) return;
+  const made = alias ? alias.initializer! : node.expression;
+  if (!ts.isCallExpression(made)) return;
   if (exported(made.expression, checker) !== decoder) return;
   const [receiver] = made.arguments;
   if (!receiver || made.arguments.length !== 1 || made.typeArguments || made.questionDotToken)
@@ -245,6 +251,8 @@ export function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
  * for the values of a schema has a message.
  */
 export function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
+  if (ts.isCallExpression(id.parent) && id.parent.expression === id && decodeCall(id.parent, checker))
+    return { from: 'effect', method: decoder, callee: true };
   let at: ts.Node = id;
   while (ts.isPropertyAccessExpression(at.parent) && at.parent.name === at) at = at.parent;
   // `Schema` in `Schema.decodeUnknownSync`
