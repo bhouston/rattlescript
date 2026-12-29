@@ -497,3 +497,35 @@ export function c(): number { return some(num, 300); }
   expect(verified.toSorted()).toEqual(['bit', 'c', 'gen', 'num', 'some']);
   expect(messages.split('does not say what T is in the type of f')).toHaveLength(3);
 });
+
+test('a generic callback must take every input that contributes to the same type parameter', async () => {
+  const shared = `${int}
+  export function low(k: uint8): number { return k; }
+  /** @pure f
+   * @ensures Object.is(result, f(x)) */
+  export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+  /** @pure f
+   * @ensures Object.is(result, f(y)) */
+  export function gen2<T>(f: (k: T) => number, x: T, y: T): number { return f(y); }`;
+  const good = await check(`${shared}
+  /** @ensures result === x */
+  export function use(x: uint8): number { return gen(low, x); }
+  /** @ensures result === x */
+  export function arrow(x: uint8): number { return gen((k: uint8) => k, x); }
+  /** @ensures result === y */
+  export function both(x: uint8, y: uint8): number { return gen2(low, x, y); }
+  /** @ensures result === 255 */
+  export function literal(x: uint8): number { return gen2(low, x, 255); }`);
+  expect(good.messages).toBe('');
+  expect(good.verified).toEqual(expect.arrayContaining(['use', 'arrow', 'both', 'literal']));
+  for (const args of ['x, y', 'y, x', 'x, 256']) {
+    const bad = await check(
+      shared +
+        `
+    /** @ensures true */
+    export function wide(x: uint8, y: int): number { return gen2(low, ${args}); }`,
+    );
+    expect(bad.verified, args).not.toContain('wide');
+    expect(bad.messages, args).toContain('k has the type uint8 here');
+  }
+});
