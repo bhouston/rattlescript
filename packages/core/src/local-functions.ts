@@ -633,7 +633,7 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
   const refuse = (): never =>
     fail(
       node,
-      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, including scalar fields of record parameters. Only supported Math calls are allowed, with no assignments`,
+      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, including scalar fields of record parameters. Only supported Math calls and collection lookups are allowed, with no assignments`,
     );
   const each = (...parts: ts.Expression[]) => {
     for (const part of parts) onlyComputes(lowering, part, scope, own);
@@ -655,10 +655,21 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return;
     return refuse();
   }
+  // Only the surrounding function's collection parameters have a stable snapshot at this call.
+  const collection = (receiver: ts.Expression) => {
+    if (!ts.isIdentifier(receiver)) return;
+    const param = lowering.checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+    if (!param || !ts.isParameter(param) || param.parent !== lowering.declaration) return;
+    if (lowering.isSet(receiver)) return 'set';
+    if (lowering.mapNamed(receiver)) return 'map';
+  };
   // These exact intrinsics are deterministic for all numeric inputs, including
   // NaN and signed zero. The usual math lowering still checks arity and types.
   if (ts.isCallExpression(node) && !ts.isOptionalChain(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression, name } = node.expression;
+    const captured = collection(expression);
+    if (captured && (name.text === 'has' || (captured === 'map' && name.text === 'get')))
+      return each(...node.arguments);
     if (
       ts.isIdentifier(expression) &&
       expression.text === 'Math' &&
@@ -674,10 +685,10 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     const name = ts.isIdentifier(of) ? lowering.irName(of) : '';
     return !own.has(name) && isArray(scope.get(name)) && !lowering.mutable.has(name);
   };
-  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length')
-    if (array(node.expression)) return;
   // A record parameter is flattened at entry. Read only its scalar inputs, never a getter or a mutable element.
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.expression)) {
+    if (node.name.text === 'length' && array(node.expression)) return;
+    if (node.name.text === 'size' && collection(node.expression)) return;
     const symbol = lowering.checker.getSymbolAtLocation(node.expression);
     const record = symbol && lowering.recordParams.get(symbol);
     if (

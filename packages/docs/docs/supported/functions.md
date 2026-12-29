@@ -211,7 +211,7 @@ export function forward(x: bigint, step: bigint): bigint {
 
 The argument can be:
 
-- **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call. It can also read `xs.length` and an element `xs[i]` of an array of the function around it that the function does not change, read a scalar field of a record parameter, and call `Math.abs`, `Math.sign`, `Math.min`, `Math.max`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round` and `Math.fround`.
+- **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call. It can also read `xs.length` and an element `xs[i]` of an array of the function around it that the function does not change, read a scalar field of a record parameter, check `size` or `has` on a Set or Map parameter, read a Map parameter with `get`, and call `Math.abs`, `Math.sign`, `Math.min`, `Math.max`, `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round` and `Math.fround`.
 - **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters. The check uses its body and not its contract.
 - **A function parameter of the caller** that its own contract names with `@pure`, of the same type.
 
@@ -223,7 +223,7 @@ The argument can be:
 - For a generic function such as `gen<T>(f: (k: T) => number, x: T)`, a callback taking `uint8` works when every argument that supplies `T` is an unchanged `uint8` parameter or a literal such as `255`. Arrays, records, overloads and callbacks returning `T` require a callback that accepts the full type.
 - The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element. A result that has to be an `int` must be a safe integer for every argument.
 - A named function with `@requires` is an error, because nothing proves it for the calls that the callee makes.
-- Rejected in a passed function: other calls including checked functions, a read of a nested field, of a `Map` or a `Set`, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions.
+- Rejected in a passed function: other calls including checked functions, a read of a nested field or a mutable local collection, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions.
 - A function type with an array argument or without a result cannot be passed, and neither can a promise.
 
 ## Rest parameters
