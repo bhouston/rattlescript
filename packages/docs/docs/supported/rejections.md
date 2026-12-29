@@ -15,7 +15,7 @@ This page lists the messages that most first checks run into, each with what to 
 | `Unsafe integer arithmetic`                            | [A bound](#unsafe-integer-arithmetic) such as `@requires a <= 1000000`, or `bigint`.                                                |
 | `Unsupported loop`                                     | [`@invariant` and `@decreases`](#unsupported-loop) in a comment before the loop.                                                    |
 | `Inconclusive solver result`                           | [Tighter input bounds, smaller functions](../diagnostics.md#inconclusive-solver-result), or `int` or `bigint` instead of fractions. |
-| `Array index out of bounds`                            | A test or a `@requires` that proves the [index valid](arrays.md).                                                                   |
+| `Array index out of bounds`                            | A test or a `@requires` that proves the index valid, or a [fallback](arrays.md#element-reads).                                      |
 | `Array parameter xs is changed here`                   | [A new array](arrays.md) that the function builds and returns.                                                                      |
 | `x can be null` or `x can be undefined`                | [A comparison first](values.md#values-that-can-be-null-or-undefined), such as `x !== null`, or `??`.                                |
 | `Compare it with null or undefined first`              | The same: [test the value](values.md#values-that-can-be-null-or-undefined) before arithmetic or a template.                         |
