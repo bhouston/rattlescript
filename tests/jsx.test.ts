@@ -427,7 +427,11 @@ test('the internal JSX presence flag cannot become a scalar in another proof', a
 export function rendered(visible: boolean): boolean {
   return DotImpl(visible, 0) !== null;
 }`;
-  for (const files of [{ 'a.tsx': dot + use }, { 'a.tsx': dot, 'b.ts': "import { DotImpl } from './a.js';\n" + use }]) {
+  const cases: Record<string, string>[] = [
+    { 'a.tsx': dot + use },
+    { 'a.tsx': dot, 'b.ts': "import { DotImpl } from './a.js';\n" + use },
+  ];
+  for (const files of cases) {
     const report = await check(files);
     expect(report.verified).not.toContain('rendered');
     expect(report.problems.join()).toContain('Calls to JSX components are unsupported');
