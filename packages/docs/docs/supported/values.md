@@ -83,7 +83,7 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 
 ## Arrays and objects that can be missing
 
-An array can be `null` or `undefined` as a parameter, a result or a `const`, and a `Map` or `Set` as a parameter. An object can also be missing as a parameter, a result, a `const`, a field and an element of an array:
+An array can be `null` or `undefined` as a parameter, a result or a `const`, and a `Map` or `Set` as a parameter, a result or a record field. An object can also be missing as a parameter, a result, a `const`, a field and an element of an array:
 
 ```ts
 interface Item {

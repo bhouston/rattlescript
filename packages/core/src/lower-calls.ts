@@ -8,7 +8,7 @@ import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
 import { functionArgument } from './local-functions.js';
-import { holdsArray, inputsOf } from './records.js';
+import { collectionFields, holdsArray, inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -532,6 +532,14 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (target.fn.records && collectionFields(target.fn.records))
+    fail(
+      node,
+      'Pass the Map or Set as a separate parameter instead of calling a function that reads a collection field',
+    );
+  // A collection result may be the argument itself. Do not allow a caller to treat it as a fresh mutable array.
+  if (target.fn.collectionResult)
+    fail(node, 'Calls returning a Map or Set are unsupported because the result can share storage with an argument');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
   const functionTypes = target.fn.functions ?? {};
   if (isAsync(target.declaration) && target.fn.functions)
