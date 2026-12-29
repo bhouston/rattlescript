@@ -23,7 +23,7 @@ import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, contractSpelling, type Rejection } from './jsdoc.js';
+import { annotate, contractSpelling, tagWarnings, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -360,6 +360,7 @@ function rewriteProgram(
   const placed = new Set<Diagnostic>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
+  const spelling = new Map<string, ReturnType<typeof tagWarnings>>();
   const rejectedSources = new Map<string, ts.SourceFile>();
   host.getSourceFile = (givenPath, version, ...args) => {
     let path = givenPath;
@@ -385,6 +386,8 @@ function rewriteProgram(
           packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
         );
       }
+      if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
+        spelling.set(path, tagWarnings(loaded));
       // Read the same clauses for shadowing checks and for proof generation.
       const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
       const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
@@ -495,6 +498,7 @@ function rewriteProgram(
     placed,
     suppressions,
     rejectedSources,
+    tagWarnings: [...spelling.values()].flat(),
     unmodeled: methodSources.unmodeled,
     used: methodSources.used,
   };
@@ -696,7 +700,8 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     indexed,
     () => request.acceptErrors?.(program, files),
   );
-  if (problems.length) return { rejected: [...diagnostics, ...problems], program, errorsBehind };
+  if (problems.length)
+    return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);
   /** The rewritten form of a file, which maps positions back to the original. */

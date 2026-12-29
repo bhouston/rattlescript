@@ -160,6 +160,7 @@ export function printReport(
   },
   json = false,
   github = false,
+  warnNumberTypes = false,
 ) {
   const { review } = report;
   if (json) {
@@ -239,10 +240,11 @@ export function printReport(
       if (report.strictNullChecks === false)
         console.log('  VerifyScript checks with strictNullChecks, so tsc may not report these errors in this project');
     }
-    if (report.warnings)
+    const numeric = report.warnings?.filter((d) => !d.tag);
+    if (numeric && (warnNumberTypes || numeric.length || !report.warnings?.length))
       console.log(
-        report.warnings.length
-          ? `${count(report.warnings.length, 'declaration')} without a numeric type`
+        numeric.length
+          ? `${count(numeric.length, 'declaration')} without a numeric type`
           : 'Every number has a numeric type',
       );
     const calls = report.uncheckedCalls ?? [];

@@ -441,3 +441,23 @@ export function scan(n: bigint): bigint {
     ],
   });
 });
+
+test('reports uppercase JSDoc tags separately from numeric warnings', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'tag.ts');
+  writeFileSync(file, '/** @Ensures result === x */\nexport function same(x: bigint): bigint { return x; }');
+  const found = await cli.run(['check', file]);
+  expect(found).toSucceed();
+  expect(found).toHaveStderr(/tag\.ts:1:5  Warning: Use lowercase @ensures instead of @Ensures/);
+  expect(found).not.toHaveStdout(/numeric type/);
+  const both = await cli.run(['check', file, '--warn-number-types']);
+  expect(both).toHaveStdout(/Every number has a numeric type/);
+  const json = await cli.run(['check', file, '--json']);
+  expect(json).toSucceed();
+  expect(json.json()).toMatchObject({
+    verified: ['same'],
+    warnings: [{ line: 1, column: 5, tag: 'Ensures' }],
+    diagnostics: [],
+  });
+});

@@ -430,6 +430,34 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+/** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
+export function tagWarnings(source: ts.SourceFile) {
+  const warnings: (Diagnostic & { tag: string })[] = [];
+  if (!/@[A-Za-z0-9_-]*[A-Z]/.test(source.text)) return warnings;
+  const seen = new Set<number>();
+  function visit(node: ts.Node) {
+    for (const tag of ts.getJSDocTags(node)) {
+      const name = tag.tagName.text;
+      const lower = name.toLowerCase();
+      if (lower === name) continue;
+      const start = tag.getStart(source);
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const { line, character } = source.getLineAndCharacterOfPosition(start);
+      warnings.push({
+        file: source.fileName,
+        line: line + 1,
+        column: character + 1,
+        tag: name,
+        message: `Use lowercase @${lower} instead of @${name}`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return warnings;
+}
+
 /**
  * Normalize only attached preconditions and postconditions. Keep the width of
  * each tag so type errors and counterexamples still point into the input.

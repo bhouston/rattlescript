@@ -118,7 +118,16 @@ test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', as
     `/**\n${types} * @Requires: x > 0\n * @${tag} ${goal}\n */\nexport function f(x${ts ? ': number' : ''}) { return x; }`;
   const check = (text: string) => verify([fixture(text, ts ? '.ts' : '.js')], { isolated: mode === 'isolated' });
   for (const tag of ['Ensures', 'ensures:', 'ENSURES :']) {
-    expect((await check(source(tag, 'result > 0'))).verified).toEqual(['f']);
+    const good = await check(source(tag, 'result > 0'));
+    expect(good.verified).toEqual(['f']);
+    expect(good.warnings?.map((w) => w.tag)).toEqual(
+      tag === 'ensures:' ? ['Requires'] : ['Requires', tag.split(/[: ]/)[0]],
+    );
+    expect(good.warnings?.[0]).toMatchObject({
+      line: 4,
+      column: 4,
+      message: 'Use lowercase @requires instead of @Requires',
+    });
     const bad = await check(source(tag, 'result < 0'));
     expect(bad.verified).toEqual([]);
     expect(bad.diagnostics[0]).toMatchObject({
