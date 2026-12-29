@@ -127,12 +127,14 @@ export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope)
   if (isMatchAll(node, checker)) return fail(node, createForm);
   const resultOf = (given: ts.Expression) => {
     const of = unwrap(given);
-    const symbol = checker.getSymbolAtLocation(of);
+    // Only a source identifier can name a saved result. Synthesized method defaults have no checker symbol.
+    const symbol = matches.size && ts.isIdentifier(of) && of.pos >= 0 ? checker.getSymbolAtLocation(of) : undefined;
     const name = matches.get(of) ?? (symbol && matches.get(symbol));
     if (name !== undefined) return scope.has(name) ? name : undefined;
     if (!isNext(lowering, of)) return;
     const receiver = unwrap((of.expression as ts.PropertyAccessExpression).expression);
     if (isMatchAll(receiver, checker)) return fail(receiver, createForm);
+    if (!matchIterators.size || !ts.isIdentifier(receiver) || receiver.pos < 0) return;
     const iterator = checker.getSymbolAtLocation(receiver);
     return iterator && matchIterators.has(iterator) ? fail(of, nextForm) : undefined;
   };
