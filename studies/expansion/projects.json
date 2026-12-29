@@ -6,7 +6,11 @@
       "-p",
       "pkgs/core/tsconfig.json"
     ],
-    "added": []
+    "added": [
+      "endOfQuarter",
+      "lastDayOfQuarter",
+      "startOfQuarter"
+    ]
   },
   "es-toolkit": {
     "ref": "6753dc6792a7248b9febdb62c3fd9705148fef50",
@@ -172,7 +176,10 @@
       "-p",
       ".configs/tsconfig.build.json"
     ],
-    "added": []
+    "added": [
+      "bucketKey",
+      "isCornerWithinStroke"
+    ]
   },
   "recharts": {
     "ref": "65282dfd4de9e111c6b54ec5c50a52cc329b0c0b",
@@ -181,7 +188,9 @@
       "-p",
       "tsconfig.json"
     ],
-    "added": []
+    "added": [
+      "makeDomainFinite"
+    ]
   },
   "three.js": {
     "ref": "650b3e08f09077d0a05f60740b59ab108bc0f779",

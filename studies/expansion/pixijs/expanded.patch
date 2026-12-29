@@ -1,0 +1,30 @@
+diff --git a/src/maths/shapes/RoundedRectangle.ts b/src/maths/shapes/RoundedRectangle.ts
+index d3a6616..4bfb8ec 100644
+--- a/src/maths/shapes/RoundedRectangle.ts
++++ b/src/maths/shapes/RoundedRectangle.ts
+@@ -4,6 +4,10 @@ import { Rectangle } from './Rectangle';
+ import type { ShapePrimitive } from './ShapePrimitive';
+ import type { float64 } from '@verifyscript/core';
+ 
++/**
++ * @requires Number.isFinite(pX) && Number.isFinite(pY) && Number.isFinite(cornerX) && Number.isFinite(cornerY)
++ * @ensures result === (Math.sqrt((pX - cornerX) * (pX - cornerX) + (pY - cornerY) * (pY - cornerY)) >= radius - strokeWidthInner && Math.sqrt((pX - cornerX) * (pX - cornerX) + (pY - cornerY) * (pY - cornerY)) <= radius + strokeWidthOuter)
++ */
+ const isCornerWithinStroke = (
+     pX: number,
+     pY: number,
+diff --git a/src/rendering/renderers/shared/texture/CanvasPool.ts b/src/rendering/renderers/shared/texture/CanvasPool.ts
+index a6b09bd..2ae7e42 100644
+--- a/src/rendering/renderers/shared/texture/CanvasPool.ts
++++ b/src/rendering/renderers/shared/texture/CanvasPool.ts
+@@ -25,6 +25,10 @@ export interface CanvasAndContext
+     context: ICanvasRenderingContext2D;
+ }
+ 
++/**
++ * @ensures result === (width << 17) + (height << 2)
++ * @ensures implies(width === 0 && height === 0, result === 0)
++ */
+ function bucketKey(width: number, height: number): number
+ {
+     return (width << 17) + (height << 2);

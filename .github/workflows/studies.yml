@@ -15,11 +15,11 @@ jobs:
           persist-credentials: false
       - id: projects
         run: |
-          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("es-toolkit", "hono", "clidoc", "fastify-file-router", "hdrify", "humanize-units", "ies-tools", "tanstack-router-ga4", "yargs-file-commands", "zstdify", "axios-eventsource", "jest-gpu", "node-prewarm", "three.js", "vitest-gpu"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
+          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("date-fns", "lodash", "pixijs", "recharts"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
   study:
     needs: list
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
