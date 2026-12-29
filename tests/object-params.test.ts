@@ -490,6 +490,9 @@ test.each([
   '{ a: n, b: [1, { c: s.v }], c: xs }',
   '{ a: n, b: () => { throw new Error("never called"); } }',
   '{ a: n, b: guard(n) }',
+  '{ a: n, b: [...xs] }',
+  '{ a: n, b: new Map(), c: new Set() }',
+  '{ a: n, b: positive }',
   '{ b: { c: guard(n) }, a: positive(n) }',
   '{ a: n, b: n === 0n ? 0n : 1n / n }',
 ])('accepts %s, which gives a value to a field that is not read', async (argument) => {
@@ -505,11 +508,19 @@ test.each([
   ['{ a: positive(n), b: guard(n) }', 'Precondition failed calling positive'],
   ['{ a: n, b: s.on() }', 'is a function of an object parameter'],
   ['{ a: n, b: { __proto__: xs } }', 'Expected a named data field'],
-  ['{ a: n, b: [...xs] }', 'Unsupported expression'],
+  ['{ a: n, b: [...xs, ...xs] }', 'Unsupported expression'],
 ])('rejects %s, whose value does something', async (argument, message) => {
   const report = await verify([save(unread.replace('ARGUMENT', argument))]);
   expect(report.verified).not.toContain('g');
   expect(messages(report).join()).toContain(message);
+});
+
+test('an unread field cannot hide a call to a user constructor named Map', async () => {
+  const source = `class Map { constructor() { throw new Error('not a map'); } }
+${unread.replace('ARGUMENT', '{ a: n, b: new Map() }')}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).not.toContain('g');
+  expect(messages(report).join()).toContain('Map must be a supplied function declaration or constant');
 });
 
 // Reading a parameter or a field that its type declares as data does nothing else.
@@ -553,8 +564,7 @@ test.each([
   ['o.tags[0]', 'Array index out of bounds'],
   ['o.maybe?.tags', 'Record fields must be'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
-  ['total', "Unknown or unsupported variable 'total'"],
-  ['new Map()', 'Unsupported expression'],
+  ['new Map([[1, 2]])', 'Unsupported expression'],
   ['(o.tags = [])', 'in a statement of its own'],
 ])('rejects %s for an unread field', async (value, message) => {
   const report = await verify([
