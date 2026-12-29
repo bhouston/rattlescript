@@ -115,11 +115,30 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
   }
 }
 
-/** The classes that the JavaScript form of a file has. A checked class must be one of them, or there is no such form. */
+/** A member with no faithful translation to the JavaScript form of its class. */
+function unsupportedMember(cls: ts.ClassDeclaration) {
+  const optional = optionalMember(cls);
+  if (optional)
+    return {
+      unsupported: optional,
+      message: ts.isParameterPropertyDeclaration(optional, optional.parent)
+        ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
+        : 'Optional members are unsupported in checked classes',
+    };
+  for (const member of cls.members) {
+    if (
+      ts.isPropertyDeclaration(member) &&
+      isStaticMember(member) &&
+      member.initializer &&
+      hasContractTag(member.initializer)
+    )
+      return { unsupported: member.initializer, message: 'Contracts are unsupported in the value of a static field' };
+  }
+}
+
+/** Omitted classes remain in the context as unresolved references and possible overrides. */
 export const keptClasses = (source: ts.SourceFile): ts.ClassDeclaration[] =>
-  source.statements.some((s) => contractClass(s) && optionalMember(s))
-    ? []
-    : source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !optionalMember(s));
+  source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !unsupportedMember(s));
 
 /** Says how to import a class of another file, or nothing if that file has no JavaScript form with the class. */
 export type ImportClass = (cls: ts.ClassDeclaration) => { from: string; name: string } | undefined;
@@ -238,17 +257,8 @@ export function classesAsJavaScript(
   program: ts.SourceFile,
   checker: ts.TypeChecker,
   importClass: ImportClass,
-): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node; message: string } {
-  for (const cls of source.statements.filter(contractClass)) {
-    const optional = optionalMember(cls);
-    if (optional)
-      return {
-        unsupported: optional,
-        message: ts.isParameterPropertyDeclaration(optional, optional.parent)
-          ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
-          : 'Optional members are unsupported in checked classes',
-      };
-  }
+) {
+  const problems = source.statements.filter(contractClass).flatMap((cls) => unsupportedMember(cls) ?? []);
   const classes = keptClasses(source);
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
@@ -339,8 +349,6 @@ export function classesAsJavaScript(
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
-      if (dropped && hasContractTag(dropped))
-        return { unsupported: dropped, message: 'Contracts are unsupported in the value of a static field' };
       if (!dropped) typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
@@ -417,6 +425,8 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays);
   return {
     text,
+    problems,
+    hasContracts: classes.some(contractClass),
     origin(offset: number) {
       const segment = segments.findLast((s) => s.from <= offset)!;
       return segment.origin + Math.min(offset - segment.from, segment.span);
