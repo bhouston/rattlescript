@@ -142,3 +142,18 @@ test('replay instantiates a quantified array bound at the read index', async () 
   expect((await verify([file], { requireCertificates: true })).verified).toEqual([]);
   expect((await replayLinearProof([file], proof)).verified).toEqual([]);
 });
+
+test('a string length certificate also needs a possible normal return', async () => {
+  const file = join(dir, 'duplicate.vts');
+  const code = `export function duplicate(s: string): int
+    ensures s.length < 2147483648;
+    { return (s + s).length; }`;
+  writeFileSync(file, code);
+  const { proof } = await generateLinearProof([file]);
+  expect(proof?.steps.every((s) => s.limited)).toBe(true);
+  expect((await replayLinearProof([file], proof)).verified).toEqual(['duplicate']);
+  writeFileSync(file, code.replace('ensures', 'requires s.length >= 2147483648; ensures'));
+  const report = await verify([file], { requireCertificates: true });
+  expect(report.diagnostics[0]?.message).toMatch(/^Every permitted input throws/);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});
