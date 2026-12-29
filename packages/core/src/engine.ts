@@ -717,6 +717,8 @@ class Execution {
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
+  /** For each remainder by a constant, by the id of its term, whether it is zero. That does not depend on its sign. */
+  private readonly remainders = new Map<number, { z: Arith; zero: Bool }>();
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
@@ -1421,6 +1423,17 @@ class Execution {
     if (op === '!==') return valid.and(x.z.eq(y.z)).not();
     const comparison = compareIntegers(op, x.z, y.z);
     return comparison && valid.and(comparison);
+  }
+
+  /**
+   * Whether a remainder is zero, without its sign. The sign of a converted float64 takes many steps to find, and then
+   * the solver no longer sees that a multiple of 400 is a multiple of 4.
+   */
+  private compareRemainder(op: string, a: Arith, b: Arith): Bool | undefined {
+    if (op !== '===' && op !== '!==') return;
+    const isZero = (z: Arith) => this.ctx.isIntVal(z) && z.value() === 0n;
+    const zero = isZero(b) ? this.remainders.get(a.id())?.zero : isZero(a) && this.remainders.get(b.id())?.zero;
+    if (zero) return op === '===' ? zero : zero.not();
   }
 
   /** An argument of a setter as an integer, whether it is finite, and whether it is small enough to calculate with. */
@@ -3456,7 +3469,11 @@ class Execution {
               const shift = Math.min(left[1], right[1]);
               const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
               const op = e.op === 'is' ? '===' : e.op;
-              const words = !left[1] && !right[1] ? compareWords(op, left[0], right[0], this.words) : undefined;
+              const words =
+                !left[1] && !right[1]
+                  ? (this.compareRemainder(op, left[0].z, right[0].z) ??
+                    compareWords(op, left[0], right[0], this.words))
+                  : undefined;
               const comparison = words ?? compareIntegers(op, lift(left), lift(right));
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
@@ -3657,7 +3674,10 @@ class Execution {
           throw new Unsupported(loc, 'Expected integers');
         if (a.sort === 'object' || b.sort === 'object' || a.sort === 'generic' || b.sort === 'generic')
           throw new Unsupported(loc, 'Objects support only === and !==');
-        const comparison = compareWords(e.op, a, b, this.words) ?? compareIntegers(e.op, a.z, b.z);
+        const comparison =
+          this.compareRemainder(e.op, a.z, b.z) ??
+          compareWords(e.op, a, b, this.words) ??
+          compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
           case '+':
@@ -3706,7 +3726,10 @@ class Execution {
               // float for its sign without expanding its projection to Int.
               const negative = a.original ? a.original.lt(0) : a.z.lt(0);
               const z = this.ctx.If(negative, a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
-              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+              const zero = a.z.mod(divisor).eq(0);
+              // The entry keeps the term, so that no other one gets its id.
+              this.remainders.set(z.id(), { z, zero });
+              return { sort: 'number', z, negativeZero: zero.and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {
               this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
