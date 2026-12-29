@@ -40,7 +40,7 @@ test('premises that were not tried within the resource limit stay in the support
   let value = 0;
   const statistics = vi
     .spyOn(ctx.Solver.prototype, 'statistics')
-    .mockImplementation((() => [{ key: 'rlimit count', value: (value += 600_000) }]) as never);
+    .mockImplementation((() => new Map([['rlimit count', (value += 600_000)]])) as never);
   try {
     expect(await support(x.lt(0), assumptions)).toEqual({
       minimal: false,
