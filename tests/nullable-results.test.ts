@@ -22,6 +22,7 @@ async function load(source: string): Promise<any> {
 const types = `interface P { readonly id: bigint; readonly s?: string }
 interface W { id: bigint }
 type M = readonly (P | null)[];
+type Maybe = bigint | null | undefined;
 /** @ensures k === 0n ? result === null : result !== null && result.id === 1n */
 function g(k: bigint): P | null { return k === 0n ? null : { id: 1n }; }
 /** @ensures k === 0n ? result === null : result !== null && result.length === 2 && result[0] === 1n */
@@ -270,10 +271,12 @@ test('Node distinguishes a missing element from null and keeps the other missing
 
 describe('a filter that removes null', () => {
   const both = 'xs: readonly (bigint | null | undefined)[]';
-  holds([
-    [both, '(bigint | undefined)[]', 'return xs.filter(x => x !== null);', 'result.every(x => x !== null)'],
-    [both, '(bigint | null)[]', 'return xs.filter(x => x !== undefined);', 'result.every(x => x !== undefined)'],
-  ]);
+  for (const param of [both, 'xs: readonly Maybe[]']) {
+    holds([
+      [param, '(bigint | undefined)[]', 'return xs.filter(x => x !== null);', 'result.every(x => x !== null)'],
+      [param, '(bigint | null)[]', 'return xs.filter(x => x !== undefined);', 'result.every(x => x !== undefined)'],
+    ]);
+  }
   refuses([
     [
       both,
