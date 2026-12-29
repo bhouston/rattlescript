@@ -384,6 +384,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
+  /** An immediately awaited local has no independent promise value in the IR. */
+  readonly localAwaits = new Map<ts.Expression, ts.CallExpression>();
   /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
