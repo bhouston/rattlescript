@@ -538,6 +538,12 @@ export function pattern({ total: n, meta: { tags } }: Order): bigint { return to
   const order = { total: 4n, tags: ['a'], meta: { tags: [] }, log() {} };
   expect([withFee(order), nested(order), plain(3n, []), pattern(order)]).toEqual([5n, 4n, 3n, 4n]);
 });
+test('the size of a Map field can be passed as an unread field', async () => {
+  const source = `${copies}/** @ensures result === o.total */
+export function f(o: Order): bigint { return total({ total: o.total, tags: o.names.size }); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['total', 'f'], diagnostics: [] });
+  expect((await load(source)).f({ total: 4n, names: new Map() })).toBe(4n);
+});
 test('a copied field proves nothing', async () => {
   const source = `${copies}/** @ensures result === o.total + 1n */
 export function wrong(o: Order): bigint { return total({ total: o.total, tags: o.tags }); }`;
@@ -549,7 +555,6 @@ export function wrong(o: Order): bigint { return total({ total: o.total, tags: o
 test.each([
   ['o.live', 'Expected a data field'],
   ['o.log()', 'is a function of an object parameter'],
-  ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Array index out of bounds'],
   ['o.maybe?.tags', 'Record fields must be'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],

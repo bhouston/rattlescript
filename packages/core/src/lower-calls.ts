@@ -8,7 +8,7 @@ import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
 import { functionArgument } from './local-functions.js';
-import { holdsArray, inputsOf } from './records.js';
+import { collectionFields, holdsArray, inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -532,6 +532,14 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (target.fn.records && collectionFields(target.fn.records))
+    fail(
+      node,
+      'Pass the Map or Set as a separate parameter instead of calling a function that reads a collection field',
+    );
+  // A collection result may be the argument itself. Do not allow a caller to treat it as a fresh mutable array.
+  if (target.fn.collectionResult)
+    fail(node, 'Calls returning a Map or Set are unsupported because the result can share storage with an argument');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
   const functionTypes = target.fn.functions ?? {};
   if (isAsync(target.declaration) && target.fn.functions)
@@ -730,6 +738,30 @@ export function functionCall(
   // name or a literal of the caller, or its own default, so that nothing is evaluated twice.
   const defaultOf = (i: number): Expr => {
     const sort = sortOf(target.fn.params.find((p) => p.name === inputs[i])!.sort) as Sort;
+    const init = defaults[i]!;
+    // xs?.length ?? literal. The length is meaningful only on the
+    // present branch, with the same presence flag as the actual argument.
+    if (
+      ts.isBinaryExpression(init) &&
+      init.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isPropertyAccessExpression(init.left) &&
+      init.left.questionDotToken &&
+      init.left.name.text === 'length' &&
+      ts.isIdentifier(init.left.expression) &&
+      ts.isNumericLiteral(init.right)
+    ) {
+      const declared = checker.getSymbolAtLocation(init.left.expression)?.valueDeclaration;
+      const j = parameters.indexOf(declared as ts.ParameterDeclaration);
+      const arg = passedTo(j);
+      const fallback = lowering.expected(init.right, new Map(), mode, sort);
+      if (j < 0 || defaults[j]) fail(init, 'Pass an explicit value for ' + inputs[i]);
+      if (!arg || arg.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, arg, scope)) return fallback;
+      const name = ts.isIdentifier(arg) ? lowering.nameOf(arg) : '';
+      if (!isArray(scope.get(name))) fail(arg, 'Pass a named array or an explicit value for ' + inputs[i]);
+      const yes = convert({ sort: 'number', expr: { kind: 'length', name, loc } }, sort, init.left);
+      const missing = lowering.missing(arg);
+      return missing ? { kind: 'conditional', test: lowering.isThere(missing, loc), yes, else: fallback, loc } : yes;
+    }
     const reads: [ts.Expression, Typed][] = [];
     const valueOf = (j: number, length: boolean, at: ts.Expression): Typed => {
       const input = inputs[j]!;
@@ -826,6 +858,31 @@ export function functionCall(
       const own = target.fn.params.filter((p) => arrayName(p.name) === input);
       const nil = missing.sort as Nullable;
       const sorts = own.map((p) => sortOf(p.sort) as ArraySort);
+      // For xs ?? null only the presence flag changes. Never read
+      // elements on the branch that substitutes null for undefined.
+      if (
+        arg &&
+        ts.isBinaryExpression(arg) &&
+        arg.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        ts.isIdentifier(arg.left) &&
+        arg.right.kind === ts.SyntaxKind.NullKeyword &&
+        sortParts(nil).null &&
+        !shape &&
+        own.length === 1
+      ) {
+        const from = lowering.missing(arg.left);
+        if (from) {
+          const array = lowering.where(from, () => arrayValues(arg.left, sorts[0]!, input));
+          const flag: Expr = {
+            kind: 'conditional',
+            loc,
+            test: lowering.isThere(from, loc),
+            yes: convert({ sort: 'boolean', expr: { kind: 'literal', loc, value: true } }, nil, arg),
+            else: convert({ sort: 'null', expr: { kind: 'literal', loc, value: null } }, nil, arg),
+          };
+          return [flag, array];
+        }
+      }
       const none = noArray(lowering, arg ?? defaults[i], nil, sorts, scope, node);
       if (none) return none;
       const values = () =>

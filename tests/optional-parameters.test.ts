@@ -295,7 +295,15 @@ own(b?: number): number { return this.m(b); }`;
     expect(await check(source(3), 'js')).toEqual(failed);
   });
 
-  test.each(['P|null', 'Array<number>', "('low'|'high')", 'Object'])(
+  test('null and undefined stay distinct for an optional class parameter', async () => {
+    const source = tagged(
+      '@param {P|null} [a]\n@returns {boolean}\n@ensures !result',
+      'm(a) {return a === undefined;}',
+    );
+    expect(await check(source, 'js')).toEqual(failed);
+    expect(new Function(source.replace('export class', 'class') + ';return new P().m()')()).toBe(true);
+  });
+  test.each(['Array<number>', "('low'|'high')", 'Object'])(
     'anything else in brackets needs a default: {%s} [a]',
     async (type) => {
       const source = tagged(
@@ -305,9 +313,7 @@ own(b?: number): number { return this.m(b); }`;
       expect(await check(source, 'js')).toEqual({
         verified: [],
         messages: [
-          expect.stringContaining(
-            'Only a number, bigint, boolean, string or an object of a class can be undefined here',
-          ),
+          expect.stringContaining('Use an optional scalar, class instance or readonly collection of scalars here'),
         ],
       });
     },

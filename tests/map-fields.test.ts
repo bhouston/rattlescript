@@ -827,7 +827,7 @@ export function run(c) { return c.add(${type === 'Cache' ? 'c' : 'c.items'}); }
     }
   });
 
-  test('refuses a field of an object as a Set argument', async () => {
+  test('checks the postcondition when passing a Set field as an argument', async () => {
     const path = join(directory, `f${++count}.ts`);
     writeFileSync(
       path,
@@ -840,7 +840,7 @@ export function f(c: { readonly items: ReadonlySet<number> }): number { return s
     );
     const { verified, diagnostics } = await verify([path]);
     expect(verified).toEqual(['sizeOf']);
-    expect(diagnostics.map((d) => d.message)).toEqual(['Expected the name of a Set parameter or a local Set']);
+    expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   });
 
   test('a function inside a method reads the map as it is at the call', async () => {

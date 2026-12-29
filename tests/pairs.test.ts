@@ -59,9 +59,16 @@ const samples: Record<string, unknown[]> = {
 };
 
 test.each([
+  [
+    'r: R | undefined',
+    'boolean',
+    'if (r == null) return false; const [start, end] = r; return start > end;',
+    'r === undefined ? !result : result === (r[0] > r[1])',
+  ],
   ['r: R', 'boolean', 'const [a, b] = r; return a > b;', 'result === (r[0] > r[1])'],
   ['r: R', 'number', 'const [, b] = r; return b;', 'Object.is(result, r[1])'],
   ['r: M', 'number', 'const s = r; return s[1];', 'Object.is(result, r[1])'],
+  ['r: M', 'number', "return r['1'];", 'Object.is(result, r[1])'],
   ['r: M', 'number', 'return r.length;', 'result === 2'],
   ['r: R', 'R', 'return r;', 'Object.is(result[0], r[0])'],
   ['x: number, y: string', '[number, string]', 'return [x, y];', 'Object.is(result[0], x) && result[1] === y'],
@@ -199,6 +206,11 @@ test.each([
   const { ok, messages } = await one(param, result, body);
   expect(ok).toBe(false);
   expect(messages.join('\n')).toContain(message);
+});
+
+test('a contract cannot read past the end of a pair', async () => {
+  const { messages } = await one('r: R', 'number', 'return r[0];', 'result === r[2]');
+  expect(messages.join()).toContain("has no element at index '2'");
 });
 
 test('the elements of a numeric type', async () => {
