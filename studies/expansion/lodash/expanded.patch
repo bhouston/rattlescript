@@ -1,5 +1,5 @@
 diff --git a/endsWith.js b/endsWith.js
-index 1554a6e..a611a36 100644
+index 1554a6e..2a5364b 100644
 --- a/endsWith.js
 +++ b/endsWith.js
 @@ -26,6 +26,16 @@ import toString from './toString.js';
@@ -14,7 +14,7 @@ index 1554a6e..a611a36 100644
 + * @returns {boolean}
 + * @requires typeof string === 'string' && typeof target === 'string'
 + * @requires position === undefined
-+ * @ensures result === string.endsWith(target)
++ * @ensures typeof string === 'string' && typeof target === 'string' && result === string.endsWith(target)
 + */
  function endsWith(string, target, position) {
    string = toString(string);
@@ -58,7 +58,7 @@ index cf6d1ed..5b5bce7 100644
   * @ensures last: array.length === 0 || Object.is(result, array[array.length - 1])
   */
 diff --git a/startsWith.js b/startsWith.js
-index 19ca033..b124d8b 100644
+index 19ca033..b44dc00 100644
 --- a/startsWith.js
 +++ b/startsWith.js
 @@ -26,6 +26,16 @@ import toString from './toString.js';
@@ -73,7 +73,7 @@ index 19ca033..b124d8b 100644
 + * @returns {boolean}
 + * @requires typeof string === 'string' && typeof target === 'string'
 + * @requires position === undefined
-+ * @ensures result === string.startsWith(target)
++ * @ensures typeof string === 'string' && typeof target === 'string' && result === string.startsWith(target)
 + */
  function startsWith(string, target, position) {
    string = toString(string);
