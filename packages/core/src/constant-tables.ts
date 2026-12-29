@@ -109,10 +109,28 @@ const outside = (given: ts.Node) => {
   return node;
 };
 
+/** Whether a pattern only copies fields with written names, which gives other code no more of a table than `T.a` does. */
+const copiesFields = (name: ts.BindingName) =>
+  ts.isObjectBindingPattern(name) &&
+  name.elements.every(({ dotDotDotToken, propertyName, name: local }) => {
+    const key = propertyName ?? local;
+    return (
+      !dotDotDotToken &&
+      ts.isIdentifier(local) &&
+      ts.isIdentifier(key) &&
+      !['__proto__', 'constructor'].includes(key.text)
+    );
+  });
+
 /** Whether a use of a table can neither change it nor give it to other code. */
 function onlyReads(id: ts.Identifier): boolean {
   if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
-  const node = outside(id);
+  let node = outside(id);
+  // The pattern of `const { a } = options ?? T` is all that gets the table.
+  while (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    node = outside(node.parent);
+  if (ts.isVariableDeclaration(node.parent)) return node.parent.initializer === node && copiesFields(node.parent.name);
+  node = outside(id);
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
     if (parent.expression !== node) return false;

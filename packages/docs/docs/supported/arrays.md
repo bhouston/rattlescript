@@ -198,6 +198,23 @@ export function escapeChar(char: string): string {
 - Object keys may be computed from a safe integer literal or a `const` initialized to one, including a constant imported from the project, as in `{ [ZIP]: 16 }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
 
+An object with defaults can stand in for an options parameter that is missing:
+
+```ts
+const DEFAULTS = { separator: ', ', digits: 3 };
+
+/** @ensures result === (options?.separator ?? ', ') */
+export function separatorOf(options?: { separator?: string; digits?: number }): string {
+  const { separator = DEFAULTS.separator } = options ?? DEFAULTS;
+  return separator;
+}
+```
+
+- Each name gets the field of the object that is there. Its default replaces only `undefined`, so an empty string or a `null` stays.
+- The value to the left of `??` is the name of a parameter or a `const` with one object. The pattern belongs to a `const` without a type, and names each field without rest elements, nested patterns or computed keys.
+- A default is a [constant expression](files.md#imports-and-exports) or a field of a table, as in `DEFAULTS.separator`. Only scalar fields can be read this way.
+- The pattern copies the fields, so it does not count as passing the table on. `const chosen = options ?? DEFAULTS` does.
+
 **Limits.**
 
 - Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.

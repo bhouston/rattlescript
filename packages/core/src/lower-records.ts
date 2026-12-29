@@ -331,7 +331,7 @@ export function visitedPath(records: RecordPath, index: Expr, name: ts.BindingNa
 const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
   nil ? whenThere(state, nil) : when;
 
-function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
+export function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index, optional, claimable } = object;
   const when = field.when ? { ...field.when, tag: name + '.' + field.when.tag } : whenOf(object);
   return {
@@ -504,7 +504,7 @@ const tagOf = (when: When, index: Expr | undefined, loc: Location) =>
   read(when.tag, when.tag.includes('[]') ? index : undefined, loc);
 
 /** A read of a scalar field. The tag has to say that the object has it. */
-function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
+export function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
   const { name, when } = path;
   if (!when) return read(name, path.index, loc);
   const guarded = (index?: Expr) =>
@@ -720,17 +720,7 @@ export function bindPath(
       (element.propertyName && !ts.isIdentifier(element.propertyName))
     )
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
-    const field = path.sort.find((f) => f.name === propertyKey(element));
-    // The pattern reads the field, whether the function uses the name or not.
-    if (!field) refuseKey(element, path.sort, propertyKey(element));
-    if (!field) {
-      const symbol = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
-      const type = symbol && checker.getTypeOfSymbol(symbol);
-      if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
-      const unread = type && resultArray(path, propertyKey(element), type, checker);
-      if (unread) return fail(element, unread);
-      return missing(element, symbol, checker);
-    }
+    const field = boundField(path, path.sort, element, checker);
     if (field.nil && !ts.isIdentifier(element.name))
       fail(element, `${field.name} can be null or undefined. Give it a name and test it first`);
     const part = fieldOf(path, field);
@@ -742,6 +732,20 @@ export function bindPath(
     const value = { sort: part.sort, expr: readField(lowering, part, location(element)) };
     defaults.push(bindDefault(lowering, element, value, scope));
   }
+}
+
+/** The field of a record that an element of a pattern reads, whether the function uses the name or not. */
+export function boundField(path: RecordPath, shape: Shape, element: ts.BindingElement, checker: ts.TypeChecker) {
+  const key = propertyKey(element);
+  const field = shape.find((f) => f.name === key);
+  if (field) return field;
+  refuseKey(element, shape, key);
+  const symbol = checker.getTypeAtLocation(element.parent).getProperty(key);
+  const type = symbol && checker.getTypeOfSymbol(symbol);
+  if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
+  const unread = type && resultArray(path, key, type, checker);
+  if (unread) return fail(element, unread);
+  return missing(element, symbol, checker);
 }
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */

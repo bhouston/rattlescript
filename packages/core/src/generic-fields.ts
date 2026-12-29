@@ -17,7 +17,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { executable, narrowTo, type Lowering, type Mode } from './lowering.js';
-import { valueSymbol } from './module-scope.js';
+import { closed, constantTable, valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -114,7 +114,15 @@ export function genericField(lowering: Lowering, node: ts.Expression, scope: Sco
   return { sort, expr: { kind: 'apply', loc: location(node), name: '.' + node.name.text, sort, args: [receiver] } };
 }
 
-export const scalarDefault = 'Use a literal default for a scalar field';
+export const scalarDefault = 'Use a literal or a constant as the default of a scalar field';
+export const namedFields = 'Name each field in this pattern, without rest elements, nested patterns or computed keys';
+
+/** Whether a default is a constant or a field of a constant table, so reading it has no effect and cannot throw. */
+const isConstant = (node: ts.Expression, { checker, constants }: Lowering): boolean =>
+  closed(node, checker, constants, true) ||
+  (ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    !!constantTable(node.expression, checker, constants));
 
 /** The local of `{ id = 'a' }` in a pattern, where `value` is the field. The default replaces only undefined. */
 export function bindDefault(lowering: Lowering, element: ts.BindingElement, value: Typed, scope: Scope): Stmt {
@@ -122,13 +130,7 @@ export function bindDefault(lowering: Lowering, element: ts.BindingElement, valu
   const { base, null: admitsNull, undefined: optional } = sortParts(value.sort);
   if (
     !ts.isIdentifier(element.name) ||
-    !(
-      ts.isNumericLiteral(fallback) ||
-      ts.isBigIntLiteral(fallback) ||
-      ts.isStringLiteral(fallback) ||
-      fallback.kind === ts.SyntaxKind.TrueKeyword ||
-      fallback.kind === ts.SyntaxKind.FalseKeyword
-    ) ||
+    !isConstant(fallback, lowering) ||
     !base ||
     !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base)
   )
@@ -176,10 +178,7 @@ export function genericPattern(lowering: Lowering, d: ts.VariableDeclaration, sc
     ...d.name.elements.map((element): Stmt => {
       const key = element.propertyName ?? element.name;
       if (element.dotDotDotToken || !ts.isIdentifier(key) || !ts.isIdentifier(element.name))
-        return fail(
-          element,
-          'Name each field in this pattern, without rest elements, nested patterns or computed keys',
-        );
+        return fail(element, namedFields);
       const sort = readSort(lowering, element, type, key.text);
       const at = location(element);
       const expr: Expr = { kind: 'apply', loc: at, name: '.' + key.text, sort, args: [value] };

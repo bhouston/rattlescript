@@ -306,6 +306,105 @@ test.each<[string, string, RegExp]>([
   expect(report.messages.join('\n')).toMatch(message);
 });
 
+const defaults = "const DEFAULTS = { emptyValue: '-', digits: 3 };\n";
+const pattern = 'const { emptyValue = DEFAULTS.emptyValue } = options ?? DEFAULTS;';
+const formatter = (ensures: string, statement = pattern) =>
+  `/** @ensures ${ensures} */
+export function f(options?: { emptyValue?: string; digits?: number } | null): string { ${statement} return emptyValue; }\n`;
+const chosen = "result === (options?.emptyValue ?? '-')";
+/** The function as Node runs it. */
+const inNode = (text: string) =>
+  new Function(
+    `${ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText.replaceAll('export ', '')}; return f;`,
+  )() as (options?: { emptyValue?: string } | null) => string;
+
+test('a pattern reads the options that are there or a constant with the defaults', async () => {
+  const right = defaults + formatter(chosen);
+  expect(await check(right)).toEqual({ verified: ['f'], messages: [] });
+  const f = inNode(right);
+  expect([f(), f(null), f({}), f({ emptyValue: undefined }), f({ emptyValue: '' }), f({ emptyValue: 'x' })]).toEqual([
+    '-',
+    '-',
+    '-',
+    '-',
+    '',
+    'x',
+  ]);
+  // An empty string is there, so no default replaces it.
+  const falsy = defaults + formatter("result === (options?.emptyValue || '-')");
+  expect(await check(falsy)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  // The default of the pattern is for an object without the field, and not for the table.
+  const other = formatter(chosen, "const { emptyValue = 'none' } = options ?? DEFAULTS;");
+  expect(await check(defaults + other)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect([inNode(defaults + other)(), inNode(defaults + other)({})]).toEqual(['-', 'none']);
+  const exact = "result === (options == null ? '-' : (options.emptyValue ?? 'none'))";
+  expect(await check(defaults + other.replace(chosen, exact))).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('a default can be a constant, with NaN and -0 left alone', async () => {
+  const code = (value: string, ensures: string) => `const D = { n: 3 };\nconst N = ${value};
+/** @ensures ${ensures} */
+export function f(o?: { n?: number }): number { const { n: m = N } = o ?? D; return m; }`;
+  const exact = 'Object.is(result, o === undefined ? 3 : o.n === undefined ? -1 : o.n)';
+  expect(await check(code('-1', exact))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(code('1', exact))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('a null field takes no default', async () => {
+  const code = (ensures: string) => `const D = { a: '-' };\n/** @ensures ${ensures} */
+export function f(o: { a?: string | null }): string | null { const { a = D.a } = o ?? D; return a; }`;
+  expect((await check(code('o.a !== null || result === null'))).verified).toEqual(['f']);
+  expect(await check(code('result !== null'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['a write', "export const g = () => { DEFAULTS.emptyValue = 'x'; };"],
+  ['an alias', "export const g = () => { const all = DEFAULTS; all.emptyValue = 'x'; };"],
+  ['an alias that ?? chooses', 'export const g = (o?: any) => { const all = o ?? DEFAULTS; return all; };'],
+  ['an unknown writer', 'export const g = (use: (o: unknown) => void) => use(DEFAULTS);'],
+  ['an unknown writer behind ??', 'export const g = (use: (o: unknown) => void, o?: any) => use(o ?? DEFAULTS);'],
+  ['a rest element', 'export const g = (o?: any) => { const { ...rest } = o ?? DEFAULTS; return rest; };'],
+  ['the prototype', 'export const g = (o?: any) => { const { __proto__: p } = o ?? DEFAULTS; return p; };'],
+  [
+    'a default that writes',
+    "export const g = (o?: any) => { const { z = (DEFAULTS.emptyValue = 'x') } = o ?? DEFAULTS; return z; };",
+  ],
+  ['an export', 'export { DEFAULTS };'],
+])('defaults are unknown after %s', async (_, code) => {
+  const { verified, messages } = await check(defaults + formatter(chosen) + code);
+  expect(verified).not.toContain('f');
+  expect(messages.join('\n')).toContain('DEFAULTS is a module constant whose contents are unknown here');
+});
+
+test('defaults stay known next to other patterns, and next to an array of another file', async () => {
+  const code = `${defaults}${formatter(chosen)}export const g = (o?: any) => { const { digits: n } = o ?? DEFAULTS; return n; };`;
+  expect((await check(code)).verified).toContain('f');
+  const units = 'export const UNITS: number[] = [1];\n';
+  const beside = `import { UNITS } from './b.js';\n${defaults.replace('3 }', '3, units: UNITS }')}`;
+  const files = (text: string) => checkFiles({ 'a.ts': beside + text, 'b.ts': units });
+  expect(await files(formatter(chosen))).toEqual({ verified: ['f'], messages: '' });
+  // Another name for the array of the table can change it, so nothing is known of its elements.
+  const read = `/** @ensures options !== undefined || result === 1 */
+export function f(options?: { units?: number[] }): number { const { units = DEFAULTS.units } = options ?? DEFAULTS; return units.length; }
+export const g = () => { DEFAULTS.units.push(2); };`;
+  expect((await files(read)).verified).not.toContain('f');
+  // An array in the same file makes the whole table unknown.
+  const inline = await check(defaults.replace('3 }', '3, units: [1] }') + formatter(chosen));
+  expect(inline.verified).toEqual([]);
+  expect(inline.messages.join()).toContain('The value [1] is unknown');
+});
+
+test.each([
+  ['a let', pattern.replace('const', 'let'), 'Names for the fields of an object must be const'],
+  ['a type', pattern.replace('}', '}: { emptyValue?: string }'), 'Omit the type of this pattern'],
+  ['a call as a default', "const { emptyValue = String('a') } = options ?? DEFAULTS;", 'Use a literal or a constant'],
+  ['a choice of three', pattern.replace('options', 'options ?? options'), 'Expected the name of an object with fields'],
+])('rejects %s for a pattern with defaults', async (_, statement, message) => {
+  const { verified, messages } = await check(defaults + formatter('true', statement));
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain(message);
+});
+
 const js = `const T = new Set([1, 2]);
 /** @type {Record<string, number>} */
 const SIZES = { small: 1 };
