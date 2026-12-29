@@ -1359,3 +1359,34 @@ export class Point {
   ])
     expect(await run(replace), replace).toEqual(wrong);
 });
+
+test('a numeric getter can ignore a conflict behind a context that stores the receiver', async () => {
+  const run = (value: string, extra = '', type = 'number') =>
+    check(
+      {
+        'tsconfig.json': config({ strict: true, skipLibCheck: true }),
+        'a.d.ts': 'interface Limits { max: number }',
+        'b.d.ts': 'interface Limits { max: number | undefined }',
+        'model.ts': `class Context {
+      limits: Limits | undefined;
+      constructor(readonly canvas: Surface) {}
+    }
+    export class Surface {
+      readonly #context = new Context(this);
+      ${extra}
+      constructor(public width = 300) {}
+      /** @ensures result === this.width */
+      get clientWidth(): ${type} { return ${value}; }
+      getContext(id: 'gpu'): Context;
+      getContext(id: string): Context | null;
+      getContext(id: string): Context | null { return id === 'gpu' ? this.#context : null; }
+    }`,
+      },
+      {},
+      { numericMode: 'safe-integer' },
+    );
+  expect(await run('this.width')).toEqual({ verified: ['Surface.get.clientWidth'], messages: [] });
+  expect((await run('this.#context.limits?.max ?? 0')).messages.join()).toContain('TS2717');
+  expect((await run('this.width', 'copy = this.clientWidth;')).messages.join()).toContain('read before');
+  expect((await run('this.width', '', 'Limits["max"]')).messages.join()).toContain('TS2717');
+});
