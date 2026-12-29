@@ -3745,7 +3745,23 @@ class Execution {
           // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
           const invalid = digits.z.le(-1).or(digits.z.ge(101));
           this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
-          // Keep equal calls consistent, but leave the actual digits unspecified.
+          // Use the host's binary64 formatting, including ties, signed zero and nonfinite values.
+          // Keep the range obligation above even when both arguments are constants.
+          const known = (term: fp.FloatTerm | fp.IntegerTerm) =>
+            term.sort === 'float64'
+              ? fp.constant(term.z)
+              : this.ctx.isIntVal(term.z)
+                ? Number(term.z.value())
+                : undefined;
+          const value = known(x);
+          const precision = known(digits);
+          if (
+            value !== undefined &&
+            precision !== undefined &&
+            (Number.isNaN(precision) || (precision > -1 && precision < 101))
+          )
+            return { sort: 'string', z: stringLiteral(this.ctx, value.toFixed(precision)) };
+          // Keep equal symbolic calls consistent, but leave the actual digits unspecified.
           const { ctx } = this;
           const z = ctx.Function.declare('#toFixed', x.z.sort, digits.z.sort, ctx.String.sort()).call(
             x.z,
