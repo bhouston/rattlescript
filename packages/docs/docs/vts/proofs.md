@@ -5,11 +5,11 @@ sidebar_label: Lemmas and induction
 
 # Specifications, lemmas and induction
 
-A [`.vts` module](../vts.md) can name a property with a `spec function`, prove a fact once with a `lemma function` and prove recursive code by induction. None of this appears in the emitted JavaScript.
+This page shows how a [`.vts` module](../vts.md) names a property with a `spec function`, proves a fact once with a `lemma function` and proves recursive code by induction, none of which appears in the emitted JavaScript.
 
 ## Specify an algorithm
 
-A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts) proves a stronger guarantee by describing the entire prefix before the result.
+A `spec function` names a property that contracts and invariants can use. In the [first-match example](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts), it says that no element before the result matches, so the search cannot skip the first match.
 
 ```text
 // The prefix before the result contains no matches.
@@ -37,14 +37,18 @@ export function firstNonzero(items: readonly bigint[]): int
 }
 ```
 
-- `forall(lo, hi, i => ...)` checks every integer in the half-open interval. `exists` requires at least one witness. On an empty interval, `forall` is true and `exists` is false. Even an existential predicate must be defined at every candidate index.
-- A `spec function` names a pure expression. It must contain one return statement and be defined on all its inputs. Specifications can compose earlier specifications.
-- A `ghost const` records a proof-only value. The compiler rejects references to it in executable conditions or results. Neither the snapshot nor the specification function appears in emitted code.
-- Once a callee is proven, callers can rely on its declared postconditions. If those guarantees are too weak, strengthen the contract. The verifier still expands functions without postconditions.
+`forall(lo, hi, i => ...)` checks every integer in the half-open interval, and `exists` requires at least one. The `ghost const` records a value that only the proof uses. Callers of `firstNonzero` rely on its postconditions.
+
+**Limits.**
+
+- A `spec function` contains one return statement and is defined on all its inputs. It can call earlier specifications.
+- On an empty interval, `forall` is true and `exists` is false. The predicate of `exists` must also be defined at every index.
+- Executable conditions and results cannot refer to a `ghost const`.
+- If the postconditions of a callee are too weak for a caller, strengthen the contract. The verifier expands only functions without postconditions.
 
 ## Reuse a proof in a native module
 
-A private `lemma function` proves a property of its inputs. For example, [stride.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/stride.vts) checks that the last component of an interleaved attribute lies within a vertex stride.
+A `lemma function` proves a property of its inputs once. In [stride.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/stride.vts), it proves that the last component of an interleaved attribute lies within a vertex stride.
 
 ```text
 lemma function fits(stride: bigint, offset: bigint, width: bigint): void
@@ -55,15 +59,16 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 }
 ```
 
-Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. VerifyScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
+Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition there and makes the guarantee available on that path. VerifyScript checks the lemma even if nothing calls it. A TypeScript or JavaScript file states a lemma as a [function with `@lemma`](../jsdoc.md#state-and-use-a-lemma).
 
-Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
+**Limits.**
 
-A TypeScript or JavaScript file states a lemma as a [function with `@lemma`](../jsdoc.md#state-and-use-a-lemma) and uses it in a comment before a statement.
+- A lemma takes scalar or read-only array parameters, returns `void` and needs at least one `ensures` clause.
+- It can use specifications and other lemmas. It cannot call executable or library functions, and it cannot be used as a value.
 
 ## Share proofs between native modules
 
-Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.vts`.
+Mark a proof with `export spec function` or `export lemma function`. Save these declarations as `prefix.vts`.
 
 ```ts
 export spec function zeroPrefix(a: readonly bigint[], end: int): boolean {
@@ -92,17 +97,16 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. VerifyScript follows relative `.vts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. VerifyScript follows relative `.vts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). A verification session rechecks dependent callers after a proof changes.
 
-Files can [repeat function names](../tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
+**Limits.**
 
-## Prove mutually recursive calls
-
-A group of mutually recursive functions or lemmas uses simultaneous induction. Give every member a nonnegative integer `decreases` expression. Each call within the group must establish the target preconditions and a strictly smaller measure than the caller had at entry. For example, `even(n)` and `odd(n)` on nonnegative bigints can both decrease `n` and call each other on `n - 1n` when `n > 0n`. Each member may use the smaller call's declared postconditions. The verifier publishes the group only after every proof succeeds. Editing one body invalidates the group and its transitive callers. This proof does not bound JavaScript stack use.
+- Files can [repeat function names](../tsconfig.md), and an import can rename a function.
+- Cycles, default and namespace imports, re-exports and imports of executable functions are unsupported.
 
 ## Prove a lemma by induction
 
-A lemma can call itself with an explicit integer measure. In [monotone.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/monotone.vts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
+A lemma can call itself if it has an integer measure after `decreases`. In [monotone.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/monotone.vts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
 
 ```text
 lemma function monotone(i: bigint, j: bigint): void
@@ -114,7 +118,18 @@ lemma function monotone(i: bigint, j: bigint): void
 }
 ```
 
-When `i === j`, the two products are equal. On the other path the verifier checks the recursive precondition and proves that the new measure is nonnegative and strictly smaller. Only then can it use the guarantee for `j - 1n`. The induction adds no recursive calls to the emitted JavaScript.
+When `i === j`, the two products are equal. On the other path the verifier checks the recursive precondition and proves that the new measure is nonnegative and strictly smaller. Only then can it use the guarantee for `j - 1n`.
+
+## Prove mutually recursive calls
+
+Give every member of a group of mutually recursive functions or lemmas a nonnegative integer `decreases` expression. For example, `even(n)` and `odd(n)` on nonnegative bigints can both decrease `n` and call each other on `n - 1n` when `n > 0n`.
+
+Each call within the group must establish the preconditions of its target and a strictly smaller measure than the caller had at entry. In return, each member can use the postconditions of the smaller call.
+
+**Limits.**
+
+- The verifier publishes the group only after every proof succeeds. Editing one body invalidates the group and its transitive callers.
+- The proof does not bound JavaScript stack use.
 
 ## Give a scalar type an invariant
 
@@ -129,10 +144,19 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 ```
 
-VerifyScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct annotations such as `Byte`, also beside `null` or `undefined` as in `Byte | null`, in the file of the type and in files that import it. Any other use is an error, such as a second name in `type Small = Byte` or an array element. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
+VerifyScript checks the predicate on arguments, return values and writes to explicitly typed locals, in the file of the type and in files that import it.
+
+**Limits.**
+
+- Annotate with the type directly, as in `Byte` or `Byte | null`. Any other use is an error, such as a second name in `type Small = Byte` or an array element.
+- The generated declaration exposes `Byte` as a TypeScript alias for `number`, so an external TypeScript caller still has to enforce the range.
 
 ## Use a helper's implementation in a proof
 
-Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default, a caller can prove that the result increases, but cannot prove the exact increment. For a proof that depends on the implementation, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Emitted JavaScript is unchanged.
+For a proof that depends on the body of a callee and not only on its postconditions, pass `--inline-calls` to `check` or `build`, or set `{ inlineCalls: true }` in `verify` or `compile`. Suppose `next(n)` returns `n + 1n` but promises only `result > n`. By default a caller can prove that the result increases. With the option it can also prove the exact increment.
 
-Inspired by [esverify](https://github.com/levjj/esverify#supported-features), this option expands one level of direct calls to verified functions with postconditions. Calls inside the expanded body use the usual rules. Functions with a `decreases` clause keep their summaries, and functions without postconditions are expanded as usual. Preconditions still apply. Expansion shares the caller's expression budget and can make verification more expensive.
+**Limits.**
+
+- The option, inspired by [esverify](https://github.com/levjj/esverify#supported-features), expands one level of direct calls to verified functions with postconditions. Calls inside the expanded body use the usual rules.
+- Functions with a `decreases` clause keep their summaries. Preconditions still apply.
+- Expansion shares the caller's expression budget and can make verification slower.

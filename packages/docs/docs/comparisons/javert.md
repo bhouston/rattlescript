@@ -4,7 +4,7 @@ sidebar_label: JaVerT
 
 # VerifyScript versus JaVerT
 
-[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects. Its specifications can describe property descriptors, prototype lookup and whether an object permits new properties.
+[JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects, including property descriptors and prototype lookup, and this page checks the same property write in both tools.
 
 ## Check a property write
 
@@ -17,13 +17,13 @@ Before   DataProp(target, "x", 1) * DataProp(source, "x", 7)
 After    DataProp(target, "x", 7) * DataProp(source, "x", 7)
 ```
 
-The `*` separates the two pieces of the heap. The first assertion gives the assignment a writable property to update. An inherited `x` would fail that precondition even if reading it returned 1.
+The `*` separates the two pieces of the heap. The first assertion gives the assignment a writable property to update.
 
 ### VerifyScript
 
 For a method that assigns `this.x = other.x`, there are two questions.
 
-1. **Which value gets written?** In VerifyScript, specify `@ensures Object.is(this.x, old(other.x))` and [check the method in isolation](../classes.md#check-class-methods-in-isolation). Use `--assumptions` to see which fields the proof expects to read or write.
+1. **Which value gets written?** Specify `@ensures Object.is(this.x, old(other.x))` and [check the method in isolation](../classes.md#check-class-methods-in-isolation). Use `--assumptions` to see which fields the proof expects to read or write.
 2. **Can the receiver accept that write?** Use [`assertDataFields`](../classes/isolated.md#check-field-assumptions-in-library-tests) in a test on the actual object.
 
 ```js
@@ -36,4 +36,8 @@ assertDataFields(own, { write: ['x'] }); // passes
 assertDataFields(inherited, { write: ['x'] }); // throws TypeError
 ```
 
-Both objects read as `x === 1`. Only the first owns a writable field. Writing to the second would require creating a field on a nonextensible object. The helper checks the current descriptor at runtime. VerifyScript has no general proof of prototype lookup or proxy behavior.
+Both objects read as `x === 1`. Only the first owns a writable field. Writing to the second would require creating a field on a nonextensible object.
+
+## What carries over
+
+The helper checks the current descriptor at runtime. VerifyScript has no general proof of prototype lookup or proxy behavior.

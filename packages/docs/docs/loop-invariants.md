@@ -5,11 +5,11 @@ sidebar_label: Loop invariants
 
 # Loop invariants in JavaScript and TypeScript
 
-A loop invariant is a fact that is true before a loop and after every iteration. After a loop, the checker knows about a variable that the loop changes only what the invariants say. Write an invariant in a comment before the loop. The comment needs no import and does nothing at runtime.
+A loop invariant is a fact that is true before a loop and after every iteration, and this page shows when you need one and how to write it in a comment before the loop.
 
 ## Start without one
 
-A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `vsc check count.js`.
+A counted `for` loop or `for...of` over a readonly array infers its index bounds and progress, so many simple loops need no annotation. Save this as `count.js` and check it with `vsc check count.js`.
 
 ```js
 /**
@@ -31,7 +31,7 @@ VerifyScript also guesses invariants from the function contract and keeps only t
 
 ## Write an invariant and a measure
 
-When the checker asks for a loop invariant, state what is true at the start of every iteration in a comment before the loop.
+After a loop, the checker knows about a variable that the loop changes only what the invariants say. When it asks for an invariant, state what is true at the start of every iteration.
 
 ```js
 /**
@@ -54,15 +54,15 @@ export function countTo(n) {
 }
 ```
 
-- **`@invariant`** must hold before the loop and after every iteration. Use as many `@invariant` tags as you need.
+- **`@invariant`** must hold before the loop and after every iteration. Use as many as you need.
 - **`@decreases`** gives the measure: an integer that stays at or above zero and shrinks in every iteration. Use at most one.
+- Leave either out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
 - Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body.
-- Leave one out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
-- The comment starts with `/**` and stands on its own line before the loop. An expression can have several lines.
+- The comment starts with `/**` and stands on its own line before the loop.
 
 ## Say what the loop has done so far
 
-This function finds the last element that reaches a limit. The second invariant describes the elements that the loop has already visited. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+This function scans backward for an element that reaches a limit. The second invariant describes the elements that the loop has already visited. Save it as `reaches.js`.
 
 ```js
 /**
@@ -85,11 +85,11 @@ export function reaches(values, limit) {
 }
 ```
 
-A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
+A return inside a loop must satisfy the function postconditions. Only paths that continue to the next iteration must preserve the invariants and decrease the measure.
 
 ## Build an array in a loop
 
-Like any other local, a loop forgets a local array, so it needs invariants for the length and contents. This function keeps the positive amounts.
+A local array that a loop changes needs invariants for its length and contents. This function keeps the positive amounts.
 
 ```js
 /**
@@ -116,7 +116,7 @@ Here `xs.filter((x) => x > 0)` would verify without an invariant. See [Build an 
 
 ## Give reduce an invariant
 
-`reduce` is a loop too. Write the comment directly before the arrow function. The invariant can use the accumulator, the index and names from outside the callback, but not the element.
+`reduce` is a loop too. Write the comment directly before the callback. The invariant can use the accumulator, the index and names from outside the callback, but not the element.
 
 ```js
 /**
@@ -139,7 +139,7 @@ Without the invariant, `notNegative` cannot be proved. See [Fold an array with r
 
 ## Keep loop annotations in a separate file
 
-For a TypeScript function, you can store invariants and a decreasing measure in JSON while leaving the program untouched. Save this example as `search.ts`.
+For a TypeScript function, you can store the invariants and the measure in a JSON file and leave the source untouched. Save this as `search.ts`.
 
 ```ts
 import type { int } from '@verifyscript/core';
@@ -154,15 +154,21 @@ export function advance(n: int): int {
 }
 ```
 
-Run `vsc check search.ts --init-proof search.proof.json`. This writes a new template and exits without checking. It refuses to overwrite a file.
+1. Run `vsc check search.ts --init-proof search.proof.json`. It writes a template and exits without checking.
+2. In the entry for `advance`, set `invariants` to `["0 <= i && i <= n"]` and `decreases` to `"n - i"`. Keep the generated function name and fingerprint.
+3. Run `vsc check search.ts --proof search.proof.json`. The clauses carry the same obligations as inline JSDoc.
 
-In the entry for `advance`, set `invariants` to `["0 <= i && i <= n"]` and `decreases` to `"n - i"`. Keep the generated function name and fingerprint. Now run `vsc check search.ts --proof search.proof.json`. The checker reads the clauses in the scope of the loop and applies the same obligations as for inline JSDoc. Try changing the measure to `"n"`. The measure stays constant through an iteration, so the checker points to the loop and the proof entry.
+Change the measure to `"n"`, and the checker points to the loop and the proof entry, because the measure no longer shrinks.
 
-- Each template names its source relative to the JSON file. It covers `while` and ordinary `for` loops in named top-level TypeScript function declarations. Each hint must be a single expression on one line. Comments, strings and additional tags are rejected.
-- You can remove entries you do not need. Supply at least one invariant or measure. The source is checked in full, including functions without a proof entry. Plain `vsc check` ignores proof files unless you pass `--proof`.
-- Formatting changes preserve the loop fingerprint. If you rename a variable in the loop or change its body, generate a fresh template at a new path and review the hints. Two structurally identical loops in the same function are ambiguous. Use inline annotations for those loops.
+Details:
 
-The Node API provides `createLoopProof(sourcePath, proofPath)` to return a template and `verifyWithLoopProof(sourcePath, proofPath)` to read the saved proof and return a verification report.
+- A template covers `while` and ordinary `for` loops in named top-level TypeScript function declarations, and names its source relative to the JSON file.
+- Each hint is a single expression on one line. Comments, strings and additional tags are rejected.
+- Supply at least one invariant or measure per entry, and remove entries you do not need. The source is still checked in full.
+- `--init-proof` refuses to overwrite a file, and plain `vsc check` ignores proof files unless you pass `--proof`.
+- Formatting changes preserve the loop fingerprint. After you rename a variable in the loop or change its body, generate a fresh template at a new path and review the hints.
+- Two structurally identical loops in the same function are ambiguous. Use inline annotations for those.
+- In the Node API, `createLoopProof(sourcePath, proofPath)` returns a template and `verifyWithLoopProof(sourcePath, proofPath)` returns a verification report.
 
 ## Look up a rule
 

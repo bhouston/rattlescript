@@ -5,26 +5,13 @@ sidebar_label: yargs-file-commands
 
 # Verifying yargs-file-commands with VerifyScript
 
-[yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a command-line interface for yargs from a directory of JavaScript or TypeScript files. Files define commands and subdirectories group them into subcommands.
-
-We added and verified contracts on **5 of 25 functions**.
-
-## How it was integrated
-
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-See the [contract changes](https://github.com/bhouston/yargs-file-commands/pull/114/files) for the implementation.
+[yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 
 ## Bugs found
 
-**Contract.** [`isHiddenEntry`](https://github.com/bhouston/yargs-file-commands/blob/main/packages/yargs-file-commands/src/lib/scanDirectory.ts)
+### Hidden files become commands
 
-A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory.
+**The contract.** A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory. This is the contract of [`isHiddenEntry`](https://github.com/bhouston/yargs-file-commands/blob/main/packages/yargs-file-commands/src/lib/scanDirectory.ts).
 
 ```ts
 /**
@@ -32,15 +19,32 @@ A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before
  */
 ```
 
-**Error.** A dot-prefixed JavaScript file or a command inside a hidden directory could be loaded. A global ignore expression could skip every other match because `RegExp.test` advances `lastIndex`. An absolute command root ending in `/./` could produce a command named after an ancestor. Array exports also lost aliases and handlers.
+**The error.** A dot-prefixed JavaScript file or a command inside a hidden directory could be loaded. A global ignore expression could skip every other match because `RegExp.test` advances `lastIndex`. An absolute command root ending in `/./` could produce a command named after an ancestor. Array exports also lost aliases and handlers.
 
-**Correction.** Check the entry name before recursion, test each ignore rule independently and normalize the root. Preserve each command's aliases and handler. The [proofs and regression tests](https://github.com/bhouston/yargs-file-commands/pull/111/files) distinguish classifying a name from discovering commands on disk.
+**The correct behavior.** The scanner checks the entry name before recursion, tests each ignore rule independently and normalizes the root. Each command keeps its aliases and handler. The [proofs and regression tests](https://github.com/bhouston/yargs-file-commands/pull/111/files) distinguish classifying a name from discovering commands on disk.
 
-At the root, [`command.js` became a command called `js`](https://github.com/bhouston/yargs-file-commands/pull/114/files). The parser now removes the extension before filtering markers. With no name left, the loader rejects the entry. The contract excludes empty segments, dots and the literal marker `command` from every returned segment.
+### `command.js` becomes a command called `js`
+
+**The error.** At the root, [`command.js` became a command called `js`](https://github.com/bhouston/yargs-file-commands/pull/114/files).
+
+**The correct behavior.** The parser removes the extension before filtering markers. With no name left, the loader rejects the entry. The contract excludes empty segments, dots and the literal marker `command` from every returned segment.
 
 ### Test fixtures became commands
 
-Default discovery ignored `__test__` and `__spec__` but included commands such as `admin/__tests__/example.js`. The [regression test and fix](https://github.com/bhouston/yargs-file-commands/pull/118/files) cover both plural directory names, both kinds of path separator and an explicit override of the defaults. A directory named `my__tests__tools` stays visible. This is a filesystem test, outside the five helper proofs.
+**The error.** Default discovery ignored `__test__` and `__spec__` but included commands such as `admin/__tests__/example.js`.
+
+**The correct behavior.** The [regression test and fix](https://github.com/bhouston/yargs-file-commands/pull/118/files) cover both plural directory names, both kinds of path separator and an explicit override of the defaults. A directory named `my__tests__tools` stays visible. This is a filesystem test, outside the five helper proofs.
+
+## How it was integrated
+
+We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
+
+## Run it yourself
+
+```sh
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
 ## Limits to further coverage
 

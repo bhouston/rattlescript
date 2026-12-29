@@ -4,7 +4,7 @@ sidebar_label: Rattle
 
 # VerifyScript versus Rattle
 
-[Anthropic’s Rattle](https://github.com/anthropics/rattle) is a Rust-like language with contracts and proofs written in AnTT. Rattle inspired VerifyScript’s approach to keeping contracts beside the code they describe.
+[Anthropic’s Rattle](https://github.com/anthropics/rattle) is a Rust-like language with contracts and proofs written in AnTT, which inspired VerifyScript, and this page gives one result two named guarantees in both tools.
 
 ## Give callers more than one guarantee
 
@@ -38,10 +38,8 @@ export function halves(n: bigint): { readonly low: bigint; readonly high: bigint
 
 A caller can prove `2n * pair.high >= n` without knowing how the split was calculated. Since `high` is at least `low`, doubling `high` gives at least their sum, which is `n`. These two guarantees still allow a split of zero and the entire input. To require nearly equal halves, add `ensures result.high - result.low <= 1n;`.
 
-## Apply the same idea to JavaScript
+## What carries over
 
-Use one [`@requires` or `@ensures` tag](../jsdoc.md) per condition. For example, [lookup](https://github.com/bhouston/verifyscript/blob/main/examples/lookup.js) requires an index in bounds and promises the exact element at that index. The caller must supply a dense array whose contents stay stable during the read.
+Named guarantees carry over, in `.vts` modules and in JavaScript, where you use one [`@requires` or `@ensures` tag](../jsdoc.md) per condition.
 
-## What the proof covers
-
-Rattle’s [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) relates a model of x86-64 Linux execution to its intermediate representation. VerifyScript checks contracts at the source level. It has no equivalent backend proof. The [trust assumptions](../verification.md#what-you-still-have-to-trust) include the translator, JavaScript emitter and runtime.
+The backend proof does not. Rattle’s [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) relates a model of x86-64 Linux execution to its intermediate representation. VerifyScript checks contracts at the source level. It has no equivalent backend proof. The [trust assumptions](../verification.md#what-you-still-have-to-trust) include the translator, JavaScript emitter and runtime.

@@ -4,13 +4,13 @@ sidebar_label: formver-ts
 
 # VerifyScript versus formver-ts
 
-[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md). Its `@pre` and `@post` tags correspond to VerifyScript’s `@requires` and `@ensures`.
+[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md), and this page guards the same exported function in both tools.
 
 ## Protect a library export
 
 ### formver-ts
 
-Consider a public function that clamps a value to an ordered interval. The [formver-ts example](https://github.com/n3m6/formver-ts#readme) uses `@pre` for the input order and `@post` for the result range.
+The [formver-ts example](https://github.com/n3m6/formver-ts#readme) clamps a value to an ordered interval. It uses `@pre` for the input order and `@post` for the result range.
 
 ```ts
 /**
@@ -23,7 +23,7 @@ export function clamp(x: number, low: number, high: number): number {
 }
 ```
 
-The Bun plugin keeps the exported precondition in production. Calling `clamp(3, 10, 5)` fails at the boundary because 10 exceeds 5. The standalone `bun run verify` command checks the source without injecting guards.
+The Bun plugin keeps the exported precondition in production, so `clamp(3, 10, 5)` fails at the boundary. The standalone `bun run verify` command checks the source without injecting guards.
 
 ### VerifyScript
 
@@ -50,4 +50,8 @@ Build a [checked export](../jsdoc.md#check-calls-at-run-time) for use by callers
 vsc build --checked-exports --outDir checked clamp.js
 ```
 
-Import `clamp` from `checked/clamp.js`. Now `clamp(3, 10, 5)` throws a `TypeError` before the function body runs. With ordered bounds, `clamp(3, 5, 10)` returns 5.
+Import `clamp` from `checked/clamp.js`. Now `clamp(3, 10, 5)` throws a `TypeError` before the function body runs.
+
+## What carries over
+
+The `@pre` and `@post` tags correspond to `@requires` and `@ensures`.

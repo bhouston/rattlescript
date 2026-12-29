@@ -5,13 +5,11 @@ sidebar_label: 'Aliasing and calls'
 
 # Aliasing and method calls
 
-Two names can mean one object: a parameter can be the receiver, and two fields can hold the same object. VerifyScript checks a method for these cases too and reports one as `alias.this.p` in a counterexample. The [swap example](../classes.md#check-class-methods-in-isolation) shows such a failure. This page covers calls from one method to another and the tags that say which objects and fields a method may touch.
-
-This page belongs to the guide to [class methods](../classes.md), which starts with a first example.
+This page covers calls from one method to another and the tags that say which objects and fields a method may touch when two names can mean one object.
 
 ## Follow calls between methods
 
-An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, VerifyScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A class or a top-level helper is also found through re-exports from such files, such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, VerifyScript finds the class of the receiver from its JSDoc type and checks the body of the called method with the actual arguments.
 
 ```js
 class Span {
@@ -44,30 +42,68 @@ class Point {
 }
 ```
 
-VerifyScript expands the actual body of `subtract`, even though it has no contract. It checks callee preconditions against the state at each call, captures scalar arguments before writes, and follows object identities through chained returns. A callee's postconditions are checked separately when its file is an input. The caller does not assume them.
+VerifyScript expands the body of `subtract`, even though it has no contract, and checks its preconditions against the state at each call. The caller does not assume the postconditions of the called method. They are checked separately when its file is an input.
 
-A call such as `super.copy(source)` runs the method of the nearest base class that has it, starting above the class that contains the call. The object stays the same, so a method that the base method calls on `this` can be an override. `super` works only in calls of methods, outside getters and contracts. Reading or writing `super.x` is unsupported.
+A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To replay such a failure, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class.
 
-An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if:
+**Limits.**
+
+- Classes are found in the file, in imports from relative `.js` files, also with `@import`, and through re-exports such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A JSDoc type can also name a class in a sibling module of that name.
+- An object member such as `this.start` needs `@type {Point}` on the class field or its constructor assignment.
+- Each input file must have a contract. Module initialization and unrelated code are skipped.
+- Recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported.
+- `super.copy(source)` runs the method of the nearest base class that has it, on the same object, so a method that the base method calls on `this` can be an override. `super` works only in calls of methods, outside getters and contracts.
+- A generated test calls the method on plain objects and bypasses constructors. It skips method calls inside the body, nested fields and unsupported predicates.
+
+### Pass an object of a subclass
+
+An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`.
+
+**Limits.** The object is rejected if:
 
 - The subclass overrides a field that the code uses through the base class, or a method or getter that cannot be [checked against that of the base class](inheritance.md#override-a-method).
-- The subclass, the base class or a class between them has an `@invariant`. The code would not check the invariants that the subclass adds.
+- The subclass, the base class or a class between them has an `@invariant`.
 - The subclass or a class between them is in a file that the check does not search for overrides. Declare it in the checked file, or in one file with the base class and all classes above that.
 - They are the classes of the elements of two arrays. Arrays need the same class.
 
-A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. The class needs one constructor and `@param` types. VerifyScript runs the constructor like a called method, and that of a [base class](inheritance.md#subclasses) where it calls `super(...)`. The new object differs from every other object, the `@requires` of the constructor must hold for the arguments, and the class invariants must hold when the constructor returns. Reading a field that the object can lack is an error, as is `old(result.x)` for an object that did not exist on entry.
+### Create an object in a method
 
-A parameter can have a new object as its default, as in `getPoint(t, target = new Point())`. The method is checked for any object of the class, and each call that omits the argument gets a new one. The default takes no arguments, and its constructor may only store literals and its own parameters, which need numeric defaults. The class cannot have a base class or an `@invariant`, and the method can use only the fields that the constructor or a property initializer sets.
+A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. VerifyScript runs the constructor like a called method, and that of a [base class](inheritance.md#subclasses) where it calls `super(...)`. The new object differs from every other object. The `@requires` of the constructor must hold for the arguments, and the class invariants must hold when it returns.
 
-This mode assumes the declared implementations run with stable object references. It skips module initialization and unrelated code. Recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported. A leading undefined check on a required numeric parameter can be skipped because the argument is present and numeric. Each input file must have a contract. To replay a concrete failure like the in-place swap, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class. The test calls its prototype method on plain objects with numeric fields, reuses one object per alias group and saves `old(field)` values before the call. It bypasses constructors. Method calls inside the body, nested fields, missing identity information and unsupported predicates are skipped. Running the test imports the original module.
+A parameter can have a new object as its default, as in `getPoint(t, target = new Point())`. The method is checked for any object of the class, and each call that omits the argument gets a new one.
 
-Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal, also in a contract clause or a comment in the body. They and class methods can also read [lookup tables](../supported/arrays.md#lookup-tables). A class method can call a top-level function of the same module or of a named relative import, and use its result. Each call checks the body of the function with these arguments, so its own `@ensures` is not needed. The function can have branches, local variables and loops, throw, and call other functions. Recursion and a call as a statement of its own, such as `log(x);`, are unsupported. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. With `--isolated`, a JSDoc type can also refer to a class in a same-named sibling module, if the file neither imports nor declares the name. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. A layout contract is rejected if the class creates or declares the field as another container, such as `new Float32Array(16)`, because a store could round the value. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
+**Limits.**
 
-A method can also take an array of numbers, strings, booleans or bigints that it only reads, as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions. A result needs a readonly type. An alias, such as `type Row = readonly number[]`, works for parameters and results. In JavaScript, declare it with `@typedef` in the file of the class.
+- The class needs one constructor and `@param` types.
+- `old(result.x)` is an error for an object that did not exist on entry.
+- A default takes no arguments, and its constructor may only store literals and its own parameters, which need numeric defaults. The class cannot have a base class or an `@invariant`, and the method can use only the fields that the constructor or a property initializer sets.
+
+### Call a top-level function
+
+A class method can call a top-level function of the same module or of a named relative import, and use its result. Each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own.
+
+A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
+
+**Limits.**
+
+- Recursion and a call as a statement of its own, such as `log(x);`, are unsupported.
+- A module constant is initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal. An isolated function that reads one has a single return.
+- A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
+
+### Read and write fixed cells of an array field
+
+A method can use fixed cells of a numeric array, such as a matrix, when a top-level precondition states the length, as in `@requires this.elements.length === 16`. Array parameters use `Array<number>` with a stated length and fixed numeric indices. Fixed forward loops support cell copies and read-only searches with a bound of at most 64.
+
+**Limits.**
+
+- The field is undeclared or declared `@type {Array<number>}`. A field declared with another type, such as `Array<Point>`, is an object array.
+- The contract is rejected if the class creates or declares the field as another container, such as `new Float32Array(16)`, because a store could round the value.
+- Two objects can share the same array. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
+- A read-only search may stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Declare the storage size separately, including nested shapes such as `@requires this.views[0].planes.length === 6`.
 
 ## Protect live inputs across calls
 
-Use `@preserves` to forbid stores to specific numeric slots by identity, including stores through other paths and temporary writes that restore the original value. Combine it with `@writes` to restrict the paths the body may use. An isolated class can give its numeric representation a class-level `@invariant`.
+Use `@preserves` to forbid stores to specific numeric fields of an object, including stores through other names and temporary writes that restore the original value. Combine it with `@writes` to restrict the paths that the body may use.
 
 ```js
 /** @invariant this.lo <= this.hi */
@@ -88,11 +124,16 @@ class Span {
 }
 ```
 
-Removing the disjointness requirement allows a store to reach the protected input. The checker expands helper bodies, including named imports, and applies their permissions to the actual paths at the call. Typed nested paths such as `target.center.x` are supported. Use ordinary stable reference fields and numeric data slots. The checker assumes invariants at entry for existing typed inputs and encountered typed members. It checks them on return and checks helper receiver and argument invariants at call boundaries. A supported inlined construction must establish its invariant. These obligations cover checked methods and their inlined code. External construction, unverified methods and arbitrary external aliases remain caller obligations.
+Without `@requires target !== this`, a store can reach the protected input and the check fails. The checker expands helper bodies, including named imports, and applies their permissions to the actual paths at the call. Nested paths with types, such as `target.center.x`, are supported.
+
+**Limits.**
+
+- The class-level `@invariant` is assumed at entry for typed inputs and members, and checked on return and for the receiver and arguments of each helper call. An object that the method creates must establish it.
+- Construction elsewhere, unverified methods and aliases from outside the checked code remain caller obligations.
 
 ## Limit field access and notification writes
 
-In isolated scalar method contracts, add `@reads this.x, other.y` and `@writes this.z` to limit numeric data accesses. Each omitted list is unrestricted. Use `none` to forbid a kind of access. Lists are checked against inferred paths through local aliases and expanded helpers. Permissions follow the reference used for access. Granting `this.x` does not grant `other.x`, even if these objects might alias. To prove another object's value is preserved, assert the postcondition and require disjointness if needed. The assumptions report shows both inferred fields and declared permissions. Unsupported summaries fail closed.
+Add `@reads this.x, other.y` and `@writes this.z` to an isolated method to limit which numeric fields it may access. An omitted list is unrestricted, and `none` forbids that kind of access.
 
 ```js
 class Point {
@@ -114,16 +155,30 @@ class Point {
 }
 ```
 
-Like a preserving notification, the replacement must accept every entry state, return normally, avoid reentry and preserve method bindings. It may write just the specified ordinary numeric field and must not read modeled data. The checker accepts empty placeholders or unconditional safe integer literal stores through the receiver or immutable receiver aliases. External installations must independently satisfy this obligation. Each invocation gives the authorized field a fresh arbitrary numeric value, including through aliases. Wrappers must repeat the same requirement.
+The lists are checked against the paths that the body uses, also through local aliases and expanded helpers. `writesOnly(this.notify, this.dirty)` lets the method call a notification that the application may replace. Each call gives `this.dirty` a new arbitrary number, also through aliases.
+
+**Limits.**
+
+- Permissions follow the reference used for access. Granting `this.x` does not grant `other.x`, even if the objects might alias. To prove that the value of another object is preserved, state it in a postcondition and require disjointness if needed.
+- The assumptions report shows both the inferred fields and the declared permissions.
+- A replacement for the notification must accept every entry state, return normally, avoid reentry and preserve method bindings. It may write only the named numeric field and must not read modeled data. VerifyScript checks the declared method, which may be empty or store safe integer literals through the receiver, but not a replacement installed elsewhere.
+- Every checked wrapper must repeat the same requirement.
 
 ## State-preserving notifications
 
-Use `@requires preservesState( this.notify )` on an isolated method that calls `this.notify()` immediately before `return this`. The class must declare an empty synchronous zero-argument placeholder. A call of an empty method without this requirement is rejected. Every checked wrapper must repeat the same requirement on the same receiver.
+Use `@requires preservesState( this.notify )` on an isolated method that calls `this.notify()` immediately before `return this`. The class must declare `notify` as an empty synchronous method without parameters. The caller promises that a replacement of this method returns normally, preserves the modeled state of all objects, including aliases and captured inputs, and leaves the relevant method bindings unchanged.
 
-This is a caller obligation. If the application replaces the placeholder, its callback must return normally, preserve the modeled state of all objects including aliases and captured inputs, and leave the relevant method bindings unchanged. VerifyScript does not analyze the replacement. A callback that mutates a modeled field or throws invalidates this assumption. The checker rejects a missing declaration, calls with arguments, and notifications earlier in the method.
+**Limits.**
+
+- VerifyScript does not analyze the replacement. A callback that changes a modeled field or throws invalidates the proof.
+- A call of an empty method without this requirement is rejected, as are a missing declaration, a call with arguments and a notification earlier in the method.
+- Every checked wrapper must repeat the same requirement on the same receiver.
 
 ## Verify private temporary objects
 
-Some geometry methods reuse a vector across calls. Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when the constructor creates a distinct ordinary object and the reference stays private. Each verified entry starts with no initialized temporary fields. A call such as `temp.copy(point)` can initialize them. Subsequent inlined calls see those writes, including writes through a local alias of `temp`.
+Mark a private module declaration with `/** @scratch */ const temp = new Vector3();` when methods reuse one object across calls, as some geometry methods do with a vector. Each verified entry starts with no initialized fields in the temporary. A call such as `temp.copy(point)` initializes them, and later inlined calls see those writes, also through a local alias of `temp`.
 
-The checker rejects a read of a field that the call may not have written yet, direct exports and code in the file that returns the object or stores it in a property, a literal or a module variable. The annotation asserts that no caller input aliases the object, no function that receives it as an argument keeps it, and execution cannot reenter while the temporary is live. Isolated verification cannot establish these guarantees for the entire module. Audit helpers and callbacks before applying the annotation.
+**Limits.**
+
+- A read of a field that the call may not have written yet is rejected. So are an export of the object and code in the file that returns it or stores it in a property, a literal or a module variable.
+- The annotation asserts that no caller input aliases the object, that no function that receives it keeps it, and that execution cannot reenter while the temporary is in use. VerifyScript cannot establish this for the whole module, so audit helpers and callbacks before you add the annotation.

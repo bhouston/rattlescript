@@ -1,18 +1,18 @@
 ---
-description: Add preconditions, postconditions and loop invariants to JavaScript and TypeScript with JSDoc. See working examples and a reference for each contract tag.
+description: Add preconditions, postconditions and loop invariants to JavaScript and TypeScript with JSDoc tags, with a working example for each task.
 ---
 
 # JavaScript and TypeScript with JSDoc
 
-Write one contract expression per line. Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon immediately after the tag produces a warning. On top-level functions and constant arrows, the checker still checks preconditions and postconditions written this way. A named postcondition keeps its colon after the name, as in `@ensures positive: result > 0`. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
+This guide shows how to state what a JavaScript or TypeScript function must do in JSDoc tags and check it, from a first `@requires` and `@ensures` to loops, lemmas and run-time checks.
 
-The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
-
-The first two sections check one function, in JavaScript and in TypeScript. For syntax and examples by tag, see the [JSDoc Reference](jsdoc-reference.md).
+The examples use the `vsc` command from [`verifyscript`](tutorial.md#1-install). For every tag and where it goes, see the [JSDoc Reference](jsdoc-reference.md).
 
 ## Check a discount
 
-Save this as `discount.js`. The price and coupon must be nonnegative. The result must stay between zero and the original price. A smaller coupon reduces the price by exactly its value. A coupon worth at least the price makes the purchase free.
+A contract is a set of tags in the comment above a function. `@requires` says what callers must provide. `@ensures` says what the function promises about `result`, its return value. Each tag holds one JavaScript expression. The tags are comments, so they need no import and do not change what the function does.
+
+Save this as `discount.js`.
 
 ```js
 /**
@@ -34,21 +34,15 @@ export function discount(price, coupon) {
 vsc check discount.js
 ```
 
-Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
+The check passes: for every nonnegative price and coupon, the result stays between zero and the price, a smaller coupon reduces the price by exactly its value, and a coupon worth at least the price makes the purchase free.
 
-## Avoid test theater
+Change `? 0n` to `? price` and the check fails with a counterexample. Only the last guarantee catches this mistake, because the first allows the original price and the second is true whenever `coupon >= price`.
 
-**What wrong answer would still pass?** In the discount example, a function that always charges full price satisfies the range check. The promise that a coupon can make the purchase free gives a reviewer a reason to reject that implementation. Ben Houston calls the habit of testing what the code happens to do [test theater](https://ben3d.ca/blog/the-rise-of-test-theater).
-
-When adding contracts to existing code, follow a failing input back to its source. Before adding an `@requires`, find where each caller establishes it. Pay particular attention to configuration, network data and files outside the [checked project](tsconfig.md). A JSDoc comment cannot reject a bad value at runtime.
-
-For example, a reconnect helper can prove that its next delay stays below a configured maximum. In [axios-eventsource](https://github.com/bhouston/axios-eventsource/pull/89), the client used a server's `retry: 5000` value directly for the first wait, even when the maximum was 100 ms. The helper ran **after** that wait. Reviewing its precondition exposed the bug. A regression test checked that the next request happened at 100 ms and that the cap still held after a successful reconnect.
-
-When you see a surprising value such as `NaN`, decide what the API should do with it. If the value is invalid, test that the public entry point rejects it or applies the documented default. If it is valid, specify the expected result. Adding an exception to `@ensures` just to make the example pass leaves callers unprotected.
+In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode) to check only the functions with a contract.
 
 ## Check a TypeScript function
 
-In TypeScript, the signature supplies the types of the parameters and of `result`. You can omit `@param` and `@returns`. The contract lines are those of the JavaScript version. Save this as `discount.ts`.
+In TypeScript the signature gives the types, so `@param` and `@returns` are not needed. The contract lines are the same. Save this as `discount.ts`.
 
 ```ts
 /**
@@ -67,9 +61,9 @@ export function discount(price: bigint, coupon: bigint): bigint {
 vsc check discount.ts
 ```
 
-When you name a file, `vsc check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
+When you name a TypeScript file, `vsc check` checks every function in it, so each one must be typed and supported. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
 
-Here is a second function. Save it as `change.ts`.
+A failure is reported at the expression in the comment. In this second function, returning `0n` would satisfy the first guarantee and fail the second whenever the customer overpays. Save it as `change.ts`.
 
 ```ts
 /**
@@ -82,66 +76,9 @@ export function change(paid: bigint, price: bigint): bigint {
 }
 ```
 
-```sh
-vsc check change.ts
-```
-
-The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. VerifyScript reports the failure at the expression in the comment.
-
-## Tag lookup
-
-The [JSDoc Reference](jsdoc-reference.md) lists VerifyScript tags by purpose, with examples and placement rules.
-
-- **Name a clause** with `@ensures inRange: low <= result`. A failure then prints [`Postcondition failed [inRange]`](diagnostics.md#name-individual-guarantees).
-- **Write a condition** with [`implies(condition, consequence)`](#state-a-conditional-guarantee).
-- **Talk about every element** with `every` and `some`, or with `forall` and `exists` over a range of indexes. [Prove an array access is in bounds](#prove-an-array-access-is-in-bounds) lists what a tag can contain.
-- **Give types** with `@param` and `@returns` in JavaScript, and with the signature in TypeScript.
-
-Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
-
-## Add a contract to a documented function
-
-You can leave existing documentation as it is and write the contract in a second comment directly before the function. Save this as `empty.js`:
-
-```js
-/**
- * Check if an array has no elements.
- * @param {Array} array The array to inspect.
- */
-/**
- * @param {readonly number[]} array
- * @returns {boolean}
- * @ensures result === (array.length === 0)
- */
-export function empty(array) {
-  return array.length === 0;
-}
-```
-
-As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment. Only `{Array}` is accepted there: it is an array of [values of any type](supported/values.md#arrays-of-any-values).
-
-## State a conditional guarantee
-
-Use `implies(condition, consequence)` in a native contract clause or JSDoc contract, including isolated method specifications. Both arguments must be Boolean. For a function that returns the first number or zero on an empty array, write
-
-```js
-/**
- * @param {readonly int[]} xs
- * @ensures implies(xs.length > 0, result === xs[0])
- * @ensures implies(xs.length === 0, result === 0)
- */
-export function head(xs) {
-  return xs.length > 0 ? xs[0] : 0;
-}
-```
-
-The checker treats this proof syntax as `!condition || consequence`. It checks the array access only when the guard holds. No runtime helper is imported. In executable TypeScript and JavaScript expressions, use the short-circuit form directly.
-
-A contract in JavaScript or TypeScript cannot call the functions of your program. VerifyScript reads `implies`, `old`, `uintRange` and its other contract functions by name, so it rejects a contract that calls a name which the file, a parameter or a global declaration also binds. An import of the same name from `@verifyscript/core` is allowed.
-
 ## Prove an array access is in bounds
 
-Save this as `lookup.js`. The caller must supply a valid index. Try removing the upper bound. VerifyScript will find a length and index for which the access would fail.
+VerifyScript checks every array access. Here the caller must supply a valid index. Save this as `lookup.js`.
 
 ```js
 /**
@@ -158,16 +95,41 @@ export function lookup(samples, index) {
 ```
 
 ```sh
-vsc check discount.js lookup.js
+vsc check lookup.js
 ```
 
-Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.vts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported/values.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
+Remove the upper bound and VerifyScript finds a length and an index for which the access fails.
 
-Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall`, `exists`, [`uintRange`](classes/recipes.md#check-bounded-integer-layout-calculations), the [array functions](classes/recipes.md#prove-dense-array-reductions) such as `noNaN` and the [error predicates](numbers-advanced.md#error-guarantees-on-methods) such as `withinAbsolute` without an import, in the default mode and with `--isolated`, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
+A tag can use `forall` and `exists` over a range of indexes, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, and `every` and `some` on an array. It can also use [`uintRange`](classes/recipes.md#check-bounded-integer-layout-calculations), the [array functions](classes/recipes.md#prove-dense-array-reductions) such as `noNaN`, the [error predicates](numbers-advanced.md#error-guarantees-on-methods) such as `withinAbsolute` and the [string operations](strings.md). For methods that read or write fields, see [Class methods](classes.md).
+
+**Limits.**
+
+- Contract tags go on top-level named functions and [class methods](classes.md). In a `.vts` file they are an error: use [native clauses](vts.md).
+- A contract cannot call the functions of your program, except a [specification](#name-a-property-with-a-specification). VerifyScript reads `implies`, `old`, `forall` and its other contract functions by name, so it rejects a contract that calls such a name when the file, a parameter or a global declaration also binds it. An import of that name from `@verifyscript/core` is allowed.
+- A string, template or regular expression literal in a tag stays on one line and cannot contain `@`.
+- A parameter documented as optional, such as `@param {number} [b]`, is `undefined` when the caller omits it, or takes its constant default. A type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`, and `{unknown}`, `{any}` or `{*}` takes [any value](supported/values.md#values-of-any-type).
+- Function bodies use the [checked subset](verification.md#what-is-checked). For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body.
+
+## State a conditional guarantee
+
+Use `implies(condition, consequence)` when a guarantee holds only in some cases. This function returns the first number, or zero for an empty array.
+
+```js
+/**
+ * @param {readonly int[]} xs
+ * @ensures implies(xs.length > 0, result === xs[0])
+ * @ensures implies(xs.length === 0, result === 0)
+ */
+export function head(xs) {
+  return xs.length > 0 ? xs[0] : 0;
+}
+```
+
+`implies` means `!condition || consequence`, and the checker checks the array access only where the condition holds. Both arguments must be Boolean. In executable code, write the `||` form directly.
 
 ## Loop over an array
 
-A [counted `for` loop or `for...of`](vts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `vsc check count.js`.
+A [counted `for` loop or `for...of`](vts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress, so many simple loops need no annotation. Save this as `count.js` and run `vsc check count.js`.
 
 ```js
 /**
@@ -185,9 +147,7 @@ export function countPositive(amounts) {
 }
 ```
 
-When the checker asks for a loop invariant, state what is true at the start of every iteration in a comment before the loop. [Loop invariants](loop-invariants.md) has one example for each common kind of loop. [Loop invariants and assertions](#loop-invariants-and-assertions) describes the tags.
-
-To build an array in a loop, annotate the local and push to it. This function keeps the positive amounts. See [push](vts/collections.md#build-an-array-with-push) for the rules. Here `xs.filter((x) => x > 0)` would verify without an invariant.
+When the checker asks for a loop invariant, write what is true at the start of every iteration in a comment before the loop. To build an array in a loop, annotate the local and [push](vts/collections.md#build-an-array-with-push) to it. This function keeps the positive values.
 
 ```js
 /**
@@ -210,7 +170,9 @@ export function positives(xs) {
 }
 ```
 
-A `Map`, `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](vts/collections.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
+[Loop invariants](loop-invariants.md) has one example for each common kind of loop.
+
+A `Map`, `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](vts/collections.md#use-map-and-set). JavaScript has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`.
 
 ```js
 /**
@@ -224,9 +186,30 @@ export function stockOrZero(counts, item) {
 }
 ```
 
+## Check array callbacks
+
+Contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, and `includes`, `indexOf`, `slice` and spread.
+
+```js
+/**
+ * @param {readonly int[]} scores
+ * @param {int} bonus
+ * @returns {readonly int[]}
+ * @requires 0 <= bonus && bonus <= 10
+ * @requires scores.every((s) => 0 <= s && s <= 100)
+ * @ensures result.length === scores.length
+ * @ensures result.every((s, i) => s === scores[i] + bonus)
+ */
+export function curve(scores, bonus) {
+  return scores.map((s) => s + bonus);
+}
+```
+
+See [array callbacks](vts/collections.md#check-array-callbacks) and [search, copy and join arrays](vts/collections.md#search-copy-and-join-arrays) for what each method proves.
+
 ## Loop invariants and assertions
 
-Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked, and inside a [function with statements inside such a function](supported/functions.md#functions-inside-functions). They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+`@invariant`, `@decreases` and `@assert` go in a `/**` comment inside a checked function or [class method](classes.md). This function finds the last element that reaches a limit. Save it as `reaches.js`.
 
 ```js
 /**
@@ -249,43 +232,56 @@ export function reaches(values, limit) {
 }
 ```
 
-- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](vts/loops.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
-- **`@invariant` before the callback of `reduce`** means the same as a call of the imported `invariant(...)` at the start of its body. Write the comment directly before the arrow function, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`. The callback can have a block or a single expression as its body. The invariant can use the accumulator, the index and names from outside the callback, but not the element. See [fold an array with reduce](vts/collections.md#fold-an-array-with-reduce) for what it must say.
-- **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
-- **`@assert` before the closing brace of a block** must hold each time execution gets to the end of that block: the end of a loop body, of a branch or of a function. It means the same as a call of the imported `assert(...)` as the last statement there, so the last thing in a block needs no statement after it.
-- **`@assert` before a branch or a loop body without braces** must hold each time execution gets into that branch or starts that turn of the loop. In `if (c)`, then the comment on a line of its own, then `r = n;`, it means `if (c) { assert(...); r = n; }`. Before the `if` of an `else if` on its own line it holds only in the `else` branch.
-- **`@assert` after the last statement of a `case` or `default`**, before the next `case` or the closing brace of the `switch`, must hold each time execution gets to the end of that clause, also when it came from the clause above without a `break`. It means a call of `assert(...)` as the last statement of the clause. After a `case` without statements it holds only when the `switch` enters at that `case`.
+- **`@invariant` before a loop** must hold before the loop and after every iteration. Use as many as you need. It can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body.
+- **`@decreases` before a loop** gives an integer measure that stays at or above zero and shrinks in every iteration. Use at most one. Leave it and the invariants out where the checker can [infer them](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
+- **`@invariant` before the callback of `reduce`**, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`, can use the accumulator, the index and outer names, but not the element. See [fold an array with reduce](vts/collections.md#fold-an-array-with-reduce).
+- **`@assert` before a statement** must hold each time execution gets there, and later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
+- **`@assert` before a closing brace** must hold at the end of that block: a loop body, a branch, a function, or a `case` of a `switch`.
 
-This loop ends with an assertion about the counter after the step. Save it as `count.js`.
+Each tag means the same as a call of the imported [`invariant(...)`, `decreases(...)` or `assert(...)`](#use-helpers-in-typescript-or-javascript) at that place.
+
+**Limits.**
+
+- The comment stands on its own line. Before a `reduce` callback it can share the line with the call.
+- A comment that the checker cannot use is an error. Examples are a comment inside the callback of an array method, in a function that is not checked, and at a place that no execution reaches, such as after a `return`.
+- Before a branch or a loop body without braces, `@assert` holds on entry to that branch or iteration. Before the `if` of an `else if` on its own line, it holds only in the `else` branch.
+- In a loop such as `while (++i < n)`, an invariant holds [each time after the update](vts/loops.md#update-the-counter-in-the-condition).
+- With `--isolated` and in class methods, a plain `number` is binary64 unless you use `--safe-integer`. Give a counter that a measure uses an integer type such as `int`.
+- Labeled loops and `do` loops are unsupported.
+
+## Avoid test theater
+
+Ask of each contract which wrong answer would still pass. In the discount example, a function that always charges full price satisfies the range check. Only the promise that a coupon can make the purchase free rejects it. Ben Houston calls the habit of testing what the code happens to do [test theater](https://ben3d.ca/blog/the-rise-of-test-theater).
+
+- **Trace each `@requires` to its callers.** Before you add one, find where each caller establishes it, above all for configuration, network data and files outside the [checked project](tsconfig.md). A JSDoc comment cannot reject a bad value at run time.
+- **Decide what a surprising value means.** When a counterexample has a value such as `NaN`, decide whether the API accepts it. If not, test that the public entry point rejects it or applies the documented default. If so, specify the result. An exception added to `@ensures` only to make the check pass leaves callers unprotected.
+
+In [axios-eventsource](https://github.com/bhouston/axios-eventsource/pull/89), a reconnect helper proved that its next delay stays below a configured maximum. Reviewing its precondition showed that the client used a server's `retry: 5000` value directly for the first wait, before the helper ran, even with a maximum of 100 ms.
+
+## Add a contract to a documented function
+
+To leave existing documentation as it is, write the contract in a second comment directly before the function. Save this as `empty.js`.
 
 ```js
 /**
- * @param {int} n
- * @returns {int}
- * @requires 0 <= n && n <= 1000
- * @ensures result === n
+ * Check if an array has no elements.
+ * @param {Array} array The array to inspect.
  */
-export function countTo(n) {
-  let i = 0;
-  /**
-   * @invariant 0 <= i && i <= n
-   * @decreases n - i
-   */
-  while (i < n) {
-    i++;
-    /** @assert i <= n */
-  }
-  return i;
+/**
+ * @param {readonly number[]} array
+ * @returns {boolean}
+ * @ensures result === (array.length === 0)
+ */
+export function empty(array) {
+  return array.length === 0;
 }
 ```
 
-The comment starts with `/**`. Before a loop, a statement or a closing brace it stands on its own line. For `@assert` the statement is one of a block, one after a `case` of a `switch`, or the whole branch of an `if` or the whole body of a loop without braces. Before a callback it can share the line with the call. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
-
-A comment that the checker cannot use is an error, for example before another statement, inside the callback of an array method, before the callback of another method than `reduce`, in a class inside a function, or in a function that is not checked. Inside a function that is inside a checked one, a comment is read where a call of `assert(...)`, `invariant(...)` or `decreases(...)` could stand, and is an error where that function is unsupported, as in a method or with `--isolated`, and where nothing calls that function. Before a closing brace or a `case`, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements or a `switch`. A comment at the end of an object, a class or the body of a callback is an error, and so is one before the first `case` of a `switch`, and one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. That holds also after the braces of a `case` that end with one of them, as in `case 1: { n = 1; break; }`. An `@assert`, `@lemma` or `@invariant` comment, or a call of `assert(...)`, `invariant(...)` or a lemma, is an error with `Nothing gets to this` at any place that the code before it always leaves: after an `if` whose two branches leave, after a `try` whose block and `catch` leave, after a `switch` with a `default` whose last `case` leaves and that has no `break`, and in a block after one of these. Only the form of the code decides this. A condition that is never true, a loop that never ends and a function that nothing reachable calls get no message. A comment before a branch without braces is an error when the branch is a `let`, `const`, function or class declaration, when it shares the line of the `if`, `else` or loop head, and before the statement of a label. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
+Only the last comment gives the function its types, so it must have the type of every parameter. An earlier comment can use types that TypeScript does not accept there, such as `{Array}` without type arguments.
 
 ## Name a property with a specification
 
-Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas. In isolated JavaScript, a top-level function declaration can call a specification from the same file in its contract.
+Use `@spec` on a top-level function to name a pure expression that contracts and lemmas can call.
 
 ```ts
 /** @spec */
@@ -299,11 +295,16 @@ export function square(n: bigint): bigint {
 }
 ```
 
-Give the function one return expression defined for all inputs. It can call earlier specifications. Recursive specifications, executable calls to specifications and `@trusted` specifications are rejected. As with a lemma, the original function remains in the source and TypeScript may flag it as unused.
+**Limits.**
+
+- The function has one return expression that is defined for all inputs. It can call earlier specifications.
+- Recursive specifications, `@trusted` specifications and calls of a specification from executable code are rejected.
+- With `--isolated`, a top-level function declaration can call a specification from the same file.
+- The function stays in the source, so TypeScript may report it as unused.
 
 ## State and use a lemma
 
-A lemma is a fact with a proof of its own. Use one where the solver does not find a proof alone, which the report shows as `Inconclusive solver result`. Save this as `spread.js`. Without the comment in `spread`, the check of its guarantee is inconclusive: that each element is at most its right neighbor does not directly say that the first is at most the last.
+A lemma is a fact with a proof of its own. Use one where the solver does not find a proof alone, which the report shows as `Inconclusive solver result`. Save this as `spread.js`.
 
 ```js
 /**
@@ -334,39 +335,25 @@ export function spread(xs) {
 }
 ```
 
-- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. VerifyScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](vts/proofs.md#reuse-a-proof-in-a-native-module) in a `.vts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
-- **`@lemma name(a, b)` before a statement, the closing brace of a block or the end of a `case`** uses the lemma there, in each place where `@assert` can stand. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line, can share a comment with `@assert` tags and can appear several times.
+Without the comment in `spread`, the check is inconclusive: that each element is at most its right neighbor does not directly say that the first is at most the last.
 
-Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run. The function itself stays in the file. A file can import a lemma from another checked `.ts` or `.js` file by name and use it in a comment. TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma or an import that only comments use. Exporting the lemma avoids that in its own file.
+- **`@lemma` alone on a line of a function's comment** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. A body that calls the lemma itself is a proof by induction and needs a `@decreases` measure.
+- **`@lemma name(a, b)` in a comment inside a function** uses the lemma there, wherever `@assert` can stand. The checker proves the lemma's preconditions for these arguments, and later code on that path can use its guarantees.
 
-A lemma that fails its own proof proves nothing: each function that uses it is reported with `Unverified callee`. A name that is no lemma, a wrong number or type of arguments and a comment that is not directly before a statement or a closing brace are errors.
+Nothing calls the lemma when the program runs. A file can import a lemma from another checked `.ts` or `.js` file by name.
 
-A lemma must be a top-level function declaration with a body. `@lemma` is unsupported with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.vts` module.
+**Limits.**
 
-A use stands in a top-level function, or in a [function inside one](supported/functions.md#functions-inside-functions) that has statements. A use in a method of a class, or in the callback of an array method, is an error, and so is a method that calls a function with a use. A use before a `case` belongs to the end of the case above it, so it holds only where that case falls through: after a `break` or a `return`, and before the first `case`, it is an error. With `--isolated`, a function uses the lemmas of its own file, and a lemma from an import is an error.
-
-## Check array callbacks
-
-JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](vts/collections.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](vts/collections.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
-
-```js
-/**
- * @param {readonly int[]} scores
- * @param {int} bonus
- * @returns {readonly int[]}
- * @requires 0 <= bonus && bonus <= 10
- * @requires scores.every((s) => 0 <= s && s <= 100)
- * @ensures result.length === scores.length
- * @ensures result.every((s, i) => s === scores[i] + bonus)
- */
-export function curve(scores, bonus) {
-  return scores.map((s) => s + bonus);
-}
-```
+- A lemma is a top-level function declaration with a body. Its parameters are scalars or read-only arrays, its result is `void`, it has at least one `@ensures`, and its body cannot throw, change anything or call a function that is not a lemma. These are the rules of a [`lemma function`](vts/proofs.md#reuse-a-proof-in-a-native-module) in a `.vts` module.
+- A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run.
+- A use stands in a top-level function or in a [function inside one](supported/functions.md#functions-inside-functions). It is an error in a class method and in the callback of an array method.
+- A lemma that fails its own proof proves nothing. Each function that uses it is reported with `Unverified callee`.
+- `@lemma` is unsupported with `@trusted` and on a function declared by a package's declaration file. A `.ts` or `.js` file cannot import a lemma from a `.vts` module. With `--isolated`, a function uses only the lemmas of its own file.
+- TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma that only comments use. Exporting the lemma avoids that.
 
 ## Use helpers in TypeScript or JavaScript
 
-You can also write contracts as calls to imported helpers and keep your current build. Both forms use the same checker. These calls stay in your program, so install the package as a dependency with `npm install @verifyscript/core`. Save this as `increment.ts`.
+You can also write contracts as calls to imported helpers. Both forms use the same checker and can be combined. The calls stay in your program, so install the package with `npm install @verifyscript/core`. Save this as `increment.ts`.
 
 ```ts
 import { type int, ensures, requires } from '@verifyscript/core';
@@ -382,9 +369,9 @@ export function increment(x: int): int {
 vsc check increment.ts
 ```
 
-You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
-
 Remove the `requires` line and the check reports `Unsafe integer arithmetic` at `x = 9007199254740991`. In plain JavaScript, type the callback parameter with JSDoc, as in [refund.js](https://github.com/bhouston/verifyscript/blob/main/examples/refund.js). The repository has [more examples](https://github.com/bhouston/verifyscript/blob/main/examples/README.md).
+
+Helpers have a cost that tags do not. `@verifyscript/core` becomes a runtime dependency that brings Z3 and TypeScript with it, about 64 MB installed. Importing it loads the whole checker: on an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. It imports Node.js modules, so keep it out of browser code.
 
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -394,41 +381,44 @@ Remove the `requires` line and the check reports `Unsafe integer arithmetic` at 
 
 ## Check calls at run time
 
-A proof covers only the calls that VerifyScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, write a checked copy of the file from [Check a discount](#check-a-discount):
+A proof covers only the calls that VerifyScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, build a checked copy of the file from [Check a discount](#check-a-discount).
 
 ```sh
 vsc build --checked-exports --outDir checked discount.js
 ```
 
-The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.
+The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change, and nothing is written if a proof fails. In code, use `compile(paths, { checkedExports: true })`.
 
-To generate Node tests for the [trusted functions](contracts.md) that a TypeScript or JavaScript module exports, give the build a new `.mjs` file name. Only run generated tests for code you trust to execute.
+Each exported function in the copy checks every call in this order.
+
+1. **Argument types.** Each argument has its declared type. An `int` must be a safe integer, an array must have no holes, and a field of a record must be an own data property. A parameter with a default is checked after the default applies.
+2. **Preconditions.** Each `@requires` clause is true.
+3. **Body.** If it throws, the caller gets that error and nothing else is checked.
+4. **Result.** The result has its declared type and each `@ensures` clause is true.
+
+A failed check throws a `TypeError` with the position of the clause, such as `discount.js:6:14 discount precondition failed`. The proof already covers step 4 if everything it relied on is true. The run-time check finds the cases where it is not, such as a library that does not do what its contract says.
+
+**Limits.** The build stops with a message if it cannot check a clause exactly.
+
+- A clause with `forall`, `exists` or a helper such as `noNaN` does not run. Use `every` or `some` on an array.
+- Parameters can be numbers, strings, booleans, bigints, arrays, records, a `Set` and a `Map`. Library objects are rejected.
+- Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
+- A module must import other files of the project by a relative path. The output is an ES module that includes the imported `.ts` and `.js` files in the same folders.
+- Functions that are not exported have no checks. `@decreases`, `@invariant`, `@assert` and uses of a lemma are only proved.
+- Each array parameter is read in full on every call, and the command lists them.
+- `@ensures` clauses read scalar parameters and record fields as they were at entry, but an array's elements as they are after the body.
+- Fields that a checked function [cannot read](vts/records.md#pass-a-record), such as methods, are checked only if the function copies them into another object.
+
+### Generate tests for trusted functions
+
+To generate Node tests for the [trusted functions](contracts.md) that a module exports, give the build a new `.mjs` file name. Only run generated tests for code you trust to execute.
 
 ```sh
 vsc build --checked-exports --gen-tests contracts.test.mjs --outDir checked conversions.ts
 node --test contracts.test.mjs
 ```
 
-The build leaves an existing test file alone and reports an error. The test imports the checked copy. For each trusted export it tries a fixed set of sample inputs, including `NaN`, `-0`, fractions, empty strings and invalid dates where the type allows them. It tries corresponding samples together and up to 256 combinations. It discards inputs that fail the entry checks. If none qualify, Node marks the test skipped. Otherwise, a thrown error or failed result check fails the test and prints the arguments. Add cases of your own for rare preconditions.
+The test imports the checked copy and calls each trusted export with a fixed set of sample inputs, including `NaN`, `-0`, fractions, empty strings and invalid dates where the type allows them, in up to 256 combinations. Inputs that fail the entry checks are discarded, and the test is skipped if none qualify. A thrown error or a failed result check fails the test and prints the arguments. Add cases of your own for rare preconditions.
 
-For a trusted Date factory marked `@fresh`, the test calls it twice with the same inputs. It rejects a result that is an argument, a value returned by a sampled callback or the same Date as the other result. A callback parameter that the contract does not mention can have one plain call signature returning a Date, such as `(x: Date) => Date`. The checked copy checks that the argument is a function. The generated test tries callbacks that create a Date and one that returns its Date argument, and tries `undefined` for an optional callback. These samples can expose shared objects. They cannot rule out other aliases or references kept elsewhere.
-
-An exported function in the copy checks each call in this order:
-
-1. Each argument has its declared type. A parameter of type `unknown` or `any`, or an element of an array of them, accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](vts/records.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
-2. Each `@requires` clause is true.
-3. The body runs. If it throws, the caller gets that error and nothing else is checked.
-4. The result has its declared type and each `@ensures` clause is true. The clauses read scalar parameters and the fields of records as they were at entry. An array is not copied, so they read its elements after the body. The two differ only if a library changes the array. This check applies to functions with an `@ensures` clause or a result type such as `uint8`.
-
-A failed check throws a `TypeError` with the file, line and column of the clause, such as `discount.js:6:14 discount precondition failed`. The proof already covers step 4 if everything it relied on is true. The check finds the cases where it is not, such as a library that does not do what its contract says.
-
-A clause has the same meaning as in the proof. The build stops with a message if it cannot check something exactly:
-
-- A clause with `forall`, `exists` or a helper such as `noNaN` does not run. Use `every` or `some` on an array.
-- Parameters can be numbers, strings, booleans, bigints, arrays, records, a `Set` and a `Map`, whose values and entries are read as an array. Library objects are rejected.
-- Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
-- A module must import other files of the project by a relative path.
-
-`@decreases`, `@invariant`, `@assert` and the uses of a [lemma](#state-and-use-a-lemma) are only proved. They add no runtime checks. An exported lemma is checked like any other exported function, and a call of it runs its proof.
-
-The output is an ES module. It includes the `.ts` and `.js` files that the module imports, in the same folders. Functions that are not exported have no checks. An exported function checks every call, including calls from its own module. Each of its array parameters is read in full on every call, and the command lists them. Declarations of files with types such as `int` import them from `@verifyscript/core`.
+- The build reports an error instead of overwriting an existing test file.
+- For a trusted Date factory marked `@fresh`, the test calls it twice with the same inputs. It fails if a result is an argument, a value returned by a sampled callback or the same Date as the other result. This can expose shared objects but cannot rule out other aliases.

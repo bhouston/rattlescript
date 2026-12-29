@@ -1,8 +1,8 @@
 # Common functions
 
-Start from a function that already verifies. These are the functions people often try first: totals, paging, clamping, retry delays and masking. Each one has a contract you can copy, and the note after it gives a change that makes the check fail, so you can see what the contract catches.
+Functions that already verify and that people often try first, each with a contract to copy and a change that makes the check fail.
 
-Copy one into a file of its own and run `vsc check` on it. Use `.js` for the JavaScript examples and `.ts` for the TypeScript one.
+Copy one into a `.js` file of its own (`.ts` for the paging example) and run `vsc check` on it.
 
 | You are writing                   | Example                                                               | What it shows                         |
 | --------------------------------- | --------------------------------------------------------------------- | ------------------------------------- |
@@ -15,7 +15,7 @@ Copy one into a file of its own and run `vsc check` on it. Use `.js` for the Jav
 
 ## Add up an array of cents
 
-Use `bigint` for money. The arithmetic is exact and cannot overflow.
+Use `bigint` for money: the arithmetic is exact and cannot overflow.
 
 ```js
 /**
@@ -33,11 +33,11 @@ export function total(cents) {
 }
 ```
 
-Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
+**Make it fail:** write `sum = c` instead of `sum += c`, which breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
 
 ### With `reduce`
 
-The checker needs to be told what stays true of the accumulator. That is an invariant.
+With `reduce`, an [invariant](loop-invariants.md#give-reduce-an-invariant) tells the checker what stays true of the accumulator.
 
 ```js
 /**
@@ -56,9 +56,11 @@ export function total(cents) {
 }
 ```
 
-Without the invariant, `notNegative` cannot be proved. The comment goes directly before the callback and runs nothing.
+**Make it fail:** remove the invariant, and `notNegative` cannot be proved.
 
 ## Add up fractions
+
+With `number`, the total is a [float64](numbers.md), so it is rounded as in JavaScript.
 
 ```js
 /**
@@ -75,11 +77,11 @@ export function total(prices) {
 }
 ```
 
-The `@requires` also rules out NaN, because `NaN >= 0` is false. Without it, a negative price can make the total negative. The total is a [float64](numbers.md), so it is rounded as in JavaScript.
+**Make it fail:** remove the `@requires`, and a negative price can make the total negative. The `@requires` also rules out NaN, because `NaN >= 0` is false.
 
 ## Find the items on a page
 
-This one is TypeScript, and returns an object. Pages start at 1, and `end` is one past the last item, as in `slice(start, end)`.
+This TypeScript function returns an object. Pages start at 1, and `end` is one past the last item, as in `slice(start, end)`.
 
 ```ts
 /**
@@ -100,9 +102,11 @@ export function pageRange(
 }
 ```
 
-Returning `first` as the start is a common mistake. It breaks `ordered` for a page past the end: with 0 items, page 2 at 1 per page would start at 1 and end at 0.
+**Make it fail:** return `first` as the start. It breaks `ordered` for a page past the end: with 0 items, page 2 at 1 per page would start at 1 and end at 0.
 
 ## Clamp a number that might be NaN
+
+`Math.min` and `Math.max` return NaN for a NaN input, so the function handles it first.
 
 ```js
 /**
@@ -121,7 +125,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-Remove the first line of the body and `inRange` fails with `x = NaN`, because `Math.min` and `Math.max` return NaN. If callers never pass NaN, you can add `@requires !Number.isNaN(x)` instead.
+**Make it fail:** remove the first line of the body, and `inRange` fails with `x = NaN`. If callers never pass NaN, you can add `@requires !Number.isNaN(x)` instead.
 
 ## Back off between retries
 
@@ -147,9 +151,11 @@ export function backoffMs(attempt, baseMs, maxMs) {
 }
 ```
 
-Using `delay * 2` without `Math.min` breaks `inRange`, because the last doubling can pass the limit. The usual one-line version with `2 ** attempt` is rejected, because `**` works only on [integer constants](supported/statements.md#powers-of-constants). The contract does not promise that the delay doubles.
+**Make it fail:** use `delay * 2` without `Math.min`, and the last doubling can pass the limit, which breaks `inRange`. The usual one-line version with `2 ** attempt` is rejected, because `**` works only on [integer constants](supported/statements.md#powers-of-constants). The contract does not promise that the delay doubles.
 
 ## Mask a card number
+
+The mask has a fixed length, so it does not show how long the number is.
 
 ```js
 /**
@@ -164,7 +170,7 @@ export function maskCard(card) {
 }
 ```
 
-Without the length check, a four-character input would be shown in full after the stars. That breaks `short`. The mask has a fixed length, so it does not show how long the number is.
+**Make it fail:** remove the length check. A four-character input would be shown in full after the stars, which breaks `short`.
 
 ## Next
 
