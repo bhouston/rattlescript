@@ -588,6 +588,28 @@ export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
   return floating(fn);
 }
 
+// In exponential interpolation the weight t and its complement 1-t
+// are both in [0,1]. Multiplying a finite value by either cannot overflow.
+export function interpolationFacts(op: string, x: FP, y: FP, z: FP): Bool[] | undefined {
+  const finite = (a: FP) => a.isNaN().or(a.isInf()).not();
+  const unit = (a: FP) => a.ge(0).and(a.le(1));
+  if (op === '-' && constant(x) === 1) return [unit(y).implies(unit(z))];
+  if (op === '+') return [finite(x).and(finite(y)).implies(z.isNaN().not())];
+  if (op !== '*') return;
+  return [
+    finite(x).and(finite(y)).implies(z.isNaN().not()),
+    x
+      .le(0)
+      .and(y.ge(0))
+      .or(x.ge(0).and(y.le(0)))
+      .implies(z.isNaN().or(z.le(0))),
+    unit(x)
+      .and(finite(y))
+      .or(unit(y).and(finite(x)))
+      .implies(finite(z)),
+  ];
+}
+
 // Track just the unit bounds for clamped coordinates. For min an upper
 // bound on one input suffices, while a lower bound must hold for all inputs.
 // The dual conditions apply to max. Every bound excludes NaN separately.

@@ -678,6 +678,7 @@ class Execution {
   private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  private usesExp = false;
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
   /** The content of each local Map or Set that a function got, in some order. */
@@ -3135,6 +3136,10 @@ class Execution {
             const comparison = compareIntegers(e.op, (leftPart ?? a.sum!).z, (rightPart ?? b.sum!).z);
             if (comparison) return bool(comparison);
           }
+          // A reflexive strict comparison tests only for NaN. This keeps
+          // the operands of a quotient visible to a matching input guard.
+          if (a.nanCondition && (e.op === '===' || e.op === '!==') && a.z.eqIdentity(b.z))
+            return bool(e.op === '===' ? a.nanCondition.not() : a.nanCondition);
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
           // A widened safe integer (for example a string length), a scaled one
@@ -3231,6 +3236,13 @@ class Execution {
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
             if (scaled) return { ...scaled, ...quotient };
+          }
+          if (result && this.usesExp && !this.quantifierDepth) {
+            const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
+            if (facts) {
+              this.relaxed.push([result.z, this.ctx.Float.const('#blend' + result.z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(...facts);
+            }
           }
           if (result && e.op === '*' && this.shifted.size && !this.quantifierDepth)
             this.shiftedProducts.set(result.z.id(), result.z);
@@ -5006,6 +5018,7 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
       if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
         this.wholeTimes = true;

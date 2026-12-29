@@ -578,6 +578,7 @@ export class Answering {
         const alike = q.expectSat && !tape ? await this.alike(problem) : undefined;
         const units =
           q.short ||
+          problem.hasExpensiveMath ||
           mistake ||
           problem.hasGuardedIntegers ||
           fn.params.some((p) => p.sort === 'float32') ||
