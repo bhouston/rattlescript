@@ -30,10 +30,27 @@ index d3484eea96f4..f38426a664df 100644
  	static lodToRoughness( lod, maxLod ) {
  
 diff --git a/src/extras/lib/earcut.js b/src/extras/lib/earcut.js
-index 7ac137fe3da5..57eee65d0c8d 100644
+index 7ac137fe3da5..cf65263bcbe5 100644
 --- a/src/extras/lib/earcut.js
 +++ b/src/extras/lib/earcut.js
-@@ -519,11 +519,24 @@ function isValidDiagonal(a, b) {
+@@ -443,6 +443,16 @@ function sortLinked(list) {
+ }
+ 
+ // z-order of a point given coords and inverse of the longer side of data bbox
++/**
++ * @param {float64} x - The x coordinate.
++ * @param {float64} y - The y coordinate.
++ * @param {float64} minX - The left edge.
++ * @param {float64} minY - The lower edge.
++ * @param {float64} invSize - The scale factor.
++ * @return {float64} The interleaved coordinate bits.
++ * @ensures (result & 1) === (((old(x) - minX) * invSize) & 1)
++ * @ensures (result & 2) === ((((old(y) - minY) * invSize) & 1) << 1)
++ */
+ function zOrder(x, y, minX, minY, invSize) {
+     // coords are transformed into non-negative 15-bit integer range
+     x = (x - minX) * invSize | 0;
+@@ -519,16 +529,42 @@ function isValidDiagonal(a, b) {
  }
  
  // signed area of a triangle
@@ -58,7 +75,25 @@ index 7ac137fe3da5..57eee65d0c8d 100644
  function equals(p1, p2) {
      return p1.x === p2.x && p1.y === p2.y;
  }
-@@ -546,6 +559,13 @@ function intersects(p1, q1, p2, q2) {
+ 
+ // check if two segments intersect
++/**
++ * @param {{x: float64, y: float64}} p1 - A segment endpoint.
++ * @param {{x: float64, y: float64}} q1 - A segment endpoint.
++ * @param {{x: float64, y: float64}} p2 - A segment endpoint.
++ * @param {{x: float64, y: float64}} q2 - A segment endpoint.
++ * @return {boolean} Whether the segments intersect.
++ * @requires Number.isFinite(p1.x) && Number.isFinite(p1.y)
++ * @requires Number.isFinite(q1.x) && Number.isFinite(q1.y)
++ * @requires Number.isFinite(p2.x) && Number.isFinite(p2.y)
++ * @requires Number.isFinite(q2.x) && Number.isFinite(q2.y)
++ * @ensures implies(p1.x === p2.x && p1.y === p2.y, result)
++ * @ensures implies(q1.x === q2.x && q1.y === q2.y, result)
++ */
+ function intersects(p1, q1, p2, q2) {
+     const o1 = sign(area(p1, q1, p2));
+     const o2 = sign(area(p1, q1, q2));
+@@ -546,6 +582,13 @@ function intersects(p1, q1, p2, q2) {
  }
  
  // for collinear points p, q, r, check if point q lies on segment pr

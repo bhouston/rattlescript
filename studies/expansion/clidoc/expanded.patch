@@ -1,6 +1,6 @@
 --- a/packages/core/src/document.ts
 +++ b/packages/core/src/document.ts
-@@ -65,7 +65,12 @@
+@@ -65,5 +65,7 @@
  }
  
 -/** @ensures result.endsWith(' ' + text + '\n\n') */
@@ -9,27 +9,6 @@
 + */
  const heading = (level: 1 | 2 | 3 | 4, text: string) => `${'#'.repeat(level)} ${text}\n\n`;
  const escapeCell = (value: unknown) => String(value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
-+/**
-+ * @ensures result.startsWith('`') && result.endsWith('`') && result.includes(value)
-+ */
- function code(value: string): string {
-   const longest = Math.max(0, ...Array.from(value.matchAll(/`+/g), (match) => match[0].length));
-@@ -113,4 +118,7 @@
-   return `| ${headers.join(' | ')} |\n| ${headers.map(() => '---').join(' | ')} |\n${rows.map((row) => `| ${row.map(escapeCell).join(' | ')} |`).join('\n')}\n\n`;
- }
-+/**
-+ * @ensures result.startsWith('```') && result.includes(content)
-+ */
- function fenced(content: string, language = 'sh'): string {
-   const longest = Math.max(0, ...Array.from(content.matchAll(/`+/g), (match) => match[0].length));
-@@ -260,4 +268,7 @@
-   return `License: ${label}${license.spdxId ? ` (${license.spdxId})` : ''}\n\n`;
- }
-+/**
-+ * @ensures result.startsWith('Contact: ') && result.endsWith('\n\n')
-+ */
- function renderContact(contact: ContactObject): string {
-   const parts = [contact.name, contact.email, contact.url].filter(Boolean);
 --- a/packages/core/src/docgen.ts
 +++ b/packages/core/src/docgen.ts
 @@ -16,4 +16,5 @@
