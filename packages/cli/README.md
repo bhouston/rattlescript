@@ -1,11 +1,20 @@
-# verifyscript
+<p align="center">
+  <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
+    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+  </a>
+</p>
+<br/>
+<p align="center">
+  <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/bhouston/verifyscript/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://verifyscript.org/docs/cli"><img src="https://img.shields.io/badge/docs-CLI-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
+<br/>
 
-[![npm version](https://img.shields.io/npm/v/verifyscript)](https://www.npmjs.com/package/verifyscript)
-[![npm downloads](https://img.shields.io/npm/dw/verifyscript)](https://www.npmjs.com/package/verifyscript)
-[![CI](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/verifyscript/blob/main/LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-CLI-blue)](https://verifyscript.org/docs/cli)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
+# verifyscript
 
 Use `verifyscript` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, VerifyScript shows you an input that breaks it.
 

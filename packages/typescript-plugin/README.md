@@ -1,11 +1,20 @@
-# @verifyscript/typescript-plugin
+<p align="center">
+  <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
+    <img alt="VerifyScript logo" src="https://raw.githubusercontent.com/bhouston/verifyscript/main/packages/docs/static/img/logo.svg" height="96">
+  </a>
+</p>
+<br/>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/v/%40verifyscript%2Ftypescript-plugin" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/@verifyscript/typescript-plugin"><img src="https://img.shields.io/npm/dw/%40verifyscript%2Ftypescript-plugin" alt="npm downloads"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/bhouston/verifyscript/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://verifyscript.org/docs/editor"><img src="https://img.shields.io/badge/docs-editor-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
+<br/>
 
-[![npm version](https://img.shields.io/npm/v/%40verifyscript%2Ftypescript-plugin)](https://www.npmjs.com/package/@verifyscript/typescript-plugin)
-[![npm downloads](https://img.shields.io/npm/dw/%40verifyscript%2Ftypescript-plugin)](https://www.npmjs.com/package/@verifyscript/typescript-plugin)
-[![CI](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/verifyscript/blob/main/LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-editor-blue)](https://verifyscript.org/docs/editor)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
+# @verifyscript/typescript-plugin
 
 See failed [VerifyScript](https://github.com/bhouston/verifyscript) contracts and counterexamples in your editor as you type. This experimental plugin checks JavaScript and TypeScript files using the TypeScript language service (`tsserver`).
 
