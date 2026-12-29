@@ -839,3 +839,68 @@ test.each([
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toContain('P.m');
 });
+
+test('void numeric reset preserves all preceding cells and a caller sets the last component', async () => {
+  const layout = `@requires float64View(this.buffer)
+    * @requires this.buffer.length === 15
+    * @requires this._addIndex === 4
+    * @requires this.valueSize === 3
+    * @returns {void}
+    * ${Array.from({ length: 12 }, (_, i) => `@ensures Object.is(this.buffer[${i}],old(this.buffer[${i}]))`).join('\n    * ')}
+    * @ensures this.buffer[12] === 0
+    * @ensures this.buffer[13] === 0`;
+  const source = `class Mixer {
+    constructor(ordinary) {
+      if (ordinary) this.buffer = new Array(15);
+      else this.buffer = new Float64Array(15);
+      this._addIndex = 4;
+      this.valueSize = 3;
+    }
+    /** ${layout}
+      * @ensures this.buffer[14] === 0 */
+    numeric() {
+      const data = this.buffer, size = this.valueSize, offset = this._addIndex * size;
+      for (let i = 0; i < size; ++i) data[offset + i] = 0;
+    }
+    /** ${layout}
+      * @ensures this.buffer[14] === 1 */
+    quaternion() {
+      this.numeric();
+      this.buffer[14] = 1;
+    }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Mixer.numeric', 'Mixer.quaternion'], diagnostics: [] });
+  for (const bad of [source.replace('i < size', 'i < size - 1'), source.replace('i = 0;', 'i = -1;')]) {
+    expect((await check(bad)).diagnostics[0]?.message).toBe('Postcondition failed');
+  }
+  expect((await check(source.replace('this.buffer[14] = 1;', ''))).verified).toEqual(['Mixer.numeric']);
+});
+
+test('only an explicit float64View precondition narrows a field with both stores', async () => {
+  const source = `class Mixer {
+    constructor(ordinary) {
+      this.buffer = ordinary ? new Array(15) : new Float64Array(15);
+    }
+    /** @requires float64View(this.buffer)
+      * @requires this.buffer.length === 15
+      * @ensures this.buffer[0] === 0 */
+    reset() { this.buffer[0] = 0; }
+    /** @requires float64View(this.buffer)
+      * @requires this.buffer.length === 15
+      * @ensures this.buffer[0] === 0 */
+    call() { this.reset(); }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Mixer.reset', 'Mixer.call'], diagnostics: [] });
+  for (const bad of [
+    source.replace('new Float64Array', 'new Array'),
+    source.replace('new Array', 'new Float32Array'),
+    source.replaceAll('@requires float64View(this.buffer)', '@ensures unchangedRange(this.buffer, 1, 15)'),
+    source.replace('this.buffer[0] = 0;', 'this.buffer = []; this.buffer[0] = 0;'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
+  const unguarded = source.replace(
+    'reset() { this.buffer[0] = 0; }\n    /** @requires float64View(this.buffer)',
+    'reset() { this.buffer[0] = 0; }\n    /**',
+  );
+  expect((await check(unguarded)).verified).toEqual(['Mixer.reset']);
+});

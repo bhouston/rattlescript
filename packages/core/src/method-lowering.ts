@@ -884,7 +884,7 @@ function lowerWith(
   }
 
   /** `stated` is what a contract says that the field holds. */
-  function data(object: Typed, key: string, node: ts.Node, stated?: Stated): Declared {
+  function data(object: Typed, key: string, node: ts.Node, stated?: Stated, views?: Views): Declared {
     const { type: cls, array, view, map, field: from } = object.object ?? {};
     if (map) return fail(node, `Unsupported use of ${key} of a ${map.name}`);
     if (view) {
@@ -986,7 +986,11 @@ function lowerWith(
     // The class of the object is that of the stores at hand. Code in any other file can store something else.
     if (declared === layouts.owner) methods.checkStores(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
-    if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
+    if (declared.view) {
+      const path = 'this.' + key;
+      const guarded = !annotation && object.object?.path === 'this' && views?.guarded.has(path);
+      if (methods.checkContainer(cls, key, 'Float64Array', guarded)) views!.mixed.add(path);
+    }
     if (declared.map) methods.checkMap(cls, key, declared.map.name);
     return declared.array ? { ...declared, field: { owner: cls, key } } : declared;
   }
@@ -1429,7 +1433,7 @@ function lowerWith(
 
     /** The type of a field, which the method then uses. */
     function use(object: Typed, key: string, node: ts.Node, stated?: Stated) {
-      const declared = data(object, key, node, stated);
+      const declared = data(object, key, node, stated, views);
       field(key, declared, node);
       return declared;
     }
@@ -1782,7 +1786,7 @@ function lowerWith(
                 : undefined));
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
-        const declared = data(object, key, node, stated);
+        const declared = data(object, key, node, stated, views);
         const owner =
           kind === 'read' &&
           type &&
@@ -2579,6 +2583,11 @@ function lowerWith(
       for (const view of entry.views.views) {
         const path = moved(view);
         const declared = !view.includes('.') || isView(methods.fieldTypeNode(cls, view.replace('this.', '')));
+        if (entry.views.mixed.has(view)) {
+          if (!path || !views.guarded.has(path))
+            return fail(node, 'Expected float64View(' + path + ') in the contract of the caller');
+          views.mixed.add(path);
+        }
         if (!declared && !(path && views.views.has(path)))
           fail(node, 'Expected float64View(' + path + ') in the contract of the caller');
       }
