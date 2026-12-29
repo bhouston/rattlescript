@@ -174,11 +174,15 @@ export function replacedMatches(s: Seq, result: Seq, text: string, literal: stri
   return facts;
 }
 
-/** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
-export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
+export function partsTerm(ctx: Context, s: Seq, separator: Seq): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
-  const count = ctx.Function.declare('#string.parts', string, string, int).call(s, separator) as Arith;
+  return ctx.Function.declare('#string.parts', string, string, int).call(s, separator) as Arith;
+}
+
+/** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
+export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
+  const count = partsTerm(ctx, s, separator);
   const [n, width] = [s.length(), separator.length()];
   // Without the matches, which do not overlap, the string is shorter by their length.
   const rest = s.replaceAll(separator, ctx.String.val(''));

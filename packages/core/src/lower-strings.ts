@@ -15,7 +15,16 @@ import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
-import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
+import {
+  countDelimiter,
+  coversSet,
+  exactMatch,
+  fixedText,
+  literalParts,
+  parseMatch,
+  parseRegex,
+  type Match,
+} from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
@@ -241,15 +250,21 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   // The array has a value of its own, with all other reads.
   if (whole && part === undefined && (length || ts.isElementAccessExpression(access) || !changes.has(access.name.text)))
     return;
-  const { text: separator, regex } = separatorOf(lowering, split);
-  if (length && access === node && !ts.isOptionalChain(node))
+  const { text: separator, regex, match } = separatorOf(lowering, split);
+  if (length && access === node && !ts.isOptionalChain(node)) {
+    if (match && string.kind === 'literal' && typeof string.value === 'string') {
+      const value = literalParts(string.value, match);
+      if (value !== undefined) return integer(lowering, { kind: 'literal', loc, value });
+    }
+    const delimiter = match && countDelimiter(match);
     return integer(lowering, {
       kind: 'string',
       loc,
       method: separator ? 'split().length' : 'length',
-      args: separator ? [string, { kind: 'literal', loc, value: separator }] : [string],
-      ...(regex && { regex }),
+      args: separator ? [string, { kind: 'literal', loc, value: delimiter ?? separator }] : [string],
+      ...(regex && !delimiter && { regex }),
     });
+  }
   const found = partOf(lowering, node, split, string, part ?? fail(node, local ? namedForm : splitForm));
   // A call such as pop() has the type string | undefined.
   return access === node ? found : { sort: optional, expr: convert(found, optional, node) };
@@ -379,7 +394,12 @@ function stringType(type: ts.Type): boolean {
 // Allow only methods declared exclusively in the standard library.
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (callee.name.text !== 'toFixed' && (callee.name.text !== 'toString' || args.length)) return false;
+  if (
+    callee.name.text !== 'toFixed' &&
+    (callee.name.text !== 'toString' || args.length) &&
+    !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
+  )
+    return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
   return !!found?.length && found.every(builtIn);
 }
