@@ -18,3 +18,4 @@ export { hasContract, loadProject, type Project, type ProjectSettings } from './
 export { verifyWithReplay, type ReplayObservation, type ReplayReport } from './replay.js';
 export { suggestAnnotations, type AnnotationSuggestion } from './suggest-annotations.js';
 export { createLoopProof, verifyWithLoopProof, type LoopProof } from './loop-proof.js';
+export { findCounterexample, type GenerationOptions } from './generated-inputs.js';

@@ -48,6 +48,7 @@ module.exports = {
       items: [
         'jsdoc',
         'loop-invariants',
+        'generated-inputs',
         { type: 'category', label: 'Set up a project', collapsed: false, items: ['tsconfig', 'editor'] },
         'ai-agents',
         {
