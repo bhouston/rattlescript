@@ -286,8 +286,26 @@ export function guess(
       add(bin('===', { kind: 'length', name: item.name, loc }, num(1, 'number')));
   items.forEach((item, at) => {
     const before = items[at - 1];
-    if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name))
+    if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name)) {
       add(item.expr);
+      // A scalar union may keep just one type throughout the loop. Try each
+      // type test separately so entry and every back edge must establish it.
+      if (scope.get(before.name) === 'unknown') {
+        const propose = (e: Expr): void => {
+          if (e.kind === 'binary' && e.op === '||') {
+            propose(e.left);
+            propose(e.right);
+          } else if (
+            e.kind === 'test' &&
+            e.test === 'typeof' &&
+            e.operand?.kind === 'var' &&
+            e.operand.name === before.name
+          )
+            add(e);
+        };
+        propose(item.expr);
+      }
+    }
   });
   // The first index of a countdown is a common read of an array.
   const arrays = new Set<string>();
