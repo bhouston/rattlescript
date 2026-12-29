@@ -1251,8 +1251,9 @@ class Execution {
     return classTest(value, e.test, e.of);
   }
 
-  /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
+  /** Use integer time values for changes to Dates, differences and comparisons. */
   private wholeTimes = false;
+  private comparesDateCalls = false;
   private usesDates = false;
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds to try for truncated setter arguments. */
@@ -1282,7 +1283,12 @@ class Execution {
     const valid = fp.classify('isNaN', x).not();
     const z = this.define(this.defined.time, x, () => {
       const n = this.ctx.Int.const('#time' + this.fresh++);
-      return [n, valid.implies(x.z.eq(fp.promote(n)).and(inRange(n)))];
+      const exact = x.z.eq(fp.promote(n));
+      // A Date comparison can follow from a shared clipped value alone.
+      // Free the conversion only for the unsat retry. Keep the defining
+      // equality for concrete witnesses, as well as the valid-time guard.
+      if (this.comparesDateCalls) this.relaxed.push([exact, this.ctx.Bool.const('#timeConversion' + n.id())]);
+      return [n, valid.implies(exact.and(inRange(n)))];
     });
     return { valid, z, limit: maxTime };
   }
@@ -1335,10 +1341,18 @@ class Execution {
         minusZero: x.minusZero?.and(other),
       };
     }
-    if (rounded(x) && rounded(y)) return;
+    const bothRounded = rounded(x) && rounded(y);
+    if (bothRounded && op !== 'is') return;
     if (op === 'is') {
       const equal = valid.and(x.z.eq(y.z)).and(zero(x).eq(zero(y)));
-      return equal.or(x.valid.or(y.valid).not());
+      const same = equal.or(x.valid.or(y.valid).not());
+      if (!bothRounded) return same;
+      // Equal exact differences give identical rounded results. Distinct
+      // differences outside the safe range can also round to the same
+      // value, so keep the floating comparison for that case.
+      const test = a.z.eq(b.z);
+      if (!this.quantifierDepth) this.relaxed.push([test, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
+      return same.or(test);
     }
     if (op === '!==') return valid.and(x.z.eq(y.z)).not();
     const comparison = compareIntegers(op, x.z, y.z);
@@ -5062,8 +5076,18 @@ class Execution {
       }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
-      if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
-        this.wholeTimes = true;
+      if (e.kind === 'binary' && e.left.kind === 'date' && e.right.kind === 'date') {
+        if (e.op === '-') this.wholeTimes = true;
+        // A Date returned by a call can be related to its argument through
+        // the integer time in its contract. Direct reads need no such link.
+        if (
+          ['-', '===', '!==', '<', '>', '<=', '>='].includes(e.op) &&
+          (e.left.operand.kind === 'call' || e.right.operand.kind === 'call')
+        ) {
+          this.comparesDateCalls = true;
+          this.wholeTimes = true;
+        }
+      }
       if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
         remainder = true;
     });
