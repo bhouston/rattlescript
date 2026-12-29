@@ -1,4 +1,5 @@
 import React from 'react';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import CodeBlock from '@theme/CodeBlock';
 import Link from '@docusaurus/Link';
@@ -111,11 +112,9 @@ const marks = {
 };
 
 export default function Home() {
+  const { siteConfig } = useDocusaurusContext();
   return (
-    <Layout
-      title="Find the inputs that break your JavaScript"
-      description="VerifyScript brings formal verification to TypeScript and JavaScript via JSDoc. Check contracts locally and find inputs that break them."
-    >
+    <Layout title="Formal verification for JavaScript and TypeScript" description={siteConfig.customFields.description}>
       <main className={styles.page}>
         <section className={styles.hero}>
           <div className={styles.intro}>

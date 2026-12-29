@@ -1,3 +1,7 @@
+---
+description: Add preconditions, postconditions and loop invariants to JavaScript and TypeScript with JSDoc. See working examples and a reference for each contract tag.
+---
+
 # JavaScript and TypeScript with JSDoc
 
 Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.

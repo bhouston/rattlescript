@@ -1,4 +1,5 @@
 ---
+description: See how formal verification checks a rule across permitted inputs and how a counterexample can reveal a bug that unit tests missed.
 title: Why use formal verification?
 sidebar_label: Formal verification
 ---

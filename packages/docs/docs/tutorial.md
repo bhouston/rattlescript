@@ -1,3 +1,7 @@
+---
+description: Catch a pagination bug with a JSDoc contract, turn a counterexample into a regression test and run VerifyScript in CI.
+---
+
 # Tutorial: catch a bug in five minutes
 
 You will write a small function, state what it must do, get an input that breaks it, and keep the check in CI. You need Node.js 22.12 or later and no knowledge of formal verification.
