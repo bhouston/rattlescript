@@ -183,9 +183,6 @@ importers:
       '@anolilab/semantic-release-pnpm':
         specifier: ^8.1.29
         version: 8.1.39(@visulima/yaml@1.0.0)(json5@2.2.3)(supports-color@8.1.1)
-      '@verifyscript/core':
-        specifier: workspace:*
-        version: link:packages/core
       '@semantic-release/commit-analyzer':
         specifier: ^13.0.1
         version: 13.0.1(semantic-release@25.0.9(supports-color@8.1.1)(typescript@6.0.3))(supports-color@8.1.1)
@@ -198,6 +195,9 @@ importers:
       '@types/node':
         specifier: ^22.20.8
         version: 22.20.8
+      '@verifyscript/core':
+        specifier: workspace:*
+        version: link:packages/core
       '@visulima/yaml':
         specifier: 1.0.0
         version: 1.0.0
@@ -259,8 +259,8 @@ importers:
         specifier: ^18.0.0
         version: 18.2.1
       yargs-file-commands:
-        specifier: ^2.1.1
-        version: 2.1.1(yargs@18.2.1)
+        specifier: ^2.1.2
+        version: 2.1.2(yargs@18.2.1)
     devDependencies:
       '@types/yargs':
         specifier: ^17.0.33
@@ -7289,8 +7289,8 @@ packages:
     engines: {node: '>= 14.6'}
     hasBin: true
 
-  yargs-file-commands@2.1.1:
-    resolution: {integrity: sha512-vKt/Cnj0jcBlPU1zXOKmpW02yAipiWYeHauDqxY5wVKRvA2jwm9lY7FuMTULpRKikbV/l3oGtV+pfx805Q6W3w==}
+  yargs-file-commands@2.1.2:
+    resolution: {integrity: sha512-qEur7XeUt2F0UAuKsEaLu4WFx2h+EiCT8XJjNnpbK4MzhbSjO1JN8RRQItGK2MZnmKxVbY2mDs9EvD3LfzL7Sg==}
     engines: {node: '>=22'}
     peerDependencies:
       yargs: ^18.0.0
@@ -15714,7 +15714,7 @@ snapshots:
 
   yaml@2.9.1: {}
 
-  yargs-file-commands@2.1.1(yargs@18.2.1):
+  yargs-file-commands@2.1.2(yargs@18.2.1):
     dependencies:
       yargs: 18.2.1
 

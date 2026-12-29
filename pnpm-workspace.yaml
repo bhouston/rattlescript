@@ -21,3 +21,6 @@ overrides:
 patchedDependencies:
   domutils@4.1.2: patches/domutils@4.1.2.patch
   typedoc@0.28.20: patches/typedoc@0.28.20.patch
+
+minimumReleaseAgeExclude:
+  - yargs-file-commands@2.1.2
