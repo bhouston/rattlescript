@@ -770,6 +770,8 @@ export interface Fn {
   lemma?: boolean;
   // The fields of the objects that a method uses, shared with its callees.
   heap?: HeapField[];
+  /** The global whose properties the function uses, which is its first parameter. See `page-globals.ts`. */
+  page?: string;
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
   // For each class whose invariant a write to an object in a field can break: one more object of the class, which the

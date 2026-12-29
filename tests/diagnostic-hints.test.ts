@@ -162,7 +162,9 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect(await messages(fixture(typed, '.ts'))).toEqual([]);
   // A function result is not a record.
   const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
-  expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
+  expect((await messages(callable))[0]).toMatch(
+    /^A function inside a function .* cannot be stored in another way or returned/,
+  );
 });
 
 test('suggests the time value for a new Date in another value', async () => {

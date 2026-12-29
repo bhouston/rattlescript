@@ -492,7 +492,14 @@ export function guardExports(
     }
     // A guard would have to check each object that the function reaches, and keep the values of `old`.
     if (fn.heap) {
-      diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
+      diagnostics.push(
+        error(
+          fn.loc,
+          fn.page
+            ? `Checked exports cannot use properties of ${fn.page}`
+            : 'Checked exports cannot change an object parameter. Return the new values',
+        ),
+      );
       continue;
     }
     if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
