@@ -154,7 +154,7 @@ function predicate(e: Expr): string | undefined {
       // A replacement with a callback, whose text is not here.
       if (args.length > 2) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
-      if (e.method === 'encodeURIComponent') return;
+      if (['encodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
@@ -182,7 +182,7 @@ function predicate(e: Expr): string | undefined {
       return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
     }
     case 'math': {
-      if (errorChecks.includes(e.method)) return;
+      if (e.spread || errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);
       if (args.includes(undefined)) return;
       if (isConversion(e.method)) return `globalThis.${e.method}(${args.join(', ')})`;

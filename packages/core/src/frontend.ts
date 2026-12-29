@@ -110,6 +110,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { isGlobal, namesOf } from './scopes.js';
@@ -173,7 +174,7 @@ import {
   sameElement,
   unnamed,
 } from './record-results.js';
-import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
+import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
@@ -229,6 +230,7 @@ import {
   arraySort,
   arrayType,
   checkClaims,
+  literalPredicate,
   hasDate,
   isDate,
   isAny,
@@ -545,7 +547,8 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   return (
     ts.isTypeOfExpression(parent) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
-    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
+      parent.expression === node)
   );
 }
 
@@ -648,6 +651,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
   if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  const matched = matchRead(lowering, node, scope);
+  if (matched) return matched;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {
@@ -801,6 +806,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     !mode.inContract && !mode.quantified && !mode.inCallback,
     lowering.fn.requires,
   );
+  // The result of || has one type where only a false value can have another, as in `(s && n) || 0` for a string s.
+  if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
+    return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
@@ -1282,6 +1290,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
+  ...matchReads(lowering, node, scope),
   ...withUpdates(lowering, node, scope, () =>
     withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
   ),
@@ -1300,6 +1309,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
+  if (ts.isDoStatement(node)) return doLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node))
@@ -1353,6 +1363,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  // `matchReads` has lowered `it.next();`.
+  if (update && lowering.matches.has(unwrap(update))) return [];
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);
@@ -1615,8 +1627,9 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
     // Only an integer has a remainder, and only one can count the passes of a loop.
-    const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
-    const at = ts.isWhileStatement(e.node) ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
+    const tested = ts.isWhileStatement(e.node) || ts.isDoStatement(e.node);
+    const loop = tested || ts.isForStatement(e.node);
+    const at = tested ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
     const found = [...names.keys()].filter(
       (d) =>
         !whole.has(d) &&
@@ -1696,6 +1709,20 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     at,
     fn.arrayResult ?? fn.sort,
   );
+  // TypeScript narrows the argument where the result is false too, so the result has to be true exactly for these values.
+  // Where the result has no type, TypeScript infers a predicate only from a body that proves it.
+  const claimed = written && literalPredicate(declaration, checker);
+  if (claimed) {
+    const loc = location(at);
+    const input = fn.params.find(({ name }) => name === claimed.name);
+    const { base } = input ? sortParts(input.sort as Sort) : {};
+    const member = input && predicate(claimed.values, { kind: 'var', name: claimed.name, loc }, base);
+    if (!member || fn.sort !== 'boolean')
+      fail(at, 'The checker cannot prove this type predicate. Return a boolean instead');
+    const result: Expr = { kind: 'var', name: resultName, loc };
+    const expr: Expr = { kind: 'binary', op: '===', left: result, right: member, loc };
+    fn.ensures.push({ result: resultName, expr, refinement: `${claimed.name} is ${claimed.values}` });
+  }
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
   if (fn.object)
@@ -3092,7 +3119,7 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
+      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
   }

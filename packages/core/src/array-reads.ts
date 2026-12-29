@@ -105,7 +105,7 @@ function tested(node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(parent)) return tested(parent);
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (ts.isConditionalExpression(parent) || ts.isForStatement(parent)) return parent.condition === node;
-  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return true;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return true;
   if (!ts.isBinaryExpression(parent)) return false;
   const operator = parent.operatorToken.getText();
   // An array is true, so it is never the value of `xs && y`.

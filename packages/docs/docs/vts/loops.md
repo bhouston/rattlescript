@@ -9,7 +9,7 @@ This page gives the `.vts` syntax for `invariant` and `decreases` clauses and th
 
 ## Write an invariant and a measure
 
-Write `invariant` and `decreases` clauses between the `)` of a loop and its body.
+Write `invariant` and `decreases` clauses between the `)` of a loop and its body, or after the `do` of a `do` loop.
 
 ```text
 while (index < items.length && items[index] === 0n)
@@ -87,7 +87,7 @@ This is the Houdini algorithm. The verifier checks every guess on entry and acro
 
 **Limits.**
 
-- Apart from `count === r.length`, only loops without an explicit `invariant` get guesses.
+- Apart from `count === r.length` and the test of a [`do` loop](#run-the-body-first-with-do-and-while), only loops without an explicit `invariant` get guesses.
 - A loop gets at most 24 guesses, apart from at most four relations between counters, and a function at most 40 rounds. Over budget, all guesses are dropped.
 - When a proof still fails, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 - A NaN element fails every comparison, so over `number` data a postcondition about a maximum or a search can be false. Use `int` elements or account for NaN in the contract.
@@ -118,9 +118,41 @@ for (const [i, x] of xs.entries())
 - Both forms of `for...of` assume the standard array iterator.
 - `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected.
 
+## Run the body first with do and while
+
+A `do` loop runs its body before the first test. This function writes an integer in groups of seven bits, and zero still gives one byte. Check it with `vsc check --safe-integer`.
+
+```ts
+/**
+ * @requires Number.isInteger(value) && value >= 0 && value <= 4294967295
+ * @ensures result.length > 0 && result.every((b) => b >= 0 && b <= 255)
+ */
+export function varint(value: number): number[] {
+  const bytes: number[] = [];
+  /**
+   * @invariant Number.isInteger(value) && value >= 0
+   * @invariant bytes.length + value <= 4294967295
+   * @invariant bytes.every((b) => b >= 0 && b <= 255)
+   * @decreases value
+   */
+  do {
+    const rest = Math.floor(value / 128);
+    bytes.push((value % 128) | (rest ? 128 : 0));
+    value = rest;
+  } while (value);
+  return bytes;
+}
+```
+
+- **Invariants** are about the start of each pass, as in a `while` loop. They must hold before the loop, and again each time the test is true. `bytes.length > 0` is not an invariant here, because no byte exists before the first pass.
+- **After the loop**, the checker knows what the last pass did and that the test was false or a `break` ran. So `result.length > 0` needs no invariant.
+- **The measure** must shrink, and stay at or above zero, only where another pass starts. The last pass owes nothing, so zero need not shrink.
+- `continue` goes to the test, and `break` skips it.
+- The test held before every pass except the first. VerifyScript tries that as a [guess](#infer-invariants-for-sums-counts-maxima-and-searches), also next to your own invariants, and it adds the bounds and the measure of a [simple counter](#infer-bounds-and-progress-for-an-integer-scan), as in `do { i++; } while (i < n)`.
+
 ## Leave or skip an iteration with break and continue
 
-An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
+An unlabeled `break` or `continue` applies to the innermost `while`, `do`, counted `for` or `for...of` loop.
 
 ```text
 let found = -1;
@@ -140,13 +172,13 @@ A `continue` must preserve every invariant, including inferred bounds, and stric
 
 **Limits.**
 
-- A `continue` in a `while` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
+- A `continue` in a `while` or `do` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
 - A `break` in a [`switch`](../supported/statements.md#switch) leaves only the `switch`.
 - Labeled statements and jumps out of callbacks are rejected.
 
 ## Update the counter in the condition
 
-A `while` condition can start with `++i`, `--i`, `i++` or `i--` on a numeric `let` local or parameter.
+The condition of a `while` or `do` loop can start with `++i`, `--i`, `i++` or `i--` on a numeric `let` local or parameter.
 
 ```js
 /**
@@ -213,7 +245,7 @@ export function positives(xs) {
 
 ## Call a function in the condition
 
-The condition of a `while` or `for` loop can call a checked function, a trusted function or a library function such as `Math.random()`.
+The condition of a `while`, `do` or `for` loop can call a checked function, a trusted function or a library function such as `Math.random()`.
 
 ```ts
 /** @ensures result === s.length */
