@@ -887,7 +887,23 @@ export function arrayType(
   checker: ts.TypeChecker,
 ): { type: ts.TypeNode; element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
-  const plain = (node: ts.TypeNode): ts.TypeNode => (ts.isParenthesizedTypeNode(node) ? plain(node.type) : node);
+  const plain = (node: ts.TypeNode): ts.TypeNode => {
+    if (ts.isParenthesizedTypeNode(node)) return plain(node.type);
+    // Keep the written scalar annotation (including numeric ranges) beside null or undefined.
+    if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
+      const type = checker.getTypeFromTypeNode(node);
+      if (
+        type.isUnion() &&
+        checker.getNonNullableType(type).flags &
+          (ts.TypeFlags.Number | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean | ts.TypeFlags.String)
+      ) {
+        const nil = nilOf(type);
+        const alias = (nil.null || nil.undefined) && aliased(node, checker);
+        if (alias) return plain(alias);
+      }
+    }
+    return node;
+  };
   if (ts.isParenthesizedTypeNode(type)) return arrayType(type.type, checker);
   const frozen = (inner: ts.TypeNode) => {
     const array = arrayType(inner, checker);
