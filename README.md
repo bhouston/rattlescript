@@ -166,4 +166,4 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 | [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                 | [API guide](https://verifyscript.org/docs/api)       |
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                         | [Editor setup](https://verifyscript.org/docs/editor) |
 
-Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](ARCHITECTURE.md) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.
+Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](packages/docs/docs/internals/index.md) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.

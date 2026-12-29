@@ -46,7 +46,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 
 ## Reducing what must be trusted
 
-The translator, Z3, the JavaScript emitter and the runtime are [trusted](ARCHITECTURE.md#what-is-trusted). Work in this direction includes comparing more emitted code with the intermediate representation, extending independently checked proofs beyond linear arithmetic, and documenting which lowering steps still need a correctness argument.
+The translator, Z3, the JavaScript emitter and the runtime are [trusted](packages/docs/docs/internals/pipeline.md#where-a-mistake-can-cause-a-false-proof). Work in this direction includes comparing more emitted code with the intermediate representation, extending independently checked proofs beyond linear arithmetic, and documenting which lowering steps still need a correctness argument.
 
 ## Open research
 
