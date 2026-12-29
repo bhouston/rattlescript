@@ -244,7 +244,7 @@ function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferr
 /**
  * Adds the linear relations between the counter and the other integers that step by a constant, as in
  * `s - s0 === 3 * (i - i0)`, where `s0` and `i0` are the values before the loop. `found` is the guard that
- * `inferLoop` knows, if any. Numbers that are not integers get no relation, because their sums are rounded.
+ * `inferLoop` knows, if any. For a rounded sum only the direction of change is guessed.
  */
 export function linear(
   found: Inferred | undefined,
@@ -345,6 +345,24 @@ export function linear(
       entry.push({ name: of, of: name });
       if (low === high) relations.push(bin('===', scale, times(low, distance)));
       else relations.push(bin('&&', bin('<=', times(low, distance), scale), bin('<=', scale, times(high, distance))));
+    }
+    // A rounded addition can leave a value unchanged. Try only the weak
+    // ordering against the value on entry, checked on every path as usual.
+    const ordered = new Set<string>();
+    for (const s of statements(body)) {
+      if (relations.length >= maxRelations) break;
+      if (s.kind !== 'assign' || scope.get(s.name) !== 'float64' || ordered.has(s.name)) continue;
+      const e = s.expr;
+      if (e.kind !== 'binary' || (e.op !== '+' && e.op !== '-') || e.left.kind !== 'var' || e.left.name !== s.name)
+        continue;
+      const right = e.right.kind === 'convert' && e.right.target === 'float64' ? e.right.operand : e.right;
+      if (right.kind !== 'literal' || typeof right.value !== 'number' || !Number.isFinite(right.value)) continue;
+      const amount = e.op === '+' ? right.value : -right.value;
+      if (!amount) continue;
+      const of = `${start}:${s.name}`;
+      ordered.add(s.name);
+      entry.push({ name: of, of: s.name });
+      relations.push(bin(amount > 0 ? '>=' : '<=', ref(s.name), ref(of)));
     }
   }
   const from = loop.start || guesses.length > loop.guesses.length;

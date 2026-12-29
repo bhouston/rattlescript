@@ -3202,16 +3202,20 @@ class Execution {
               fp.constant(counter.z) === undefined &&
               !this.checked(limit.z);
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
-            const unit = fp.unitImplies(e.op, a, b);
+            const sufficient =
+              fp.unitImplies(e.op, a, b) ??
+              (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
+                ? fp.stepImplies(e.op, a.z, b.z)
+                : undefined);
             // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
             // the solver would find that out only from the rounded sum.
             const ordered = /^[<>]/.test(e.op) ? [a, b].filter((x) => x.nonnegativeOrNaN && x.nanCondition) : [];
             const test = ordered.reduce(
               (all, x) => all.and(fp.classify('isNaN', x).not()),
-              unit ? unit.or(rounded) : rounded,
+              sufficient ? sufficient.or(rounded) : rounded,
             );
             if (e.op === '===' || e.op === 'is') this.equalities.push({ op: e.op, left: a.z, right: b.z, test });
-            if (unit) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
+            if (sufficient) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
             // In the safe-integer case use the same projection as a later
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {

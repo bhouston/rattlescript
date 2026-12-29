@@ -207,6 +207,31 @@ export function magnifies(scaled: FP, input: FP): boolean {
   return false;
 }
 
+// Adding a finite positive value can round back to x but cannot decrease
+// x. The opposite ordering holds for a negative step. The premise excludes
+// NaN and the step excludes cancellation of opposite infinities.
+export function stepImplies(op: string, sum: FP, bound: FP): Bool | undefined {
+  if (op !== '>=' && op !== '<=') return;
+  const before = (value: FP): FP | undefined => {
+    if (!value.ctx.isApp(value)) return;
+    const method = value.decl().kind();
+    if (method !== Op.Z3_OP_FPA_ADD && method !== Op.Z3_OP_FPA_SUB) return;
+    const step = constant(value.arg(2) as FP);
+    if (step === undefined || !Number.isFinite(step)) return;
+    const amount = method === Op.Z3_OP_FPA_ADD ? step : -step;
+    if (op === '>=' ? amount >= 0 : amount <= 0) return value.arg(1) as FP;
+  };
+  // A conditional step may instead leave the accumulator unchanged.
+  const choice = arms(sum);
+  let x: FP | undefined;
+  if (choice) {
+    const [, yes, no] = choice;
+    if (before(yes)?.eqIdentity(no)) x = no;
+    else if (before(no)?.eqIdentity(yes)) x = yes;
+  } else x = before(sum);
+  if (x) return op === '>=' ? x.ge(bound) : x.le(bound);
+}
+
 // Bound constant * unit and later operations with constants. The product can
 // round up to the constant itself, as 5e-324 * (1 - 2^-53) does, so evaluate
 // the rounded operations at the corners of the input range. The largest double

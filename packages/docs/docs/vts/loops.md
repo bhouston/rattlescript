@@ -198,7 +198,7 @@ export function triple(n: bigint): bigint {
 }
 ```
 
-The relation `-(s - 0n) === 3n * (i - n)` and the bound `0n <= i` give `s === 3n * n` when the loop ends with `i === 0n`. With `s = s + 2n` the relation still holds for the step of two, and the postcondition fails. Relations are guessed only for `bigint` and for safe integers such as `int`. A plain `number` gets none, because a sum of binary64 values is rounded. A local with two writes, a write in a branch or in an inner loop, or a step that changes, as in `s += i`, gets none either, so such a loop needs an explicit invariant.
+The relation `-(s - 0n) === 3n * (i - n)` and the bound `0n <= i` give `s === 3n * n` when the loop ends with `i === 0n`. With `s = s + 2n` the relation still holds for the step of two, and the postcondition fails. Exact sums are guessed only for `bigint` and for safe integers such as `int`. With an integer counter and a plain `number` accumulator, a literal step such as `s += 0.1` suggests `s >= s0`, where `s0` is the value on entry. A rounded sum can equal its previous value even when the step is positive. The verifier drops this guess if the accumulator can start at NaN or a branch can violate the bound.
 
 The exact value of a sum of array elements needs a recursive specification, which VerifyScript cannot guess. Use [`reduce` with an invariant](collections.md#fold-an-array-with-reduce) or write the loop invariant. Apart from `count === r.length`, these guesses are only made for loops that have no explicit `invariant`. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 
