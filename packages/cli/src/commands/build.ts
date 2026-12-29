@@ -14,10 +14,10 @@ function testFile(outputs: Awaited<ReturnType<typeof compile>>['outputs'], outDi
     return [
       `import * as source${i} from ${JSON.stringify('./' + module)};`,
       ...trustedTests.map(
-        ({ name: exposed, guard, samples }) =>
+        ({ name: exposed, guard, samples, fresh }) =>
           `exercise(${JSON.stringify(name + '.' + exposed)}, source${i}[${JSON.stringify(exposed)}], ${guard}, [
     ${samples.map((values) => `[${values.map((v) => '() => (' + v + ')').join(', ')}]`).join(',\n    ')}
-  ]);`,
+  ], ${!!fresh});`,
       ),
     ];
   });
@@ -26,7 +26,7 @@ function testFile(outputs: Awaited<ReturnType<typeof compile>>['outputs'], outDi
 import { inspect } from 'node:util';
 
 // Try each edge on its own and in pairs or larger combinations.
-function exercise(name, fn, check, domains) {
+function exercise(name, fn, check, domains, fresh) {
   test(name, t => {
     const tried = new Set();
     let calls = 0;
@@ -41,7 +41,26 @@ function exercise(name, fn, check, domains) {
         throw error;
       }
       calls++;
-      try { fn(...args); }
+      try {
+        if (!fresh) {
+          fn(...args);
+          return;
+        }
+        const returned = new Set();
+        const inputs = args.map(arg => typeof arg !== 'function' ? arg : (...values) => {
+          const value = arg(...values);
+          returned.add(value);
+          return value;
+        });
+        const first = fn(...inputs);
+        const second = fn(...inputs);
+        for (const result of [first, second]) {
+          Date.prototype.getTime.call(result);
+          if (args.includes(result)) throw new Error('@fresh returned an argument');
+          if (returned.has(result)) throw new Error('@fresh returned a callback result');
+        }
+        if (first === second) throw new Error('@fresh reused the same result');
+      }
       catch (error) {
         t.diagnostic(name + ' with ' + inspect(args));
         throw error;
