@@ -30,6 +30,7 @@ import {
   presenceOf,
   sortParts,
   sourceNames,
+  unionOf,
   withIndexes,
 } from './ir.js';
 import { isPair } from './records.js';
@@ -275,6 +276,9 @@ export interface Problem {
   /** Calls that can enter a catch or finally block for lack of stack. */
   guardedCalls: { dateSetter: string; literalArguments: boolean; loc: Location; interrupted: Bool }[];
 }
+
+/** The name of an array in a counterexample. An array in a union with scalars has the name of its parameter. */
+const shownArray = (name: string) => unionOf(arrayName(name)) ?? arrayName(name);
 
 // Entry values and possible aliases take part in models like parameters.
 function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
@@ -977,7 +981,7 @@ export class Answering {
                   : [
                       [
                         problem.arrays.has(name)
-                          ? arrayName(name) +
+                          ? shownArray(name) +
                             (set || fn.records?.some((r) => r.map && r.name === arrayName(name)) ? '.size' : '.length')
                           : isCollection(sort)
                             ? name + '.size'
@@ -1012,15 +1016,18 @@ export class Answering {
             }
             // An array that is missing has no elements. One that is there shows them, so it needs no other line.
             const without = new Set<string>();
-            for (const { name, sort } of fn.params) {
+            for (const { name, sort, when } of fn.params) {
               const array = arrayName(name);
               const nil = isArray(sort) ? counterexample[presenceOf(array)] : undefined;
-              if (nil === 'null' || nil === 'undefined') without.add(array);
+              // Another value of a union with an array is shown under the name of the parameter already.
+              const other = when?.sort === 'unknown' && !!nil && !shows(when, nil);
+              if (nil === 'null' || nil === 'undefined' || other) without.add(array);
             }
             for (const array of without) {
-              counterexample[array] = counterexample[presenceOf(array)]!;
-              delete counterexample[array + '.length'];
-              delete counterexample[array + '.size'];
+              const name = shownArray(array);
+              counterexample[name] = counterexample[presenceOf(array)]!;
+              delete counterexample[name + '.length'];
+              delete counterexample[name + '.size'];
             }
             for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)
@@ -1057,7 +1064,8 @@ export class Answering {
               }
               if (length <= CELLS) {
                 const values = [...cells].map(cell);
-                const [root, path] = name.split('[].') as [string, string?];
+                const [own, path] = name.split('[].') as [string, string?];
+                const root = shownArray(own);
                 // Each field of an array of records is an array of its own.
                 if (path && !records.has(root))
                   records.set(
@@ -1083,8 +1091,8 @@ export class Answering {
                 continue;
               }
               for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
-                counterexample[elementName(name, String(k))] = cell(k);
-              if (cells.size > CELLS) counterexample[elementName(name, '…')] = '…';
+                counterexample[elementName(unionOf(name) ?? name, String(k))] = cell(k);
+              if (cells.size > CELLS) counterexample[elementName(unionOf(name) ?? name, '…')] = '…';
             }
             // Elements are different objects unless a line says otherwise.
             type Element = (typeof objects)[number];
@@ -1134,7 +1142,7 @@ export class Answering {
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(
               (array) =>
-                !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
+                !problem.inputs.has(array) || !Object.hasOwn(counterexample, shownArray(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
             const witness =
@@ -1160,7 +1168,7 @@ export class Answering {
             let left: number = resourceLimits.simplest;
             const deadline = performance.now() + Math.min(timeoutMs, simplerTimeoutMs);
             const arrays = [...problem.inputs];
-            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, arrayName(name)));
+            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, shownArray(name)));
             const long = (m: Model) => arrays.some(([array]) => !this.ctx.isTrue(m.eval(array.length.le(CELLS), true)));
             const irrelevant = await this.irrelevant(violation);
             const { model, special } = await simplestModel(

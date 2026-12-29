@@ -14,6 +14,7 @@ import {
   holdsArray,
   inputsOf,
   objectLeaves,
+  arrayUnion,
   whenThere,
   classFieldTypes,
   packageRecord,
@@ -271,6 +272,7 @@ import {
   isMixed,
   isNullable,
   presenceOf,
+  arrayIn,
   nullable,
   sortParts,
   statements,
@@ -456,6 +458,9 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
     return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isConditionalExpression(parent))
+    return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
+  if (ts.isTypeOfExpression(parent)) return true;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -900,7 +905,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         sort: 'float64',
         expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
       };
-    const name = lowering.irName(node);
+    const name = lowering.unionArray(node) ? lowering.nameOf(node) : lowering.irName(node);
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
@@ -2703,7 +2708,10 @@ export function lower(
           const type = presentType(written, checker);
           return (
             !!arraySort(type, checker, float64Policy, plain) ||
-            (!!plain && !!elementsShape(type, checker, float64Policy))
+            (!!plain && !!elementsShape(type, checker, float64Policy)) ||
+            (!!plain &&
+              !!written &&
+              !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
         const general = numericDefaults(
@@ -2937,6 +2945,29 @@ export function lower(
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
+            const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);
+            if (either) {
+              const what = 'A parameter that can be a scalar or an array';
+              firstOrder(param, 'Parameters that can be a scalar or an array');
+              if (param.initializer)
+                fail(param, what + ' cannot have a default. Compare it with undefined in the body');
+              if (isAsync(node))
+                fail(
+                  param,
+                  what + ' is unsupported in an async function, which can wait while other code changes the array',
+                );
+              if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
+              const symbol = checker.getSymbolAtLocation(param.name);
+              assignments(node, (name) => {
+                if (checker.getSymbolAtLocation(name) === symbol && name !== param.name)
+                  fail(name, what + ' cannot be assigned. Store the new value in a local');
+              });
+              params.push(
+                { name: id, sort: 'unknown', refinement: either.kinds },
+                { name: arrayIn(id), sort: either.sort, when: whenThere(id, 'unknown') },
+              );
+              continue;
+            }
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);
             const annotated = rangedInput?.sort ?? optionalSort ?? parameterSort(param, checker, general, true);
             if (omitted && !optionalSort && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);

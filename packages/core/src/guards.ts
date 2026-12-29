@@ -17,6 +17,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  unionOf,
   type Diagnostic,
   type Expr,
   type Fn,
@@ -571,6 +572,10 @@ export function guardExports(
           : checked;
         const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
         return nil ? unlessMissing(p.name, nil, found) : found;
+      }),
+      ...fn.params.flatMap((p) => {
+        const name = unionOf(p.name);
+        return name ? [`if (globalThis.Array.isArray(${name})) {`, ...sortChecks(name, p.sort, argument), '}'] : [];
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
       // The checks of a default are those of the type of its parameter, which are above.

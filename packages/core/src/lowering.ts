@@ -26,9 +26,10 @@ import {
   isGeneric,
   isNullable,
   presenceOf,
+  arrayIn,
   sortParts,
 } from './ir.js';
-import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
+import type { Expr, Location, Fn, Nullable, Param, Presence, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -415,7 +416,7 @@ export class Lowering {
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
-  readonly optionalArrays = new Map<string, Nullable>();
+  readonly optionalArrays = new Map<string, Presence>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
   /** Those that the code being lowered reads without a proof so far. */
@@ -503,7 +504,7 @@ export class Lowering {
     }
     for (const { name, when } of this.fn.params) {
       const array = arrayName(name);
-      if (when?.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
+      if (when?.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Presence);
     }
   }
 
@@ -714,7 +715,19 @@ export class Lowering {
 
   /** The IR name of a name that the code reads. */
   irName(id: ts.Expression) {
-    return this.reads(this.nameOf(id));
+    return this.reads(this.unionArray(id) ?? this.nameOf(id));
+  }
+
+  /**
+   * The array that a parameter such as `x: string | readonly string[]` stands for where TypeScript has excluded the other
+   * values. The type only selects this reading. `reads` obliges the value to be the array.
+   */
+  unionArray(node: ts.Expression): string | undefined {
+    const id = plainName(node);
+    const symbol = this.optionalArrays.size && ts.isIdentifier(id) && valueSymbol(id, this.checker);
+    const name = symbol && this.names.get(symbol);
+    if (!name || !this.optionalArrays.has(arrayIn(name))) return;
+    return this.checker.isArrayType(this.checker.getTypeAtLocation(id)) ? arrayIn(name) : undefined;
   }
 
   /** The same for a look at what the name stands for, which reads nothing. */
@@ -805,7 +818,7 @@ export class Lowering {
   /** Whether there is an array that can be null or undefined. */
   isThere(name: string, loc: Location): Expr {
     const { sort, expr } = this.presence(name, loc);
-    return present(whenThere(name, sort as Nullable), expr);
+    return present(whenThere(name, sort as Presence), expr);
   }
 
   /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
