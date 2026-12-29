@@ -401,6 +401,7 @@ export function leave(a: Whole): void { set(a); }`;
   const narrow = await verify([save(passed('Half', '0.5'))]);
   expect(narrow.verified).toEqual(['set']);
   expect(messages(narrow).join('\n')).toContain('The field v is int here and number in another object that can change');
+  expect(messages(narrow).join('\n')).toContain('parameter a of set');
   expect((await verify([save(passed('Whole', '2'))])).verified).toEqual(['set', 'leave']);
   const [a, b] = [{ v: 1 }, { v: 1 }];
   (await load(passed('Half', '0.5'))).leave(a);
@@ -818,4 +819,135 @@ export function change(bag:{ length: bigint[] }):void {
   ]);
   expect(report.verified).toEqual([]);
   expect(messages(report).join()).toContain('field named length');
+});
+
+test('a loop in a callee changes only the parameter it writes and its aliases', async () => {
+  const source =
+    account +
+    `
+/** @requires n >= 0
+ * @ensures a.value === old(a.value) + BigInt(n) */
+export function raise(a: Account, n: int): void {
+  const start = a.value;
+  let i: int = 0;
+  /** @invariant 0 <= i && i <= n && a.value === start + BigInt(i)
+   * @decreases n - i */
+  while(i<n) { a.value++; i++; }
+}
+/** @requires n >= 0 && a !== b
+ * @ensures b.value === old(b.value) */
+export function apart(a: Account,b: Account,n:int): void { raise(a,n); }
+/** @requires n >= 0
+ * @ensures b.value === old(b.value) */
+export function alias(a: Account,b: Account,n:int): void { raise(a,n); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified, messages(report).join()).toEqual(['inc', 'raise', 'apart']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const indirect = await verify([save(source.replace('a.value++; i++;', 'inc(a); i++;'))]);
+  expect(indirect.verified).not.toContain('apart');
+  expect(indirect.diagnostics[0]?.hint).toContain('in a loop invariant');
+  const calls = await load(source);
+  const a = { value: 0n },
+    b = { value: 0n };
+  calls.apart(a, b, 2);
+  expect(b.value).toBe(0n);
+  calls.alias(b, b, 2);
+  expect(b.value).toBe(2n);
+});
+test.each(['[a.value] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
+  'suggests direct field writes for %s without a prior write',
+  async (body) => {
+    const source =
+      account +
+      `/** @ensures true */
+export function change(a:Account):void { ${body} }`;
+    const report = await verify([save(source)]);
+    expect(report.verified).toEqual(['inc']);
+    expect(messages(report)).toEqual(['Write each field of the object separately, as in a.x = v']);
+  },
+);
+
+test('two unrelated object types can overlap through the same parameter value', async () => {
+  const source = `
+type Left = { balance:bigint; owner:string };
+type Right = { balance:bigint; open:boolean };
+/** @ensures b.balance === old(b.balance) */
+export function same(a:Left,b:Right): void { a.balance++; }`;
+  const report = await verify([save(source)]);
+  expect(report.diagnostics[0]?.hint, messages(report).join()).toContain('@requires !Object.is(a, b)');
+  const guarded = source.replace('/** @ensures', '/** @requires !Object.is(a, b)\n * @ensures');
+  const checked = await verify([save(guarded)]);
+  expect(checked.verified, messages(checked).join()).toEqual(['same']);
+  const shared = { balance: 1n, owner: 'A', open: true };
+  (await load(source)).same(shared, shared);
+  expect(shared.balance).toBe(2n);
+});
+
+test.each([
+  [
+    'a nested writer',
+    'function f(a: Account) { function change(b: Account) { b.value++; } change(a); }',
+    'to the top level',
+  ],
+  [
+    'a union field',
+    "function f(a: { value: bigint; item: {kind:'a',x:string} | {kind:'b',y:boolean} }) { a.value++; return a.item.kind; }",
+    'Pass the tag and the scalar fields',
+  ],
+  [
+    'an index signature',
+    'function f(a: {value: bigint; bag:{[key:string]:bigint}}) { a.value++; return a.bag["x"]; }',
+    'Declare each field by name',
+  ],
+  [
+    'a callee default',
+    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=0n) { return a.value+n; }',
+    'Name each parameter and pass it explicitly',
+  ],
+])('gives guidance for %s', async (_, body, message) => {
+  const report = await verify([save(account + '/** @ensures true */\nexport ' + body)]);
+  expect(report.verified).not.toContain('f');
+  expect(messages(report).join()).toContain(message);
+});
+
+test.each([
+  ['a call with a parameter of the same name', 'inc(b);'],
+  ['an object in a field', 'holder.child.value++;'],
+  ['another direct parameter', 'b.value++;'],
+])('a loop can also change another object through %s', async (_, change) => {
+  const source =
+    account +
+    `
+/** @requires n > 0 && a !== b && holder.child === b
+ * @ensures b.value === old(b.value) */
+export function wrong(a: Account,b: Account,holder:{child:Account},n:int):void {
+  let i:int = 0;
+  /** @invariant 0 <= i && i <= n
+   * @decreases n - i */
+  while(i<n) { a.value++; ${change} i++; }
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['inc']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const b = { value: 1n };
+  (await load(source)).wrong({ value: 0n }, b, { child: b }, 2);
+  expect(b.value).toBe(3n);
+});
+
+test('an identity test handles overlap and cannot call a replacement for Object.is', async () => {
+  const source = `type A = { x:bigint; y:boolean };
+type B = { x:bigint; z:string };
+/** @ensures b.x === old(b.x) */
+export function handle(a:A,b:B):void { if(!Object.is(a,b)) a.x++; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['handle'], diagnostics: [] });
+  const shared = { x: 1n, y: false, z: 'a' };
+  (await load(source)).handle(shared, shared);
+  expect(shared.x).toBe(1n);
+  for (const replacement of [
+    'const Object = {is: (_a:unknown,_b:unknown):boolean=>false};',
+    'Object.is = () => false;',
+  ]) {
+    const report = await verify([save(replacement + '\n' + source)]);
+    expect(report.verified, messages(report).join()).not.toContain('handle');
+  }
 });

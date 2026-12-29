@@ -751,6 +751,8 @@ class Execution {
   readonly refuted = new Map<Expr, Loop>();
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
+  /** Field names for which a loop lost track of the owners. Only for failure hints. */
+  private readonly loopFields = new Set<string>();
   private invariants: NonNullable<Fn['invariants']> = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
@@ -3921,14 +3923,39 @@ class Execution {
     }
     // What an iteration starts with, for counterexamples.
     const start: [string, AnyTerm][] = [];
-    // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
-    const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
-    const waits = [...this.running([stmt])].some((s) => s.kind === 'wait' && s.heap);
+    // A call can bind an object parameter of the same name to another object. At
+    // a wait even a field with no write can change. Forget the whole field in
+    // both cases, or when a write can target a different object each iteration.
+    const runningLoop = [...this.running([stmt])];
+    const writes = runningLoop.filter((s) => s.kind === 'write');
+    const waits = runningLoop.some((s) => s.kind === 'wait' && s.heap);
+    const direct =
+      !waits &&
+      writes.some((s) => s.objectParameter) &&
+      !dependencies({ requires: [], ensures: [], body: [stmt] }).size;
     for (const field of this.heap?.fields ?? []) {
-      if (!waits && !written.has(field.name)) continue;
+      const stores = writes.filter((s) => s.field === field.name);
+      if (!waits && !stores.length) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
-      env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
+      const key = '.' + field.name;
+      const previous = env.get(key) as FieldMap;
+      const arbitrary = this.heap!.arbitrary(field, start, previous);
+      if (direct && field.sort !== 'object' && !field.keys) {
+        const owners = [...new Set(stores.map((s) => s.objectParameter))].map((name) =>
+          name && !modified.has(name) ? env.get(name) : undefined,
+        );
+        if (owners.every((owner): owner is ObjectTerm => owner?.sort === 'object')) {
+          // Use ordinary heap stores, so even an alias which is not written
+          // through directly gets the same unknown value as its owner.
+          let changed = previous;
+          for (const owner of owners) changed = this.heap!.write(changed, owner, arbitrary.read(owner));
+          env.set(key, changed);
+          continue;
+        }
+      }
+      if (!waits && !isHidden(field.name)) this.loopFields.add(field.name);
+      env.set(key, arbitrary);
     }
     path = this.forget(modified, env, path, body);
     for (const name of modified) {
@@ -4829,8 +4856,15 @@ class Execution {
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.clause(post.expr, scope, exit.path));
         const test = predicate(value, post.expr.loc);
+        const forgotten =
+          this.loopFields.size &&
+          !fn.params.some((p) => p.name === 'this') &&
+          fieldsRead(post.expr).find((field) => this.loopFields.has(field));
         this.queries.push({
           loc: post.expr.loc,
+          ...(forgotten && {
+            hint: `A loop can change ${forgotten} through another reference. State what stays unchanged in a loop invariant, or compute the new value in a helper and assign it after the loop`,
+          }),
           coverage: post.refinement ? undefined : this.coverage('ensures', post.expr.loc, exit.path, cases.length),
           kind: post.refinement || post.message ? undefined : 'postcondition',
           message:
