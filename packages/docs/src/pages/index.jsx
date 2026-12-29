@@ -132,6 +132,20 @@ const comparison = [
   ],
 ];
 
+// One remaining limitation for each partial VerifyScript rating.
+const openIssues = {
+  'Proofs checked without the solver': [503, 'Rounded arithmetic'],
+  'Infers loop invariants': [997, 'Exact array sums'],
+  'Reads Zod and Effect 3 schemas': [1392, 'Nullable records in arrays'],
+  'Handwritten lemmas': [993, 'Lemmas in methods'],
+  'null and undefined': [1390, 'Array element aliases'],
+  'Arrays of objects': [598, 'Nested array reads'],
+  'Generic functions': [1391, 'Optional fields'],
+  'Closures and function parameters': [491, 'Writes to captured variables'],
+  Classes: [782, 'Trusted methods'],
+  await: [1397, 'Local promises'],
+};
+
 const verifiedExamples = {
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
   'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
@@ -310,6 +324,14 @@ export default function Home() {
                               {verifiedExamples[capability][0]}
                             </Link>
                           )}
+                          {i === 0 && cell === 'Partial' && (
+                            <a
+                              className={styles.exampleLink}
+                              href={`https://github.com/bhouston/verifyscript/issues/${openIssues[capability][0]}`}
+                            >
+                              {openIssues[capability][1]} #{openIssues[capability][0]}
+                            </a>
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -321,7 +343,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source.
+            and source. Each partial VerifyScript rating links to an open issue with an example of what is missing.
           </p>
           <p>
             Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}

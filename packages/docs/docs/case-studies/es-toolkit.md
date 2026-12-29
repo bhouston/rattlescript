@@ -61,4 +61,4 @@ yarn verify
 
 ## Limits to further coverage
 
-The check flags 23 calls where unchecked code must meet a precondition. Generalizing the checks to more collection helpers requires support for [callbacks and closures](https://github.com/bhouston/verifyscript/issues/491).
+The check flags 23 calls where unchecked code must meet a precondition. The `every` contract assumes a pure predicate. A [callback that changes a captured variable](https://github.com/bhouston/verifyscript/issues/491), such as a counter of visited entries, falls outside that model.
