@@ -71,11 +71,11 @@ JSDoc contracts are comments. They need no imports, add no runtime cost, and `vs
 - Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@verifyscript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) for the invariants of loops and of `reduce`, and for assertions.
 - `vsc build` compiles `.vts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](vts/publishing.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
 
-As a development dependency it is not small. A fresh install took about 70 MB, mostly Z3 and TypeScript.
+A fresh development install took about 70 MB, mostly for the solver and TypeScript.
 
 ## Does my code leave my machine?
 
-No. Z3 runs locally as WebAssembly. `vsc check` does not execute your code or contact a server.
+No. Verification runs locally. `vsc check` does not execute your code or contact a server.
 
 ## Isn't writing the contract as hard as writing the code?
 
@@ -87,7 +87,7 @@ It can be. A contract is short enough for a person to review, and a counterexamp
 
 ## Is it ready for production?
 
-It is experimental. The checked subset, diagnostics and API may change. JSDoc contracts are low risk to try, because removing them means deleting a comment. Do not make a verified result your only evidence for anything that matters.
+Start with small functions that have clear contracts, and keep regression tests for the behavior your application depends on. Pin the VerifyScript version in CI because language support, diagnostics and the API can change.
 
 ## Why not Dafny?
 

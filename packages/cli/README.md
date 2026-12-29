@@ -67,7 +67,7 @@ $ vsc checkout.js
 1 verified, 0 diagnostics
 ```
 
-VerifyScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the Z3 solver locally. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 ## Commands
 

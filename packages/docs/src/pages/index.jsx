@@ -122,9 +122,9 @@ export default function Home() {
               <em>Get an input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
-              Inspired by <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>, VerifyScript brings{' '}
-              <Link to="/docs/formal-verification">formal verification</Link> to JavaScript and TypeScript through
-              familiar JSDoc comments.
+              VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
+              JavaScript and TypeScript inspired by{' '}
+              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>.
             </p>
             <CodeBlock language="bash" className={styles.install}>
               npm install -g verifyscript
@@ -138,9 +138,7 @@ export default function Home() {
               </Link>
             </div>
             <p className={styles.status}>
-              Experimental. Works best on small functions such as price calculations, array lookups and geometry.{' '}
-              <Link to="/docs/supported">Check which language features are supported.</Link> Runs locally with the Z3
-              solver.
+              VerifyScript checks your code locally. <Link to="/docs/supported">See supported language features</Link>.
             </p>
           </div>
           <div className={styles.demo}>
@@ -250,8 +248,9 @@ export default function Home() {
               outside input yourself.
             </li>
             <li>
-              <strong>It does not verify itself.</strong> You trust the translator, Z3, the JavaScript emitter and the
-              runtime. <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
+              <strong>It does not verify itself.</strong> You trust the translator, the solver, the JavaScript emitter
+              and the runtime.{' '}
+              <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
             </li>
           </ul>
         </section>

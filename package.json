@@ -1,7 +1,7 @@
 {
   "name": "@verifyscript/workspace",
   "private": true,
-  "description": "Experimental static contract verification for JSDoc, VerifyScript and TypeScript with Z3",
+  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.",
   "license": "MIT",
   "repository": {
     "type": "git",

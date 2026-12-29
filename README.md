@@ -17,7 +17,7 @@
 
 # VerifyScript
 
-Inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle), VerifyScript brings contract verification to JavaScript and TypeScript. Write a contract in a JSDoc comment beside a function. VerifyScript looks for inputs that break it without running your code.
+VerifyScript is a JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). Write a contract beside a function and VerifyScript looks for inputs that break it without running your code.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [Documentation](https://verifyscript.org/) · [FAQ](https://verifyscript.org/docs/faq)
 
@@ -70,7 +70,7 @@ $ vsc checkout.js
 1 verified, 0 diagnostics
 ```
 
-VerifyScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
 
 You can also install it in a project and add it to the `package.json` scripts:
 

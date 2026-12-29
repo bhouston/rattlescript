@@ -1,7 +1,7 @@
 {
   "name": "@verifyscript/typescript-plugin",
   "version": "0.1.0",
-  "description": "Show failed VerifyScript contracts, with a counterexample, next to the code in VS Code, WebStorm and other editors that use the TypeScript language service. Experimental.",
+  "description": "Show failed VerifyScript contracts and counterexamples in editors that use the TypeScript language service.",
   "keywords": [
     "contracts",
     "counterexample",

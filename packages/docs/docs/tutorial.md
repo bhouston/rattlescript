@@ -16,7 +16,7 @@ npm pkg set type=module
 npm install -g verifyscript
 ```
 
-The [Z3](https://github.com/Z3Prover/z3) solver is installed with it and runs on your machine.
+The CLI includes everything you need to check contracts locally.
 
 ## 2. Write a contract
 

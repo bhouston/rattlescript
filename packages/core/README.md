@@ -79,7 +79,7 @@ export function amountDue(price, coupon, credit) {
 - `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.
 - Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@verifyscript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
 
-VerifyScript is **experimental** and covers a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). It runs the Z3 solver locally and needs Node.js 22.12 or later.
+VerifyScript checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported) locally on Node.js 22.12 or later.
 
 ## What "verified" means
 

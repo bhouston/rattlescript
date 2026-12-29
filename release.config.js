@@ -14,7 +14,7 @@ export default {
       '@semantic-release/commit-analyzer',
       {
         preset: 'conventionalcommits',
-        // While experimental, every release is a patch: 0.0.10, 0.0.11 and so on.
+        // Current policy increments the patch version for every release, e.g. 0.0.10, 0.0.11 and so on.
         // Remove these rules to let features and breaking changes raise the version.
         releaseRules: [
           { breaking: true, release: 'patch' },

@@ -15,7 +15,7 @@ function codeTheme(dark) {
 const url = 'https://verifyscript.org';
 const title = 'VerifyScript';
 const description =
-  'Write contracts in JSDoc and check them locally with VerifyScript. Find inputs that break JavaScript and TypeScript functions and turn them into regression tests.';
+  "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.";
 const socialCardAlt =
   'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.';
 

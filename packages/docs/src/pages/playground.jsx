@@ -327,8 +327,8 @@ export default function Playground() {
               <span className={styles.note}>Ctrl+Enter or ⌘+Enter to check</span>
             </div>
             <p className={styles.note}>
-              This runs the VerifyScript verifier and the Z3 solver in your browser. Your code stays here: it is not
-              uploaded, and it is analyzed without being run. The first check downloads about 11 MB.
+              VerifyScript checks your code in your browser without uploading or running it. The first check downloads
+              about 11 MB.
             </p>
             <p role="status" className={styles.note}>
               {notice}
@@ -373,8 +373,8 @@ export default function Playground() {
           </div>
         </div>
         <p className={styles.note}>
-          The playground checks one file with the default settings of <code>vsc check</code>. VerifyScript is
-          experimental. Read <Link to="/docs/verification">what a passing check means</Link> before relying on it.{' '}
+          The playground checks one file with the default settings of <code>vsc check</code>. Read{' '}
+          <Link to="/docs/verification">what a passing check means</Link> before relying on it.{' '}
           <a href={base + 'licenses.txt'}>Third-party licenses</a>
         </p>
       </main>

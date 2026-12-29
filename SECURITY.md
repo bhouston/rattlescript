@@ -6,7 +6,7 @@ Please report vulnerabilities privately through [GitHub security advisories](htt
 
 Examples are code execution or file access caused by running `vsc check` or `vsc build` on an untrusted source file. Run `vsc replay`, `vsc explore-aliases` and `vsc explore-numerics` only on trusted code. These commands execute project modules or fixtures and their dependencies with your permissions.
 
-Fixes go into the latest release. VerifyScript is experimental and older versions are not maintained.
+Fixes go into the latest release. Older versions are not maintained.
 
 ## Report a false "verified" result
 
