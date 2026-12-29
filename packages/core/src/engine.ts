@@ -4609,6 +4609,18 @@ class Execution {
         source: { kind: 'external', name: spec.name },
         assume: path.implies(result.z.eq(fp.fround(result.z))),
       });
+    if (
+      this.options.smallAngleTrigImplementation &&
+      abstractTrig &&
+      (method === 'sin' || method === 'cos') &&
+      result.sort === 'float64'
+    ) {
+      const x = env.get(spec.params[0].name) as fp.FloatTerm;
+      this.queries.push({
+        source: { kind: 'external', name: spec.name },
+        assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
+      });
+    }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });

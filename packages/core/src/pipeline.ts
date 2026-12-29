@@ -735,6 +735,14 @@ function describeProofs(
     const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
     const inputs = {
       ...item,
+      ...(config.smallAngleTrigImplementation &&
+        item.trusted.some(({ name }) => name === 'Math.sin' || name === 'Math.cos') && {
+          smallAngleTrig: {
+            implementation: config.smallAngleTrigImplementation,
+            maxAbsInput: 2 ** -10,
+            maxAbsError: 2 ** -52,
+          },
+        }),
       file: loc.file,
       line: loc.line,
       column: loc.column,
@@ -1422,6 +1430,9 @@ function validate(paths: string[], build: boolean, config: Options) {
     if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
+  const runtime = config.smallAngleTrigImplementation;
+  if (runtime !== undefined && (typeof runtime !== 'string' || !runtime.trim()))
+    throw new Error('Name the implementation that guarantees small-angle accuracy');
   const mode = config.numericMode ?? 'mixed';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const roots = paths.map((path) => resolve(path)).filter((path) => !declarationFile.test(path));
