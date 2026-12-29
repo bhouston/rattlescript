@@ -7,6 +7,12 @@ sidebar_label: Records
 
 This page shows how to return, pass and change records, and how to read the arrays, tags and keys in them, in [`.vts` modules](../vts.md) and in TypeScript or JavaScript files with JSDoc contracts, which follow the same rules.
 
+## Copy a record in a return statement
+
+A reducer can return `{ ...state, count }`. The new count replaces the old one. A later spread replaces earlier fields. Each spread must name a parameter with all the required scalar fields of the result. Optional fields, arrays and nested records are outside this rule.
+
+The proof assumes the copied fields are enumerable own data properties. Extra enumerable properties must also be data properties because copying can run a getter. Checked exports reject these spreads because they cannot guarantee this for extra fields.
+
 ## Verify a record result
 
 A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):

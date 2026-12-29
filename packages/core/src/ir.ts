@@ -683,6 +683,7 @@ export interface FunctionType {
 }
 
 export interface Fn {
+  spread?: Location;
   effectKey?: string;
   /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
   constrained?: true;
