@@ -442,7 +442,11 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['a new object', 'export function f(): void { inc({ value: 0n }); }', 'inc can change this object'],
   ['one of two objects', 'export function f(a: Account, b: Account, c: boolean): void { inc(c ? a : b); }', 'inc can'],
-  ['a write by key', "export function f(a: Account): void { const k = 'value'; a[k] = 1n; }", 'literal field name'],
+  [
+    'a write by key',
+    "export function f(a: Account): void { inc(a); const k = 'value'; a[k] = 1n; }",
+    'literal field name',
+  ],
   ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
   [
     'a write in an expression',
