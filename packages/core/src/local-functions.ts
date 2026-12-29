@@ -447,7 +447,21 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
       : target;
   // A pattern assigns to each name in it.
   const names = (target: ts.Node): boolean => outer(target) || !!ts.forEachChild(target, names);
-  checkBody(fn, body, (target) => names(base(target)));
+  checkBody(fn, body, (target) => {
+    const owner = base(target);
+    const binding = ts.isIdentifier(owner) && checker.getSymbolAtLocation(owner)?.valueDeclaration;
+    if (
+      (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+      binding &&
+      ts.isParameter(binding) &&
+      binding.parent === fn
+    )
+      fail(
+        target,
+        'Move a function that writes to an object parameter to the top level, or return the new value and assign it in the caller',
+      );
+    return names(owner);
+  });
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const params = fn.parameters.map((p, i): Param & { sort: Sort } => {
     const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);
@@ -619,7 +633,7 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
   const refuse = (): never =>
     fail(
       node,
-      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, without calls, fields and assignments`,
+      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, with no calls except Math.abs, Math.sign, Math.min and Math.max, and no fields or assignments`,
     );
   const each = (...parts: ts.Expression[]) => {
     for (const part of parts) onlyComputes(lowering, part, scope, own);
@@ -639,6 +653,19 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     if (own.has(name) || isScalar(scope.get(name))) return;
     const symbol = lowering.checker.getSymbolAtLocation(node);
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return;
+    return refuse();
+  }
+  // These exact intrinsics are deterministic for all numeric inputs, including
+  // NaN and signed zero. The usual math lowering still checks arity and types.
+  if (ts.isCallExpression(node) && !ts.isOptionalChain(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { expression, name } = node.expression;
+    if (
+      ts.isIdentifier(expression) &&
+      expression.text === 'Math' &&
+      builtIn(lowering.checker.getSymbolAtLocation(expression)?.valueDeclaration) &&
+      ['abs', 'sign', 'min', 'max'].includes(name.text)
+    )
+      return each(...node.arguments);
     return refuse();
   }
   if (ts.isParenthesizedExpression(node)) return each(node.expression);

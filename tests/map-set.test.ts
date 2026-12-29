@@ -354,7 +354,7 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
 }, 120_000);
 
 test.each([
-  ['parameter', "export function f(m: ReadonlyMap<string, T>): boolean { return m.has('a'); }"],
+  ['mutable parameter', "export function f(m: Map<string, T>): boolean { return m.has('a'); }"],
   ['nullable value', "export function f(): void { const m = new Map<string, T | null>(); m.set('a', 1); }"],
   ['declared local', "export function f(): void { const m: Map<string, T> = new Map(); m.set('a', 1); }"],
   ['key', "export function f(): void { const m = new Map<T, string>(); m.set(1, 'a'); }"],
@@ -373,11 +373,42 @@ test.each([
   }
 });
 
-test('a range is rejected in the JSDoc type of a Map', async () => {
+test('a range is checked in the JSDoc type of a readonly Map', async () => {
   const source = `/** @param {ReadonlyMap<string, uint8>} m
  * @returns {boolean} */
 export function f(m) { return m.has('a'); }`;
-  expect(await messages(source, 'js')).toEqual([expect.stringContaining('cannot have the range of uint8')]);
+  expect(await messages(source, 'js')).toEqual([]);
+});
+
+test.each([
+  ['ReadonlyMap<string, uint8>', "m.get('k') ?? 0", 'new Map<string, int>()', "m.set('k', V);"],
+  ['ReadonlySet<uint8>', 'm.has(256) ? 256 : 0', 'new Set<int>()', 'm.add(V);'],
+  ['ReadonlyMap<uint8, string>', 'm.has(256) ? 256 : 0', 'new Map<int, string>()', "m.set(V, 'v');"],
+])('checks the range of every entry passed to %s', async (type, read, made, add) => {
+  const source = (value: string) => `import type {uint8, int} from '@verifyscript/core';
+/** @ensures result >= 0 && result <= 255 */
+function read(m: ${type}): int { return ${read}; }
+export function f(): int { const m = ${made}; ${add.replace('V', value)} return read(m); }`;
+  expect((await check(source('255'), 'ts')).diagnostics).toEqual([]);
+  const bad = await check(source('256'), 'ts');
+  expect(bad.verified).not.toContain('f');
+  expect(bad.diagnostics[0]?.message).toContain('Precondition failed');
+});
+
+test('checked exports reject out-of-range map and set entries', async () => {
+  const file = write(
+    `import type {uint8, uint32} from '@verifyscript/core';
+export function has(m:ReadonlySet<uint32>, k:uint32):boolean { return m.has(k); }
+export function valid(m:ReadonlyMap<string,uint8>):boolean { return m.has('k'); }`,
+    'ts',
+  );
+  const result = await compile([file], { checkedExports: true });
+  expect(result.diagnostics).toEqual([]);
+  const { has, valid } = await execute(result.outputs[0]!.javascript);
+  expect(has(new Set([1]), 1)).toBe(true);
+  expect(valid(new Map([['k', 255]]))).toBe(true);
+  expect(() => has(new Set([-1]), 1)).toThrow();
+  expect(() => valid(new Map([['k', 256]]))).toThrow();
 });
 
 test('a loop can prove the size of its result, but adding two keys per step can exceed the bound', async () => {

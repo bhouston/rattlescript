@@ -456,3 +456,85 @@ test('sums a rising int counter from zero', async () => {
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('s += i; i++;', 'i++; s += i;'))).verified).toEqual([]);
 });
+
+test.each([
+  ['+= 0.1', '>=', '-= 0.1'],
+  ['-= 0.2', '<=', '+= 0.2'],
+])('a rounded sum with step %s keeps a weak bound against its start', async (step, order, wrong) => {
+  const source = `/** @param {int} n
+ * @param {number} x
+ * @returns {number}
+ * @requires n >= 0 && x >= 0
+ * @ensures result ${order} x */
+export function fn(n, x) {
+  /** @type {int} */
+  let i=n;
+  let s=x;
+  while (i>0) { s ${step}; i--; }
+  return s;
+}`;
+  const options = { isolated: true, numericMode: 'float64', queryResourceLimit: 100_000 } as const;
+  expect((await check(source, options)).verified).toEqual(['fn']);
+  const reversed = source.replace(step, wrong);
+  expect((await check(reversed, options)).verified).toEqual([]);
+  const value = evaluate(reversed, 'fn').fn(1, 1);
+  expect(order === '>=' ? value < 1 : value > 1).toBe(true);
+  const conditional = source.replace('s ' + step, 'if (i > 1) s ' + step);
+  expect((await check(conditional, options)).verified).toEqual(['fn']);
+  const reset = conditional.replace('i--;', 'else s ' + wrong + '; i--;');
+  expect((await check(reset, options)).verified).toEqual([]);
+  expect((await check(source.replace(' && x >= 0', ''), options)).verified).toEqual([]);
+  const strict = source.replace('n >= 0', 'n > 0').replace(order + ' x', order[0] + ' x');
+  expect((await check(strict, options)).verified).toEqual([]);
+  expect(evaluate(strict, 'fn').fn(1, Number.MAX_VALUE)).toBe(Number.MAX_VALUE);
+});
+
+test.each([
+  ['i--; i--;', '3n * n <= 2n * result && 2n * result <= 3n * (n + 1n)'],
+  ['if(i === 3n) i--; else i -= 1n;', 'result === 3n * n'],
+  ['if(i === 3n) { i--; continue; } i--;', 'result === 3n * n'],
+])('sums a countdown with equal progress on each path: %s', async (steps, claim) => {
+  const right = body('while(i > 0n) {s += 3n; ' + steps + '}', claim);
+  expect((await check(right)).diagnostics).toEqual([]);
+  const wrong = right.replace('s += 3n', 's += 5n');
+  expect((await check(wrong)).verified).toEqual([]);
+  expect(evaluate(wrong, 'fn').fn(4n)).not.toBe(evaluate(right, 'fn').fn(4n));
+});
+
+test('a rising counter can advance by two smaller increments', async () => {
+  const source = body('while(i < n) { s += 1n; i++; i++; }', 'n <= 2n * result && 2n * result <= n + 1n').replace(
+    'let i = n',
+    'let i = 0n',
+  );
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('i++; i++;', 'i++;'))).verified).toEqual([]);
+});
+
+test.each([
+  ['s += 2n*i - 1n; i--;', 'result === n*n'],
+  ['i--; s += i*2n + 1n;', 'result === n*n'],
+  ['s -= 3n*(i-1n); i--;', '2n*result === -3n*n*(n-1n)'],
+  ['s += 5n - i; i--;', '2n*result === (9n-n)*n'],
+  ['i--; s += 2n*i; i--;', '2n*result === n*n || 2n*result === n*n-1n'],
+])('infers an arithmetic series for %s', async (step, claim) => {
+  const source = body('while (i > 0n) {' + step + '}', claim);
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('return s;', 'return s+1n;'))).verified).toEqual([]);
+});
+
+test('sums odd integers under a safe int limit', async () => {
+  const source = `/** @param {int} n
+ * @returns {int}
+ * @requires 0 <= n && n <= 100
+ * @ensures result === n * n */
+export function fn(n) {
+  /** @type {int} */
+  let i = n;
+  /** @type {int} */
+  let s = 0;
+  while (i > 0) { s += 2 * i - 1; i--; }
+  return s;
+}`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('2 * i - 1', '2 * i + 1'))).verified).toEqual([]);
+});

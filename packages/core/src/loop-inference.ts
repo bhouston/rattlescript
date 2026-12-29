@@ -12,7 +12,7 @@ import {
   type Sort,
   type Stmt,
 } from './ir.js';
-import { linear } from './linear-invariants.js';
+import { fixedStep, linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -83,7 +83,7 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
   // including those hidden in nested control flow, still need induction.
   const last = body.findLast((s) => s.kind !== 'assert');
   const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
-  const step =
+  const lastStep =
     update?.kind === 'binary' &&
     update.op === '+' &&
     update.left.kind === 'var' &&
@@ -93,6 +93,8 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
+  const total = fixedStep(body, left.name, sort);
+  const step = total && total > 0n ? total : lastStep;
   const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
   const ahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
   const lookahead = offset?.op === '-' ? -ahead : ahead;
@@ -291,8 +293,26 @@ export function guess(
       add(bin('===', { kind: 'length', name: item.name, loc }, num(1, 'number')));
   items.forEach((item, at) => {
     const before = items[at - 1];
-    if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name))
+    if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name)) {
       add(item.expr);
+      // A scalar union may keep just one type throughout the loop. Try each
+      // type test separately so entry and every back edge must establish it.
+      if (scope.get(before.name) === 'unknown') {
+        const propose = (e: Expr): void => {
+          if (e.kind === 'binary' && e.op === '||') {
+            propose(e.left);
+            propose(e.right);
+          } else if (
+            e.kind === 'test' &&
+            e.test === 'typeof' &&
+            e.operand?.kind === 'var' &&
+            e.operand.name === before.name
+          )
+            add(e);
+        };
+        propose(item.expr);
+      }
+    }
   });
   // The first index of a countdown is a common read of an array.
   const arrays = new Set<string>();

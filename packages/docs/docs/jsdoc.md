@@ -4,7 +4,7 @@ description: Add preconditions, postconditions and loop invariants to JavaScript
 
 # JavaScript and TypeScript with JSDoc
 
-Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
+Write one contract expression per line. Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon immediately after the tag produces a warning. On top-level functions and constant arrows, the checker still checks preconditions and postconditions written this way. A named postcondition keeps its colon after the name, as in `@ensures positive: result > 0`. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
 The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
@@ -285,7 +285,7 @@ A comment that the checker cannot use is an error, for example before another st
 
 ## Name a property with a specification
 
-Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas.
+Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas. In isolated JavaScript, a top-level function declaration can call a specification from the same file in its contract.
 
 ```ts
 /** @spec */
@@ -410,6 +410,8 @@ node --test contracts.test.mjs
 ```
 
 The build leaves an existing test file alone and reports an error. The test imports the checked copy. For each trusted export it tries a fixed set of sample inputs, including `NaN`, `-0`, fractions, empty strings and invalid dates where the type allows them. It tries corresponding samples together and up to 256 combinations. It discards inputs that fail the entry checks. If none qualify, Node marks the test skipped. Otherwise, a thrown error or failed result check fails the test and prints the arguments. Add cases of your own for rare preconditions.
+
+For a trusted Date factory marked `@fresh`, the test calls it twice with the same inputs. It rejects a result that is an argument, a value returned by a sampled callback or the same Date as the other result. A callback parameter that the contract does not mention can have one plain call signature returning a Date, such as `(x: Date) => Date`. The checked copy checks that the argument is a function. The generated test tries callbacks that create a Date and one that returns its Date argument, and tries `undefined` for an optional callback. These samples can expose shared objects. They cannot rule out other aliases or references kept elsewhere.
 
 An exported function in the copy checks each call in this order:
 

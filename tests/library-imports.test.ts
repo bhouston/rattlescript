@@ -1169,11 +1169,15 @@ export function wrong(p: { b: int; a: int }): int { return f(p); }`,
   });
 
   test('two patterns without names are not confused', async () => {
-    const { verified } = await run(
+    const { verified, messages } = await run(
       '/** @ensures result <= 255 */\nexport declare function f({}: { readonly a: bigint }, {}: { readonly a: uint8 }): int;',
-      '/** @ensures result <= 255 */\nexport function g(): int { return f({ a: 1n }, { a: 300 }); }',
+      `/** @ensures result <= 255 */
+export function good(): int { return f({ a: 1n }, { a: 7 }); }
+/** @ensures result <= 255 */
+export function bad(): int { return f({ a: 1n }, { a: 300 }); }`,
     );
-    expect(verified).toEqual([]);
+    expect(verified).toEqual(['good']);
+    expect(messages.join()).toContain('Precondition failed');
   });
 
   test.each([

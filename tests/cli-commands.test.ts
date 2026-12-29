@@ -492,3 +492,81 @@ export function sparse(x: number): number { return x; }`,
   expect((await run()).exitCode).not.toBe(0);
   expect(readFileSync(suite, 'utf8')).toBe('edited');
 });
+
+test('reports uppercase JSDoc tags separately from numeric warnings', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'tag.ts');
+  writeFileSync(file, '/** @Ensures result === x */\nexport function same(x: bigint): bigint { return x; }');
+  const found = await cli.run(['check', file]);
+  expect(found).toSucceed();
+  expect(found).toHaveStderr(/tag\.ts:1:5  Warning: Use lowercase @ensures instead of @Ensures/);
+  expect(found).not.toHaveStdout(/numeric type/);
+  const both = await cli.run(['check', file, '--warn-number-types']);
+  expect(both).toHaveStdout(/Every number has a numeric type/);
+  const json = await cli.run(['check', file, '--json']);
+  expect(json).toSucceed();
+  expect(json.json()).toMatchObject({
+    verified: ['same'],
+    warnings: [{ line: 1, column: 5, tag: 'Ensures' }],
+    diagnostics: [],
+  });
+});
+
+test('generated @fresh checks compare identities across calls, arguments and callbacks', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'factories.ts');
+  const suite = join(dir.path, 'fresh.mjs');
+  writeFileSync(
+    file,
+    `
+const shared = new Date(0);
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function reused():Date { return shared; }
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function argument(d:Date):Date {return d;}
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function factory(d:Date, context:(d:Date)=>Date):Date {return context(new Date(d));}
+type Context<R extends Date> = (d:Date | number | string) => R;
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function conditional<R extends Date>(d:Date, context?:Context<R>):Date {
+  if (context && context(d) === d) return d;
+  return new Date(d);
+}
+/** @trusted
+ * @fresh
+ * @ensures true */
+export function copy(d:Date, context:(d:Date)=>Date):Date {return new Date(context(d));}
+/** @trusted
+ * @ensures true */
+export function borrowed(d:Date):Date {return d;}
+`,
+  );
+  const result = await cli.run([
+    'build',
+    file,
+    '--outDir',
+    join(dir.path, 'out'),
+    '--checked-exports',
+    '--gen-tests',
+    suite,
+  ]);
+  expect(result).toSucceed();
+  const executed = spawnSync(process.execPath, ['--test', '--test-reporter=tap', suite], { encoding: 'utf8' });
+  expect(executed.status).toBe(1);
+  expect(executed.stdout).toContain('@fresh reused the same result');
+  expect(executed.stdout).toContain('@fresh returned an argument');
+  expect(executed.stdout).toContain('@fresh returned a callback result');
+  expect(executed.stdout).toMatch(/not ok \d+ - factories.conditional/);
+  expect(executed.stdout).toMatch(/^ok \d+ - factories.copy/m);
+  expect(executed.stdout).toMatch(/^ok \d+ - factories.borrowed/m);
+});

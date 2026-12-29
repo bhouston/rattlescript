@@ -247,6 +247,28 @@ export function round(value: number, precision: number): number {
   for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
 });
 
+test('sampling a zero component finds a normal return for a fractional Date setter', async () => {
+  const file = join(directory, 'zero-component.ts');
+  writeFileSync(
+    file,
+    `type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15 && n >= 0 && n < 24, Math.abs(+result - +date) <= 75*3600000) */
+export function setHours<T extends Date>(date:DateArg<T>, n:number):T {const d=toDate(date);d.setHours(n);return d;}`,
+  );
+  const events: QueryTiming[] = [];
+  const report = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(report.verified).toEqual(['setHours']);
+  const checks = events.filter(({ message }) => message.startsWith('Every permitted input'));
+  expect(checks.map(({ strategy, outcome }) => [strategy, outcome])).toEqual([['sample', 'sat']]);
+  expect(checks[0]!.resources).toBeLessThan(100_000);
+});
+
 // The contract of `toDate` for a number is about a float64, and the goals are about a Date.
 test('facts about a float64 that a goal does not name leave it provable and refutable', async () => {
   const file = join(directory, 'unrelated.ts');
@@ -457,6 +479,47 @@ export function hue2rgb(p, q, t) {
   }
 });
 
+test('a positive scale can be a chain or a rounded product of constants', async () => {
+  const file = join(directory, 'power.js');
+  const code = `export class PointLight {
+  constructor() { this.intensity = 1; }
+  /** @ensures implies(this.intensity >= 0, result >= this.intensity)
+   * @ensures implies(this.intensity <= 0, result <= this.intensity) */
+  get power() { return this.intensity * 4 * Math.PI; }
+  /** @param {number} power
+   * @ensures implies(power >= 0, 0 <= this.intensity && this.intensity <= power) */
+  set power(power) { this.intensity = power / (4 * Math.PI); }
+}`;
+  const run = async (source: string) => {
+    writeFileSync(file, source);
+    return verify([file], { isolated: true, numericMode: 'float64', queryResourceLimit: 300_000 });
+  };
+  expect((await run(code)).verified).toHaveLength(2);
+  expect((await run(code.replace('* 4 * Math.PI', '* (Math.PI * 4)'))).verified).toHaveLength(2);
+  const wrong = code.replace('* 4 * Math.PI', '* 0.25').replace('/ (4 * Math.PI)', '/ (0.25 * 2)');
+  expect((await run(wrong)).verified).toEqual([]);
+});
+
+test('comparison with a scaled value preserves both infinities, zeros, NaN and subnormals', async () => {
+  const file = join(directory, 'scale.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === (x >= 0 || x === -Infinity) */
+export function larger(x:number): boolean {return 2 * x >= x;}
+/** @ensures result === (x <= 0 || x === Infinity) */
+export function smaller(x:number): boolean {return x * 2 <= x;}
+/** @requires x === -Number.MIN_VALUE
+ * @ensures result === false */
+export function subnormal(x:number): boolean {return x * 1.25 >= x;}
+/** @requires x === 0
+ * @ensures result */
+export function overflow(x:number): boolean {return x * (Number.MAX_VALUE * 2) >= x;}`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.verified).toEqual(['larger', 'smaller']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
 test('an isolated field of view and exponential interpolation use their input guards', async () => {
   const file = join(directory, 'interpolation.js');
   const fov = `class Lens {
@@ -518,4 +581,119 @@ export function below(x:number):boolean {return Math.sqrt(x) >= 1;}`,
   const report = await verify([file], { numericMode: 'float64', queryResourceLimit: 100_000 });
   expect(report.verified).toEqual(['guarded', 'strict', 'inclusive']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('date setters use signed and half-open bounds on fractional arguments', async () => {
+  const file = join(directory, 'components.ts');
+  const changes = [
+    ['hours', 'd.setHours(n)', '0 <= n && n < 24', 75],
+    ['minutes', 'd.setMinutes(n)', '-59 <= n && n <= 59', 75],
+    ['seconds', 'd.setSeconds(n)', '0 <= n && n <= 59', 75],
+    ['milliseconds', 'd.setMilliseconds(n)', '0 <= n && n <= 999', 75],
+    ['day', 'd.setDate(n)', '1 <= n && n <= 31', 840],
+    ['dayOfYear', 'd.setMonth(0); d.setDate(n)', '1 <= n && n <= 366', 9120],
+  ] as const;
+  writeFileSync(
+    file,
+    changes
+      .map(
+        ([name, body, range, hours]) => `/** @fresh
+ * @ensures implies(Math.abs(+x) <= 8.6e15 && ${range}, Math.abs(+result - +x) <= ${hours} * 3600000) */
+export function ${name}(x:Date, n:number):Date {
+  const d = new Date(x); ${body}; return d;
+}`,
+      )
+      .join('\n'),
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(changes.length);
+});
+
+test('a strict bound at zero can be lost when a date setter truncates', async () => {
+  const file = join(directory, 'zero.ts');
+  writeFileSync(
+    file,
+    `/** @requires n === 0.5
+ * @ensures implies(n > 0, result > 0) */
+export function wrong(n:number):number {
+  const d = new Date(0); d.setUTCSeconds(n); return +d;
+}
+/** @requires n === -0.5
+ * @ensures implies(n < 0, result < 0) */
+export function wrongNegative(n:number):number {
+  const d = new Date(0); d.setUTCSeconds(n); return +d;
+}`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('compare Date and numeric inputs through a trusted conversion with a single guard (#393)', async () => {
+  const file = join(directory, 'date-order.ts');
+  const conversion = `type Arg = Date | number | string;
+/** @trusted
+ * @fresh
+ * @ensures implies(d instanceof Date, Object.is(+result, +d))
+ * @ensures implies(typeof d === 'number', Object.is(+result, +new Date(d))) */
+export function toDate(d:Arg):Date {return new Date(d);}
+`;
+  const both = "typeof a !== 'string' && typeof b !== 'string'";
+  const numbers = "typeof a === 'number' && typeof b === 'number'";
+  const difference = '+new Date(a) - +new Date(b)';
+  const code = ['asc', 'desc']
+    .map((name, i) => {
+      const less = i ? 1 : -1;
+      const order = `${difference} < 0 ? result === ${less} : ${difference} > 0 ? result === ${-less} : Object.is(result, ${difference})`;
+      return `/** @ensures implies(${both}, ${order}) */
+export function ${name}(a:Arg,b:Arg):number {
+  const diff = +toDate(a) - +toDate(b);
+  if(diff < 0) return ${less};
+  if(diff > 0) return ${-less};
+  return diff;
+}`;
+    })
+    .join('\n');
+  const relations = ['<', '>', '===']
+    .map(
+      (op, i) => `/** @ensures implies(${both}, result === (+new Date(a) ${op} +new Date(b))) */
+export function compare${i}(a:Arg,b:Arg):boolean {return +toDate(a) ${op} +toDate(b);}`,
+    )
+    .join('\n');
+  writeFileSync(
+    file,
+    conversion +
+      code +
+      '\n' +
+      relations +
+      `
+/** @ensures implies(${both}, Object.is(result,${difference})) */
+export function diff(a:Arg,b:Arg):number {return +toDate(a) - +toDate(b);}`,
+  );
+  const check = () => verify([file], { queryResourceLimit: 300_000 });
+  expect((await check()).verified).toEqual(['asc', 'desc', 'compare0', 'compare1', 'compare2', 'diff']);
+  writeFileSync(file, conversion + code.replaceAll(both, numbers));
+  expect((await check()).verified).toEqual(['asc', 'desc']);
+  writeFileSync(
+    file,
+    conversion +
+      code.replaceAll('/** @ensures', `/** @requires ${numbers}\n * @ensures`).replaceAll('return diff;', 'return 0;'),
+  );
+  expect((await check()).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('different exact Date differences can round to the same binary64', async () => {
+  const file = join(directory, 'rounded-dates.ts');
+  writeFileSync(
+    file,
+    `/** @requires +a === 8640000000000000 && +b === -8640000000000000 && +c === -8639999999999999
+ * @ensures result */
+export function coincide(a:Date,b:Date,c:Date):boolean {return Object.is(+a - +b, +a - +c);}
+/** @requires +a === 8640000000000000 && +b === -8640000000000000 && +c === -8639999999999999
+ * @ensures !result */
+export function wrong(a:Date,b:Date,c:Date):boolean {return Object.is(+a - +b, +a - +c);}`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['coincide']);
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });

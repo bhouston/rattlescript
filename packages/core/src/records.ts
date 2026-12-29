@@ -162,6 +162,41 @@ function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
     return declaration.type;
 }
 
+/** Required scalar data properties of an inline JSDoc type.
+ * A fresh literal cannot share mutable storage with its inputs. */
+export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field[] | undefined {
+  if (!type || !ts.isTypeLiteralNode(type) || !type.members.length) return;
+  const fields: Field[] = [];
+  const names = new Set<string>();
+  for (const prop of type.members) {
+    if (
+      !ts.isPropertySignature(prop) ||
+      !ts.isIdentifier(prop.name) ||
+      !prop.type ||
+      prop.questionToken ||
+      prop.modifiers?.length ||
+      prop.name.text === '__proto__' ||
+      prop.name.text !== prop.name.getText() ||
+      names.has(prop.name.text)
+    )
+      return;
+    names.add(prop.name.text);
+    const sort =
+      prop.type.kind === ts.SyntaxKind.NumberKeyword
+        ? numeric
+        : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+          ? 'boolean'
+          : prop.type.kind === ts.SyntaxKind.StringKeyword
+            ? 'string'
+            : prop.type.kind === ts.SyntaxKind.BigIntKeyword
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: prop.name.text, sort });
+  }
+  return fields;
+}
+
 // Inline records have no aliases, index signatures, getters or inherited fields.
 // A two-arm union uses a literal ok flag. Only the success arm carries data.
 export function recordFields(
@@ -203,6 +238,9 @@ export function recordFields(
         continue;
       }
       const { value, admit, optional } = fieldType(prop, name, prop.type, declaredMember(prop), checker, fail);
+      // A trusted result exposes only its projected scalar fields. A caller cannot
+      // read or assume absence of an omitted object, even through a local alias.
+      if (named && optional && ts.isTypeLiteralNode(value)) continue;
       const numericType = numericAnnotationName(value, checker);
       const sort =
         value.kind === ts.SyntaxKind.BigIntKeyword
@@ -256,6 +294,7 @@ export function recordValues(
   fields: Field[],
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
+  ordered = false,
 ): Expr[] {
   let node = givenNode;
   // A concise arrow must put its literal in parentheses.
@@ -270,6 +309,10 @@ export function recordValues(
       !fields.some((f) => f.name === p.name.getText())
     )
       return fail(p, 'Expected unique declared record fields');
+    // The engine evaluates fields in signature order. A later initializer
+    // can change an earlier field through a method call.
+    if (ordered && fields[props.size]?.name !== p.name.text)
+      return fail(p, 'Return the fields in the order of the JSDoc declaration');
     props.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
   }
   const tag = props.get('ok');
@@ -542,6 +585,31 @@ export const recordShape = (
   policy: Policy,
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+
+/** Inspect each instantiated arm of a generic union with explicit object members.
+ * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
+ */
+export function genericUnionShapes(
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around?: Reading,
+): Shape[] | undefined {
+  if (!ts.isTypeReferenceNode(type) || !type.typeArguments?.length) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (!given.isUnion()) return;
+  const alias = given.aliasSymbol?.declarations?.[0];
+  if (
+    !alias ||
+    !ts.isTypeAliasDeclaration(alias) ||
+    !alias.typeParameters ||
+    !ts.isUnionTypeNode(alias.type) ||
+    !alias.type.types.every(ts.isTypeLiteralNode)
+  )
+    return;
+  const shapes = given.types.map((t) => shapeOf(typeMembers(t, type, [type], checker), type, checker, policy, around));
+  return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
+}
 
 function shapeOf(
   found: Members | undefined,
@@ -1150,6 +1218,15 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
+export function parameterKey(param: ts.ParameterDeclaration): string {
+  const text = param.name.getText();
+  if (!ts.isObjectBindingPattern(param.name)) return text;
+  const list = param.parent.parameters;
+  const index = list.indexOf(param);
+  return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
+}
+
 /**
  * The inputs of a destructured parameter, in the order of the shape. A field without a name in the pattern, which only
  * a package function has, takes its path.
@@ -1240,7 +1317,20 @@ export function elementShape(
 export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
   if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
   if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
+  // The library's Readonly distributes over unions and leaves each field's declared
+  // numeric type intact. Keep the wrapper for a single record to preserve readonly.
+  let alias = aliased(type, checker);
+  if (
+    !alias &&
+    ts.isTypeReferenceNode(type) &&
+    type.typeArguments?.length === 1 &&
+    checker.getTypeFromTypeNode(type).isUnion()
+  ) {
+    const symbol = checker.getSymbolAtLocation(type.typeName);
+    const declaration = symbol?.declarations?.[0];
+    if (symbol?.name === 'Readonly' && declaration && platformFile(declaration.getSourceFile()))
+      alias = type.typeArguments[0];
+  }
   const types = alias ? membersOf(alias, checker) : [];
   return types.length > 1 ? types : [type];
 }

@@ -55,7 +55,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
     functions: { g: { params: [], body: call('d') } },
   },
   elements: { values: [a, b], sort: 'number[]' },
-  join: { arrays: [a, b], sort: 'number[]' },
+  join: { arrays: [a, b], sort: 'number[]', spreadArgs: true },
   slice: { name: 'xs', from: a, to: b },
   count: { array: a },
   joined: { array: a, separator: b },

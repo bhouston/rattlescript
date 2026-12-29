@@ -25,6 +25,12 @@ Conditions, loops, locals, `var`, `switch`, operators on constants, `throw` and 
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
 
+## Console output
+
+A statement such as `console.warn('Invalid count', count)` checks each argument. The global methods `log`, `info`, `warn`, `error` and `debug` can take strings, numbers, bigints, booleans, `null` and `undefined`. Printing an object can run user code, so pass the fields you need.
+
+The verifier assumes the standard host console. Output may throw and does not change program values. Isolated JavaScript includes the logging declarations. In a TypeScript project, include the platform types that declare the console.
+
 ## Values as conditions
 
 A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`. That covers `if`, `while`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks. The false values are `''`, `0`, `-0`, `NaN`, `0n`, `null`, `undefined` and `false`:
@@ -63,6 +69,7 @@ export function positive(x: number): number {
 ```
 
 - The local is `undefined` until its first assignment. Each use that needs a value proves that there is one, so this also covers `let y!: number`. If the value can be missing, the check reports `y can be undefined`.
+- In a function, `let y, w; y = w = 3;` sets both locals. A chain evaluates the right side once and checks each assignment from right to left. Each target must be a scalar local declared without an initial value.
 - A logical assignment to such a local evaluates the right side only when needed. `y ??= 4` keeps zero, `y ||= 4` replaces it, and `y &&= 4` writes only if the previous value was truthy.
 - Without a declared type, the values that the function assigns to the local decide its type. They must fit together, such as numbers and `null`. For others, declare the type, as in `let y: number | string`.
 - The value must be a scalar, such as a number, a string or a boolean. An array, an object or a `Date` needs a `const` with its value.

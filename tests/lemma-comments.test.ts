@@ -542,6 +542,16 @@ test.each(['ts', 'js'])('specification functions in %s are definitions in proofs
    /** @lemma square(n) */
    return n*n;
  }`;
+  if (!ts) {
+    const good = await check(code('n*n'), ext, { isolated: true });
+    expect(good.problems).toEqual([]);
+    expect(good.verified).toContain('f');
+    expect((await check(code('n'), ext, { isolated: true })).problems.join(' ')).toContain('Postcondition failed');
+    const shadow = code('n*n').replace('function f(n)', 'function f(n, nonnegative)');
+    expect((await check(shadow, ext, { isolated: true })).problems.join(' ')).toContain(
+      'Contracts cannot call nonnegative',
+    );
+  }
   expect((await check(code('n*n'), ext)).problems).toEqual([]);
   expect((await check(code('n'), ext)).problems.join(' ')).toContain('Postcondition failed');
 });

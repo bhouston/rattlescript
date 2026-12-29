@@ -35,6 +35,23 @@ function at(i: int, ...xs: number[]): number { return xs[i]!; }
 
 // Each row: the helpers, the body of `probe`, its result type, a true guarantee and a false one.
 const calls: [string, string, string, string, string, string][] = [
+  ['a spread of a literal', count, 'return count(...[4, 5, 6]);', 'int', 'result === 3', 'result === 2'],
+  [
+    'several spreads',
+    at,
+    'const xs:number[]=[1,2]; const ys:number[]=[3]; return at(3,0,...xs,...ys,4);',
+    'number',
+    'result === 3',
+    'result === 2',
+  ],
+  [
+    'a spread of a local array after a push',
+    at,
+    'const xs:number[]=[1]; xs.push(-0); return at(1,...xs);',
+    'number',
+    'Object.is(result,-0)',
+    'Object.is(result,0)',
+  ],
   ['the number of arguments', count, 'return count(4, 5, 6);', 'int', 'result === 3', 'result === 2'],
   ['no argument', count, 'return count();', 'int', 'result === 0', 'result === 1'],
   ['the order of the arguments', at, 'return at(1, 10, 20, 30);', 'number', 'result === 20', 'result === 10'],
@@ -72,7 +89,8 @@ test.each(calls)('a call with a rest parameter gives %s', async (_, helpers, bod
   const result = run(code(right));
   expect(holds(right, result)).toBe(true);
   expect(holds(wrong, result)).toBe(false);
-  expect((await check(code(right))).verified).toContain('probe');
+  const good = await check(code(right));
+  expect(good.verified, good.messages).toContain('probe');
   const refused = await check(code(wrong));
   expect(refused.verified).not.toContain('probe');
   expect(refused.messages).toContain('Postcondition failed');
@@ -109,9 +127,9 @@ test('a call proves the requirements of a rest parameter', async () => {
 
 test.each([
   [
-    'a spread argument',
-    `${count}export function probe(ys: readonly int[]): int { return count(...ys); }`,
-    'A spread argument is unsupported in a call of a function with a rest parameter. Pass each value',
+    'a spread argument before the rest parameter',
+    `${at}export function probe(): number { return at(...[0, 1] as const); }`,
+    'A spread cannot supply a fixed parameter',
   ],
   [
     'a rest parameter of a method',
@@ -148,4 +166,54 @@ test.each([
   expect(verified).not.toContain('probe');
   expect(verified).not.toContain('C.m');
   expect(messages).toContain(message);
+});
+
+test('a rest spread copies an arbitrary number of arguments and checks the precondition', async () => {
+  const code =
+    int +
+    count +
+    at +
+    `
+/** @ensures result === xs.length */
+export function size(xs: readonly int[]): int { return count(...xs); }
+/** @requires xs.length > 0
+ * @ensures Object.is(result,xs[0]) */
+export function first(xs: readonly number[]): number { return at(0, ...xs); }
+export function bad(xs: readonly number[]): number { return at(0, ...xs); }`;
+  const report = await check(code);
+  expect(report.verified).toEqual(['count', 'at', 'size', 'first']);
+  expect(report.messages).toContain('Precondition failed calling at');
+});
+
+test('an argument spread can throw even if the callee always returns', async () => {
+  const code =
+    int +
+    count +
+    `
+/** @ensures result === xs.length */
+export function size(xs: readonly int[]): int { return count(...xs); }
+/** @ensures result === xs.length */
+export function caught(xs: readonly int[]): int {
+  try { return count(...xs); } catch { return -1; }
+}`;
+  const path = join(dir, `case${++index}.ts`);
+  writeFileSync(path, code);
+  const report = await verify([path]);
+  expect(report.mayThrow).toContain('size');
+  expect(report.verified).not.toContain('caught');
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('the range of every spread element matters', async () => {
+  const report = await check(
+    int +
+      `
+import type { uint8 } from '@verifyscript/core';
+/** @ensures result === xs.length */
+function bytes(...xs: uint8[]): int { return xs.length; }
+export function bad(xs: readonly int[]): int { return bytes(...xs); }
+export function good(xs: readonly uint8[]): int { return bytes(...xs); }`,
+  );
+  expect(report.verified, report.messages).toEqual(['bytes', 'good']);
+  expect(report.messages).toContain('Precondition failed calling bytes');
 });

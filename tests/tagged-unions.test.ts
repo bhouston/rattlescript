@@ -27,13 +27,44 @@ type Coded = { code: 0; zero: bigint } | { code: 1; one: 0 | 1 } | { code: 2; li
 type Clash = { kind: 'a'; v: bigint } | { kind: 'b'; v: string };
 `;
 
+test('Readonly distributes over tagged members and preserves numeric bounds', async () => {
+  const code = (bound: number) => `type Frozen = Readonly<Figure>;
+/** @ensures result <= ${bound} */
+export function size(f: Frozen): number { return f.type === 'circle' ? f.r : 0; }`;
+  expect(await check(code(255))).toEqual({ verified: ['size'], messages: [] });
+  expect((await check(code(254))).messages).toEqual(['Postcondition failed']);
+  const shadow =
+    `type Readonly<T> = {type: 'circle'; r: number} | {type:'other'};
+  ` + code(255);
+  expect((await check(shadow)).verified).toEqual([]);
+});
+
+test('generic tagged parameters take the instantiated field types', async () => {
+  const code = (claim: string) => `type Opt<T> = {kind: 'some'; value: T} | {kind: 'none'};
+/** @ensures ${claim} */
+export function value(x: Opt<bigint>): bigint { return x.kind === 'some' ? x.value : 0n; }`;
+  expect(await check(code("result === (x.kind === 'some' ? x.value : 0n)"))).toEqual({
+    verified: ['value'],
+    messages: [],
+  });
+  expect((await check(code('result === 0n'))).messages).toEqual(['Postcondition failed']);
+  const numeric = code('result <= 255').replaceAll('bigint', 'number').replace('0n', '0');
+  expect((await check(numeric)).messages).toEqual(['Postcondition failed']);
+  const getter = code('result === 0n').replace('value: T', 'get value(): T');
+  expect((await check(getter)).verified).toEqual([]);
+  const maybe = code('result === 0n')
+    .replace('Opt<bigint>', 'Opt<bigint | undefined>')
+    .replace('x.value :', '(x.value ?? 1n) :');
+  expect((await check(maybe)).verified).toEqual([]);
+});
+
 test.each([
   [
     's: Shape',
     "switch (s.kind) { case 'square': return s.side; default: return 7n; }",
     "s.kind === 'square' ? s.side : 7n",
   ],
-  ['s: Shape', "if (s.kind === 'none') return 7n; return s.side;", "s.kind === 'square' ? s.side : 7n"],
+  ['s: Readonly<Shape>', "if (s.kind === 'none') return 7n; return s.side;", "s.kind === 'square' ? s.side : 7n"],
   [
     's: Shape',
     "const kind = s.kind; if (kind === 'square') return s.side; return 7n;",
@@ -326,10 +357,7 @@ test('the names of a pattern need the tag where they are used', async () => {
     verified: [],
     messages: ['Names for the fields of an object must be const'],
   });
-  expect(await record('const { a: { x = 1n } } = p; return x;')).toEqual({
-    verified: [],
-    messages: ['Name each field in this pattern, without rest elements, defaults or computed keys'],
-  });
+  expect(await record('const { a: { x = 1n } } = p; return x;')).toEqual({ verified: ['f'], messages: [] });
 });
 
 const whole = 'A union of object types is supported only as the whole type of a named parameter';
@@ -343,10 +371,6 @@ test.each([
   ["(s: { kind?: 'a'; x: bigint } | { kind: 'b' }): bigint { return 0n; }", tag],
   ['(s: { kind: string; x: bigint } | { kind: "b" }): bigint { return 0n; }', tag],
   ['(s: Shape | string | null): bigint { return 0n; }', 'Expected bigint, number, boolean or string'],
-  [
-    '(s: Readonly<Shape>): bigint { return 0n; }',
-    'An alias with type arguments, such as Readonly<Shape>, is unsupported',
-  ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', 'Pass a record directly to a verified function'],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
@@ -867,4 +891,43 @@ test('a field can use an optional, aliased or inline tagged union', async () => 
     export function make(b:boolean): Task { return {s:b ? {kind:'open',level:${r}} : null}; }`);
   expect(await run('255')).toEqual({ verified: [...names, 'open', 'empty', 'make'], messages: [] });
   expect((await run('256')).messages.join()).toContain('uint8');
+});
+
+test('local scalar defaults replace undefined and preserve null in records and tagged unions', async () => {
+  const text = `
+type Tagged = { kind: 'a'; z?: bigint } | { kind: 'b'; z: bigint };
+/** @ensures result === (s.z === undefined ? 5n : s.z) */
+export function tag(s: Tagged): bigint {
+  const { z = 5n } = s;
+  return z;
+}
+/** @ensures result === (s.z === undefined ? 5n : s.z) */
+export function record(s: { z?: bigint | null }): bigint | null {
+  const { z: value = 5n } = s;
+  return value;
+}`;
+  expect(await check(text)).toEqual({ verified: ['tag', 'record'], messages: [] });
+  expect(await check(text.replaceAll('= 5n }', '= 6n }'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
+});
+
+test('a local pattern cannot hide a throwing initializer or treat a present null as absent', async () => {
+  expect(
+    await check(`
+/** @ensures result !== null */
+export function wrong(s: { z?: bigint | null }): bigint | null {
+  const { z = 5n } = s;
+  return z;
+}`),
+  ).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(
+    await check(`
+/** @ensures true */
+export function wrong(s: { z?: bigint }, n: bigint): bigint {
+  const { z = 1n / n } = s;
+  return z;
+}`),
+  ).toEqual({ verified: [], messages: ['Use a literal default for a scalar field'] });
 });

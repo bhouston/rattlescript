@@ -685,6 +685,14 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
       : (elementsOf(lowering, d.initializer!, scope) ?? scalarElements(lowering, d, checker.getNonNullableType(type)));
   const inferred = !known && !note ? optionalRecords(lowering, d.initializer!, scope) : undefined;
   const of = known ?? (inferred && { shape: inferred.shape });
+  if (!of) {
+    const init = plainName(d.initializer!);
+    if (
+      ts.isConditionalExpression(init) &&
+      [init.whenTrue, init.whenFalse].some((arm) => isParse(plainName(arm), checker))
+    )
+      return fail(init, 'Store each parse result in a const inside its own branch before using the nullable array');
+  }
   if (!of) return fail(d, 'Declare the type of this local, as in const xs: readonly number[] | null = …');
   const variable = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Let && 'scalar' in of;
   if (!variable && (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
@@ -805,10 +813,25 @@ function created(
   if (ts.isNonNullExpression(call)) return created(lowering, call.expression, name, scope, declared);
   const made: Stmt[] = [];
   const naming = chained(lowering, scope, made);
-  if (ts.isObjectLiteralExpression(call) && !lowering.methods) {
+  if (ts.isObjectLiteralExpression(call)) {
+    if (
+      lowering.methods &&
+      !(
+        ts.isVariableDeclaration(call.parent) &&
+        ts.isIdentifier(call.parent.name) &&
+        ts.isVariableDeclarationList(call.parent.parent) &&
+        call.parent.parent.flags & ts.NodeFlags.Const
+      )
+    )
+      return;
     const style = unsupportedStyle(call, lowering.checker);
     if (style) fail(call, style);
     const { array: _, ...path } = listed(lowering, [call], call, name, scope, naming, made, declared);
+    if (
+      lowering.methods &&
+      (typeof path.sort === 'string' || path.sort.some((field) => typeof field.sort !== 'string' || field.array))
+    )
+      fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
   if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
@@ -1429,7 +1452,14 @@ export function returnedRecords(
   const before = leftCall(lowering, node, scope);
   const arms = returnedArms(lowering, node, scope, lower);
   if (arms) return [...before, ...arms];
-  if (ts.isAsExpression(node)) fail(node, 'Return an object of an array, or an array of them, without as');
+  if (ts.isAsExpression(node)) {
+    // An assertion that repeats the inferred type cannot justify a read.
+    // Check the operand itself, including bounds and field refinements.
+    const input = checker.getTypeAtLocation(node.expression);
+    if (input === checker.getTypeFromTypeNode(node.type))
+      return returnedRecords(lowering, node.expression, scope, result, there);
+    fail(node, 'Return the array or its element without as. An assertion cannot change its type');
+  }
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
   if (tag && ts.isObjectLiteralExpression(node))
     fail(tag, literalProblem(lowering.declaration, checker, lowering.policy));

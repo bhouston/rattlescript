@@ -266,7 +266,13 @@ function appends({ expression, argumentExpression: index }: ts.ElementAccessExpr
 }
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
-export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
+export function assign(
+  lowering: Lowering,
+  update: ts.Expression,
+  node: ts.Node,
+  scope: Scope,
+  saved?: Typed,
+): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
   const logical =
@@ -290,6 +296,30 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
+  // Simple local references have no evaluation effects. Save the rightmost expression
+  // once and perform each write from right to left, checking every local's refinement.
+  if (!saved && assignment && ts.isBinaryExpression(unwrap(assignment.right))) {
+    const stores: ts.BinaryExpression[] = [];
+    let rhs: ts.Expression = assignment;
+    while (
+      ts.isBinaryExpression(rhs) &&
+      rhs.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(rhs.left) &&
+      lowering.unset.has(lowering.irName(rhs.left))
+    ) {
+      stores.push(rhs);
+      rhs = unwrap(rhs.right);
+    }
+    if (stores.length > 1) {
+      const value = lowering.expression(rhs, scope, executable);
+      const name = lowering.freshCallbackBinding();
+      const temp: Typed = { sort: value.sort, expr: { kind: 'var', name, loc } };
+      return [
+        { kind: 'const', name, expr: value.expr, loc },
+        ...stores.reverse().flatMap((store) => assign(lowering, store, node, scope, temp)!),
+      ];
+    }
+  }
   const stored = assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
@@ -336,7 +366,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   let expr: Expr;
   let value: Typed;
   if (assignment && (logical || assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {
-    value = lowering.expression(assignment.right, scope, executable);
+    value = saved ?? lowering.expression(assignment.right, scope, executable);
     // A direct store in the declaring block removes the extra undefined from an unset local.
     // T itself can still include undefined, so a non-null check would reject a valid value of T.
     if (

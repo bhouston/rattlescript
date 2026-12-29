@@ -59,6 +59,8 @@ export function roundUp(n) {
 
 This is the comparison that the loop makes, so it is exact for a limit that is NaN, infinite or a fraction. In a test with `&&`, each comparison of the counter gives such a guess, as in `i < n && i < 10`. The limit needs an upper bound, or a lower one for a counter that goes down. Without it, the loop may not end: from `2 ** 53`, `i++` does not change a `number`. The checker then reports `Unsafe integer arithmetic` at the step.
 
+A counter can advance in several literal steps, including different branches that make the same total change. For example, two increments in one iteration can overshoot an odd limit by one. A `continue` skips any later increments in that branch.
+
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
 
 ## Update the counter in the condition
@@ -177,7 +179,7 @@ The guesses come from the loop index `i`, its limit, the locals the body assigns
 - The declared type of each assigned local or parameter that has a range or [lists its values](../supported/values.md#literal-types), such as `uint8` or `'up' | 'down'`.
 - The [bounds from the start of the scan](#infer-bounds-and-progress-for-an-integer-scan), such as `start <= i`.
 - A linear relation between the counter and each other integer that the body changes in one place, outside any branch, by adding or subtracting an integer literal or a variable that the body does not assign. For `s = s + 3n` and `i = i - 1n` the guess is `-(s - s0) === 3n * (i - i0)`, where `s0` and `i0` are the values before the loop. For `r = r + a` it is `r - r0 === a * (i - i0)`. The counter must step by a literal.
-- A sum of the counter itself. For `s += i` followed by `i++`, starting both variables at zero, the guess is `2 * s === i * (i - 1)`. The order of the two updates matters.
+- A sum of the counter itself. For `s += i` followed by `i++`, starting both variables at zero, the guess is `2 * s === i * (i - 1)`. The order of the two updates matters. The verifier also tries a linear function of the counter. Summing `2 * i - 1` while counting down from `n` through 1 gives `n * n`. The guess accounts for increments or decrements before and after the addition.
 - A range for a sum of literal steps across branches, repeated writes and `continue`. If each iteration adds either 2 or 4 to a sum that starts at zero, after `i` iterations the guess is `2 * i <= s && s <= 4 * i`.
 
 This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses, apart from at most four relations between counters, and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from the solver's limit on processor time.
@@ -198,7 +200,7 @@ export function triple(n: bigint): bigint {
 }
 ```
 
-The relation `-(s - 0n) === 3n * (i - n)` and the bound `0n <= i` give `s === 3n * n` when the loop ends with `i === 0n`. With `s = s + 2n` the relation still holds for the step of two, and the postcondition fails. Relations are guessed only for `bigint` and for safe integers such as `int`. A plain `number` gets none, because a sum of binary64 values is rounded. A local with two writes, a write in a branch or in an inner loop, or a step that changes, as in `s += i`, gets none either, so such a loop needs an explicit invariant.
+The relation `-(s - 0n) === 3n * (i - n)` and the bound `0n <= i` give `s === 3n * n` when the loop ends with `i === 0n`. With `s = s + 2n` the relation still holds for the step of two, and the postcondition fails. Exact sums are guessed only for `bigint` and for safe integers such as `int`. With an integer counter and a plain `number` accumulator, a literal step such as `s += 0.1` suggests `s >= s0`, where `s0` is the value on entry. A rounded sum can equal its previous value even when the step is positive. The verifier drops this guess if the accumulator can start at NaN or a branch can violate the bound.
 
 The exact value of a sum of array elements needs a recursive specification, which VerifyScript cannot guess. Use [`reduce` with an invariant](collections.md#fold-an-array-with-reduce) or write the loop invariant. Apart from `count === r.length`, these guesses are only made for loops that have no explicit `invariant`. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 

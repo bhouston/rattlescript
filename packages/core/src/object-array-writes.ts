@@ -1,0 +1,115 @@
+// Dense scalar arrays reached through a parameter that the function can change.
+// Length is a field of the array, so aliases share it. The elements form a map
+// keyed by array identity and integer index. Only in-bounds keys can be read.
+import ts from 'typescript';
+import type { Expr, HeapField, Shape, Sort, Stmt } from './ir.js';
+import type { Scope } from './loop-inference.js';
+import type { Lowering, Mode } from './lowering.js';
+import type { Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+const item = '#dense element';
+const op = (operator: string, left: Expr, right: Expr): Expr => ({
+  kind: 'binary',
+  op: operator,
+  left,
+  right,
+  loc: left.loc,
+});
+const number = (value: number, at: Expr): Expr => ({ kind: 'literal', value, loc: at.loc });
+const size = (object: Expr, entry = false): Expr => ({
+  kind: 'field',
+  object,
+  field: 'length',
+  entry,
+  loc: object.loc,
+});
+const inside = (index: Expr, length: Expr) => op('&&', op('>=', index, number(0, index)), op('<', index, length));
+
+/** Arrays can alias even across different parameter names and object paths. */
+export function declareArray(at: ts.Node, heap: HeapField[], sort: Sort, refined = false) {
+  if (refined || !['bigint', 'string', 'boolean', 'float64'].includes(sort))
+    fail(
+      at,
+      'Use an array of bigint, string, boolean or number without a refinement in a function that changes an array',
+    );
+  const previous = heap.find((field) => field.name === item);
+  if (previous && previous.sort !== sort)
+    fail(at, 'Two arrays can be the same object. Give all arrays that can change one element type');
+  if (!previous)
+    heap.push(
+      { name: 'length', sort: 'number', refinement: 'uint32', arrayLength: true },
+      { name: item, sort, keys: 'number' },
+    );
+}
+
+export function arrayFields(at: ts.Node, heap: HeapField[], shape: Shape) {
+  for (const field of shape) {
+    if (field.array) {
+      if (typeof field.sort !== 'string' || field.nil || field.optional)
+        fail(at, 'Use a required array field with scalar elements');
+      declareArray(at, heap, field.sort, !!field.refinement);
+    } else if (typeof field.sort !== 'string') arrayFields(at, heap, field.sort);
+  }
+}
+
+export function readArray(
+  lowering: Lowering,
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  scope: Scope,
+  mode: Mode,
+  object: Expr,
+  sort: Sort,
+): Typed {
+  if (ts.isPropertyAccessExpression(access)) {
+    if (access.name.text !== 'length') fail(access, 'Read the length or an element of the array');
+    return { sort: 'number', expr: size(object, mode.entry) };
+  }
+  const loc = location(access);
+  const owner = lowering.freshCallbackBinding();
+  const key = lowering.freshCallbackBinding();
+  const array: Expr = { kind: 'var', name: owner, loc };
+  const index: Expr = { kind: 'var', name: key, loc };
+  const body: Expr = { kind: 'field', object: array, field: item, index, loc, entry: mode.entry };
+  const value = lowering.expected(access.argumentExpression, scope, mode, 'number');
+  const check = { expr: inside(index, size(array, mode.entry)), message: 'Array index out of bounds' };
+  return {
+    sort,
+    expr: {
+      kind: 'binding',
+      name: owner,
+      value: object,
+      loc,
+      body: { kind: 'binding', name: key, value, loc, check, body },
+    },
+  };
+}
+
+/** Evaluate the reference, index and right hand side in order. A call in
+ * the arguments can affect the array before push reads its length. */
+export function writeArray(
+  lowering: Lowering,
+  scope: Scope,
+  object: Expr,
+  sort: Sort,
+  right: ts.Expression,
+  at?: ts.Expression,
+): Stmt[] {
+  const loc = location(right);
+  const before: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const name = lowering.freshCallbackBinding();
+    before.push({ kind: 'const', name, expr, loc });
+    return { kind: 'var', name, loc };
+  };
+  const array = save(object);
+  const key = at && save(lowering.expected(at, scope, {}, 'number'));
+  const value = save(lowering.expected(right, scope, {}, sort));
+  const length = save(size(array));
+  const next = op('+', length, number(1, length));
+  const test = key ? inside(key, length) : op('<=', next, number(0xffffffff, length));
+  before.push({ kind: 'assert', expr: test, refinement: key ? 'array index in bounds' : 'uint32', loc });
+  before.push({ kind: 'write', object: array, field: item, index: key ?? length, value, loc });
+  if (!key) before.push({ kind: 'write', object: array, field: 'length', value: next, loc });
+  return before;
+}

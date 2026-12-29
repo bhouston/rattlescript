@@ -1012,10 +1012,10 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
     'z.input is the type of a value before the parse, so no rule holds. Use z.infer',
     'Expected Schema.parse(value) with one argument',
     expect.stringContaining('Read an array of a parse result through a name for its data'),
-    expect.stringContaining('push is supported only on a local array'),
-    expect.stringContaining('a checked function can only read it'),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
     expect.stringContaining('Unsupported array method sort'),
-    expect.any(String),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
   ]);
 });
 
@@ -1691,4 +1691,21 @@ test('transparent wrappers around a parse preserve only the schema facts', async
  export function f(input: unknown): number { const o = Order.parse(input) as Order & { quantity: 42 }; return o.quantity; }`,
   );
   expect(narrow.messages.join(' ')).toContain('cannot narrow a parse result');
+});
+
+test('a conditional parse of nullable arrays needs a separate name in each branch', async () => {
+  const source = (body: string) => `import { z } from 'zod';
+const S = z.object({ x: z.number() });
+const A = z.array(S).nullable();
+const B = z.array(S).nullable();
+/** @ensures true */
+export function f(c: boolean, x: unknown): boolean { ${body} }`;
+  const { messages } = await check(source('const l = c ? (A.parse(x)) : B.parse(x); return l !== null;'));
+  expect(messages).toEqual([
+    'Store each parse result in a const inside its own branch before using the nullable array',
+  ]);
+  const good = await check(
+    source('if (c) { const a = A.parse(x); return a !== null; } const b = B.parse(x); return b !== null;'),
+  );
+  expect(good.verified).toEqual(['f']);
 });

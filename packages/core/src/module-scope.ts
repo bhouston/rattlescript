@@ -340,7 +340,7 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
 
 /**
  * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
- * `earlier` admits a read of these parameters, and the length of one that is an array, for the default of a later one.
+ * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
  */
 export function closed(
   node: ts.Expression,
@@ -351,7 +351,12 @@ export function closed(
 ): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
-  const read = ts.isPropertyAccessExpression(node) && node.name.text === 'length' ? node.expression : node;
+  if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier.length)
+    return recurse(node.expression);
+  const read =
+    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
+      ? node.expression
+      : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
   if (declared && earlier.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
@@ -367,6 +372,16 @@ export function closed(
               ts.TypeFlags.Undefined)
           );
     const type = checker.getTypeAtLocation(read);
+    if (ts.isElementAccessExpression(node)) {
+      const item = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      return (
+        !node.questionDotToken &&
+        checker.isArrayType(type) &&
+        !!item &&
+        scalar(item) &&
+        recurse(node.argumentExpression)
+      );
+    }
     if (read === node) return scalar(type);
     if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
       return (
