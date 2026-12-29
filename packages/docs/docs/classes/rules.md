@@ -139,7 +139,7 @@ Two calls can both pass the test before one of them adds its amount. Write `this
 - **A postcondition reads `this` only in `old(...)`,** as in `@ensures result === old(this.count)`, because more code can run before the caller goes on. Write the whole path in it, as in `old(this.a.b)`. What the object keeps belongs in the `@invariant`. `@snapshot` and `@preserves` are rejected.
 - **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be a promise of one, if no checked method calls the method.
 - **`await this.load(x)` runs the body of `load`,** like any call of a method. Without `await` or `return` the call is rejected, and so is a call from a method that is not `async`, a constructor or a getter.
-- **Fields** hold numbers, bigints, booleans, strings or objects of a class. A method that uses an array, a `Map` or a `Set` in a field is rejected if it is `async`.
+- **Fields** can hold numbers, bigints, booleans, strings, class instances, maps and sets. At each `await`, VerifyScript forgets the size and entries of every map and set, including those shared by two fields. Check `this.items.has(key)` again after the wait. A method can also read the length of an array in a field. A wait can change its length and invalidate bounds used for indexing, so element access remains unsupported.
 - **A write to a field that an invariant uses** has to be a write to `this`, as in `this.count = 1`.
 - **In a loop with an `await`,** repeat the class invariant in the `@invariant` of the loop, unless the loop runs a fixed number of times.
 - **These are rejected too:** `Promise.all`, a method that a subclass overrides or that overrides another one, and an async function with `@trusted`.
