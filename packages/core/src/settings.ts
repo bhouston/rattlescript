@@ -7,6 +7,8 @@ import type { Options } from './verify.js';
 export interface Settings extends Omit<Options, 'isolated' | 'numericMode'> {
   /** Read a projection of each file, which holds only its declarations with contracts, in place of the whole file. */
   projected: boolean;
+  /** Keep short structured witnesses for explicit trusted replay only. */
+  captureReplay?: boolean;
   /** Latest attempt per function. Never merge goals from retries or discarded inference rounds. */
   clauseGoals?: Map<Fn, ClauseGoal[]>;
   /** Leave top-level functions out of the projection, because the ordinary run checks them. */
