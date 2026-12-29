@@ -36,11 +36,11 @@ function Terminal({ label, command, children }) {
 
 const comparedTools = [
   ['VerifyScript', '/docs/supported'],
-  ['LemmaScript', 'https://github.com/midspiral/LemmaScript'],
-  ['Theorem', 'https://github.com/theoremts/theorem'],
-  ['formver-ts', 'https://github.com/n3m6/formver-ts'],
-  ['esverify', 'https://github.com/levjj/esverify'],
-  ['RefScript', 'https://github.com/UCSD-PL/refscript'],
+  ['LemmaScript', '/docs/comparisons/lemmascript'],
+  ['Theorem', '/docs/comparisons/theoremts'],
+  ['formver-ts', '/docs/comparisons/formver-ts'],
+  ['esverify', '/docs/comparisons/esverify'],
+  ['RefScript', '/docs/comparisons/refscript'],
 ];
 
 // Each row lists the feature followed by one answer per tool in comparedTools order.
@@ -303,7 +303,12 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source. <Link to="/docs/comparisons">Compare VerifyScript with other verifiers</Link>.
+            and source.
+          </p>
+          <p>
+            Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
+            <Link to="/docs/comparisons/javert">JaVerT</Link>, <Link to="/docs/comparisons/rattle">Rattle</Link> and{' '}
+            <Link to="/docs/comparisons/verus">Verus</Link>. <Link to="/docs/comparisons">All comparisons</Link>
           </p>
         </section>
       </main>
