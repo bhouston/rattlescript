@@ -4,7 +4,7 @@ title: Case studies
 
 # Case studies
 
-The 35 studies below cover **2,155 verified functions and methods**, and each one describes the bugs found, the contracts and the remaining limits.
+The 35 studies below cover **2,201 verified functions and methods**, and each one describes the bugs found, the contracts and the remaining limits.
 
 **Upstream CI** means the project checks contracts on pull requests. A **study branch** lives on our fork.
 
@@ -15,14 +15,14 @@ The 35 studies below cover **2,155 verified functions and methods**, and each on
 | [clidoc](clidoc.md)                           | [Upstream CI](https://github.com/bhouston/clidoc)                                   |                       11 of 49 | No bugs found.                                                                                           |
 | [Color.js](colorjs.md)                        | [Study branch](https://github.com/bhouston/color.js/tree/verifyscript-contracts)    |                      20 of 388 | Rounding lost small values, sign copying mishandled zero, and binary search overflowed at large offsets. |
 | [D3 Array](d3-array.md)                       | [Study branch](https://github.com/bhouston/d3-array/tree/verifyscript-contracts)    |                      23 of 151 | The median index selected the wrong value when observations were missing.                                |
-| [D3 Ease](d3-ease.md)                         | [Study branch](https://github.com/bhouston/d3-ease/tree/verifyscript-contracts)     |                        3 of 44 | No bugs found.                                                                                           |
+| [D3 Ease](d3-ease.md)                         | [Study branch](https://github.com/bhouston/d3-ease/tree/verifyscript-contracts)     |                       25 of 50 | No bugs found.                                                                                           |
 | [date-fns](date-fns.md)                       | [Study branch](https://github.com/bhouston/date-fns/tree/rattlescript-contracts)    |                     142 of 360 | A skipped day broke 14 functions and duration formatting lost weeks.                                     |
 | [Day.js](dayjs.md)                            | [Study branch](https://github.com/bhouston/dayjs/tree/verifyscript-contracts)       |                      51 of 523 | Negative durations lost their sign and eight Arabic locales marked noon as morning.                      |
 | [es-toolkit](es-toolkit.md)                   | [Study branch](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts)  |                     169 of 643 | An index check accepted a string index for an empty array.                                               |
 | [Express](express.md)                         | [Study branch](https://github.com/bhouston/express/tree/verifyscript-contracts)     |                      15 of 124 | No bugs found.                                                                                           |
 | [Fastify](fastify.md)                         | [Study branch](https://github.com/bhouston/fastify/tree/verifyscript-contracts)     |                      18 of 533 | A fractional reply status differed from the HTTP status sent.                                            |
 | [fastify-file-router](fastify-file-router.md) | [Upstream CI](https://github.com/bhouston/fastify-file-router)                      |                        9 of 30 | The router mishandled exclusions, mount paths and HTTP method names.                                     |
-| [glMatrix](gl-matrix.md)                      | [Study branch](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts)   |                      14 of 306 | Interpolation missed the endpoint for 2D, 3D and 4D vectors.                                             |
+| [glMatrix](gl-matrix.md)                      | [Study branch](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts)   |                      38 of 306 | Overlapping buffers corrupted eight matrix operations and interpolation missed its endpoint.             |
 | [HDRify](hdrify.md)                           | [Upstream CI](https://github.com/bhouston/hdrify)                                   |                      46 of 580 | PIZ lost half the bytes in a UINT channel.                                                               |
 | [Hono](hono.md)                               | [Study branch](https://github.com/bhouston/hono/tree/rattlescript-contracts)        |                      37 of 567 | No bugs found.                                                                                           |
 | [humanize-units](humanize-units.md)           | [Upstream CI](https://github.com/bhouston/humanize-units)                           |                         2 of 5 | Conversions lost signs, used linear scales for areas and put two prefixes on kilograms.                  |

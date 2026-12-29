@@ -274,7 +274,7 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We added contracts to 35 projects and verified 2,155 functions and methods. Writing the contracts exposed
+            We added contracts to 35 projects and verified 2,201 functions and methods. Writing the contracts exposed
             bugs in code that is tested and widely used.
           </p>
           <table className={styles.studies}>

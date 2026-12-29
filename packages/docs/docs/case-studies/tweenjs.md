@@ -5,7 +5,7 @@ sidebar_label: tween.js
 
 # Verifying tween.js with VerifyScript
 
-[tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified endpoint contracts on **42 of 191 functions and methods**.
+[tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified **42 of 191 functions and methods**, including easing formulas, interpolation and clock accessors.
 
 ## Bugs found
 

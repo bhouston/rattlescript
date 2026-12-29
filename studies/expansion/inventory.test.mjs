@@ -11,7 +11,7 @@ writeFileSync(join(cwd, 'b.ts'), 'class B { constructor() {} get size() { return
 writeFileSync(join(cwd, 'b.d.ts'), 'export declare function f(): void;');
 writeFileSync(join(cwd, 'a.test.js'), 'test("example", () => {});');
 
-const project = {
+const fixture = {
   roots: ['.', 'a.js'],
   total: 4,
   strip: [{ source: 'b.ts', output: 'stripped.js' }],
@@ -29,27 +29,27 @@ const report = {
 };
 
 test('counts distinct functions across files, including a type-erased module', () => {
-  checkInventory(cwd, project, report);
+  checkInventory(cwd, fixture, report);
 });
 
 test('rejects missing, repeated or trivial proofs and changed production counts', () => {
-  expect(() => checkInventory(cwd, project, { ...report, verified: ['f'] })).toThrow(/Missing proof/);
+  expect(() => checkInventory(cwd, fixture, { ...report, verified: ['f'] })).toThrow(/Missing proof/);
   const first = report.summaries[0];
-  expect(() => checkInventory(cwd, project, { ...report, summaries: [first, first] })).toThrow(/Duplicate/);
+  expect(() => checkInventory(cwd, fixture, { ...report, summaries: [first, first] })).toThrow(/Duplicate/);
   expect(() =>
-    checkInventory(cwd, project, {
+    checkInventory(cwd, fixture, {
       ...report,
       summaries: [first, { ...report.summaries[1], trivialPostconditions: 2 }],
     }),
   ).toThrow();
-  expect(() => checkInventory(cwd, { ...project, total: 3 }, report)).toThrow(/inventory changed/);
+  expect(() => checkInventory(cwd, { ...fixture, total: 3 }, report)).toThrow(/inventory changed/);
 });
 
 test('resolves virtual TypeScript filenames only for inventoried sources', () => {
   const virtual = { ...summary, file: join(cwd, 'b.ts.js') };
-  checkInventory(cwd, project, { ...report, summaries: [report.summaries[0], virtual] });
+  checkInventory(cwd, fixture, { ...report, summaries: [report.summaries[0], virtual] });
   const other = { ...summary, file: join(cwd, 'other.ts.js') };
-  expect(() => checkInventory(cwd, project, { ...report, summaries: [other] })).toThrow(/outside production/);
+  expect(() => checkInventory(cwd, fixture, { ...report, summaries: [other] })).toThrow(/outside production/);
 });
 
 test('fork manifests, reports, index and homepage agree on coverage', () => {

@@ -5,7 +5,7 @@ sidebar_label: glMatrix
 
 # Verifying glMatrix with VerifyScript
 
-[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **14 of 306 functions and methods**.
+[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **38 of 306 functions and methods**.
 
 ## Bugs found
 
@@ -55,6 +55,12 @@ For vectors of length two, three and four, the proofs check that swapping the op
 
 Eight `exactEquals` functions compare every coordinate using strict equality. These cover the three vector sizes, four matrix layouts and dual quaternions. Aliases add no functions to the count.
 
+The coordinate bounds differ by operation. The 2D length and squared distance checks and the 3D and 4D distance checks use integers from −1,000 to 1,000. They prove nonnegativity and zero at the origin or on equal vectors. For 3D and 4D length and squared distance, the contracts cover coordinates of zero or one. The wider binary64 self-distance property reached the solver limit ([#1503](https://github.com/bhouston/verifyscript/issues/1503)).
+
+The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matrices the inputs are diagonal, with integer entries between −5 and 5. The nine string formatters preserve their layout label and closing parenthesis for safe integer entries. The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/common.js) check conversion of zero, the sign of positive angles and acceptance of equal operands by the tolerance test.
+
+We examined the exports across all ten implementation modules. The isolated checker cannot resolve the shared comparison helper in imported modules. Frobenius norm checks exceeded solver limits, and the symmetric rounding helper needs a fractional remainder ([#1425](https://github.com/bhouston/verifyscript/issues/1425)).
+
 ## Supplementary checks of 135 output routines
 
 Most of the production functions write to an output parameter and return it. VerifyScript rejects the writes in JavaScript and the array return in mutable TypeScript functions ([#1484](https://github.com/bhouston/verifyscript/issues/1484)). The [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) reads all nine vector, quaternion and matrix modules. It copies the statements before the final `return out` into typed functions that return nothing. These 135 checks are **excluded from the verified function count**.
@@ -66,7 +72,7 @@ The checks cover dense ordinary arrays with explicit lengths. For example, the m
 From the [study branch](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts), check the contracts and run the endpoint example.
 
 ```sh
-vsc check --isolated src/vec2.js src/vec3.js src/vec4.js src/mat2.js src/mat3.js src/mat4.js src/mat2d.js src/quat2.js
+vsc check --isolated src/vec2.js src/vec3.js src/vec4.js src/mat2.js src/mat2d.js src/mat3.js src/mat4.js src/quat.js src/quat2.js src/common.js
 node verification/writes.mjs
 vsc check verification/writes.ts
 node verifyscript-repro.mjs
