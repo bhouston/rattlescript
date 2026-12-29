@@ -5,7 +5,7 @@ sidebar_label: es-toolkit
 
 # Verifying es-toolkit with VerifyScript
 
-[es-toolkit](https://github.com/toss/es-toolkit) provides typed JavaScript utilities for collections, objects and strings. We verified contracts on **164 of 643 functions and methods** and found that `pullAt` can delete the wrong property when it gets a string index.
+[es-toolkit](https://github.com/toss/es-toolkit) provides typed JavaScript utilities for collections, objects and strings. We verified contracts on **169 of 643 functions and methods** and found that `pullAt` can delete the wrong property when it gets a string index.
 
 ## Bugs found
 
@@ -46,19 +46,21 @@ items['9007199254740993']; // 'target'
 
 For a pure predicate, checking every value in a set must give the same answer as checking its entries in an array. The callback receives the value twice because a set uses its values as keys.
 
-## How it was integrated
+## Number conversion and comparison
 
-The [study branch](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) adds contracts and number types and rewrites 16 functions. Its `verify` script checks `tsconfig.json`. This page describes it at [0318d06](https://github.com/bhouston/es-toolkit/tree/0318d0625483e1d5979f52306fc4216258ce1aa3).
+The compatibility helpers accept values of any type. Their contracts cover primitive arguments to avoid calling user-defined conversion methods.
 
-The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run verifies 177 functions with zero diagnostics, including 13 private helpers outside the inventory.
+- `toNumber` preserves numbers, including negative zero and `NaN`. A symbol or `undefined` gives `NaN`, `null` and `false` give zero, and `true` gives one.
+- `gt`, `gte`, `lt` and `lte` match the corresponding JavaScript operator for two numbers or two strings. They return `false` when either argument is a symbol.
 
-## Run it yourself
+## How to reproduce the check
 
-```sh
-yarn install --immutable
-yarn verify
-```
+The [es-toolkit study fork](https://github.com/bhouston/es-toolkit/tree/6753dc6792a7248b9febdb62c3fd9705148fef50) adds contracts and number types and rewrites 16 functions. The [additional es-toolkit contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit) cover conversion and comparison without changing executable code. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.json`.
+
+The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run verifies 182 functions with zero diagnostics, including 13 private helpers outside the inventory.
 
 ## Limits to further coverage
 
-The check flags 23 calls where unchecked code must meet a precondition. The `every` contract assumes a pure predicate. A [callback that changes a captured variable](https://github.com/bhouston/verifyscript/issues/491), such as a counter of visited entries, falls outside that model.
+The check flags 37 calls where unchecked code must meet a precondition. The `every` contract assumes a pure predicate. A [callback that changes a captured variable](https://github.com/bhouston/verifyscript/issues/491), such as a counter of visited entries, falls outside that model.
+
+In `toFinite`, the expression `value === 0 ? value : 0` can return a value typed as `any`. The checker requires a type guard before treating it as a number. This also blocks the proof of `toInteger`, which calls `toFinite` ([#1428](https://github.com/bhouston/verifyscript/issues/1428)).

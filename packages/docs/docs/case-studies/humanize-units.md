@@ -87,7 +87,11 @@ The `scaleValue` contract checks that a zero threshold leaves the value unchange
 
 We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/humanize-units) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -96,4 +100,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback.
+The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback. The formatter reads a shared defaults object through optional parameters ([#1414](https://github.com/bhouston/verifyscript/issues/1414)).

@@ -5,7 +5,7 @@ sidebar_label: date-fns
 
 # Verifying date-fns with VerifyScript
 
-[date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **139 of 360 functions and methods** and found that a skipped calendar day breaks 14 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
+[date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **142 of 360 functions and methods** and found that a skipped calendar day breaks 14 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
 
 ## Bugs found
 
@@ -98,26 +98,27 @@ The verified contract checks the `P` prefix, the `DT` separator and the `S` suff
 
 ## How it was integrated
 
-The [study branch](https://github.com/bhouston/date-fns/tree/rattlescript-contracts) adds number types and contracts. It replaces one call that returned a pair of dates with two calls to a helper that returns one date. Its `verify` script checks `pkgs/core/tsconfig.json`. This page describes it at [8bfbb9c](https://github.com/bhouston/date-fns/tree/8bfbb9ca7e0e80b359c196a33465b0433cde47d2).
+The [date-fns study fork](https://github.com/bhouston/date-fns/tree/79f4ee7e8610cd19ceed62fc28fc01571884d907) adds number types and contracts. It replaces one call that returned a pair of dates with two calls to a helper that returns one date.
 
-Some of what the contracts state:
+## What the contracts establish
+
+The quarter helpers accept `Date` objects with an absolute timestamp of at most `8.6e15` milliseconds under the study contracts. They return fresh dates with finite timestamps. Assertions check the month before the local calendar setters run. `startOfQuarter` selects the multiple of three at or immediately below the zero-based month. `endOfQuarter` and `lastDayOfQuarter` select the next multiple of three and request day zero. These checks leave open which day the time zone actually returns, as the Manila example illustrates.
+
+Other contracts cover invalid dates and formatting.
 
 - `getDecade` returns `NaN` for an invalid date.
 - `setMonth` and `setQuarter` return invalid dates for an invalid date or a `NaN` month or quarter.
 - `normalizeTwoDigitYear` preserves the era and, away from the era boundary, returns a year in a 100-year window.
 - The contract of `warnOrThrowProtectedError` names the tokens that prevent it from returning normally.
 
-The count of 139 is out of the [inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/date-fns.json) of 360. A full project run verifies 151 functions with zero diagnostics, including 12 helpers outside the inventory. The verifier trusts `constructFrom` and `toDate`.
+The count of 142 is out of the [inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/date-fns.json) of 360. A full project run verifies 154 functions with zero diagnostics, including 12 helpers outside the inventory. The verifier trusts `constructFrom` and `toDate`.
 
-## Run it yourself
+## How to reproduce the check
 
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
+Apply the [additional date-fns contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns) to the study fork following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `pkgs/core/tsconfig.json`.
 
 ## Limits to further coverage
 
 - Several contracts cover only invalid inputs. A [UTC getter](../supported/dates.md) on a newly constructed Date follows the timestamp. For a parameter that may override the getter, the proof knows only its range.
-- The proofs cover the `parseISO` validation helpers. The complete parser remains unchecked.
-- The check flags 82 calls where unchecked code must meet a precondition.
+- The proofs cover the `parseISO` validation helpers. The complete parser remains unchecked. In `parseTimeUnit`, the checker cannot establish that `(value && parseFloat(value.replace(",", "."))) || 0` always yields a number ([#1433](https://github.com/bhouston/verifyscript/issues/1433)).
+- Calls from unchecked code must satisfy the preconditions on the quarter boundaries. The [leap-year calculation](https://github.com/bhouston/verifyscript/issues/1434) reaches the solver resource limit.

@@ -68,7 +68,6 @@ lastIndexOf.js:52:7  Precondition failed calling strictLastIndexOf
   52 |     ? strictLastIndexOf(array, value, index)
      |       ^
   Solver model (may be abstract)  array.length = 1, value = undefined, fromIndex = undefined, array = [undefined]
-103 verified, 11 trusted, 1 diagnostics
 ```
 
 Without a start position, `index` is `length`, one place after the last element. The helper then reads `array[length]` first. That read gives `undefined`, so a search for `undefined` matches there.
@@ -88,26 +87,23 @@ var index = length - 1;
 
 The fork of the [ES module build of lodash](https://github.com/bhouston/lodash/tree/rattlescript-contracts) adds contracts as JSDoc comments and checks them with one project file. Executable code changes in 15 files, including 14 verified functions and `_root.js`.
 
-Some of what the contracts state:
+## What the contracts establish
 
+- **`head` and `last`.** For arrays of any element type, an empty array gives `undefined`. For nonempty arrays the result matches the first or last element under `Object.is`, which distinguishes negative zero from positive zero and treats two `NaN` values as equal.
 - **Reducers.** For dense numeric arrays with a pure callback, the left and right reducers select the only element as the seed for a singleton. For a pair, the checks also cover callback argument order and index.
 - **`arrayAggregator`.** The proof covers only observers that leave the accumulator untouched.
 - **`sum`.** The numeric contract rules out `undefined` and checks exact results for lengths zero through two, so `Object.is(sum([-0]), -0)` holds. It leaves the precise sum of longer arrays open.
 
 The denominator counts named top-level function declarations in the [original ES module build](https://github.com/bhouston/lodash/tree/d85490ebfb8f49ddc1eab84892aa33a3ef547894). The study branch has 479, because it wraps the `Array.isArray` alias in a function.
 
-## Run it yourself
+## How to reproduce the check
 
-On [the study branch](https://github.com/bhouston/lodash/tree/rattlescript-contracts):
-
-```sh
-npm ci
-npm run verify
-```
+Apply the [additional lodash contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash) to the [lodash study fork](https://github.com/bhouston/lodash/tree/fff33745ed1008fd4bd7190acd13281def8b3522) following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `verifyscript.tsconfig.json`. The additional contracts cover `head` and `last` without changing executable code.
 
 ## Limits to further coverage
 
 - Each proof covers every input that satisfies its types and preconditions. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
-- The functions come from trying candidates, not from a complete search, so more may verify.
+- In `startsWith` and `endsWith`, the solver reaches its resource limit while checking that the position passed to `slice` is a safe integer, even for the default position ([#1427](https://github.com/bhouston/verifyscript/issues/1427)).
+- In `_baseExtremum.js`, TypeScript flags a read of the accumulator before it can establish that the loop has assigned it.
 - For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. In the single-file build, the functions sit inside a wrapper. VerifyScript cannot check [independent contracts on those nested functions](https://github.com/bhouston/verifyscript/issues/491).

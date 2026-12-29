@@ -5,7 +5,7 @@ sidebar_label: Three.js
 
 # Verifying Three.js with VerifyScript
 
-[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser, whose math classes often let callers reuse an object to store the result. We verified contracts on **898 of 3,909 eligible declarations** (23.0%), including 376 of the 541 functions and methods in `src/math` (69.5%), and found 41 methods that give a wrong result when an input is also the output.
+[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. We verified contracts on **908 of 3,909 eligible declarations** (23.2%), including 381 of the 541 functions and methods in `src/math` (70.4%), and found 41 methods that give a wrong result when an input is also the output.
 
 ## Bugs found
 
@@ -236,7 +236,7 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 ## Where the contracts and fixes are
 
-The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [adad9d3](https://github.com/bhouston/three.js/tree/adad9d3893e75d645dc6fc202a828b9c26e7c83b).
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The study applies [additional JSDoc contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/three.js) to [the study fork](https://github.com/bhouston/three.js/tree/650b3e08f09077d0a05f60740b59ab108bc0f779). These comments live in VerifyScript and leave the fork’s implementation unchanged.
 
 - **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
@@ -246,7 +246,7 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 
 ## How it was integrated
 
-The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the VerifyScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
+Three.js is plain JavaScript. The study uses JSDoc for types and contracts.
 
 - **Contracts.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
@@ -254,10 +254,15 @@ The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
-Of the 898, 425 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted.
+Of the 908, 430 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted.
 
-Some of what the contracts state:
+The separate check of the static method `LoaderUtils.extractUrlBase` verifies that a URL without a slash yields `./` and that any other URL retains its prefix through the last slash. It falls outside the inventory.
 
+## What the contracts guarantee
+
+- **Spherical harmonics.** For `add`, `addScaledSH` and `lerp`, each of the nine output vectors must match the componentwise calculation on the original coefficients. Both arrays must have nine entries. A destination must be distinct from every later input and destination so that updates cannot erase values needed later.
+- **Ray distance.** For finite origins, points and projected coordinates, `Ray.distanceSqToPoint` must return a nonnegative squared distance. The formula uses the origin for a point behind the ray and the projection otherwise.
+- **Plane projection.** `Vector3.projectOnPlane` subtracts the component along the plane normal. A normal with zero squared length contributes a zero vector. The normal’s components must be free of NaNs.
 - **Projection conversions.** For each of the [two conversions](https://github.com/bhouston/three.js/pull/440/files), the contract checks all 16 matrix entries against the original matrix.
 - **`fromArray`.** [Five contracts](https://github.com/bhouston/three.js/pull/441/files) cover any valid offset in a large enough array. For example, `Vector3.fromArray([9, 1, 2, 3], 1)` must read 1, 2 and 3.
 - **Line curves.** [Six contracts](https://github.com/bhouston/three.js/pull/443/files) cover `getPointAt`, `getTangent` and `getTangentAt` on the 2D and 3D line curves. The wrappers require a supplied target. The tangent contracts compare each component with the normalized difference of the original endpoints.
@@ -266,7 +271,7 @@ Some of what the contracts state:
 
 On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`.
 
-From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
+To check the bundled fork, run these commands in a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main).
 
 ```sh
 git submodule update --init --depth 1 submodules/three.js
@@ -277,17 +282,15 @@ pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
 
 It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
 
-`pnpm check:three` checks the whole fork.
+`pnpm check:three` checks the bundled fork. The additional contracts require the study patch and the same isolated check on the patched files.
 
 ## Limits to further coverage
 
-What the check does not cover:
+The 3,001 remaining eligible declarations include most of the code outside math. Isolated checking cannot resolve the static and instance versions of `Triangle.getNormal` and `Triangle.isFrontFacing` that share a name. The solver also ran out of resources on the square root in `Ray.distanceToPoint`.
 
-- The other 3,011 eligible declarations, including most of the code outside math.
-- That anything renders correctly.
-- That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
+These checks establish properties of individual declarations. Rendering correctness and the frequency of these failures in real applications remain unknown. Many findings need an unusual shared object or extreme numbers.
 
-What a proof means here:
+### What a proof means here
 
 - **The contracts were written for this project, not inferred by VerifyScript.** Upstream Three.js has none of them.
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.

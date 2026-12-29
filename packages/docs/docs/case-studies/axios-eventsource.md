@@ -107,7 +107,13 @@ We wrote the [contracts](https://github.com/bhouston/axios-eventsource/pull/108/
 
 The [reconnect configuration contract](https://github.com/bhouston/axios-eventsource/pull/115/files) checks the final object for both finite and unlimited retry policies. It orders the delays between zero and the timer limit and preserves a supplied retry count, including zero.
 
+## Additional study guarantees
+
+We checked five [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/axios-eventsource) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
+
 ## Run it yourself
+
+From the project’s repository root, run the contract checks used in its CI. The VerifyScript study applies the additional contracts in a separate run.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -116,4 +122,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The reconnect handler uses `for await` inside a local async function with a generator. [Bounded consumers](../supported/async.md) of scalar iterators are supported, but the nested handler and generator body remain outside that model. The configuration contracts do not check how the delay and last event ID carry over from one attempt to the next.
+The reconnect handler consumes parsed events from an [async generator](https://github.com/bhouston/verifyscript/issues/1406) inside a local async function. VerifyScript checks [bounded consumers of scalar values](../supported/async.md#bounded-async-iteration). The nested handler and generator body remain unchecked, including how they carry the delay and last event ID between attempts.

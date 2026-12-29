@@ -39,7 +39,11 @@ sidebar_label: yargs-file-commands
 
 We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/yargs-file-commands) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -48,4 +52,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The contracts cover path parsing. Which files a directory scan visits also depends on the file system.
+The contracts cover path parsing. Which files a directory scan visits also depends on the file system. A command can be a string or an array of strings in an optional parameter ([#1412](https://github.com/bhouston/verifyscript/issues/1412)).
