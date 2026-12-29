@@ -23,7 +23,7 @@ import {
   type Stmt,
   type When,
 } from './ir.js';
-import { isObject } from './generic-fields.js';
+import { bindDefault, isObject, scalarDefault } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
 import {
   contract,
@@ -739,51 +739,13 @@ export function bindPath(
     if (field.nil && !ts.isIdentifier(element.name))
       fail(element, `${field.name} can be null or undefined. Give it a name and test it first`);
     const part = fieldOf(path, field);
-    const fallback = element.initializer;
-    if (!fallback || !defaults) {
+    if (!element.initializer || !defaults) {
       bindPath(lowering, element.name, part, scope, defaults);
       continue;
     }
-    if (
-      !ts.isIdentifier(element.name) ||
-      typeof part.sort !== 'string' ||
-      part.array ||
-      !(
-        ts.isNumericLiteral(fallback) ||
-        ts.isBigIntLiteral(fallback) ||
-        ts.isStringLiteral(fallback) ||
-        fallback.kind === ts.SyntaxKind.TrueKeyword ||
-        fallback.kind === ts.SyntaxKind.FalseKeyword
-      )
-    )
-      return fail(element, 'Use a literal default for a scalar field');
-    const { base, null: admitsNull, undefined: optional } = sortParts(part.sort);
-    if (!base || !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base))
-      return fail(element, 'Use a literal default for a scalar field');
-    const loc = location(element);
-    const sort = nullable(base, { null: admitsNull, undefined: false });
-    const yes = lowering.expected(fallback, scope, executable, sort);
-    const expr = readField(lowering, part, loc);
-    const local = lowering.introduce(element.name, scope);
-    scope.set(local, sort);
-    // The default replaces only undefined. A present null remains null.
-    const test: Expr =
-      base === 'unknown'
-        ? { kind: 'test', test: 'typeof', of: 'undefined', operand: expr, loc }
-        : {
-            kind: 'binary',
-            op: '===',
-            left: expr,
-            right: { kind: 'literal', value: undefined, loc },
-            loc,
-          };
-    const given = narrowTo({ sort: part.sort, expr }, sort);
-    defaults.push({
-      kind: 'const',
-      name: local,
-      loc,
-      expr: optional || base === 'unknown' ? { kind: 'conditional', test, yes, else: given.expr, loc } : expr,
-    });
+    if (typeof part.sort !== 'string' || part.array) return fail(element, scalarDefault);
+    const value = { sort: part.sort, expr: readField(lowering, part, location(element)) };
+    defaults.push(bindDefault(lowering, element, value, scope));
   }
 }
 

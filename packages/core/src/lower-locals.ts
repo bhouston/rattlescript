@@ -23,7 +23,7 @@ import {
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
-import { heldRecord } from './generic-fields.js';
+import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import {
@@ -99,6 +99,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    const fields = !ghost && genericPattern(lowering, d, scope);
+    if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
     if (all && !ts.isIdentifier(d.name)) return startedTogether(lowering, all, scope, d);
     // This names the problem with an `await` that is unsupported.
