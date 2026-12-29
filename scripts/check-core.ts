@@ -6,7 +6,7 @@ import { replayFeasibility, witnesses, type Witness } from './replay-feasibility
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
-  'core/src/annotations.ts': { numericMode: 'mixed', approvedContracts: ['es'], contractsOnly: true },
+  'core/src/annotations.ts': { numericMode: 'mixed', approvedContracts: ['es'], contractsOnly: true, compilerOptions: {allowJs:false} },
   'cli/src/verified-exploration.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-clock.js': {
     numericMode: 'mixed',
@@ -66,8 +66,9 @@ for (const pkg of ['core', 'cli']) {
     ok(options, 'Missing self-check policy for ' + key);
     const report = await verifyWithEvidence([file], options);
     deepStrictEqual(report.diagnostics, []);
-    deepStrictEqual(report.evidence.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
-    for (const { name, goals, trusted, numericMode } of report.evidence) {
+    const own = report.evidence.filter(e => e.file.replaceAll('\\', '/').endsWith('/' + file));
+    deepStrictEqual(own.map((e) => e.name).toSorted(), [...functions.keys()].toSorted());
+    for (const { name, goals, trusted, numericMode } of own) {
       const clauses = [
         ...new Set(goals.flatMap((g) => (g.clause && g.result === 'unsat' ? [g.clause] : []))),
       ].toSorted();

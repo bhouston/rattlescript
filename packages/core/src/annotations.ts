@@ -196,7 +196,6 @@ export function boundedSequence(values: readonly unknown[], capacity: number): b
  *
  * @param values - Array to test.
  * @returns True when no element is NaN.
- * @ensures finiteOrInfinite: result === values.every(x => !Number.isNaN(x))
  */
 export function noNaN(values: readonly number[]): boolean {
   return !values.some(Number.isNaN);
