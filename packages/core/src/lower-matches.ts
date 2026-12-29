@@ -147,15 +147,17 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
 export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
   const { checker, matches, matchIterators } = lowering;
   if (isMatchAll(node, checker)) return fail(node, createForm);
+  // Only a name can stand for a result or an iterator.
+  const symbolOf = (of: ts.Expression) => (ts.isIdentifier(of) ? checker.getSymbolAtLocation(of) : undefined);
   const resultOf = (given: ts.Expression) => {
     const of = unwrap(given);
-    const symbol = checker.getSymbolAtLocation(of);
+    const symbol = symbolOf(of);
     const name = matches.get(of) ?? (symbol && matches.get(symbol));
     if (name !== undefined) return scope.has(name) ? name : undefined;
     if (!isNext(lowering, of)) return;
     const receiver = unwrap((of.expression as ts.PropertyAccessExpression).expression);
     if (isMatchAll(receiver, checker)) return fail(receiver, createForm);
-    const iterator = checker.getSymbolAtLocation(receiver);
+    const iterator = symbolOf(receiver);
     return iterator && matchIterators.has(iterator) ? fail(of, nextForm) : undefined;
   };
   const valueOf = (given: ts.Expression) => {
