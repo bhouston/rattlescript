@@ -805,7 +805,10 @@ export interface Report {
     contracts: number;
   }[];
   /** JSDoc tag formatting and, with `warnNumberTypes`, unrefined numbers. Warnings do not fail verification. */
-  warnings?: (Diagnostic & { tag?: string })[];
+  warnings?: (Diagnostic & {
+    /** Original JSDoc tag name without the leading at sign, when applicable. */
+    tag?: string;
+  })[];
 }
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];
