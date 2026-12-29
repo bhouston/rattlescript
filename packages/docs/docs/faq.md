@@ -56,7 +56,7 @@ On some functions. VerifyScript handles a subset of JavaScript and rejects the r
 
 As one data point, 885 of 3,909 eligible declarations in Three.js verify (22.6%), including 377 of 541 functions and methods in its math code (69.7%). Those contracts were written for this project on a fork, not inferred by VerifyScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
-In [five other open-source TypeScript projects](case-studies/open-source.md), 588 of 5,500 functions verify with a contract (10.7%), from 3.6% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
+In [five other open-source TypeScript projects](case-studies/index.md), 588 of 5,500 functions verify with a contract (10.7%), from 3.6% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
 
 ## How slow is it?
 

@@ -207,7 +207,7 @@ export default function Home() {
           <div className={styles.columns}>
             <div>
               <h3>
-                <Link to="/docs/case-studies/threejs">Three.js: a midpoint in the wrong place</Link>
+                <Link to="/docs/case-studies/threejs">Verifying Three.js with VerifyScript</Link>
               </h3>
               <p>
                 Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
@@ -217,14 +217,15 @@ export default function Home() {
             </div>
             <div>
               <h3>
-                <Link to="/docs/case-studies/checkout">Checkout: money that has to add up</Link>
+                <Link to="/docs/case-studies/zstdify">Verifying zstdify with VerifyScript</Link>
               </h3>
               <p>
-                Five short functions, each with a bug we planted and unit tests that pass. The solver finds an input
-                that breaks each one, such as a one-cent bill split into two shares of zero.
+                Ask for a compression dictionary of at most 64 bytes and zstdify could return 256. We verified that the
+                corrected size calculation respects the limit.
               </p>
             </div>
           </div>
+          <Link to="/docs/case-studies">All case studies</Link>
         </section>
 
         <section aria-labelledby="entry-points">
