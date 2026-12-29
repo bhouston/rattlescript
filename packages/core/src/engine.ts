@@ -654,6 +654,15 @@ interface Live {
   since?: Pick<Moment, 'holds'>[];
 }
 
+type Numeric = fp.FloatTerm | IntegerTerm;
+/** A call of a numeric format. `text` is what an uninterpreted function gives for `args`: the number and the digits. */
+interface Formatted {
+  format: (typeof numberFormats)[number];
+  args: Numeric[];
+  text: Seq;
+  assumption: Assumption;
+}
+
 /** An assumption that a formula with a quantifier cannot have. */
 const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
 
@@ -701,6 +710,10 @@ class Execution {
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
+  /** The numbers that the code and the contracts compare for equality. */
+  private readonly compared: [Numeric, Numeric][] = [];
+  /** The formatted numbers with unspecified text. {@link formatFacts} fills in the assumption of each. */
+  private readonly formatted: Formatted[] = [];
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
@@ -3358,6 +3371,8 @@ class Execution {
         if (a.sort === 'nullable' || b.sort === 'nullable') return this.compareNullable(e, a, b, env, path);
         if (['&', '|', '^', '<<', '>>', '>>>'].includes(e.op)) return this.bitwise(e, a, b, path);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
+        if (/^(?:[!=]==|is)$/.test(e.op) && (a.sort === 'number' || a.sort === 'float64'))
+          this.compared.push([a, b as Numeric]);
         if (a.sort === 'generic' && b.sort === 'generic') {
           if (e.op === 'is') return bool(a.z.eq(b.z));
           if (e.op !== '===' && e.op !== '!==') throw new Unsupported(loc, 'Unsupported operator ' + e.op);
@@ -4023,13 +4038,18 @@ class Execution {
             } catch {
               // A RangeError. The query above fails too.
             }
-          // Keep equal symbolic calls consistent, but leave the actual digits unspecified.
+          // Keep equal symbolic calls consistent, but leave the actual digits unspecified for values that are not known.
           const { ctx } = this;
           const given = digits ? [x.z, digits.z] : [x.z];
           const z = ctx.Function.declare('#' + format, ...given.map((arg) => arg.sort), ctx.String.sort()).call(
             ...given,
           ) as Seq;
           this.fresh++;
+          if (!this.quantifierDepth) {
+            const assumption = { assume: ctx.Bool.val(true) };
+            this.queries.push(assumption);
+            this.formatted.push({ format, args: digits ? [x, digits] : [x], text: z, assumption });
+          }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
         }
@@ -5505,6 +5525,67 @@ class Execution {
     if (this.options.clauseGoals) return { goal: { ...loc, kind, expected, status: 'unchecked' }, path };
   }
 
+  /** The constants among the arms of a value and of what the function compares it with, followed through both. */
+  private constantsOf(value: Numeric): number[] {
+    const terms = (x: Numeric): (FP | Arith)[] => (x.sort === 'float64' && x.integer ? [x.z, x.integer.z] : [x.z]);
+    const pending = terms(value);
+    const seen = new Set<number>();
+    const found = new Set<number>();
+    for (const z of pending) {
+      // ponytail: 8 values for each argument. More leave the text unspecified, and a larger limit costs solver steps.
+      if (found.size === 8) break;
+      if (seen.has(z.id())) continue;
+      seen.add(z.id());
+      const known = this.ctx.isFP(z) ? fp.constant(z) : this.ctx.isIntVal(z) ? Number(z.value()) : undefined;
+      if (known !== undefined) {
+        found.add(known);
+        continue;
+      }
+      if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_ITE) pending.push(...(z.children().slice(1) as FP[]));
+      for (const [a, b] of this.compared)
+        for (const [x, y] of [
+          [a, b],
+          [b, a],
+        ] as const)
+          if (terms(x).some((term) => term.id() === z.id())) pending.push(...terms(y));
+    }
+    return [...found];
+  }
+
+  /**
+   * Say what the host prints for the constants that a formatted number and its digits can be. Each fact holds for every
+   * input, because it is guarded by the value that it is about, so it does not matter where a constant comes from.
+   */
+  private formatFacts() {
+    const { ctx } = this;
+    // `===` does not tell the zeros apart, and neither do the formats.
+    const equals = (x: Numeric, value: number): Bool => {
+      const whole = x.sort === 'float64' ? x.integer : x;
+      if (whole) return Number.isSafeInteger(value) ? whole.z.eq(value) : ctx.Bool.val(false);
+      const { z } = x as fp.FloatTerm;
+      return value === 0 ? z.isZero() : z.eq(ctx.Float.val(value, ctx.Float.sort64()));
+    };
+    const unknown = new Set<Query | Assumption>();
+    for (const { format, args, text, assumption } of this.formatted) {
+      const [x, digits] = args as [Numeric, Numeric?];
+      const facts: Bool[] = [];
+      for (const value of this.constantsOf(x))
+        for (const precision of digits ? this.constantsOf(digits) : [undefined]) {
+          let known: string;
+          try {
+            known = value[format](precision);
+          } catch {
+            continue; // A RangeError. The query for the digits fails too.
+          }
+          const guard = digits ? equals(x, value).and(equals(digits, precision!)) : equals(x, value);
+          facts.push(guard.implies(text.eq(stringLiteral(ctx, known))));
+        }
+      if (facts.length) assumption.assume = ctx.And(...facts);
+      else unknown.add(assumption);
+    }
+    if (unknown.size) this.queries = this.queries.filter((q) => !unknown.has(q));
+  }
+
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean, words: boolean): Problem {
     this.evidence = evidence;
@@ -5651,6 +5732,7 @@ class Execution {
     this.touched.clear();
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
+    this.formatFacts();
     if (rounding.length) this.omitRounding(rounding);
     const {
       heap,
