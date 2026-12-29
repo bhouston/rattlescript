@@ -479,9 +479,11 @@ test('a relative import runs its module, so the module is checked even if nothin
     expect(report.messages.join('\n')).toContain('Unsupported top-level statement');
     expect(report.messages.join('\n')).toContain('Math may be replaced by code that is not checked, at patch.ts:2');
   }
-  const bare = await check({ 'main.ts': main("import './patch.js';"), 'patch.ts': patch });
+  const run = (code: string) => check({ 'main.ts': main("import './patch.js';"), 'patch.ts': code });
+  expect(await run('export const x = 1;')).toMatchObject({ verified: ['f', 'low'], messages: [] });
+  const bare = await run(patch);
   expect(bare.verified).toEqual(['f']);
-  expect(bare.messages.join('\n')).toContain('An import without a name is unsupported');
+  expect(bare.messages.join('\n')).toContain('Math may be replaced by code that is not checked, at patch.ts:2');
 });
 
 test('a constant that depends on a replaced built-in is found in a shorthand property too', async () => {
