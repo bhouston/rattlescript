@@ -1,5 +1,5 @@
-b17c9990551e132d17ff0a7039971d5fd3751a72
-8e2f1055f2d95d60d189e8e95ec07ac9805dd6096be8f1dbf63cfe55172221a3
+3af40db7fc4c673ea8fd448b673def56d0de01ce
+9462ba8d11a0834dc936c19ac2a3456087bb728728c9ff05d642f14c8ecc6f3c
 animation/AnimationAction.js#AnimationAction.getClip
 animation/AnimationAction.js#AnimationAction.getEffectiveTimeScale
 animation/AnimationAction.js#AnimationAction.getEffectiveWeight
@@ -19,6 +19,7 @@ audio/Audio.js#Audio.getVolume
 audio/Audio.js#Audio.onEnded
 audio/Audio.js#Audio.setLoopEnd
 audio/Audio.js#Audio.setLoopStart
+audio/AudioListener.js#AudioListener.getFilter
 audio/AudioListener.js#AudioListener.getMasterVolume
 audio/PositionalAudio.js#PositionalAudio.getMaxDistance
 audio/PositionalAudio.js#PositionalAudio.getRefDistance
@@ -114,8 +115,14 @@ extras/curves/CubicBezierCurve3.js#CubicBezierCurve3.getPoint
 extras/curves/EllipseCurve.js#EllipseCurve.copy
 extras/curves/LineCurve.js#LineCurve.copy
 extras/curves/LineCurve.js#LineCurve.getPoint
+extras/curves/LineCurve.js#LineCurve.getPointAt
+extras/curves/LineCurve.js#LineCurve.getTangent
+extras/curves/LineCurve.js#LineCurve.getTangentAt
 extras/curves/LineCurve3.js#LineCurve3.copy
 extras/curves/LineCurve3.js#LineCurve3.getPoint
+extras/curves/LineCurve3.js#LineCurve3.getPointAt
+extras/curves/LineCurve3.js#LineCurve3.getTangent
+extras/curves/LineCurve3.js#LineCurve3.getTangentAt
 extras/curves/QuadraticBezierCurve.js#QuadraticBezierCurve.copy
 extras/curves/QuadraticBezierCurve.js#QuadraticBezierCurve.getPoint
 extras/curves/QuadraticBezierCurve3.js#QuadraticBezierCurve3.copy
@@ -577,6 +584,7 @@ math/interpolants/BezierInterpolant.js#cubicBezierSlope
 math/interpolants/DiscreteInterpolant.js#DiscreteInterpolant.interpolate_
 math/interpolants/LinearInterpolant.js#LinearInterpolant.interpolate_
 nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.getInputType
+nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.getObjectAttribute
 nodes/accessors/BufferAttributeNode.js#BufferAttributeNode.setInstanced
 nodes/accessors/BufferNode.js#BufferNode.clearUpdateRanges
 nodes/accessors/BufferNode.js#BufferNode.getInputType
@@ -611,6 +619,7 @@ nodes/accessors/TextureNode.js#TextureNode.getSampler
 nodes/accessors/TextureNode.js#TextureNode.isSampleCompare
 nodes/accessors/TextureNode.js#TextureNode.setSampler
 nodes/accessors/TextureSizeNode.js#TextureSizeNode.isCacheable
+nodes/accessors/UniformArrayNode.js#UniformArrayNode.getElementType
 nodes/accessors/VelocityNode.js#VelocityNode.setProjectionMatrix
 nodes/accessors/VertexColorNode.js#VertexColorNode.getAttributeName
 nodes/code/CodeNode.js#CodeNode.getIncludes
@@ -638,6 +647,7 @@ nodes/core/Node.js#Node._isFunctionScope
 nodes/core/Node.js#Node.customCacheKey
 nodes/core/Node.js#Node.getMemberType
 nodes/core/Node.js#Node.getUpdateAfterType
+nodes/core/Node.js#Node.getUpdateBeforeType
 nodes/core/Node.js#Node.getUpdateType
 nodes/core/Node.js#Node.isCacheable
 nodes/core/Node.js#Node.isDeadCode
@@ -645,10 +655,12 @@ nodes/core/Node.js#Node.isGlobal
 nodes/core/Node.js#Node.set.needsUpdate
 nodes/core/NodeBuilder.js#NodeBuilder.addFlowTab
 nodes/core/NodeBuilder.js#NodeBuilder.generateArrayDeclaration
+nodes/core/NodeBuilder.js#NodeBuilder.getBuildStage
 nodes/core/NodeBuilder.js#NodeBuilder.getCache
 nodes/core/NodeBuilder.js#NodeBuilder.getContext
 nodes/core/NodeBuilder.js#NodeBuilder.getMethod
 nodes/core/NodeBuilder.js#NodeBuilder.getPropertyName
+nodes/core/NodeBuilder.js#NodeBuilder.getShaderStage
 nodes/core/NodeBuilder.js#NodeBuilder.getType
 nodes/core/NodeBuilder.js#NodeBuilder.getVectorFromMatrix
 nodes/core/NodeBuilder.js#NodeBuilder.getVectorType
@@ -698,6 +710,7 @@ nodes/functions/VolumetricLightingModel.js#VolumetricLightingModel.isRequired
 nodes/geometry/RangeNode.js#RangeNode.isCacheable
 nodes/gpgpu/AtomicFunctionNode.js#AtomicFunctionNode.isCacheable
 nodes/gpgpu/BarrierNode.js#BarrierNode.isCacheable
+nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.generateNodeType
 nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.getBuiltinName
 nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.isCacheable
 nodes/gpgpu/ComputeBuiltinNode.js#ComputeBuiltinNode.setBuiltinName
@@ -813,7 +826,9 @@ renderers/common/Sampler.js#Sampler.set.texture
 renderers/common/StandardDrawingPipeline.js#StandardDrawingPipeline.beginRenderList
 renderers/common/StorageBuffer.js#StorageBuffer.get.attribute
 renderers/common/XRManager.js#XRManager.getCamera
+renderers/common/XRManager.js#XRManager.getFrame
 renderers/common/XRManager.js#XRManager.getFramebufferScaleFactor
+renderers/common/XRManager.js#XRManager.getSession
 renderers/common/XRManager.js#XRManager.useMultiview
 renderers/common/extras/BackgroundBlurGenerator.js#BackgroundBlurGenerator.release
 renderers/common/nodes/NodeManager.js#NodeManager.get.isToneMappingState
@@ -881,6 +896,8 @@ textures/TextureSource.js#TextureSource.set.needsUpdate
 utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
+utils.js#toNormalizedProjectionMatrix
+utils.js#toReversedProjectionMatrix
 rejected: core/Timer.js#Timer.update
 rejected: materials/nodes/NodeMaterialInstance.js#NodeMaterialInstance.customProgramCacheKey
 rejected: nodes/core/Node.js#Node.getHash

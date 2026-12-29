@@ -7,10 +7,10 @@ sidebar_label: Three.js
 
 [Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for creating and rendering 3D scenes in a browser. Its math classes handle vectors, matrices and geometry, often letting callers reuse an object to store the result.
 
-We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with VerifyScript.
+We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/3af40db7fc4c673ea8fd448b673def56d0de01ce) and checked its source files with VerifyScript.
 
-- **Verified** 885 of 3,909 eligible declarations (22.6%), among them 377 of the 541 functions and methods in `src/math` (69.7%).
-- **Found** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
+- **Verified** 898 of 3,909 eligible declarations (23.0%), among them 376 of the 541 functions and methods in `src/math` (69.5%).
+- **Found** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 27 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
 The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) lists the cases and includes examples. Some methods may require a separate output object.
 
@@ -20,13 +20,13 @@ We also reproduced [six shared-input cases](#shared-inputs-to-try-in-node) and [
 
 The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the VerifyScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
 
-- **Contracts.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines, next to the existing JSDoc of each method.
+- **Contracts.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
 - **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
-Of the 885, 411 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted. Read the figures with these limits in mind:
+Of the 898, 425 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted. Read the figures with these limits in mind:
 
 - **The contracts were written for this project, not inferred by VerifyScript.** Upstream Three.js has none of them.
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
@@ -34,7 +34,21 @@ Of the 885, 411 are among the 3,178 functions and methods outside math, and 97 a
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
 - **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
+## What changed in the latest check
+
+We compared declaration names against [the earlier pin](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72). All 881 previous proofs still pass. [Eleven more](https://github.com/bhouston/three.js/pull/440/files) cover two projection conversions and nine methods in the audio, shader and XR code. For each conversion the contract checks all 16 matrix entries against the original matrix. Changing an index or the depth formula in temporary copies produced counterexamples.
+
+[Five `fromArray` contracts](https://github.com/bhouston/three.js/pull/441/files) now cover any valid offset in a large enough array. Previously they only covered offset zero and an array the size of the result. For example, `Vector3.fromArray([9, 1, 2, 3], 1)` must read 1, 2 and 3. The additional cases strengthen these five proofs without increasing the number of verified methods.
+
+[Six more proofs](https://github.com/bhouston/three.js/pull/443/files) cover `getPointAt`, `getTangent` and `getTangentAt` on the 2D and 3D line curves. The wrappers require a supplied target. The tangent contracts compare each component with the normalized difference of the original endpoints. An endpoint mutation gave counterexamples in both dimensions. Reversing the tangent exhausted the solver’s memory. In Node, a line from the origin to the unit X vector returned a tangent with X equal to −1 instead of 1 after that change.
+
 ## Bugs found
+
+### A large finite sweep never returns
+
+On the [old fork](https://github.com/bhouston/three.js/blob/e54cfa4752f328013468826b7695bb7357c22656/src/extras/curves/EllipseCurve.js), `new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tried to reduce the angle one turn at a time. At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
+
+The [fix on the fork](https://github.com/bhouston/three.js/pull/443) uses a remainder and at most one addition. Both calls returned finite points. Unit tests cover both signs, subtraction overflow, zero sweeps and full turns. This finding came from inspecting and running the curve code. The ellipse method remains outside the proof count.
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
@@ -248,7 +262,7 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 ## Where the contracts and fixes are
 
-The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [b17c999](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72).
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [3af40db](https://github.com/bhouston/three.js/tree/3af40db7fc4c673ea8fd448b673def56d0de01ce).
 
 - **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
