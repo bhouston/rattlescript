@@ -11,9 +11,9 @@ sidebar_label: es-toolkit
 
 ### A string index can make pullAt delete a different property
 
-**The contract.** We tried to prove that an empty array has no valid index. VerifyScript found that [`isIndex("1", 0)`](https://github.com/bhouston/es-toolkit/blob/0318d0625483e1d5979f52306fc4216258ce1aa3/src/compat/_internal/isIndex.ts) returns `true`. The numeric check respects the length. The string check looks only at the digits.
+**The contract.** We tried to prove that an empty array has no valid index. VerifyScript found that [`isIndex("1", 0)`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/compat/_internal/isIndex.ts) returns `true`. The numeric check respects the length. The string check looks only at the digits.
 
-**The error.** [`pullAt`](https://github.com/bhouston/es-toolkit/blob/0318d0625483e1d5979f52306fc4216258ce1aa3/src/compat/array/pullAt.ts) reads the requested property, then converts the string to a number for deletion. Beyond the safe integer range, two keys can round to the same number. The TypeScript overloads specify numeric indexes, so this example uses the JavaScript API.
+**The error.** [`pullAt`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/compat/array/pullAt.ts) reads the requested property, then converts the string to a number for deletion. Beyond the safe integer range, two keys can round to the same number. The TypeScript overloads specify numeric indexes, so this example uses the JavaScript API.
 
 ```js
 import { pullAt } from './src/compat/array/pullAt.ts';
@@ -55,7 +55,7 @@ The compatibility helpers accept values of any type. Their contracts cover primi
 
 ## How to reproduce the check
 
-The [es-toolkit study fork](https://github.com/bhouston/es-toolkit/tree/6753dc6792a7248b9febdb62c3fd9705148fef50) adds contracts and number types and rewrites 16 functions. The [additional es-toolkit contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit) cover conversion and comparison without changing executable code. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.json`.
+The [es-toolkit study fork](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) adds contracts and number types and rewrites 16 functions. The [additional es-toolkit contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/es-toolkit) cover conversion and comparison without changing executable code. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.json`.
 
 The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run verifies 182 functions with zero diagnostics, including 13 private helpers outside the inventory.
 

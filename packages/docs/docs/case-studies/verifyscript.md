@@ -5,13 +5,13 @@ sidebar_label: VerifyScript
 
 # Verifying VerifyScript with VerifyScript
 
-[VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts and reports how much of a project those contracts cover. We verified contracts on **43 of 1,882 declarations** in its core and CLI packages and found that moving one function into a file of its own raised the reported coverage from 50% to 100%.
+[VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts and reports how much of a project those contracts cover. We verified contracts on **43 of 1,889 declarations** in its core and CLI packages and found that moving one function into a file of its own raised the reported coverage from 50% to 100%.
 
 ## Bugs found
 
 ### Moving a function raises coverage from 50% to 100%
 
-**The contract.** Moving a function between source files without changing it should leave project coverage unchanged. With a 100% threshold, one verified function and one skipped function must fail the check. The [CLI test](https://github.com/bhouston/verifyscript/blob/main/tests/cli-output.test.ts#L323) expresses that rule as an assertion.
+**The contract.** Moving a function between source files without changing it should leave project coverage unchanged. With a 100% threshold, one verified function and one skipped function must fail the check. The [CLI test](https://github.com/bhouston/verifyscript/blob/main/tests/cli-output.test.ts) expresses that rule as an assertion.
 
 ```ts
 expect(run()).toMatchObject({

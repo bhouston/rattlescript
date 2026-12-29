@@ -11,7 +11,7 @@ sidebar_label: Recharts
 
 ### Interpolation can miss the final value
 
-**The contract.** The [interpolation helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/DataUtils.ts#L137-L175) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/round.ts#L1-L11).
+**The contract.** The [interpolation helper](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/util/DataUtils.ts) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/util/round.ts).
 
 **The error.** The helper itself gives the same result in Node.
 
@@ -28,7 +28,7 @@ The calculation uses `start + t * (end - start)`. With these inputs, `1 - 1e16` 
 
 ### A zoom window can be narrower than its minimum
 
-**The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/zoom/viewport.ts#L112-L142) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
+**The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/util/zoom/viewport.ts) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
 
 **The error.** The helper gives the same result in Node.
 
@@ -40,7 +40,7 @@ getViewportWidth(windowAtEnd); // 0.00009999999999998899
 getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
 ```
 
-The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/test/util/zoom/viewport.spec.ts#L74-L89) compare widths approximately, so this small difference passes them.
+The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/rattlescript-contracts/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them.
 
 ## Example contract
 
@@ -56,7 +56,7 @@ The selector must preserve each margin independently. If the left margin is 12 a
 
 ## How it was integrated
 
-[The study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) adds contracts and number types and changes 24 functions. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/recharts/tree/65282dfd4de9e111c6b54ec5c50a52cc329b0c0b) without changing its implementation. The check uses the project's `tsconfig.json` and reports no diagnostics.
+[The study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) adds contracts and number types and changes 24 functions. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/recharts/tree/rattlescript-contracts) without changing its implementation. The check uses the project's `tsconfig.json` and reports no diagnostics.
 
 For `makeDomainFinite`, a lower endpoint of positive infinity becomes zero and an upper endpoint of negative infinity becomes zero. The contract uses `Object.is` to require that every other endpoint survives unchanged, including negative zero. The function can still return an infinite endpoint when the opposite sign appears.
 
@@ -79,6 +79,6 @@ Two arithmetic operations prevent checks of geometry helpers. `normalizeAngle` u
 
 ### Component checks
 
-The [JSX check](../supported/files.md#jsx) covers the empty-input branch of a reduced [CurveImpl](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Curve.tsx) and the conditional circle in a reduced [DotImpl](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Dot.tsx). The tests use a plain array and path for the first, and pass the visibility decision and a coordinate to the second.
+The [JSX check](../supported/files.md#jsx) covers the empty-input branch of a reduced [CurveImpl](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/shape/Curve.tsx) and the conditional circle in a reduced [DotImpl](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/shape/Dot.tsx). The tests use a plain array and path for the first, and pass the visibility decision and a coordinate to the second.
 
 The original components still spread SVG props and event handlers. CurveImpl also calls a layout hook and passes a ref. DotImpl uses a class name helper and tests several optional coordinates. The exported wrappers render another component and can pass a function as a child. The study count above excludes these reductions.

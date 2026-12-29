@@ -13,7 +13,7 @@ sidebar_label: axios-eventsource
 
 **The contract.** A blank line ends a block of server-sent events. The [HTML dispatch algorithm](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) updates the last event ID before deciding whether there is data to deliver. An ID on its own must therefore affect the next message and the next connection.
 
-**The error.** With Node.js 26, the [affected client](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) kept the old event ID.
+**The error.** With Node.js 26, the [client](https://github.com/bhouston/axios-eventsource/tree/main) kept the old event ID.
 
 ```js
 import { parseSseStream } from './packages/axios-eventsource/src/parseSseStream.ts';
@@ -24,7 +24,7 @@ for await (const event of parseSseStream(stream, {}, undefined, '7')) {
 }
 ```
 
-The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b4207a3af42d2c1219378a397c0c918c752/packages/axios-eventsource/src/parseSseStream.ts) updates the saved ID only when the parser delivers a message. The first block contains no data, so `toParsedEvent` never sees `42`. An empty `id:` in a block of its own likewise fails to clear the saved ID. The contract on event conversion only covers messages the parser delivers.
+The [stream reader](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/parseSseStream.ts) updated the saved ID only when the parser delivered a message. The first block contains no data, so `toParsedEvent` never sees `42`. An empty `id:` in a block of its own likewise fails to clear the saved ID. The contract on event conversion only covers messages the parser delivers.
 
 **The correct behavior.** Deliver just one message, `hello`, with ID `42`. On reconnect, send `Last-Event-ID: 42`. The client instead sent no ID header. [Issue 113](https://github.com/bhouston/axios-eventsource/issues/113) tracks this.
 

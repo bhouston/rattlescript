@@ -11,7 +11,7 @@ sidebar_label: PixiJS
 
 ### An empty rectangle contains another rectangle
 
-**The contract.** The [documentation for `containsRect`](https://github.com/pixijs/pixijs/blob/faa85b9db4656c4cfcca7ad21a2d0049b18ff85b/src/maths/shapes/Rectangle.ts#L786) says that a rectangle with zero area cannot contain anything. The fork states this as a contract on the method.
+**The contract.** The [documentation for `containsRect`](https://github.com/pixijs/pixijs/blob/dev/src/maths/shapes/Rectangle.ts) says that a rectangle with zero area cannot contain anything. The fork states this as a contract on the method.
 
 ```ts
 /** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
@@ -31,13 +31,13 @@ await import('pixi.js/math-extras');
 outer.containsRect(inner); // true
 ```
 
-The [replacement method](https://github.com/pixijs/pixijs/blob/faa85b9db4656c4cfcca7ad21a2d0049b18ff85b/src/math-extras/rectangleExtras.ts#L5-L12) compares edges without first checking whether the outer rectangle is empty. The inner rectangle has a positive width, but `1 + Number.EPSILON / 2` rounds to 1, so both right edges compare equal.
+The [replacement method](https://github.com/pixijs/pixijs/blob/dev/src/math-extras/rectangleExtras.ts) compares edges without first checking whether the outer rectangle is empty. The inner rectangle has a positive width, but `1 + Number.EPSILON / 2` rounds to 1, so both right edges compare equal.
 
 **The correct behavior.** The original method checks the outer dimensions first and returns `false`.
 
 ### A dot in a query string changes the asset format
 
-**The contract.** The [resolver tests](https://github.com/bhouston/pixijs/blob/509912c9e6c0d426cb2ee24bb4c2655d8fde7fee/src/assets/resolver/__tests__/Resolver.test.ts#L884-L889) expect the file extension to survive a query string or fragment. We checked an excerpt of `getUrlExtension` under this temporary contract, with non-null assertions on the results of `pop` and `shift`. VerifyScript gave the result `"2"`.
+**The contract.** The [resolver tests](https://github.com/bhouston/pixijs/blob/rattlescript-contracts/src/assets/resolver/__tests__/Resolver.test.ts) expect the file extension to survive a query string or fragment. We checked an excerpt of `getUrlExtension` under this temporary contract, with non-null assertions on the results of `pop` and `shift`. VerifyScript gave the result `"2"`.
 
 ```ts
 /**
@@ -46,7 +46,7 @@ The [replacement method](https://github.com/pixijs/pixijs/blob/faa85b9db4656c4cf
  */
 ```
 
-**The error.** The [format lookup](https://github.com/bhouston/pixijs/blob/509912c9e6c0d426cb2ee24bb4c2655d8fde7fee/src/assets/resolver/Resolver.ts#L864-L883) first splits the entire URL at dots. It discards the query and fragment only from the last piece. The unchanged resolver gives the same result in Node.
+**The error.** The [format lookup](https://github.com/bhouston/pixijs/blob/rattlescript-contracts/src/assets/resolver/Resolver.ts) first splits the entire URL at dots. It discards the query and fragment only from the last piece. The unchanged resolver gives the same result in Node.
 
 ```ts
 import { Resolver } from './src/assets/resolver/Resolver';
@@ -62,7 +62,7 @@ A fragment of `#frame.3` gives `"3"`. A query of `?abc=123` gives `"webp"`.
 
 ## How it was integrated
 
-[The study branch](https://github.com/bhouston/pixijs/tree/rattlescript-contracts) adds contracts and number types, corrects types in four places and moves the compilation of generated code into a separate package. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/pixijs/tree/b7ab80e08d4137ff64292134b13bb4f835769ed6) without changing its implementation. The check uses `.configs/tsconfig.build.json` and exits with one diagnostic because `math-extras` can replace `Rectangle.containsRect`.
+[The study branch](https://github.com/bhouston/pixijs/tree/rattlescript-contracts) adds contracts and number types, corrects types in four places and moves the compilation of generated code into a separate package. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/pixijs/tree/rattlescript-contracts) without changing its implementation. The check uses `.configs/tsconfig.build.json` and exits with one diagnostic because `math-extras` can replace `Rectangle.containsRect`.
 
 For finite point and corner coordinates, `isCornerWithinStroke` accepts a point exactly when its distance from the corner lies between `radius - strokeWidthInner` and `radius + strokeWidthOuter`, including both boundaries.
 

@@ -20,7 +20,7 @@ sidebar_label: humanize-units
  */
 ```
 
-**The error.** An invalid threshold could change the sign of a distance or silently turn it into zero. Run this example after `pnpm build` with the [affected code](https://github.com/bhouston/humanize-units/tree/86de3ba13c0d2b1f77beada7ed0b97b765a2d1f0).
+**The error.** An invalid threshold could change the sign of a distance or silently turn it into zero. This example illustrates the failure in the [unit formatter](https://github.com/bhouston/humanize-units/tree/main).
 
 ```js
 import { humanizeUnit } from './dist/index.js';
@@ -45,7 +45,7 @@ The formatter divided by the selected threshold. A negative divisor reversed the
 
 **The contract.** A unit conversion should preserve the quantity before rounding. A kilometre contains 1,000 metres, so a square kilometre contains 1,000,000 square metres and a cubic kilometre contains 1,000,000,000 cubic metres.
 
-**The error.** The [square and cubic helpers](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61dba0284963d3872554a35487530/src/helpers.ts) reused the linear SI table. The selector correctly picked `k` at 1,000, and the formatter divided by 1,000 and appended `m^2` or `m^3`.
+**The error.** The [square and cubic helpers](https://github.com/bhouston/humanize-units/blob/main/src/helpers.ts) reused the linear SI table. The selector correctly picked `k` at 1,000, and the formatter divided by 1,000 and appended `m^2` or `m^3`.
 
 ```js
 import { humanizeArea, humanizeVolume } from './dist/index.js';

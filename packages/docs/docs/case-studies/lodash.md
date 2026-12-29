@@ -94,11 +94,11 @@ The fork of the [ES module build of lodash](https://github.com/bhouston/lodash/t
 - **`arrayAggregator`.** The proof covers only observers that leave the accumulator untouched.
 - **`sum`.** The numeric contract rules out `undefined` and checks exact results for lengths zero through two, so `Object.is(sum([-0]), -0)` holds. It leaves the precise sum of longer arrays open.
 
-The denominator counts named top-level function declarations in the [original ES module build](https://github.com/bhouston/lodash/tree/d85490ebfb8f49ddc1eab84892aa33a3ef547894). The study branch has 479, because it wraps the `Array.isArray` alias in a function.
+The denominator counts named top-level function declarations in the [original ES module build](https://github.com/bhouston/lodash/tree/main). The study branch has 479, because it wraps the `Array.isArray` alias in a function.
 
 ## How to reproduce the check
 
-Apply the [additional lodash contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash) to the [lodash study fork](https://github.com/bhouston/lodash/tree/fff33745ed1008fd4bd7190acd13281def8b3522) following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `verifyscript.tsconfig.json`. The additional contracts cover `head` and `last` without changing executable code.
+Apply the [additional lodash contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash) to the [lodash study fork](https://github.com/bhouston/lodash/tree/rattlescript-contracts) following the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion). The project file is `verifyscript.tsconfig.json`. The additional contracts cover `head` and `last` without changing executable code.
 
 ## Limits to further coverage
 

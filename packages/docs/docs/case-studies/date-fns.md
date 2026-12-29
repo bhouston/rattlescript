@@ -59,7 +59,7 @@ setQuarter(new Date(1844, 8, 10), 4); // December 1, 1844
 
 ### parseISO accepts times after midnight and oversized offsets
 
-**The contract.** The [tests](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/parseISO/test.ts#L307) expect an invalid date for anything after 24:00. We tried to prove that accepted hours are at most 24 and that time zone hours are at most 23. VerifyScript refuted both claims for the [validation helpers](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/parseISO/index.ts).
+**The contract.** The [tests](https://github.com/bhouston/date-fns/blob/rattlescript-contracts/pkgs/core/src/parseISO/test.ts) expect an invalid date for anything after 24:00. We tried to prove that accepted hours are at most 24 and that time zone hours are at most 23. VerifyScript refuted both claims for the [validation helpers](https://github.com/bhouston/date-fns/blob/rattlescript-contracts/pkgs/core/src/parseISO/index.ts).
 
 **The error.** The public parser reaches both cases.
 
@@ -84,7 +84,7 @@ For comparison, 2020 has 53 weeks, and `parseISO('2020-W53-1')` correctly return
 
 ### formatISODuration drops weeks
 
-**The error.** The `Duration` type accepts weeks. VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
+**The error.** The `Duration` type accepts weeks. VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/rattlescript-contracts/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
 
 ```js
 import { formatISODuration } from './pkgs/core/src/formatISODuration/index.ts';
@@ -98,7 +98,7 @@ The verified contract checks the `P` prefix, the `DT` separator and the `S` suff
 
 ## How it was integrated
 
-The [date-fns study fork](https://github.com/bhouston/date-fns/tree/79f4ee7e8610cd19ceed62fc28fc01571884d907) adds number types and contracts. It replaces one call that returned a pair of dates with two calls to a helper that returns one date.
+The [date-fns study fork](https://github.com/bhouston/date-fns/tree/rattlescript-contracts) adds number types and contracts. It replaces one call that returned a pair of dates with two calls to a helper that returns one date.
 
 ## What the contracts establish
 

@@ -34,7 +34,7 @@ The renderer preserves strings. A boolean, `null` or `undefined` contributes no 
 
 ## How to reproduce the check
 
-The [Hono study fork](https://github.com/bhouston/hono/tree/efbeee1034bc7761668743b461e9e1a258d4be9c) adds contracts and numeric types. The [additional Hono contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono) cover request parsing. Neither changes the implementation. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.build.json`. The run verifies 37 functions with zero diagnostics. It flags 13 calls where unchecked code must meet a precondition.
+The [Hono study fork](https://github.com/bhouston/hono/tree/rattlescript-contracts) adds contracts and numeric types. The [additional Hono contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono) cover request parsing. Neither changes the implementation. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.build.json`. The run verifies 37 functions with zero diagnostics. It flags 13 calls where unchecked code must meet a precondition.
 
 ## Limits to further coverage
 

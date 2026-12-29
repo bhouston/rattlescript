@@ -11,7 +11,7 @@ sidebar_label: node-prewarm
 
 ### A pending connection can outlast the listen timeout
 
-**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/4048696aeccc069b8f39cae6e78b9256063112cb/src/prewarm.ts#L282-L300) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
+**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
 
 With a 100 ms listen timeout, a silent socket and a fake clock, the socket was still open and the child had received no signal after 1,000 ms. A refusal at 95 ms also let the full 25 ms retry delay run past the deadline.
 

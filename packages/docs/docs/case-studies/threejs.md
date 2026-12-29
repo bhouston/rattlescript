@@ -119,7 +119,7 @@ this.end.set(x, y, z);
 
 ### A large finite sweep never returns
 
-`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tries to [reduce the angle one turn at a time](https://github.com/bhouston/three.js/blob/e54cfa4752f328013468826b7695bb7357c22656/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
+`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tried to [reduce the angle one turn at a time](https://github.com/bhouston/three.js/blob/proofscript-math/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
 
 **The correct behavior.** Both calls return finite points. The fix on the fork ([#443](https://github.com/bhouston/three.js/pull/443), [#444](https://github.com/bhouston/three.js/pull/444)) uses a remainder and at most one addition, and it preserves full turns. For 13 turns the rounded product leaves a tiny positive remainder, which without that care puts the midpoint at X = 1 instead of −1 on the unit circle. Tests cover both signs, subtraction overflow, zero sweeps, full turns and nearby partial turns. The ellipse method remains outside the proof count.
 
@@ -193,7 +193,7 @@ The answer should be 2. The sum 9,007,199,254,740,993 rounds down to 9,007,199,2
 
 ## Shared inputs to try in Node
 
-Six more methods read an array of objects while writing into one of its elements, or copy between objects that share parts. They are counted separately from the 41 methods in the report. Run this example from the root of unmodified [Three.js at 66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1) or of the fork.
+Six more methods read an array of objects while writing into one of its elements, or copy between objects that share parts. They are counted separately from the 41 methods in the report. Run this example from the root of unmodified [Three.js](https://github.com/mrdoob/three.js/tree/dev) or of the fork.
 
 ```js
 import { Box2, Box3, Frustum, Sphere, SphericalHarmonics3, Triangle, Vector3 } from './src/Three.Core.js';
@@ -236,7 +236,7 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 ## Where the contracts and fixes are
 
-The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The study applies [additional JSDoc contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/three.js) to [the study fork](https://github.com/bhouston/three.js/tree/650b3e08f09077d0a05f60740b59ab108bc0f779). These comments live in VerifyScript and leave the fork’s implementation unchanged.
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The study applies [additional JSDoc contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/three.js) to that branch. These comments live in VerifyScript and leave the fork’s implementation unchanged.
 
 - **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
