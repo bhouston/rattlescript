@@ -613,7 +613,7 @@ export function numericGetters(cls: ts.ClassDeclaration): boolean {
   );
 }
 
-// A standalone getter can depend on the types of the fields it reads, without
+// A standalone method can depend on the types of the fields it reads, without
 // needing the type of every uninitialized field. Keep the whole dependency
 // when the receiver escapes, a key is computed or another class participates.
 function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
@@ -623,7 +623,7 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   for (const member of cls.members) {
     if (ts.isConstructorDeclaration(member) && numericConstructor(member)) continue;
     if (
-      !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
+      !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member) || ts.isMethodDeclaration(member)) ||
       !ts.isIdentifier(member.name) ||
       ts.getDecorators(member)?.length
     )
@@ -633,7 +633,11 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   }
   if (!fields.size) return unused;
   visitAll(cls, (node) => {
-    if (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) fields.clear();
+    if (
+      (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) ||
+      ts.isElementAccessExpression(node)
+    )
+      fields.clear();
     if (ts.isIdentifier(node) && !(ts.isPropertyDeclaration(node.parent) && node.parent.name === node))
       fields.delete(node.text);
     // The contract is still text here. A spelling with escapes may name any field.
@@ -647,8 +651,22 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   return unused;
 }
 
+// Reads of parameters and locals cannot invoke an accessor.
+function localValue(node: ts.Expression, locals: Set<string>): boolean {
+  if (ts.isParenthesizedExpression(node)) return localValue(node.expression, locals);
+  if (ts.isConditionalExpression(node))
+    return (
+      localValue(node.condition, locals) && localValue(node.whenTrue, locals) && localValue(node.whenFalse, locals)
+    );
+  return (
+    (ts.isIdentifier(node) && locals.has(node.text)) ||
+    ts.isLiteralExpression(node) ||
+    [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(node.kind)
+  );
+}
+
 // In a standalone class an unread field without an initializer or a method
-// returning a wrong literal cannot affect another method. Keep the error on
+// returning a wrong local value cannot affect another method. Keep the error on
 // the public type for callers, including callers reached through other files.
 function independentMembers(cls: ts.ClassDeclaration): boolean {
   const source = cls.getSourceFile();
@@ -671,23 +689,22 @@ function independentMembers(cls: ts.ClassDeclaration): boolean {
     if (ts.isPropertyDeclaration(member)) {
       if (member.initializer || code !== 2564) return false;
     } else if (ts.isMethodDeclaration(member)) {
-      const [only, ...more] = member.body?.statements ?? [];
-      if (
-        !member.type ||
-        !only ||
-        more.length ||
-        !ts.isReturnStatement(only) ||
-        !only.expression ||
-        start < only.getStart() ||
-        code !== 2322
-      )
-        return false;
-      const value = only.expression;
-      if (
-        !ts.isLiteralExpression(value) &&
-        ![ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(value.kind)
-      )
-        return false;
+      // No signature errors, writes, or calls. A local of the wrong type
+      // and a return of the wrong type are both confined to this body.
+      const body = member.body;
+      if (!member.type || !body || start < body.getStart() || code !== 2322) return false;
+      const locals = new Set(member.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
+      for (const statement of body.statements) {
+        if (ts.isReturnStatement(statement)) {
+          if (statement.expression && !localValue(statement.expression, locals)) return false;
+          continue;
+        }
+        if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return false;
+        for (const d of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name) || !d.initializer || !localValue(d.initializer, locals)) return false;
+          locals.add(d.name.text);
+        }
+      }
     } else return false;
     names.add(member.name.text);
     excluded.add(member);
