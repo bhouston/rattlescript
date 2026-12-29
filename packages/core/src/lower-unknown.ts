@@ -84,6 +84,7 @@ export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Sc
   let object = inner(node.expression);
   while (ts.isAsExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
+  if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
   if (!plain(lowering.checker.getTypeAtLocation(node), true))

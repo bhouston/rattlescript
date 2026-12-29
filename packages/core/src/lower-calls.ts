@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
+import { declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
@@ -25,6 +25,7 @@ import {
   nullable,
   arrayName,
   presenceOf,
+  arrayIn,
   sortParts,
 } from './ir.js';
 import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
@@ -56,6 +57,7 @@ import {
   isUndefined,
   marker,
   narrowTo,
+  nothing,
   once,
   parameterName,
   type Lowering,
@@ -911,6 +913,22 @@ export function functionCall(
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
+    const union = target.fn.params.find((p) => p.name === arrayIn(input));
+    if (union) {
+      const none: Expr = { kind: 'elements', values: [], sort: union.sort as ArraySort, loc };
+      if (!arg) return [convert(nothing(undefined, loc), 'unknown', node), none];
+      const own = ts.isIdentifier(arg) ? lowering.nameOf(arg) : '';
+      if (scope.get(arrayIn(own)) === union.sort)
+        return [own, arrayIn(own)].map((name) => ({ kind: 'var', name, loc: location(arg) }));
+      const value = knownSort(checker.getTypeAtLocation(arg)) && lowering.expression(arg, scope, mode);
+      // Of any other value, the elements would be unknown here.
+      if (!value || value.sort === 'unknown')
+        return fail(
+          arg,
+          `${input} of ${declaredName(target.fn.name)} can be a scalar or an array. A checked function can pass only a value of one scalar type, or a parameter of its own with the same array type`,
+        );
+      return [convert(value, 'unknown', arg), none];
+    }
     const missing = target.fn.params.find((p) => p.name === presenceOf(input));
     if (missing) {
       const own = target.fn.params.filter((p) => arrayName(p.name) === input);

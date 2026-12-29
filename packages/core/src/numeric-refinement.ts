@@ -57,6 +57,7 @@ function oneOf(type: string, value: Expr): Expr | undefined {
       const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
       return { kind: 'binary', op: '&&', left: object, right, loc };
     }
+    if (text === 'Array') return { kind: 'test', test: 'isArray', of: text, operand: value, loc };
     const values = text === 'null' ? [null] : text === 'undefined' ? [undefined] : listed(text);
     if (!values) return;
     const right: Expr = { kind: 'literal', value: values[0], floating: typeof values[0] === 'number', loc };
