@@ -156,24 +156,19 @@ type Answer = 'sat' | 'unsat' | 'unknown';
 const maxLarge = 3;
 
 /** The float64 constants of some formulas that no term defines. */
-function unknownFloats(...formulas: Z3Expr[]): FP[] {
-  const found = new Map<number, FP>();
+function unknownFloats(...rest: Z3Expr[]): FP[] {
+  const found: FP[] = [];
   const seen = new Set<number>();
-  const rest = [...formulas];
   for (let term = rest.pop(); term; term = rest.pop()) {
-    const { ctx } = term;
-    if (seen.has(term.id()) || !ctx.isApp(term)) continue;
-    seen.add(term.id());
-    if (
-      ctx.isFP(term) &&
-      term.sort.ebits() === 11 &&
-      ctx.isConst(term) &&
-      term.decl().kind() === Op.Z3_OP_UNINTERPRETED
-    )
-      found.set(term.id(), term);
-    rest.push(...term.children());
+    const id = term.id();
+    if (seen.has(id) || !term.ctx.isApp(term)) continue;
+    seen.add(id);
+    const children = term.children();
+    if (children.length) rest.push(...children);
+    else if (term.ctx.isFP(term) && term.sort.ebits() === 11 && term.decl().kind() === Op.Z3_OP_UNINTERPRETED)
+      found.push(term);
   }
-  return [...found.values()];
+  return found;
 }
 
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
