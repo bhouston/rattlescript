@@ -1,7 +1,7 @@
 {
   "name": "@verifyscript/core",
   "version": "0.1.0",
-  "description": "Library for checking contracts on JavaScript and TypeScript functions with Z3. Finds the inputs that break them. Experimental.",
+  "description": "Node.js library for checking JSDoc contracts on JavaScript and TypeScript functions with VerifyScript.",
   "keywords": [
     "contracts",
     "counterexample",

@@ -36,11 +36,11 @@ function Terminal({ label, command, children }) {
 
 const comparedTools = [
   ['VerifyScript', '/docs/supported'],
-  ['LemmaScript', 'https://github.com/midspiral/LemmaScript'],
-  ['Theorem', 'https://github.com/theoremts/theorem'],
-  ['formver-ts', 'https://github.com/n3m6/formver-ts'],
-  ['esverify', 'https://github.com/levjj/esverify'],
-  ['RefScript', 'https://github.com/UCSD-PL/refscript'],
+  ['LemmaScript', '/docs/comparisons/lemmascript'],
+  ['Theorem', '/docs/comparisons/theoremts'],
+  ['formver-ts', '/docs/comparisons/formver-ts'],
+  ['esverify', '/docs/comparisons/esverify'],
+  ['RefScript', '/docs/comparisons/refscript'],
 ];
 
 // Each row lists the feature followed by one answer per tool in comparedTools order.
@@ -134,9 +134,9 @@ export default function Home() {
               <em>Get an input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
-              Inspired by <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>, VerifyScript brings{' '}
-              <Link to="/docs/formal-verification">formal verification</Link> to JavaScript and TypeScript through
-              familiar JSDoc comments.
+              VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
+              JavaScript and TypeScript inspired by{' '}
+              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>.
             </p>
             <CodeBlock language="bash" className={styles.install}>
               npm install -g verifyscript
@@ -150,9 +150,7 @@ export default function Home() {
               </Link>
             </div>
             <p className={styles.status}>
-              Experimental. Works best on small functions such as price calculations, array lookups and geometry.{' '}
-              <Link to="/docs/supported">Check which language features are supported.</Link> Runs locally with the Z3
-              solver.
+              VerifyScript checks your code locally. <Link to="/docs/supported">See supported language features</Link>.
             </p>
           </div>
           <div className={styles.demo}>
@@ -217,7 +215,7 @@ export default function Home() {
           <div className={styles.columns}>
             <div>
               <h3>
-                <Link to="/docs/case-studies/threejs">Verifying Three.js with VerifyScript</Link>
+                <Link to="/docs/case-studies/threejs">Verifying Three.js</Link>
               </h3>
               <p>
                 Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
@@ -227,7 +225,7 @@ export default function Home() {
             </div>
             <div>
               <h3>
-                <Link to="/docs/case-studies/zstdify">Verifying zstdify with VerifyScript</Link>
+                <Link to="/docs/case-studies/zstdify">Verifying zstdify</Link>
               </h3>
               <p>
                 Ask for a compression dictionary of at most 64 bytes and zstdify could return 256. We verified that the
@@ -235,6 +233,10 @@ export default function Home() {
               </p>
             </div>
           </div>
+          <p>
+            <Link to="/docs/case-studies/lodash">Verifying lodash</Link> ·{' '}
+            <Link to="/docs/case-studies/axios-eventsource">Verifying axios-eventsource</Link>
+          </p>
           <Link to="/docs/case-studies">See all 20 studies and 1,764 verified functions and methods</Link>
         </section>
 
@@ -269,8 +271,9 @@ export default function Home() {
               outside input yourself.
             </li>
             <li>
-              <strong>It does not verify itself.</strong> You trust the translator, Z3, the JavaScript emitter and the
-              runtime. <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
+              <strong>It does not verify itself.</strong> You trust the translator, the solver, the JavaScript emitter
+              and the runtime.{' '}
+              <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
             </li>
           </ul>
         </section>
@@ -327,7 +330,12 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source. <Link to="/docs/comparisons">Compare VerifyScript with other verifiers</Link>.
+            and source.
+          </p>
+          <p>
+            Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
+            <Link to="/docs/comparisons/javert">JaVerT</Link>, <Link to="/docs/comparisons/rattle">Rattle</Link> and{' '}
+            <Link to="/docs/comparisons/verus">Verus</Link>. <Link to="/docs/comparisons">All comparisons</Link>
           </p>
         </section>
       </main>

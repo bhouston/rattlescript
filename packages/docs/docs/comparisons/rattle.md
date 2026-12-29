@@ -44,4 +44,4 @@ Use one [`@requires` or `@ensures` tag](../jsdoc.md) per condition. For example,
 
 ## What the proof covers
 
-Rattle’s [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) relates a model of x86-64 Linux execution to its intermediate representation. VerifyScript checks source-level obligations with Z3. It has no equivalent backend proof. The [trust assumptions](../verification.md#what-you-still-have-to-trust) include the translator, JavaScript emitter and runtime.
+Rattle’s [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) relates a model of x86-64 Linux execution to its intermediate representation. VerifyScript checks contracts at the source level. It has no equivalent backend proof. The [trust assumptions](../verification.md#what-you-still-have-to-trust) include the translator, JavaScript emitter and runtime.

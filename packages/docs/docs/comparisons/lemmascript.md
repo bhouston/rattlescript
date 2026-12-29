@@ -4,7 +4,7 @@ sidebar_label: LemmaScript
 
 # VerifyScript versus LemmaScript
 
-[LemmaScript](https://github.com/midspiral/LemmaScript) reads [specifications in TypeScript comments](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md) and generates code for Dafny or Lean. VerifyScript reads JSDoc comments in TypeScript and JavaScript and checks the function with Z3.
+[LemmaScript](https://github.com/midspiral/LemmaScript) reads [specifications in TypeScript comments](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md) and generates code for Dafny or Lean. VerifyScript reads JSDoc comments in TypeScript and JavaScript and checks the function directly.
 
 ## Translate a function contract
 

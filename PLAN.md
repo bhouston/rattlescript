@@ -1,6 +1,6 @@
 # Roadmap
 
-VerifyScript asks whether contracts on ordinary JavaScript can be checked at build time, without a rewrite and without runtime cost. It is experimental. This page lists what works, what comes next and what remains open research. There are no dates.
+VerifyScript asks whether contracts on ordinary JavaScript can be checked at build time, without a rewrite and without runtime cost. This page lists what works, what comes next and what remains open research. There are no dates.
 
 Each feature ships with a program that verifies and a broken one that must fail.
 

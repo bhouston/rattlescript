@@ -5,9 +5,9 @@ slug: /
 
 # Get started
 
-VerifyScript brings [formal verification](formal-verification.md) to TypeScript and JavaScript via JSDoc. Write a contract in a comment and the checker looks for an input that breaks it. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
+VerifyScript is a JSDoc-powered [formal verification](formal-verification.md) tool for JavaScript and TypeScript inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). Write a contract in a comment and the checker looks for an input that breaks it. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
 
-It is experimental and handles a [subset of the language](supported.md). You need Node.js 22.12 or later.
+See [which language features VerifyScript supports](supported.md). You need Node.js 22.12 or later.
 
 ```sh
 npm install -g verifyscript

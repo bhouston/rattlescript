@@ -1,7 +1,7 @@
 {
   "name": "verifyscript",
   "version": "0.1.0",
-  "description": "Write a contract in a comment on a JavaScript or TypeScript function and get an input that breaks it. Experimental static verifier.",
+  "description": "JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle.",
   "keywords": [
     "cli",
     "contracts",

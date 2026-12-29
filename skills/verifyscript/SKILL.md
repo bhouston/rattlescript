@@ -5,7 +5,7 @@ description: Write and check contracts on JavaScript or TypeScript functions wit
 
 # VerifyScript
 
-VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. It is experimental. If the `vsc` command is missing, install it with `npm install -g verifyscript`, or use `npx verifyscript` if the project already depends on that package.
+VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. If the `vsc` command is missing, install it with `npm install -g verifyscript`, or use `npx verifyscript` if the project already depends on that package.
 
 ```js
 /**
