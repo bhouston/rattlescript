@@ -51,7 +51,7 @@ export type NormalizedFloat = number;
 export function ensures<T>(_predicate: (result: T) => boolean): void {}
 
 /**
- * Use a lemma at this point of a function. A lemma application comment before a statement stands for this call,
+ * Use a lemma at this point of a function. A `@lemma name(a, b)` comment before a statement stands for this call,
  * and only that form is read: the verifier proves the preconditions of the lemma there and then relies on its
  * guarantees.
  *

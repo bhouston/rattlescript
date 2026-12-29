@@ -12,8 +12,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm exec tsx scripts/check-core.ts --update
-      - uses: actions/upload-artifact@v7
-        with:
-          name: snapshot
-          path: scripts/self-coverage.json
+      - run: pnpm check:core
+      - run: pnpm docs:build
+      - run: pnpm lint
