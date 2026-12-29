@@ -51,8 +51,13 @@ function getLengthFromType( type ) {
   60_000,
 );
 
+test('a static method can infer a numeric result', async () => {
+  const source = 'class A {\n/** @ensures result === 0 */\nstatic get(){return 0}\n}';
+  expect(await check(source, true)).toEqual({ verified: ['A.get'] });
+  expect(await check(source.replace('return 0', 'return 1'), true)).toMatchObject({ message: 'Postcondition failed' });
+});
+
 test.each([
-  ['static get(){return 0}', 'Expected a unique instance method A.get'],
   ['get(x){return 0}', 'Expected a parameter with a supported JSDoc type'],
   ['get(){return 0} get(){return 1}', 'Duplicate or potentially shadowed method in isolated class'],
 ])('rejects ambiguous or unsupported isolated method %s', async (method, message) => {

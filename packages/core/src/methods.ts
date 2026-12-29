@@ -1588,6 +1588,46 @@ export class Methods {
     }
   }
 
+  /** A direct call through the module's class binding has no virtual dispatch. */
+  staticMethod(type: ClassRef, key: string) {
+    const cls = stable(this.resolve(type));
+    const member = cls.members.find((m) => isStaticMember(m) && m.name && memberKey(m.name) === key);
+    if (!member) return;
+    const label = type.name + '.' + key;
+    if (
+      !ts.isMethodDeclaration(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.body ||
+      member.asteriskToken ||
+      member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
+      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(ts.isClassStaticBlockDeclaration) ||
+      ts.getDecorators(cls)?.length ||
+      reserved(member) ||
+      ts.getJSDocTags(member).some((t) => t.tagName.text === 'numeric')
+    )
+      throw new Error('Expected a unique synchronous static method ' + label);
+    if (contains(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword))
+      throw new Error('A static method using this or super is unsupported');
+    this.checkMember(cls, member, cls, true);
+    for (const { computed } of this.writers([cls]))
+      if (computed.length) throw new Error(label + ' may be replaced by a computed write');
+    return member;
+  }
+
+  /** Only a direct assignment on a known class can call a setter. */
+  setter(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    const setter = cls?.members.find(
+      (m): m is ts.SetAccessorDeclaration =>
+        ts.isSetAccessorDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key && !isStaticMember(m),
+    );
+    if (!cls || !setter?.body?.statements.length || setter.modifiers?.length) return;
+    this.checkMember(cls, setter);
+    if (reserved(setter)) throw new Error('Names and comments in a setter cannot contain $ or an escape');
+    return setter;
+  }
+
   // What reading or writing `key` on an instance of `type` does. Plain data
   // yields undefined. A getter is returned so that a caller can expand its
   // body. Anything else that could run code or hold a function is refused. With `any`, subclasses can override the

@@ -1096,7 +1096,7 @@ function lowerWith(
     const sizes = [...inherited].map(String).sort().join();
     const known = lowered.find((body) => body.method === method && body.sizes === sizes && same(body.part, part));
     if (known) return known;
-    const isMethod = !ts.isFunctionDeclaration(method);
+    const isMethod = !ts.isFunctionDeclaration(method) && !isStaticMember(method);
     const constructs = ts.isConstructorDeclaration(method);
     const receiverClass = code || !isMethod ? undefined : classOf(type, method);
     // The placeholder of a callback that keeps every field but one. Each caller has the same requirement.
@@ -1245,6 +1245,15 @@ function lowerWith(
         continue;
       }
       const given = annotated(method, param);
+      // A setter expanded at the assignment can use a plain numeric argument.
+      // assigned() checks that the value actually supplied is a number.
+      const numericSetter =
+        expanded &&
+        !given &&
+        ts.isSetAccessorDeclaration(method) &&
+        ts.isIdentifier(param.name) &&
+        !param.initializer &&
+        !param.dotDotDotToken;
       const declared = given?.declared;
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
@@ -1308,7 +1317,7 @@ function lowerWith(
         !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(ts.getJSDocType(param))?.text);
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
-      if ((!given?.supported && !optional) || omitted || (declared?.nullable && !nil))
+      if ((!given?.supported && !optional && !numericSetter) || omitted || (declared?.nullable && !nil))
         fail(
           param,
           omitted
@@ -1343,7 +1352,9 @@ function lowerWith(
         sort:
           views.integers.has(name) && isPlain(declared) && !optional
             ? 'number'
-            : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
+            : numericSetter
+              ? plainSort
+              : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
         ...(declared?.class && { class: declared.class }),
         ...(nil && { nullable: nil }),
       });
@@ -1730,6 +1741,18 @@ function lowerWith(
         return node.arguments[0]!;
     }
 
+    /** Require the actual class binding. A parameter or a local can have the same name. */
+    function staticOwner(callee: ts.PropertyAccessExpression) {
+      const { expression } = callee;
+      if (
+        !ts.isIdentifier(expression) ||
+        !ts.isClassDeclaration(declaration.parent) ||
+        checker.getSymbolAtLocation(expression)?.valueDeclaration !== declaration.parent
+      )
+        return;
+      return { file, name: expression.text };
+    }
+
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
       if (lowering.parts.has(node)) return false;
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
@@ -1747,7 +1770,7 @@ function lowerWith(
       if (!ts.isPropertyAccessExpression(node.expression)) return false;
       const { expression: receiver } = node.expression;
       // A field cannot be read or written through `super`.
-      return receiver.kind === ts.SyntaxKind.SuperKeyword || inner(receiver);
+      return !!staticOwner(node.expression) || receiver.kind === ts.SyntaxKind.SuperKeyword || inner(receiver);
     }
 
     /** The object, name and type of a field or an array element. */
@@ -2432,17 +2455,21 @@ function lowerWith(
     /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
-      node: ts.CallExpression | ts.NewExpression,
+      node: ts.CallExpression | ts.NewExpression | ts.BinaryExpression,
       scope: Scope,
       mode: Mode,
       isStatement = false,
+      setter?: ts.SetAccessorDeclaration,
     ): Typed {
-      const callee = node.expression as ts.PropertyAccessExpression | ts.Identifier;
+      const callee = (ts.isBinaryExpression(node) ? node.left : node.expression) as
+        | ts.PropertyAccessExpression
+        | ts.Identifier;
+      const supplied = ts.isBinaryExpression(node) ? [node.right] : node.arguments;
       const name = callee.getText();
       if (
         (ts.isPropertyAccessExpression(callee) && lowering.skips(callee)) ||
         (ts.isCallExpression(node) && node.questionDotToken) ||
-        node.typeArguments
+        (!ts.isBinaryExpression(node) && node.typeArguments)
       )
         fail(node, 'Unsupported call of ' + name);
       if (mode.loopTest && !mode.quantified)
@@ -2458,12 +2485,16 @@ function lowerWith(
           fail(node, 'Method calls in the operand of ?? are unsupported here');
       const created = ts.isNewExpression(node) ? made(node) : undefined;
       // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
-      const above = node.expression.kind === ts.SyntaxKind.SuperKeyword ? baseClass(node) : undefined;
+      const above =
+        !ts.isBinaryExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
+          ? baseClass(node)
+          : undefined;
+      const owner = !created && ts.isPropertyAccessExpression(callee) && staticOwner(callee);
       const receiver: Typed | undefined = created
         ? { sort: 'object', expr: { kind: 'new', loc: location(node) }, object: { type: created, path: fresh } }
         : above
           ? self
-          : ts.isIdentifier(callee)
+          : owner || ts.isIdentifier(callee)
             ? undefined
             : callee.expression.kind === ts.SyntaxKind.SuperKeyword
               ? getters.size
@@ -2471,20 +2502,28 @@ function lowerWith(
                 : self
               : lowering.expression(callee.expression, scope, mode);
       const direct = above ?? (created && ts.isIdentifier(callee) ? created : undefined);
-      const cls = direct ? methods.forwardedConstructor(direct) : receiver ? receiver.object?.type : { file, name };
+      const cls = direct
+        ? methods.forwardedConstructor(direct)
+        : owner || (receiver ? receiver.object?.type : { file, name });
       if (!cls) return fail(node, 'Expected an object with a known class');
-      const target = above
-        ? methods.creator(cls, false)
-        : created
-          ? methods.creator(cls, !ts.isIdentifier(callee))
-          : ts.isIdentifier(callee)
-            ? methods.helper(cls)
-            : methods.method(cls, callee.name.text, true, superUser(callee, method));
+      const target =
+        setter ??
+        (owner && ts.isPropertyAccessExpression(callee)
+          ? (methods.staticMethod(owner, callee.name.text) ?? fail(node, 'Expected a static method ' + name))
+          : above
+            ? methods.creator(cls, false)
+            : created
+              ? methods.creator(cls, !ts.isIdentifier(callee))
+              : ts.isIdentifier(callee)
+                ? methods.helper(cls)
+                : methods.method(cls, callee.name.text, true, superUser(callee, method)));
       if (target === root && !base) fail(node, 'Recursive method call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
       // Only its contract says what a method does that an object of a subclass can have another one for.
       const overrides =
-        ts.isMethodDeclaration(target) && !(ts.isPropertyAccessExpression(callee) && superUser(callee, method))
+        !owner &&
+        ts.isMethodDeclaration(target) &&
+        !(ts.isPropertyAccessExpression(callee) && superUser(callee, method))
           ? methods.overriding(methods.resolve(cls), target)
           : [];
       const part = overrides.length ? { overrides } : undefined;
@@ -2492,14 +2531,14 @@ function lowerWith(
       // Each class can declare the fields of an inherited method in its own way.
       if (before && ts.isMethodDeclaration(target) && !methods.sameType(before.type, cls))
         fail(node, 'Calls of ' + name + ' on objects of two classes are unsupported');
-      if (ts.isMethodDeclaration(target)) {
+      if (!owner && ts.isMethodDeclaration(target)) {
         notification(target, new Set([method]), receiver!.object!.path ?? '');
         // The application can replace it, and nothing says what the replacement keeps.
         if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
       }
       const args = target.parameters.map((param, i) => {
         const { name } = param;
-        const arg = node.arguments?.[i];
+        const arg = supplied?.[i];
         const initializer = defaultOf(target, param);
         const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
         const nil = !initializer && annotated(target, param)?.declared?.nil;
@@ -2536,12 +2575,12 @@ function lowerWith(
       );
       if (!outer) active.delete(target);
       const body = entry.fn;
-      if ((node.arguments?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
+      if ((supplied?.length ?? 0) > args.length) fail(node, 'Unexpected argument of ' + name);
       if (!isStatement && !created && isVoid(target)) fail(node, 'A void method has no value');
       own.add(callee);
       const formals = body.params.slice(Number(!!receiver));
       const paths = new Map([['this', receiver?.object?.path]]);
-      const calls = [callee, ...(node.arguments ?? [])].some(hasMethodCall);
+      const calls = [callee, ...(supplied ?? [])].some(hasMethodCall);
       const values = new Map<string, Typed>();
       const actuals = args.map(({ arg, omitted }, i) => {
         const { name, sort: kind } = formals[i]!;
@@ -2722,6 +2761,19 @@ function lowerWith(
       if (!op && ts.isPropertyAccessExpression(left)) {
         const resized = left.name.text === 'length' && resize(lowering, left, [right], scope);
         if (resized) return resized;
+        if (
+          assignment &&
+          left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          self.object?.type &&
+          isMethod &&
+          ts.isMethodDeclaration(method)
+        ) {
+          const setter = methods.setter(self.object.type, left.name.text);
+          if (setter) {
+            const { expr } = call(lowering, node, scope, {}, true, setter);
+            return [{ kind: 'const', name: '#call' + temporaries++, expr, loc: location(node) }];
+          }
+        }
       }
       // `a.x = b.x = value` finds both objects, evaluates the value and writes from right to left.
       const targets = [left];
@@ -3172,7 +3224,10 @@ function lowerWith(
   if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
   if (accessor) methods.checkMember(cls, accessor, cls, true);
   const member =
-    accessor ?? (methodName === 'constructor' ? methods.creator(type, false) : methods.method(type, methodName));
+    accessor ??
+    (methodName === 'constructor'
+      ? methods.creator(type, false)
+      : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
   if (ts.isConstructorDeclaration(member)) rejectLostType(member);
   const root = base ?? member;
   const checked = lowerCallable(
