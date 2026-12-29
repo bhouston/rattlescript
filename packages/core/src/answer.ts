@@ -639,6 +639,14 @@ export class Answering {
             const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
             attempts.unshift([values.map(([term, value]) => [term, value.eqIdentity(one) ? zero : value]), []]);
           }
+          // A nullish guard can return before converting an unknown string's length to binary64.
+          // Try undefined first, keeping the other samples for functions that require a value.
+          if (q.optional && problem.queries.some((query) => 'lengthRead' in query)) {
+            const missing = args.flatMap((arg): [Z3Expr, Z3Expr][] =>
+              arg.sort === 'unknown' ? [[arg.tag, this.ctx.Int.val(tags.indexOf('undefined'))]] : [],
+            );
+            if (missing.length) attempts.unshift([[...values, ...missing], []]);
+          }
           if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
           for (const [given, extra] of attempts) {
