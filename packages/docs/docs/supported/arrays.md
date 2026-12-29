@@ -40,6 +40,22 @@ function maximum(xs: readonly number[]): number {
 
 The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
 
+## Collect match lengths
+
+`Array.from` can take a fresh string match iterator and an inline arrow that reads the length of each whole match. Use a global regular expression literal that cannot match the empty string. For example, each run of `a` contributes one length in source order.
+
+```ts
+/**
+ * @requires s.length <= 8
+ * @ensures result >= 0 && result <= s.length
+ */
+function longest(s: string): number {
+  return Math.max(0, ...Array.from(s.matchAll(/a+/g), (m) => m[0].length));
+}
+```
+
+The input bound leaves room for the initial zero. The verifier tracks the first three lengths precisely and uses bounds for later matches.
+
 ## Element reads
 
 A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]` or `xs[i] ?? fallback` admits a missing scalar element, and a `const` can hold the read until this test.

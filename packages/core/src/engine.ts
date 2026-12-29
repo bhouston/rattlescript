@@ -147,7 +147,7 @@ import {
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
-import { exactReplacement, joinedText, splitParts, stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, joinedText, matchLengths, splitParts, stringOperation, type StringTerm } from './strings.js';
 import {
   dayOf,
   madeFrom,
@@ -2282,6 +2282,7 @@ class Execution {
       e.kind === 'chunks' ||
       e.kind === 'pick' ||
       e.kind === 'sorted' ||
+      e.kind === 'matchLengths' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       e.kind === 'keys' ||
@@ -2345,11 +2346,16 @@ class Execution {
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'string[]', name, length);
       }
+      case 'matchLengths':
       case 'parts': {
         const { z } = this.expr(e.operand, env, path) as StringTerm;
         // Only facts about the parts are known, so a counterexample can be impossible.
         this.fresh++;
-        const array = splitParts(this.ctx, z, e, (assume) => this.queries.push({ assume }));
+        const define = (assume: Bool) => this.queries.push({ assume });
+        const array =
+          e.kind === 'parts'
+            ? splitParts(this.ctx, z, e, define)
+            : matchLengths(this.ctx, z, e.regex, e.floating, define);
         // JavaScript throws a RangeError for more parts than an array can hold.
         this.reach('string', lengthBound({ sort: 'string', z }), path, e.loc, this.short(z));
         this.queries.push({ assume: array.length.le(z.length().add(1)) });
@@ -4076,6 +4082,7 @@ class Execution {
       case 'chunks':
       case 'pick':
       case 'sorted':
+      case 'matchLengths':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');

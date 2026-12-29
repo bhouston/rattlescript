@@ -124,6 +124,10 @@ The first query is the only one here that should be satisfiable. It rejects cont
 - An integer that may leave the safe range fails with an overflow. The function is then checked again with `float64` values, and its callers use that version.
 - If a proof fails and depends on the length of a string or array, it is tried again with the limit that JavaScript engines put on lengths.
 
+For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` checks the literal pattern and mapper and emits a `matchLengths` expression. The engine uses the same non-overlapping matches as a split. There is one fewer match than split parts. The first three matches have exact lengths from the regex decomposition. Later reads at the same index agree and give a positive length at most `s.length`. This approximation can leave a claim about later matches unproved.
+
+For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
+
 ## 5. Ask Z3
 
 `Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.

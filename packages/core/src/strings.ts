@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
+import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
 import type { StringMethod } from './ir.js';
 import { countDelimiter, coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
@@ -127,6 +128,27 @@ export function stringOperation(
   }
   const s = text(0);
   const n = s.length();
+  // A prefix or suffix of the end piece also borders the concatenation.
+  const border = (needle: Seq, first: boolean) => {
+    const check = (piece: Seq) => (first ? needle.prefixOf(piece) : needle.suffixOf(piece));
+    const all = check(s);
+    let piece = s;
+    const empty = ctx.String.val('');
+    while (ctx.isApp(piece) && piece.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
+      const parts = (piece.children() as Seq[]).filter((part) => part.id() !== empty.id());
+      if (!parts.length) return all;
+      piece = parts.at(first ? 0 : -1)!;
+    }
+    // Enough copies of the filler settle the test. With fewer copies the next piece may still supply the rest.
+    if (ctx.isApp(piece) && piece.decl().name() === '#string.padding') {
+      const [filler, count] = piece.children() as [Seq, Arith];
+      const unit = constant(filler);
+      const text = constant(needle);
+      if (unit && text && text.length % unit.length === 0 && unit.repeat(text.length / unit.length) === text)
+        return count.ge(text.length / unit.length).or(all);
+    }
+    return all;
+  };
   const clamp = (x: Arith) => ctx.If(x.lt(0), ctx.Int.val(0), ctx.If(x.gt(n), n, x));
   switch (method) {
     case 'encodeURIComponent':
@@ -174,14 +196,14 @@ export function stringOperation(
     case 'startsWith': {
       const t = text(1);
       const from = optional(2);
-      if (!from) return { sort: 'boolean', z: t.prefixOf(s) };
+      if (!from) return { sort: 'boolean', z: border(t, true) };
       const start = clamp(from);
       return { sort: 'boolean', z: start.add(t.length()).le(n).and(s.extract(start, t.length()).eq(t)) };
     }
     case 'endsWith': {
       const t = text(1);
       const end = optional(2);
-      if (!end) return { sort: 'boolean', z: t.suffixOf(s) };
+      if (!end) return { sort: 'boolean', z: border(t, false) };
       const start = clamp(end).sub(t.length());
       return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
     }
@@ -470,4 +492,42 @@ export function joinedText(
   const inside = k.ge(0).and(k.lt(length));
   define(ctx.ForAll([k], inside.implies(all.contains(at(k)).and(at(k).length().le(all.length())))));
   return { z: all, exact: false };
+}
+
+/** Each nonempty match adds one part to split. The same prefix decomposition gives its UTF-16 length. */
+export function matchLengths(
+  ctx: Context,
+  s: Seq,
+  literal: string,
+  floating: boolean,
+  assume: (fact: Bool) => void,
+): ArrayValue {
+  const prefix: Arith[] = [];
+  const length = matchCount(ctx, s, literal, assume, prefix).sub(1);
+  // Later matches are abstract. Repeated reads must agree, including for a second copy from the same string.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const later = ctx.Function.declare(
+    '#string.matchLength ' + literal,
+    ctx.String.sort(),
+    ctx.Int.sort(),
+    ctx.Int.sort(),
+  );
+  function sizeAt(index: Arith) {
+    const position = ctx.isIntVal(index) ? Number(index.value()) : undefined;
+    if (position !== undefined && prefix[position]) return prefix[position];
+    const unknown = later.call(s, index) as Arith;
+    let z = ctx.If(unknown.gt(0).and(unknown.le(s.length())), unknown, ctx.Int.val(1));
+    if (position === undefined) for (const [i, size] of prefix.entries()) z = ctx.If(index.eq(i), size, z);
+    return z;
+  }
+  return {
+    length,
+    sort: floating ? 'float64' : 'number',
+    read(index) {
+      const z = sizeAt(index);
+      return floating
+        ? fromWhole({ valid: ctx.Bool.val(true), z, limit: Number.MAX_SAFE_INTEGER })
+        : { sort: 'number', z };
+    },
+  };
 }

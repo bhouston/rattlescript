@@ -678,3 +678,73 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };
 }
+
+/** Consume a fresh match iterator immediately. Only the whole match is visible to this mapper. */
+export function mappedMatchLengths(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  target?: ArraySort,
+): { sort: ArraySort; expr: Expr } | undefined {
+  const { checker } = lowering;
+  const [input, mapper] = call.arguments;
+  if (!input || !ts.isCallExpression(input) || !ts.isPropertyAccessExpression(input.expression)) return;
+  const { expression: source, name } = input.expression;
+  if (name.text !== 'matchAll' || !stringType(checker.getTypeAtLocation(source))) return;
+  const [literal] = input.arguments;
+  const declarations = checker.getSymbolAtLocation(name)?.declarations;
+  if (
+    ts.isOptionalChain(input) ||
+    !declarations?.length ||
+    !declarations.every(builtIn) ||
+    input.arguments.length !== 1 ||
+    !literal ||
+    !ts.isRegularExpressionLiteral(literal) ||
+    !/g[a-z]*$/.test(literal.text)
+  )
+    return fail(input, 'Array.from needs a fresh matchAll iterator with a global regular expression literal');
+  const regex = withoutGlobal(literal);
+  let match: Match;
+  try {
+    match = parseMatch(regex);
+  } catch (error) {
+    return fail(literal, (error as Error).message);
+  }
+  if (match.start || match.end) return fail(literal, 'matchAll needs a regular expression without ^ and $');
+  const message = 'Map each match to its length with m => m[0].length';
+  if (
+    !mapper ||
+    !ts.isArrowFunction(mapper) ||
+    mapper.modifiers?.length ||
+    mapper.parameters.length !== 1 ||
+    ts.isBlock(mapper.body)
+  )
+    return fail(call, message);
+  const p = mapper.parameters[0]!;
+  const body = unwrap(mapper.body);
+  if (
+    p.dotDotDotToken ||
+    p.initializer ||
+    !ts.isIdentifier(p.name) ||
+    !ts.isPropertyAccessExpression(body) ||
+    body.name.text !== 'length'
+  )
+    return fail(mapper, message);
+  const item = body.expression;
+  if (
+    !ts.isElementAccessExpression(item) ||
+    !ts.isNumericLiteral(item.argumentExpression) ||
+    item.argumentExpression.text !== '0' ||
+    !ts.isIdentifier(item.expression) ||
+    !checker.getSymbolAtLocation(p.name) ||
+    checker.getSymbolAtLocation(item.expression) !== checker.getSymbolAtLocation(p.name)
+  )
+    return fail(mapper, message);
+  const operand = lowering.expected(source, scope, mode, 'string');
+  const floating = target === 'float64[]';
+  return {
+    sort: floating ? 'float64[]' : 'number[]',
+    expr: { kind: 'matchLengths', operand, regex, floating, loc: location(call) },
+  };
+}

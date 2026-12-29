@@ -328,6 +328,8 @@ export type Expr = { loc: Location } & (
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
   | { kind: 'sorted'; name: string; descending: boolean }
+  // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
+  | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -418,6 +420,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'lengthOf':
     case 'unary':
     case 'increase':
+    case 'matchLengths':
     case 'parts':
       return { ...e, operand: f(e.operand) };
     case 'test':

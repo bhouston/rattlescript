@@ -56,7 +56,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { splitArray } from './lower-strings.js';
+import { mappedMatchLengths, splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
@@ -983,19 +983,22 @@ export function arrayValue(
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
       return fail(node, 'Expected Array.from(xs) or Array.from(xs, (x, i) => e) without a thisArg');
-    // Dense arrays with the standard iterator yield each element once. Strings, for example,
-    // iterate by code point, so an arbitrary iterable's length is not a count of its values.
-    const { checker } = lowering;
-    const message = 'Array.from needs a dense array of scalars with the standard iterator';
-    if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
-    const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
-    const sort = source && scope.get(source.name);
-    if (!source || source.records || !isArray(sort)) return fail(input, message);
-    const { name } = source;
-    if (!mapper) result = { sort, expr: { kind: 'slice', loc, name } };
-    else {
-      const mapped = iterate(lowering, node, scope, mode, name, sort, 'map', target && elementSort(target));
-      result = { sort: mapped.sort!, expr: mapped.expr };
+    result = mappedMatchLengths(lowering, node, scope, mode, target);
+    if (!result) {
+      // Dense arrays with the standard iterator yield each element once. Strings, for example,
+      // iterate by code point, so an arbitrary iterable's length is not a count of its values.
+      const { checker } = lowering;
+      const message = 'Array.from needs a dense array of scalars with the standard iterator';
+      if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
+      const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
+      const sort = source && scope.get(source.name);
+      if (!source || source.records || !isArray(sort)) return fail(input, message);
+      const { name } = source;
+      if (!mapper) result = { sort, expr: { kind: 'slice', loc, name } };
+      else {
+        const mapped = iterate(lowering, node, scope, mode, name, sort, 'map', target && elementSort(target));
+        result = { sort: mapped.sort!, expr: mapped.expr };
+      }
     }
   } else if (
     ts.isCallExpression(node) &&
@@ -1067,7 +1070,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

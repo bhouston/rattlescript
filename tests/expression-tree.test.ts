@@ -62,6 +62,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   chunks: { name: 'xs' },
   pick: { name: 'xs', at: 'ys' },
   sorted: { name: 'xs', descending: false },
+  matchLengths: { operand: a, regex: '/a+/', floating: false },
   parts: { operand: a, separator: ',', regex: '/,/' },
   keys: { checks: [a, b], valuesOf: 'keys' },
   fresh: { values: [a, b], sort: 'number[]' },
