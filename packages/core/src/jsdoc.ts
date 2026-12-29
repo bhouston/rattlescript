@@ -90,7 +90,7 @@ export const inReplacedParam = (node: ts.Node, offset: number): boolean => {
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
 const everyTag =
-  /@(requires|ensures|decreases|invariant|assert|lemma|snapshot|reads|writes|preserves|numeric|structural)\b/g;
+  /@(requires|ensures|decreases|invariant|assert|lemma|spec|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 
 /** The names that the clauses of a function use, with the name of the function itself. */
 function contractNames(node: ts.Node, own: string) {
@@ -130,7 +130,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
   }
 }
 const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
-const knownTags = [...contractTags, 'trusted', 'fresh'];
+const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -513,11 +513,12 @@ export function annotate(
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = project
       ? /^(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)$/
-      : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
+      : /^(?:requires|ensures|decreases|invariant|assert|lemma|spec)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
       // Report a lemma call in a method when lowering that method, so unrelated functions can still be checked.
-      if (project && match[1] === 'lemma' && inClass(at)) {
+      if (match[1] === 'spec' && inClass(at)) reject(at, '@spec requires a top-level function');
+      else if (project && match[1] === 'lemma' && inClass(at)) {
         if (inBody(source, at)) unbound.add(at);
         else reject(at, '@lemma is unsupported in a class');
       } else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
@@ -598,6 +599,12 @@ export function annotate(
   if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
   for (const { node } of functions) {
     const stated = lemmaTag(node);
+    const spec = lemmaTag(node, 'spec');
+    if (spec) {
+      if (stated || ts.getTextOfJSDocComment(spec.comment)?.trim())
+        reject(spec.getStart(), 'Use @spec alone on a specification function without @lemma');
+      unbound.delete(spec.getStart());
+    }
     // With text after it, the tag would be a use of a lemma, which belongs before a statement.
     if (stated && !ts.getTextOfJSDocComment(stated.comment)?.trim()) unbound.delete(stated.getStart());
   }

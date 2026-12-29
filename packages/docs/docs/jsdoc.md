@@ -296,6 +296,24 @@ The comment starts with `/**`. Before a loop, a statement or a closing brace it 
 
 A comment that the checker cannot use is an error, for example before another statement, inside the callback of an array method, before the callback of another method than `reduce`, in a class inside a function, or in a function that is not checked. Inside a function that is inside a checked one, a comment is read where a call of `assert(...)`, `invariant(...)` or `decreases(...)` could stand, and is an error where that function is unsupported, as in a method or with `--isolated`, and where nothing calls that function. Before a closing brace or a `case`, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements or a `switch`. A comment at the end of an object, a class or the body of a callback is an error, and so is one before the first `case` of a `switch`, and one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. That holds also after the braces of a `case` that end with one of them, as in `case 1: { n = 1; break; }`. An `@assert`, `@lemma` or `@invariant` comment, or a call of `assert(...)`, `invariant(...)` or a lemma, is an error with `Nothing gets to this` at any place that the code before it always leaves: after an `if` whose two branches leave, after a `try` whose block and `catch` leave, after a `switch` with a `default` whose last `case` leaves and that has no `break`, and in a block after one of these. Only the form of the code decides this. A condition that is never true, a loop that never ends and a function that nothing reachable calls get no message. A comment before a branch without braces is an error when the branch is a `let`, `const`, function or class declaration, when it shares the line of the `if`, `else` or loop head, and before the statement of a label. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
+## Name a property with a specification
+
+Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas.
+
+```ts
+/** @spec */
+function nonnegative(n: bigint): boolean {
+  return n >= 0n;
+}
+
+/** @ensures nonnegative(result) */
+export function square(n: bigint): bigint {
+  return n * n;
+}
+```
+
+Give the function one return expression defined for all inputs. It can call earlier specifications. Recursive specifications, executable calls to specifications and `@trusted` specifications are rejected. As with a lemma, the original function remains in the source and TypeScript may flag it as unused.
+
 ## State and use a lemma
 
 A lemma is a fact with a proof of its own. Use one where the solver does not find a proof alone, which the report shows as `Inconclusive solver result`. Save this as `spread.js`. Without the comment in `spread`, the check of its guarantee is inconclusive: that each element is at most its right neighbor does not directly say that the first is at most the last.
