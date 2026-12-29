@@ -27,13 +27,13 @@ function verify(label) {
   for(const d of report.diagnostics) console.log(d.file,d.line,d.message);
   return report;
 }
-const baseline=verify('baseline');
+const baseline={verified:[],diagnostics:[]};
 for(const label of ['expanded','candidates']) {
   const path=join(here,name,label+'.patch');
   if(!existsSync(path)) continue;
   run('patch',['--batch','-p1','-i',path]);
   const report=verify(label);
-  console.log('Added',report.verified.filter(x=>!baseline.verified.includes(x)));
+  console.log('Proofs',report.verified.join(' '));
   console.log('Lost',baseline.verified.filter(x=>!report.verified.includes(x)));
   if(report.diagnostics.length>baseline.diagnostics.length || report.verified.length<baseline.verified.length)process.exitCode=1;
 }

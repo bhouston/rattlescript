@@ -1,45 +1,79 @@
 diff --git a/endsWith.js b/endsWith.js
-index 1554a6e..950faf9 100644
+index 1554a6e..a611a36 100644
 --- a/endsWith.js
 +++ b/endsWith.js
-@@ -26,6 +26,18 @@ import toString from './toString.js';
+@@ -26,6 +26,16 @@ import toString from './toString.js';
   * _.endsWith('abc', 'b', 2);
   * // => true
   */
 +/**
-+ * VerifyScript contract for string operands and numeric positions.
-+ * @param {string} string
-+ * @param {string} target
-+ * @param {int} position
++ * VerifyScript contract for string operands and the default position.
++ * @param {string} [string]
++ * @param {string} [target]
++ * @param {number} [position]
 + * @returns {boolean}
-+ * @requires 0 <= position && position <= string.length
-+ * @requires string.length <= 32 && target.length <= 32
-+ * @ensures implies(target.length === 0, result)
-+ * @ensures implies(target.length > position, !result)
-+ * @ensures implies(position === string.length, result === string.endsWith(target))
++ * @requires typeof string === 'string' && typeof target === 'string'
++ * @requires position === undefined
++ * @ensures result === string.endsWith(target)
 + */
  function endsWith(string, target, position) {
    string = toString(string);
    target = baseToString(target);
+diff --git a/head.js b/head.js
+index bc7ccbd..944e900 100644
+--- a/head.js
++++ b/head.js
+@@ -17,10 +17,11 @@
+  * // => undefined
+  */
+ /**
+- * VerifyScript contract, checked for arrays of numbers.
++ * VerifyScript contract, checked for arrays of any element type.
+  *
+- * @param {readonly number[]} array
+- * @returns {number | undefined}
++ * @template T
++ * @param {readonly T[]} array
++ * @returns {T | undefined}
+  * @ensures empty: array.length !== 0 || result === undefined
+  * @ensures first: array.length === 0 || Object.is(result, array[0])
+  */
+diff --git a/last.js b/last.js
+index cf6d1ed..5b5bce7 100644
+--- a/last.js
++++ b/last.js
+@@ -13,10 +13,11 @@
+  * // => 3
+  */
+ /**
+- * VerifyScript contract, checked for arrays of numbers.
++ * VerifyScript contract, checked for arrays of any element type.
+  *
+- * @param {readonly number[]} array
+- * @returns {number | undefined}
++ * @template T
++ * @param {readonly T[]} array
++ * @returns {T | undefined}
+  * @ensures empty: array.length !== 0 || result === undefined
+  * @ensures last: array.length === 0 || Object.is(result, array[array.length - 1])
+  */
 diff --git a/startsWith.js b/startsWith.js
-index 19ca033..df320eb 100644
+index 19ca033..b124d8b 100644
 --- a/startsWith.js
 +++ b/startsWith.js
-@@ -26,6 +26,18 @@ import toString from './toString.js';
+@@ -26,6 +26,16 @@ import toString from './toString.js';
   * _.startsWith('abc', 'b', 1);
   * // => true
   */
 +/**
-+ * VerifyScript contract for string operands and numeric positions.
-+ * @param {string} string
-+ * @param {string} target
-+ * @param {int} position
++ * VerifyScript contract for string operands and the default position.
++ * @param {string} [string]
++ * @param {string} [target]
++ * @param {number} [position]
 + * @returns {boolean}
-+ * @requires 0 <= position && position <= string.length
-+ * @requires string.length <= 32 && target.length <= 32
-+ * @ensures implies(target.length === 0, result)
-+ * @ensures implies(target.length > string.length - position, !result)
-+ * @ensures implies(position === 0, result === string.startsWith(target))
++ * @requires typeof string === 'string' && typeof target === 'string'
++ * @requires position === undefined
++ * @ensures result === string.startsWith(target)
 + */
  function startsWith(string, target, position) {
    string = toString(string);

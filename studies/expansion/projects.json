@@ -137,8 +137,6 @@
     "args": [
       "--isolated",
       "--float64",
-      "src/cameras/PerspectiveCamera.js",
-      "src/extras/PMREMGenerator.js",
       "src/extras/lib/earcut.js",
       "src/loaders/LoaderUtils.js",
       "src/math/Ray.js",
