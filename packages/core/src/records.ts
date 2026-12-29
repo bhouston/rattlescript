@@ -152,18 +152,38 @@ export function recordFields(
   checker: ts.TypeChecker,
   numeric: Sort,
   fail: Fail,
+  named = false,
 ): Field[] | undefined {
   if (!type) return;
+  // A trusted result has no body to inspect. Accept a named declaration
+  // only if it states the same fields as a supported inline record.
+  let record: ts.InterfaceDeclaration | ts.TypeLiteralNode | undefined;
+  if (named && ts.isTypeReferenceNode(type) && !type.typeArguments) {
+    let symbol = checker.getSymbolAtLocation(type.typeName);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const declarations = symbol?.declarations;
+    const node = declarations?.length === 1 && declarations[0];
+    if (node && ts.isTypeAliasDeclaration(node) && !node.typeParameters && ts.isTypeLiteralNode(node.type))
+      record = node.type;
+    if (
+      node &&
+      ts.isInterfaceDeclaration(node) &&
+      !node.heritageClauses &&
+      !node.typeParameters &&
+      !platformFile(node.getSourceFile())
+    )
+      record = node;
+  }
   const tagged = ts.isUnionTypeNode(type);
-  const arms = tagged ? type.types : [type];
-  if (!arms.some(ts.isTypeLiteralNode)) return;
+  const arms = tagged ? type.types : [record ?? type];
+  if (!record && !arms.some(ts.isTypeLiteralNode)) return;
   // An element of an array, or none. See `recordResult`.
   if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
   if (tagged && arms.length !== 2) fail(type, 'Expected two record variants');
   const fields: Field[] = [];
   const tags = new Set<boolean>();
   for (const arm of arms) {
-    if (!ts.isTypeLiteralNode(arm)) return fail(arm, 'Expected inline record type');
+    if (!ts.isTypeLiteralNode(arm) && !ts.isInterfaceDeclaration(arm)) return fail(arm, 'Expected inline record type');
     let tag: boolean | undefined;
     for (const prop of arm.members) {
       if (
