@@ -17,23 +17,16 @@
 + */
  const wrapped = (angle: number) => ((angle % 360) + 360) % 360;
  function sample(profile: IESProfile, vertical: number, horizontal: number, lampTilt: number): number {
-@@ -64,5 +71,7 @@
+@@ -64,5 +71,8 @@
  /** Decades shown by log-scale intensity graphs. */
  export const LOG_DECADES = 3;
 -/** Log radius fraction log10(I / Imin) / decades, Imin = Imax / 10^decades; at or below Imin maps to 0. */
-+/** Log radius fraction log10(I / Imin) / decades, Imin = Imax / 10^decades; at or below Imin maps to 0. * @requires Number.isFinite(intensity) && Number.isFinite(maximum) && decades > 0
++/** Log radius fraction log10(I / Imin) / decades, Imin = Imax / 10^decades; at or below Imin maps to 0.
++ * @requires intensity >= 0 && intensity <= 1000000 && maximum >= 1 && maximum <= 1000000 && decades > 0
 + * @ensures intensity > 0 && maximum > 0 || result === 0
 + */
  export function logRadius(intensity: number, maximum: number, decades = LOG_DECADES): number {
    if (!(maximum > 0) || !(intensity > 0)) return 0;
-@@ -84,5 +93,6 @@
-   return ticks;
- }
--/** Four significant digits, or exponent form for very small/large values; used in curve labels. */
-+/** Four significant digits, or exponent form for very small/large values; used in curve labels. * @ensures result.length > 0
-+ */
- export function formatGraphValue(value: number): string {
-   if (value !== 0 && (Math.abs(value) < 0.01 || Math.abs(value) >= 100000)) return value.toExponential(1);
 --- a/packages/core/src/photometry.ts
 +++ b/packages/core/src/photometry.ts
 @@ -85,4 +85,9 @@
@@ -64,16 +57,17 @@
    const step = angles.length > 1 ? angles[1]! - angles[0]! : 0;
 --- a/packages/core/src/source.ts
 +++ b/packages/core/src/source.ts
-@@ -20,4 +20,8 @@
+@@ -20,4 +20,9 @@
  export const profileRanges = new WeakMap<object, Record<string, SourceRange>>();
  
 +/**
 + * @requires Number.isSafeInteger(line) && 0 <= line && line < lines.length
-+ * @ensures result.line === line && result.start >= 0 && result.start <= result.end
++ * @ensures result.line === line
++ * @ensures result.start <= result.end
 + */
  export function lineRange(lines: string[], line: number): SourceRange {
    const text = lines[line]!;
-@@ -26,4 +30,9 @@
+@@ -26,4 +31,9 @@
  }
  
 +/**

@@ -1,10 +1,34 @@
 --- a/packages/hdrify/src/resize.ts
 +++ b/packages/hdrify/src/resize.ts
-@@ -26,4 +26,7 @@
+@@ -13,4 +13,9 @@
  }
  
 +/**
-+ * @ensures result === (x === 0 ? 1 : 0)
++ * @numeric float64
++ * @requires -3 <= x && x <= 3
++ * @ensures x !== 0 || result === 1
++ */
+ function sinc(x: number): number {
+   if (x === 0) return 1;
+@@ -21,4 +26,10 @@
+ const LANCZOS_A = 3;
+ 
++/**
++ * @numeric float64
++ * @requires Number.isFinite(x)
++ * @ensures Math.abs(x) < 3 || result === 0
++ * @ensures x !== 0 || result === 1
++ */
+ function lanczosKernel(x: number): number {
+   if (x <= -LANCZOS_A || x >= LANCZOS_A) return 0;
+@@ -26,4 +37,10 @@
+ }
+ 
++/**
++ * @numeric float64
++ * @ensures result >= 0 && result <= 1
++ * @ensures Math.abs(x) < 1 || result === 0
++ * @ensures x !== 0 || result === 1
 + */
  function triangleKernel(x: number): number {
    const ax = Math.abs(x);
@@ -65,41 +89,74 @@
    const x = (idx % perRow) * dim;
 --- a/packages/hdrify/src/gainmap/quantize.ts
 +++ b/packages/hdrify/src/gainmap/quantize.ts
-@@ -10,4 +10,5 @@
+@@ -10,4 +10,9 @@
   * Quantize a float in [0, 1] to 0–255 using round-to-nearest.
   * Values are clamped to [0, 1] before rounding.
-+ * @ensures result === (x <= 0 ? 0 : 255)
++ * @numeric float64
++ * @requires Number.isFinite(x)
++ * @ensures result >= 0 && result <= 255
++ * @ensures x > 0 || result === 0
++ * @ensures x < 1 || result === 255
   */
  export function quantizeFloatToU8(x: number): number {
+@@ -19,4 +24,9 @@
+  * Dequantize a byte 0–255 to float [0, 1].
+  * Inverse of quantizeFloatToU8 (up to rounding).
++ * @numeric float64
++ * @requires Number.isFinite(b)
++ * @ensures 0 <= result && result <= 1
++ * @ensures b > 0 || result === 0
++ * @ensures b < 255 || result === 1
+  */
+ export function dequantizeU8ToFloat(b: number): number {
 --- a/packages/hdrify/src/jxl/jxlVardctDequant.ts
 +++ b/packages/hdrify/src/jxl/jxlVardctDequant.ts
-@@ -188,5 +188,7 @@
+@@ -188,5 +188,10 @@
  ];
  
 -/** libjxl Mult: maps a relative band parameter to a multiplier. */
-+/** libjxl Mult: maps a relative band parameter to a multiplier. * @requires v >= 0 && v < 2147483648
-+ * @ensures result === v + 1
++/** libjxl Mult: maps a relative band parameter to a multiplier.
++ * @numeric float64
++ * @requires Number.isFinite(v)
++ * @ensures v > 0 || Object.is(result, 1 / (1 - v))
++ * @ensures v <= 0 || result === v + 1
 + */
  export function quantMult(v: number): number {
    return v > 0 ? 1 + v : 1 / (1 - v);
 --- a/packages/hdrify/src/jxl/jxlImageHeader.ts
 +++ b/packages/hdrify/src/jxl/jxlImageHeader.ts
-@@ -295,5 +295,6 @@
+@@ -295,5 +295,7 @@
  }
  
 -/** The all_default ColorEncoding: sRGB, D65, relative intent. */
-+/** The all_default ColorEncoding: sRGB, D65, relative intent. * @ensures result.colorSpace === 'rgb' && result.transferFunction === 'srgb'
++/** The all_default ColorEncoding: sRGB, D65, relative intent.
++ * @ensures result.colorSpace === 'rgb' && result.transferFunction === 'srgb'
 + */
  export function defaultColorEncoding(): JxlColorEncoding {
    return {
---- a/packages/hdrify/src/jxl/jxlEncIcc.ts
-+++ b/packages/hdrify/src/jxl/jxlEncIcc.ts
-@@ -4,4 +4,8 @@
- import { iccContext } from './jxlImageHeader.js';
+--- a/packages/hdrify/src/hdr/writeHdr.ts
++++ b/packages/hdrify/src/hdr/writeHdr.ts
+@@ -48,5 +48,10 @@
+ }
  
-+/**
-+ * @requires value >= 0 && value <= 4294967295
-+ * @ensures result.length > 0 && result.every(b => b >= 0 && b <= 255)
+-/** Mantissa encode: decode is (byte+0.5)*factor/255 so encode byte = round(v*255/factor - 0.5) */
++/** Mantissa encode: decode is (byte+0.5)*factor/255 so encode byte = round(v*255/factor - 0.5)
++ * @numeric float64
++ * @requires Number.isFinite(f) && f > 0 && 0 <= v && v <= f
++ * @ensures v !== 0 || result === 0
++ * @ensures v !== f || result === 255
 + */
- function varint(value: number): number[] {
-   const bytes: number[] = [];
+ function toMantissa(v: number, f: number): number {
+   return Math.round((v / f) * 255 - 0.5);
+--- a/packages/hdrify/src/jxl/jxlModularTransforms.ts
++++ b/packages/hdrify/src/jxl/jxlModularTransforms.ts
+@@ -345,5 +345,8 @@
+ // Squeeze (libjxl transform/squeeze.{h,cc})
+ 
+-/** SmoothTendency(B, a, n) from libjxl squeeze.h; C integer division truncates. */
++/** SmoothTendency(B, a, n) from libjxl squeeze.h; C integer division truncates.
++ * @requires -32768 <= B && B <= 32767 && -32768 <= a && a <= 32767 && -32768 <= n && n <= 32767
++ * @ensures B >= a && a >= n || B <= a && a <= n || result === 0
++ */
+ export function smoothTendency(B: number, a: number, n: number): number {
+   let diff = 0;

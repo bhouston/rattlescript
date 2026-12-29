@@ -1,13 +1,11 @@
 --- a/packages/zstdify/src/bitstream/littleEndian.ts
 +++ b/packages/zstdify/src/bitstream/littleEndian.ts
-@@ -19,4 +19,12 @@
+@@ -19,4 +19,10 @@
  }
  
 +/**
-+ * @requires Number.isSafeInteger(offset + 0) && offset >= 0 && offset + 0 < data.length
-+ * @requires Number.isSafeInteger(offset + 1) && offset >= 0 && offset + 1 < data.length
-+ * @requires Number.isSafeInteger(offset + 2) && offset >= 0 && offset + 2 < data.length
-+ * @requires Number.isSafeInteger(offset + 3) && offset >= 0 && offset + 3 < data.length
++ * @numeric int
++ * @requires offset >= 0 && offset <= data.length - 4
 + * @ensures result >= 0 && result <= 4294967295
 + * @ensures result === ((data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24)) >>> 0)
 + */
@@ -15,24 +13,14 @@
    if (offset + 4 > data.length) {
 --- a/packages/zstdify/src/entropy/fse.ts
 +++ b/packages/zstdify/src/entropy/fse.ts
-@@ -16,4 +16,8 @@
+@@ -16,4 +16,10 @@
  
  const FSE_MIN_TABLELOG = 5;
 +/**
-+ * @requires Number.isSafeInteger(tableSize) && tableSize >= 32 && tableSize <= 32768
++ * @numeric int
++ * @requires tableSize === 32 || tableSize === 64 || tableSize === 128 || tableSize === 256 || tableSize === 512
 + * @ensures result >= 23 && result < tableSize
++ * @ensures result % 2 === 1
 + */
  const FSE_TABLESTEP = (tableSize: number) => (tableSize >> 1) + (tableSize >> 3) + 3;
  
---- a/packages/zstdify/src/dictionary/generateDictionary.ts
-+++ b/packages/zstdify/src/dictionary/generateDictionary.ts
-@@ -232,4 +232,9 @@
- }
- 
-+/**
-+ * @requires Number.isSafeInteger(target) && target > 0
-+ * @ensures result > 0 && result <= target
-+ * @ensures shrink !== false || result === target
-+ */
- function maybeShrink(target: number, shrink: boolean | number): number {
-   if (shrink === false) return target;

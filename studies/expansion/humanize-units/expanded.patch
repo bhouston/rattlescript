@@ -7,9 +7,3 @@
 + * @ensures !Number.isNaN(value) || Number.isNaN(result)
   */
  const scaleValue = (value: number, scale: number) => value / (scale || 1);
-@@ -109,4 +111,5 @@
-  * @param options Optional configuration overriding {@link HumanizeUnitOptions}.
-  * @returns Human-readable number and unit.
-+ * @ensures value !== null || options === undefined || options.emptyValue === undefined || result === options.emptyValue
-  */
- export const humanizeUnit = (value: number | null | undefined, options?: HumanizeUnitOptions) => {

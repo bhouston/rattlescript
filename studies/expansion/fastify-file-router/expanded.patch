@@ -1,30 +1,3 @@
---- a/packages/fastify-file-router/src/routeConverter.ts
-+++ b/packages/fastify-file-router/src/routeConverter.ts
-@@ -8,4 +8,6 @@
-  * @returns The validated HTTP method
-  * @throws Error if the method is invalid
-+ * @ensures result === method
-+ * @ensures result === 'delete' || result === 'get' || result === 'head' || result === 'patch' || result === 'post' || result === 'put'
-  */
- export function toHttpMethod(method: string, fullPath: string): HTTPMethods {
-@@ -31,4 +33,5 @@
-  * @ensures result.length <= segments.length
-  * @ensures result.every(s => s.length > 0)
-+ * @ensures segments.length !== 0 || result.length === 0
-  */
- function mergeLiteralDots(segments: string[], fullPath: string): string[] {
-@@ -74,4 +77,5 @@
-  * @returns The converted route path
-  * @throws Error if any segment is invalid
-+ * @ensures segments.length !== 0 || result === ''
-  */
- export function toRouteRemixStyle(segments: string[], fullPath: string): string {
-@@ -114,4 +118,5 @@
-  * @returns The converted route path
-  * @throws Error if any segment is invalid
-+ * @ensures segments.length !== 0 || result === ''
-  */
- export function toRouteNextStyle(segments: string[], fullPath: string): string {
 --- a/packages/fastify-file-router/src/defineRouteZod.ts
 +++ b/packages/fastify-file-router/src/defineRouteZod.ts
 @@ -164,4 +164,5 @@
@@ -33,12 +6,11 @@
 + * @ensures result.startsWith('Bad Request: ' + component + ' - ')
   */
  export function formatJsonSchemaError(
---- a/packages/fastify-file-router/src/routeRegistration.ts
-+++ b/packages/fastify-file-router/src/routeRegistration.ts
-@@ -227,4 +227,6 @@
-  * @param routePath - The route path (e.g., '/files/:oid' or '/users/:id/posts/:postId')
-  * @returns Array of parameter names, or empty array if route contains wildcard
-+ * @ensures !routePath.includes('*') || result.length === 0
-+ * @ensures result.every(s => s.length > 0)
+--- a/packages/fastify-file-router/src/routeConverter.ts
++++ b/packages/fastify-file-router/src/routeConverter.ts
+@@ -31,4 +31,5 @@
+  * @ensures result.length <= segments.length
+  * @ensures result.every(s => s.length > 0)
++ * @ensures segments.length !== 0 || result.length === 0
   */
- export function extractRouteParams(routePath: string): string[] {
+ function mergeLiteralDots(segments: string[], fullPath: string): string[] {

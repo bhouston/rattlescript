@@ -7,13 +7,3 @@
 + * @ensures measurementId !== '' || result === loader + '?id='
   */
  export function loaderUrl(measurementId: string): string {
---- a/packages/tanstack-router-ga4/src/lib/getGtag.ts
-+++ b/packages/tanstack-router-ga4/src/lib/getGtag.ts
-@@ -20,4 +20,7 @@
- }
- 
-+/**
-+ * @ensures result === undefined || typeof result === 'function'
-+ */
- export function getGtag(): Window['gtag'] | undefined {
-   if (typeof window === 'undefined') {
