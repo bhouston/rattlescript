@@ -33,11 +33,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#204](https://github.com/bhouston/ies-tools/pull/204/files), [#208](https://github.com/bhouston/ies-tools/pull/208)) include checks of radians, linear interpolation, the tolerance for classifying luminous dimensions, ratios and rounded percentages. For example, `ratio` must return `null` when the denominator is zero, and changing `whole > 0` to `whole >= 0` fails that postcondition.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/ies-tools) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
+The [study contracts](https://github.com/bhouston/ies-tools/tree/main/packages/core/src) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

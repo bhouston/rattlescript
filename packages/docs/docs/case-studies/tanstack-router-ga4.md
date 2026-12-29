@@ -49,11 +49,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#100](https://github.com/bhouston/tanstack-router-ga4/pull/100/files), [#104](https://github.com/bhouston/tanstack-router-ga4/pull/104)) put 16 postconditions on `isDuplicatePageView`, `pageViewParams`, `isGtagLoader` and `loaderUrl`.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/tanstack-router-ga4) require the loader URL to be longer than the measurement ID and check the exact query string for an empty ID.
+The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts) require the loader URL to be longer than the measurement ID and check the exact query string for an empty ID.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -39,11 +39,11 @@ sidebar_label: yargs-file-commands
 
 We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/yargs-file-commands) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
+The [study contracts](https://github.com/bhouston/yargs-file-commands/tree/main/packages/yargs-file-commands/src/lib) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -87,11 +87,11 @@ The `scaleValue` contract checks that a zero threshold leaves the value unchange
 
 We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/humanize-units) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
+The [study contracts](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

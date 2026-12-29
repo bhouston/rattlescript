@@ -46,14 +46,14 @@ We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files)
 
 ## Additional study guarantees
 
-The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/node-prewarm) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
+The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
 
 - For byte counts with magnitude below 1,024, the formatter uses the sign, the absolute value formatted with `toFixed(0)` and the suffix ` B`. The loop invariant uses `Object.is` to distinguish positive and negative zero.
 - For durations of at least one second that round to less than a minute, the formatter uses one decimal place below ten seconds and zero decimal places otherwise, followed by `s`.
 
 ## Run it yourself
 
-From the project’s repository root, run the contract checks used in its CI. The VerifyScript study applies the additional contracts in a separate run.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile

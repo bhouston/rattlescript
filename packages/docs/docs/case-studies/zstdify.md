@@ -48,11 +48,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#16](https://github.com/bhouston/zstdify/pull/16/files), [#19](https://github.com/bhouston/zstdify/pull/19), [#20](https://github.com/bhouston/zstdify/pull/20)) also require that conversion from Huffman weights to bit counts preserves the number of symbols and that the strategy selector chooses the fast path for level 3. Changing the cutoff from `level <= 3` to `level < 3` returns `lazy` at level 3 and fails the contract.
 
-The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/zstdify) check that `readU32LE` reconstructs an unsigned integer from four available bytes. For table sizes 32, 64, 128, 256 and 512, the FSE step is odd and smaller than the table.
+The [study contracts](https://github.com/bhouston/zstdify/tree/main/packages/zstdify/src) check that `readU32LE` reconstructs an unsigned integer from four available bytes. For table sizes 32, 64, 128, 256 and 512, the FSE step is odd and smaller than the table.
 
 ## Run it yourself
 
-Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
+Run the same contract checks as CI from the project root.
 
 ```sh
 pnpm install --frozen-lockfile
