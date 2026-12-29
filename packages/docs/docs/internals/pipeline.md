@@ -136,6 +136,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
+A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
+
 **Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs.
 
 ## 6. Report or compile

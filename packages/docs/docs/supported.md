@@ -116,8 +116,8 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages)                                                                     |
 | `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.   |
 | Other library calls                 | Unsupported | `JSON.parse`, `console.log` and so on. Call them [outside the checked function](supported/rejections.md#unsupported-statement-or-unsupported-expression). |
-| `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants). Write `x * x` for a variable.                                                        |
-| `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](numbers.md#integer-division)                                                                                           |
+| `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants), and `x ** 2` with a [sign but no exact value](numbers.md#supported-operations).      |
+| `%` on fractions                    | Partial     | [By a positive literal](numbers.md#remainder). Exact for powers of two and small dividends, otherwise the sign and the range.                             |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators)                                                                                                                 |
 
 ### Classes

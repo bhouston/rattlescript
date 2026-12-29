@@ -3256,6 +3256,10 @@ class Execution {
         }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          if (e.op === '**') {
+            this.fresh++;
+            return fp.square(a);
+          }
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
@@ -3380,6 +3384,18 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (e.op === '%' && !fp.isExactDivisor(fp.constant(b.z)!)) this.fresh++;
+          const facts =
+            result && !this.quantifierDepth
+              ? result.remainder
+                ? [fp.remainderFacts(result.remainder)]
+                : fp.shiftedRemainder(e.op, a, b, result.z)
+              : undefined;
+          if (facts) {
+            const z = result!.remainder?.rest ?? result!.z;
+            this.relaxed.push([z, this.ctx.Float.const('#remainder' + z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...facts);
+          }
           if (result && this.loopLimits.from(e.op, result.z, [a, b])) this.eager = true;
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&

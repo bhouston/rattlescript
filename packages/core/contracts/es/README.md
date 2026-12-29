@@ -76,7 +76,7 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 #### Powers
 
-[Math.pow](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-exponentiate) returns NaN for a base of 1 or −1 and an infinite exponent, so the exponent must be finite. The `**` operator is unsupported.
+[Math.pow](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-exponentiate) returns NaN for a base of 1 or −1 and an infinite exponent, so the exponent must be finite. The `**` operator has no contract here. The checker supports it for integer constants and as `x ** 2`.
 
 | When                                       | `Math.pow(x, y)` |
 | ------------------------------------------ | ---------------- |

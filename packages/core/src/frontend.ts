@@ -659,8 +659,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: float64 && !mixed ? 'float64' : 'number',
       expr: { kind: 'literal', value: power, floating: float64 && !mixed, loc },
     };
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken)
-    fail(node, inexactPower(node, checker, constants)!);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken) {
+    const base = float64 && lowering.expression(node.left, scope, mode);
+    const exponent = float64 && lowering.expression(node.right, scope, mode).expr;
+    if (!base || !exponent || !numeric(base.sort) || exponent.kind !== 'literal' || exponent.value !== 2)
+      return fail(node, inexactPower(node, checker, constants)!);
+    const left = convert(base, 'float64', node.left);
+    const right: Expr = { kind: 'literal', value: 2, floating: true, loc: exponent.loc };
+    return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
+  }
   const match = matchTest(lowering, node, scope, mode, use.condition);
   if (match) return match;
   let inner: ts.Expression = node;
@@ -1515,6 +1522,23 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
   return uses;
 }
 
+/** The names in a dividend. A local there that starts at an integer stays one, which gives an exact remainder. */
+function dividends(body: Stmt[]): Map<string, Location> {
+  const uses = new Map<string, Location>();
+  const names = (e: Expr, loc: Location): void => {
+    if (e.kind === 'var') uses.set(e.name, loc);
+    children(e).forEach((child) => names(child, loc));
+  };
+  const visit = (e: Expr): void => {
+    // A remainder of floats widens an integer divisor. For x % 1, any number is exact.
+    const divisor = e.kind === 'binary' && e.op === '%' && e.right.kind === 'convert' ? e.right.operand : undefined;
+    if (e.kind === 'binary' && divisor?.kind === 'literal' && divisor.value !== 1) names(e.left, e.loc);
+    children(e).forEach(visit);
+  };
+  for (const s of statements(body)) expressions(s).forEach(visit);
+  return uses;
+}
+
 /**
  * Lower a function. A number is a float64, also in a local that starts at an integer. The checker keeps such a local as
  * an integer only if each value that it gets has an integer type, or if code needs an integer of it. This only lowers
@@ -1600,8 +1624,14 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     lowerBody(signature, environment, numbers);
     const more = [...widened].filter((d) => !whole.has(d));
     const { fn } = signature;
-    const uses = more.length ? undefined : neededIntegers([fn, ...(fn.locals ?? [])].flatMap(({ body }) => body));
-    const found = [...floats].filter((d) => uses?.has(names.get(d)!));
+    const body = [fn, ...(fn.locals ?? [])].flatMap((part) => part.body);
+    const uses = more.length ? undefined : new Map([...dividends(body), ...neededIntegers(body)]);
+    const typed = more.length ? undefined : dividends(body);
+    const found = [...names.keys()].filter(
+      (d) =>
+        !whole.has(d) &&
+        (floats.has(d) ? uses : (d.type ?? ts.getJSDocType(d)) ? typed : undefined)?.has(names.get(d)!),
+    );
     if (!more.length && !found.length) {
       const { requires, ensures, body } = signature.fn;
       const exprs = [...requires, ...ensures.map(({ expr }) => expr), ...bodyExpressions(body)];
