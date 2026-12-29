@@ -151,7 +151,14 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
-import { changedObject, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
+import {
+  changedObject,
+  callsInner,
+  innerDeclaration,
+  isScalar,
+  localFunction,
+  unreadComments,
+} from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -174,7 +181,7 @@ import {
   unnamed,
 } from './record-results.js';
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
-import { functionCall, rangedParameters } from './lower-calls.js';
+import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
@@ -224,7 +231,7 @@ import {
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
 import { ObjectWrites } from './object-writes.js';
-import { isEntryDeclaration } from './entry-value.js';
+import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
   arrayType,
@@ -1845,20 +1852,13 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // spelling never gains the meaning of an entry binding. Only snapshots
   // used by preconditions have to be evaluated by an expanded call.
   const needed = new Set<ts.VariableDeclaration>();
-  const collect = (expr: ts.Node): void => {
+  const collect = (expr: ts.Node, found = needed): void => {
     const decl = ts.isIdentifier(expr) && checker.getSymbolAtLocation(expr)?.valueDeclaration;
-    if (
-      decl &&
-      ts.isVariableDeclaration(decl) &&
-      decl.initializer &&
-      ts.isCallExpression(decl.initializer) &&
-      marker(checker, decl.initializer) === 'snapshot' &&
-      !needed.has(decl)
-    ) {
-      needed.add(decl);
-      collect(decl.initializer);
+    if (decl && isSnapshot(decl, checker) && !found.has(decl)) {
+      found.add(decl);
+      collect(decl.initializer!, found);
     }
-    ts.forEachChild(expr, collect);
+    ts.forEachChild(expr, (child) => collect(child, found));
   };
   if (methods)
     for (const s of implementation.statements) {
@@ -1872,6 +1872,16 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const entries: { name: string; value: Expr }[] = [];
   const entryClause = (expr: Expr) =>
     entries.reduceRight<Expr>((body, binding) => ({ kind: 'binding', ...binding, loc: binding.value.loc, body }), expr);
+  // A call of a function does not run its body, so each postcondition brings the snapshots that it reads.
+  const snapshots: { from: ts.VariableDeclaration; name: string; value: Expr }[] = [];
+  const withSnapshots = (clause: ts.Node, expr: Expr) => {
+    if (!snapshots.length) return expr;
+    const found = new Set<ts.VariableDeclaration>();
+    collect(clause, found);
+    return snapshots
+      .filter(({ from }) => found.has(from))
+      .reduceRight<Expr>((body, { name, value }) => ({ kind: 'binding', name, value, body, loc: expr.loc }), expr);
+  };
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
   for (const node of implementation.statements) {
@@ -1896,6 +1906,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         }
         continue;
       }
+    }
+    const taken = inPrologue && !methods && ts.isVariableStatement(node) && node.declarationList.declarations[0];
+    if (taken && isSnapshot(taken, checker)) {
+      snapshots.push({ from: taken, ...entrySnapshot(lowering, taken, params) });
+      continue;
     }
     if (inPrologue && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
       const call = node.expression;
@@ -1989,13 +2004,16 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           if (methods?.result) methods.known.set(result, methods.result);
           fn.ensures.push({
             result,
-            expr: lowering.expected(
+            expr: withSnapshots(
               arg.body,
-              fn.object || (fn.fields && !fn.missing) || fn.recordResult || returnsVoid
-                ? inner
-                : inner.set(result, fn.arrayResult ?? fn.sort),
-              methods ? postcondition : contract,
-              'boolean',
+              lowering.expected(
+                arg.body,
+                fn.object || (fn.fields && !fn.missing) || fn.recordResult || returnsVoid
+                  ? inner
+                  : inner.set(result, fn.arrayResult ?? fn.sort),
+                methods ? postcondition : contract,
+                'boolean',
+              ),
             ),
           });
         }
@@ -2049,6 +2067,36 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     ({ name, sort }) =>
       (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
   );
+}
+
+/** The value of `@snapshot name = e` in the contract of a function whose calls do not run its body. */
+function entrySnapshot(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): { name: string; value: Expr } {
+  const { checker, declaration } = lowering;
+  const name = d.name as ts.Identifier;
+  const value = (d.initializer as ts.CallExpression).arguments[0]!;
+  // The names of the contract and those of the body are apart, but a body without a local of the name would get this one.
+  const misplaced = (node: ts.Node): ts.Node | undefined => {
+    if (ts.isIdentifier(node) && node !== name && valueSymbol(node, checker)?.valueDeclaration === d) return node;
+    const clause = ts.isCallExpression(node) && generated(node) ? marker(checker, node) : undefined;
+    return clause === 'ensures' || clause === 'snapshot' ? undefined : ts.forEachChild(node, misplaced);
+  };
+  const other = misplaced(declaration.body!);
+  if (other)
+    fail(
+      other,
+      `${name.text} names a snapshot here, which only @ensures and later snapshots of a function can read. Rename the snapshot if this means something else`,
+    );
+  const shared = givesPromise(declaration) ? undefined : unlikeEntry(lowering, value, scope);
+  if (shared)
+    fail(
+      shared,
+      'A snapshot of a function that changes no object can read only its scalar parameters and earlier snapshots',
+    );
+  const { sort, expr } = lowering.expression(value, scope, contract);
+  if (!isScalar(sort)) fail(value, scalarSnapshot);
+  const own = lowering.introduce(name, scope, true);
+  scope.set(own, sort);
+  return { name: own, value: expr };
 }
 
 /** Reject a function with `@trusted` whose declaration does not say what a call needs. */

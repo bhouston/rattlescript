@@ -27,7 +27,7 @@ import {
 import ts from 'typescript';
 import { lemmaTag } from './syntax.js';
 import { typescriptFile } from './extensions.js';
-import { declaredNames, entryDeclaration } from './entry-value.js';
+import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -49,6 +49,12 @@ const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const prefix = '__verifyscript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
+const isSnapshot = (tag: ts.JSDocTag) => tag.tagName.text === 'snapshot';
+/** The clauses of a top-level function. Without a postcondition nothing reads a snapshot, and other tools have the tag. */
+function contractOf(node: ts.Node) {
+  const tags = ts.getJSDocTags(node).filter((tag) => markers.has(tag.tagName.text) || isSnapshot(tag));
+  return tags.some(({ tagName }) => tagName.text === 'ensures') ? tags : tags.filter((tag) => !isSnapshot(tag));
+}
 /** A function or method with a contract, and the node that has its comment. */
 interface Contracted {
   node: ts.Node;
@@ -106,7 +112,11 @@ function contractNames(node: ts.Node, own: string) {
 /** Whether a local of the body hides one of the names. A local that repeats a parameter stays an error. */
 function hides(body: ts.Block, params: Set<string>, names: Set<string>) {
   const locals = body.statements.flatMap((s) =>
-    ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : [],
+    ts.isVariableStatement(s)
+      ? s.declarationList.declarations.flatMap((d) => boundNames(d.name).map(({ text }) => text))
+      : (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name
+        ? [s.name.text]
+        : [],
   );
   return locals.some((name) => names.has(name)) && !locals.some((name) => params.has(name));
 }
@@ -131,6 +141,9 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
 }
 const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
 const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
+/** Every tag that a check reads. */
+const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'pure'];
+const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -166,6 +179,107 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     } else node.getChildren(source).forEach(visit);
   })(source);
   return found;
+}
+
+const lineBreak = /\r\n|[\n\r\u2028\u2029]/;
+/** Tags whose text is prose, where TypeScript reads no type. The second group has none only without a brace. */
+const proseTag =
+  /^(?:example|remarks|see|deprecated|description|summary|privateRemarks|note|todo|typeParam)$|^(?:param|returns?|throws)$/;
+const typed = /^(?:param|returns?|throws)$/;
+
+/** The lines of a comment that are inside a fenced example, if every fence of the comment has its closing one. */
+function fencedLines(lines: readonly string[]) {
+  const fenced = new Map<number, number>();
+  let open: { at: number; fence: string } | undefined;
+  for (const [at, line] of lines.entries()) {
+    const [, fence, info] = /^[\s*]*(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line) ?? [];
+    if (!fence) continue;
+    if (!open) open = { at, fence };
+    else if (fence.startsWith(open.fence)) {
+      // This looks like the start of another example, so the first one can have lost its end.
+      if (info!.trim()) return new Map<number, number>();
+      fenced.set(open.at, at);
+      open = undefined;
+    }
+  }
+  return open ? new Map<number, number>() : fenced;
+}
+
+/** The code spans of one line. Without a clear pair for every backtick, with the code right next to it, there are none. */
+function codeSpans(line: string): { start: number; end: number }[] {
+  if (line.includes('\\`')) return [];
+  const spans: { start: number; end: number }[] = [];
+  const rest = line.replaceAll(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, (span, _, start: number) => {
+    // A space belongs there only before a backtick that is code.
+    if (/^`+\s(?!`)|(?<!`)\s`+$/.test(span)) return span;
+    spans.push({ start, end: start + span.length });
+    return '';
+  });
+  return rest.includes('`') ? [] : spans;
+}
+
+/**
+ * The offsets of the `@` of each contract tag that a JSDoc comment only shows, in a code span or a fenced example.
+ * Where the Markdown leaves a doubt, the tag is a real one: a code span ends on its line, and the text of a contract
+ * tag or of a tag with a type has no examples, because a template literal there looks like one.
+ */
+function shownTags(comment: string): number[] {
+  const shown: number[] = [];
+  const lines = comment.split(lineBreak);
+  const fences = fencedLines(lines);
+  let offset = 0;
+  let prose = true;
+  let until = -1;
+  for (const [at, line] of lines.entries()) {
+    const fenced = at < until;
+    const end = fenced ? undefined : fences.get(at);
+    if (end !== undefined && prose) until = end;
+    const spans = codeSpans(line);
+    for (const { 0: tag, 1: name, index } of line.matchAll(/@(\w+)/g)) {
+      const directive = intended(name!, directives);
+      if (prose && (fenced || spans.some((s) => s.start < index && index < s.end))) {
+        if (directive) shown.push(offset + index);
+        continue;
+      }
+      if (line[index - 1] === '{') continue;
+      const first = /^(?:\/\*\*)?[\s*]*$/.test(line.slice(0, index));
+      // TypeScript can read a type after the name of a parameter too, also on the next line.
+      const text = comment.slice(offset + index + tag.length).split(/[\n\r\u2028\u2029][\s*]*@/, 1)[0]!;
+      const plain = !directive && proseTag.test(name!) && !(typed.test(name!) && text.includes('{'));
+      prose = plain && (prose || first);
+    }
+    offset += line.length;
+    offset += lineBreak.exec(comment.slice(offset, offset + 2))?.[0].length ?? 0;
+  }
+  return shown;
+}
+
+/**
+ * The text of a file without the `@` of the contract tags that its JSDoc comments only show in a code span or a fenced
+ * example, so that no check reads them as tags. Every offset stays the same.
+ */
+export function withoutExamples(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
+  const shown = new Set<number>();
+  const comment = (start: number, end: number) => {
+    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+  };
+  const markup: ts.Node[] = [];
+  (function visit(node: ts.Node) {
+    if (ts.isJSDoc(node)) return;
+    if (ts.isJsxText(node)) markup.push(node);
+    else if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
+      ts.forEachTrailingCommentRange(text, node.end, comment);
+    } else node.getChildren(source).forEach(visit);
+  })(source);
+  // Text between two JSX tags has no comments.
+  const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
+  if (!offsets.length) return;
+  const chars = text.split('');
+  for (const at of offsets) chars[at] = ' ';
+  return chars.join('');
 }
 
 /** Find what is wrong with each `@trusted` tag. */
@@ -271,16 +385,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     const tags = cls
       ? classInvariants(cls)
       : (comment?.tags ??
-        ts
-          .getJSDocTags(node)
-          .filter(
-            (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
-          ));
+        (method
+          ? ts.getJSDocTags(node).filter((tag) => methodMarkers.has(tag.tagName.text) && !notificationTag(tag))
+          : contractOf(node)));
     // Postconditions can use any snapshot. Keep the order of the entry clauses.
-    if (method || loop) {
+    if (method || loop || tags.some(isSnapshot)) {
       const order = loop ? loopMarkers : [...methodMarkers];
       const rank = (tag: ts.JSDocTag) =>
-        method ? Number(tag.tagName.text === 'ensures') : order.indexOf(tag.tagName.text);
+        loop ? order.indexOf(tag.tagName.text) : Number(tag.tagName.text === 'ensures');
       tags.sort((a, b) => rank(a) - rank(b));
     }
     for (const tag of tags) {
@@ -522,6 +634,8 @@ export function annotate(
   const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
   if (!project && !tagged && !input.includes(prefix)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
+  const plain = withoutExamples(source);
+  if (plain !== undefined) source = ts.createSourceFile(file, (input = plain), ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
@@ -677,11 +791,7 @@ export function annotate(
     if (stated && !ts.getTextOfJSDocComment(stated.comment)?.trim()) unbound.delete(stated.getStart());
   }
   for (const { node } of functions)
-    for (const tag of [
-      ...ts.getJSDocTags(node).filter(({ tagName }) => markers.has(tagName.text)),
-      ...(findJsx(node) ? [] : bodyTags(node)),
-    ])
-      unbound.delete(tag.getStart());
+    for (const tag of [...contractOf(node), ...(findJsx(node) ? [] : bodyTags(node))]) unbound.delete(tag.getStart());
   for (const node of source.statements) {
     if (!ts.isTypeAliasDeclaration(node)) continue;
     const tags = callbackTags(node);
@@ -712,8 +822,9 @@ export function annotate(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
     " } from '@verifyscript/core';\n" +
+    (inserted.text.includes(snapshotCall) ? entryDeclaration(file, snapshotCall) : '') +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
-    (projected || !/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
+    (!/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''
       : entryDeclaration(file));
   let generated: ts.SourceFile | undefined;

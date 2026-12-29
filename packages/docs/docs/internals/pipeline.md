@@ -59,7 +59,11 @@ export function clamp(x, low, high) {
 
 The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
+**`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
+
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
+
+**Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
 
 **Other inputs** give the same `Parsed` shape:
 

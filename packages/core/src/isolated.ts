@@ -541,8 +541,6 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
-      throw new Error('Snapshots require an instance method');
     if (reserved(statement)) throw new Error(reservedNames);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);

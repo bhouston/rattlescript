@@ -24,7 +24,7 @@ import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, contractSpelling, tagWarnings, type Rejection } from './jsdoc.js';
+import { annotate, contractSpelling, tagWarnings, withoutExamples, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -104,6 +104,17 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
         ? entryOnly
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
+}
+
+/** The file as every check reads it, without the contract tags that its comments only show. */
+function hideExamples<T extends ts.SourceFile | undefined>(
+  file: T,
+  format: ts.ScriptTarget | ts.CreateSourceFileOptions,
+) {
+  const text = file && withoutExamples(file);
+  if (!file || text === undefined) return file;
+  const { scriptKind } = file as ts.SourceFile & { scriptKind: ts.ScriptKind };
+  return ts.createSourceFile(file.fileName, text, format, true, scriptKind);
 }
 
 const mixedClass = (node: ts.ClassDeclaration): Diagnostic => {
@@ -256,7 +267,9 @@ function rewriteProgram(
         path,
         dirname(path) === libraryFolder || bundled.includes(path)
           ? librarySources([languageVersion, impliedNodeFormat, path].join('\n'), source)
-          : source(),
+          : definitions.includes(path)
+            ? source()
+            : hideExamples(source(), parsing),
       );
     }
     return parsedFiles.get(path);
@@ -380,7 +393,7 @@ function rewriteProgram(
       // declarations used to map method diagnostics back to the source.
       const loaded =
         proposal !== undefined && path === inputs.proposed
-          ? ts.createSourceFile(path, proposal, format, true)
+          ? hideExamples(ts.createSourceFile(path, proposal, format, true), format)
           : read(path, format, ...args);
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);

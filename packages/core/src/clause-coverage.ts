@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { declarationFile } from './extensions.js';
 import { byPlace, type Location, type ProofDiagnostic } from './ir.js';
+import { withoutExamples } from './jsdoc.js';
 import { parse } from './syntax.js';
 
 const kinds = ['requires', 'ensures', 'invariant', 'decreases', 'assert'] as const;
@@ -56,7 +57,10 @@ function inventory(file: string, input: string): Entry[] {
   const parsed = file.endsWith('.vts') ? parse(file, input) : undefined;
   if (parsed && 'message' in parsed) return [];
   const native = parsed;
-  const source = ts.createSourceFile(native ? file + '.ts' : file, native?.text ?? input, ts.ScriptTarget.Latest, true);
+  const read = (text: string) => ts.createSourceFile(native ? file + '.ts' : file, text, ts.ScriptTarget.Latest, true);
+  let source = read(native?.text ?? input);
+  const plain = native ? undefined : withoutExamples(source);
+  if (plain !== undefined) source = read(plain);
   const position = (offset: number): Location => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
     const loc = { file, line: line + 1, column: character + 1 };

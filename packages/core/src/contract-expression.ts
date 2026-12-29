@@ -2,6 +2,7 @@ import { normalizeClause } from './verified-es.js';
 import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
+import { snapshotCall } from './entry-value.js';
 import { limitEdits } from './numeric-limits.js';
 import { addsToPrototype, oldClassUnsupported } from './unsupported-styles.js';
 
@@ -42,8 +43,10 @@ export const operations = [
 ];
 
 export const expressionExpected = (tag: string, lines = 'on one line ') =>
-  `Expected one expression ${lines}after @${tag}. Put notes above the tags` +
-  (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
+  tag === 'snapshot'
+    ? 'Expected a name and one expression on one line after @snapshot, as in @snapshot dx = x - y'
+    : `Expected one expression ${lines}after @${tag}. Put notes above the tags` +
+      (tag === 'decreases' ? '' : `, and split a long condition into several @${tag} tags`);
 
 const isLiteralText = (node: ts.Node) =>
   ts.isStringLiteral(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateLiteralToken(node);
@@ -486,6 +489,8 @@ export const trustedBodies = (file: ts.SourceFile) => file.statements.flatMap((n
 export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (!ts.isIdentifier(call.expression)) return;
   const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
+  // The declaration that `annotate` adds. A method has an import instead.
+  if (call.expression.text === snapshotCall && binding && !ts.isImportSpecifier(binding)) return 'snapshot';
   if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
   const clause = binding.parent.parent;
   const source = clause.parent.moduleSpecifier;
@@ -500,7 +505,9 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
 
 /** Whether a statement stands for a clause in a comment, which runs no code. No other code can use the name. */
 export const isClause = (node: ts.Node) =>
-  ts.isExpressionStatement(node) && node.getText().startsWith('__verifyscript_js_');
+  (ts.isExpressionStatement(node) && node.getText().startsWith('__verifyscript_js_')) ||
+  (ts.isVariableStatement(node) &&
+    !!node.declarationList.declarations[0]?.initializer?.getText().startsWith(snapshotCall + '('));
 
 /** The code in the body of a trusted function. The clauses of its contract are read. */
 export function unreadCode(node: ts.Node): ts.Node[] {

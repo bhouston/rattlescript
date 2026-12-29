@@ -14,7 +14,7 @@ import {
   ownPackage,
 } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { annotate } from './jsdoc.js';
+import { annotate, withoutExamples } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { hasContractTag } from './contract-expression.js';
@@ -145,7 +145,8 @@ const describe = (errors: readonly ts.Diagnostic[]) =>
  */
 export function hasContract(file: string): boolean {
   if (file.endsWith('.vts')) return true;
-  const text = ts.sys.readFile(file) ?? '';
+  const written = ts.sys.readFile(file) ?? '';
+  const text = withoutExamples(ts.createSourceFile(file, written, ts.ScriptTarget.ES2022, true)) ?? written;
   // A misspelled or misplaced tag also counts, so that it is reported.
   if (annotate(file, text)) return true;
   if (!/@(?:verifyscript|snapshot|reads|writes|preserves|requires|ensures|invariant)\b/.test(text)) return false;

@@ -107,15 +107,15 @@ export class W {
   });
 
   test('is a function that a method calls', async () => {
-    const helper = fn('function helper(x) { return x; }', 'snapshot a = x\n * @ensures result === x');
+    const helper = fn('function helper(x) { const a$ = x; return a$; }', 'requires true\n * @ensures result === x');
     const { verified, problems } = await check(
       helper + same + cls(member('uses() { return helper(1); }'), member('more() { return this.uses(); }'), one),
     );
     expect(verified).toEqual(['same', 'V.one']);
     expect(problems).toEqual([
-      '5:1 Snapshots require an instance method',
-      '15:3 Unverified callee helper',
-      '18:3 Unverified callee helper',
+      '5:1 Names and comments in an isolated function cannot contain $ or an escape',
+      '15:3 Names and comments in the function helper cannot contain $ or an escape',
+      '18:3 Names and comments in the function helper cannot contain $ or an escape',
     ]);
   });
 

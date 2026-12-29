@@ -2,8 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
-import { annotate } from '../packages/core/src/jsdoc.js';
+import { annotate, withoutExamples } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jsdoc-'));
@@ -549,5 +550,137 @@ export function f(xs) { ${body} }
   test('a parameter in the clause is no quantifier', async () => {
     const clause = '@ensures xs.every((forall) => forall(0, 1, (i) => true))';
     expect((await run(clause))[0]).toContain('not callable');
+  });
+});
+
+describe('contract tags that a comment only shows', () => {
+  const contract = '/** @param {boolean} x\n * @returns {boolean}\n * @ensures result === x\n */\n';
+  const identity = contract + 'export function identity(x) { return x; }\n';
+  const shown = [
+    ['a code span', '/** A `@lemma name(a, b)` comment stands for this call. */'],
+    ['a code span with double backticks', '/** Write ``@ensures result === `a` `` or `` `@lemma` `` there. */'],
+    ['a tag in the middle of a code span', '/** Write `/** @requires x > 0` first. */'],
+    [
+      'a code span in the text of a tag',
+      '/**\n * @returns {void} nothing\n * @remarks Use `@ensures result > 0`.\n */',
+    ],
+    ['a fenced example', '/**\n * Use a lemma:\n * ```js\n * @lemma\n * @ensures result > 0\n * ```\n */'],
+    ['a fence of tildes', '/**\n * @example\n * ~~~~\n * ~~~\n * @lemma name(a, b)\n * ~~~~\n */'],
+    ['a misspelled tag', '/**\n * ```\n * @ensure result > 0\n * ```\n */'],
+  ];
+  const modes = [{}, { isolated: true }, { numericMode: 'mixed' }] as const;
+
+  test.each(shown)('%s is no contract', async (_, comment) => {
+    const before = comment + '\nexport function example() {}\n';
+    const path = fixture(before + identity);
+    for (const mode of modes) {
+      const result = await verify([path], mode);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.verified).toContain('identity');
+    }
+    // The documentation hides no failure after it, and moves none.
+    const wrong = fixture(before + identity.replace('return x', 'return !x'));
+    for (const mode of modes)
+      expect((await verify([wrong], mode)).diagnostics).toMatchObject([
+        { message: 'Postcondition failed', line: before.split('\n').length + 2, column: 13 },
+      ]);
+  });
+
+  const body = '\nexport function f(x) { return !x; }\n';
+  const failing = '\n * @param {boolean} x\n * @returns {boolean}\n * @ensures result === x\n */' + body;
+  test.each([
+    ['one backtick on a line before', '/**\n * Split at ` only.' + failing],
+    ['one backtick on each side', '/**\n * Split at `' + failing.replace(' */', ' * and at `\n */')],
+    ['an odd number of backticks', '/** Not ` but `@ensures` or `x`.' + failing],
+    ['a fence that never closes', '/**\n * ```js\n * f(true)' + failing],
+    [
+      'a second fence that opens in the first',
+      '/**\n * ```js\n * f(true)' + failing.replace(' */', ' * ```js\n * f()\n * ```\n */'),
+    ],
+    ['three fences', '/**\n * ```' + failing.replace(' */', ' * ```\n * f(true)\n * ```\n */')],
+    ['an escaped backtick', '/** \\`' + failing.replace(' */', ' * \\`@ensures`\n */')],
+    ['a fenced example before', '/**\n * ```js\n * @ensures result\n * ```' + failing],
+    ['a code span before', '/**\n * As `@ensures result` says.' + failing],
+  ])('%s hides no real contract', async (_, code) => {
+    const { verified, diagnostics } = await verify([fixture(code)]);
+    expect(verified).toEqual([]);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['` @ensures result === x`', 'a space inside'],
+    ["` @ensures result === (x || '`' === '')", 'a quoted backtick'],
+  ])('keeps a tag between two backticks with %s', async (text) => {
+    const { verified } = await verify([
+      fixture('/** @param {boolean} x\n * @returns {boolean} */\n/** Split at ' + text + ' */' + body),
+    ]);
+    expect(verified).toEqual([]);
+  });
+
+  test('never changes the text of a clause or a type', () => {
+    for (const comment of [
+      '/** @ensures result === `a@lemma` */',
+      '/** Text @ensures result === `a@lemma` */',
+      '/** @ensures true\n * result === `@example` || result === `@lemma` */',
+      '/** @type {`a@lemma`} */',
+      '/** @param x {`a@lemma`} */',
+      '/** @param x\n * {`a@lemma`} */',
+      '/** @typedef {`a@lemma`} T */',
+      '/** @satisfies `a@lemma` */',
+    ]) {
+      const source = ts.createSourceFile('f.js', comment + '\nfunction f(x) {}', ts.ScriptTarget.ES2022, true);
+      expect(withoutExamples(source), comment).toBeUndefined();
+    }
+  });
+
+  test('leaves strings, templates and JSX text as they are', () => {
+    const text = 'const s = "/** `@lemma` */"; const t = `/** \\`@lemma\\` */`; const j = <p>/** `@lemma` */</p>;';
+    const source = ts.createSourceFile('f.jsx', text, ts.ScriptTarget.ES2022, true);
+    expect(withoutExamples(source)).toBeUndefined();
+  });
+
+  test('reports a misplaced tag after an example where it is', async () => {
+    const path = fixture(
+      '/**\n * ```js\n * @lemma name(a, b)\n * ```\n * @lemma name(a, b)\n */\nexport function f() {}\n',
+    );
+    const { diagnostics } = await verify([path]);
+    expect(diagnostics).toMatchObject([
+      { line: 5, column: 4, message: expect.stringContaining('Expected @lemma alone') },
+    ]);
+  });
+
+  test('a real lemma beside an example still checks its preconditions', async () => {
+    const code = (use: string) => `/**
+ * Call it as \`@lemma positive(x)\`.
+ * @param {bigint} x
+ * @requires x > 1n
+ * @ensures x > 0n
+ * @lemma
+ */
+function positive(x) {}
+/** @param {bigint} x
+ * @returns {bigint}
+ * @requires x > 1n
+ * @ensures result > 0n
+ */
+export function f(x) {
+  /** @lemma positive(${use}) */
+  return x;
+}
+`;
+    expect((await verify([fixture(code('x'))])).diagnostics).toEqual([]);
+    expect((await verify([fixture(code('x - 5n'))])).diagnostics[0]).toMatchObject({ line: 15 });
+  });
+
+  test('a caller in another file does not rely on a tag in an example', async () => {
+    const lib = fixture(
+      '/** Not `x @ensures result > 5n` here.\n * @param {bigint} x\n * @returns {bigint}\n * @ensures result === x\n */\nexport function same(x) { return x; }\n',
+    );
+    const main = fixture(
+      `import { same } from './${basename(lib)}';\n/** @param {bigint} x\n * @returns {bigint}\n * @ensures result > 5n\n */\nexport function f(x) { return same(x); }\n`,
+    );
+    const result = await verify([lib, main]);
+    expect(result.verified).toEqual(['same']);
+    expect(result.diagnostics).toMatchObject([{ file: main, line: 4, message: 'Postcondition failed' }]);
   });
 });
