@@ -119,6 +119,7 @@ module.exports = {
       label: 'Reference',
       collapsed: false,
       items: [
+        'jsdoc-reference',
         {
           type: 'category',
           label: 'CLI',

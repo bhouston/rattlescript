@@ -28,6 +28,7 @@ Install with `npm install -g verifyscript`. Check an existing JavaScript file wi
 
 ## Reference
 
+- [JSDoc Reference](https://verifyscript.org/docs/jsdoc-reference): VerifyScript tags, placement rules and examples
 - [How verification works](https://verifyscript.org/docs/verification): What is checked and what is trusted
 - [CLI](https://verifyscript.org/docs/cli): Commands and options
 - [Core API](https://verifyscript.org/docs/api): Use the verifier from Node.js
