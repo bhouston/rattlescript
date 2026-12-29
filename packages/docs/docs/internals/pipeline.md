@@ -134,9 +134,15 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
+**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs.
+
 ## 6. Report or compile
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
+
+For `vsc replay`, `pipeline` requests concrete inputs. While Z3's model is still available, `replay-arrays` reads the field values and identities for supported arrays. `regression` prepares the preconditions and the failed clause. `replay` runs them against a trusted export in a child process. After a confirmed failure, `replay-shrink` proposes smaller inputs. Each attempt must pass the preconditions and fail the same clause in a fresh child. A timeout stops the search. The original diagnostic stays in the report.
+
+The [property testing helpers](../comparisons/fast-check.md) run trusted callbacks in the caller's process. Input generators, model commands and scheduled promises can demonstrate a failing case. They never contribute a proof to `analyze`.
 
 For `vsc build`, `analyze` continues only if there are no diagnostics:
 
