@@ -4,6 +4,7 @@ import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
+import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
@@ -206,7 +207,10 @@ export function mathCall(
 
     const variadic = method === 'min' || method === 'max';
     const spread = variadic && node.arguments.find(ts.isSpreadElement);
-    if (spread)
+    if (
+      spread &&
+      (method !== 'max' || node.arguments.length < 2 || spread !== node.arguments.at(-1) || lowering.proofContext(mode))
+    )
       fail(
         spread,
         `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
@@ -240,7 +244,24 @@ export function mathCall(
         expr: { kind: 'math', loc, method, args: [convert(value, 'float64', division)] },
       };
     }
-    const operands = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
+    const fixed = spread ? node.arguments.slice(0, -1) : node.arguments;
+    const operands = fixed.map((arg) => lowering.expression(arg, scope, mode));
+    if (spread) {
+      let source = spread.expression;
+      while (ts.isParenthesizedExpression(source)) source = source.expression;
+      if (!ts.isArrayLiteralExpression(source) && !checker.isArrayType(checker.getTypeAtLocation(source)))
+        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+      const target = ts.isArrayLiteralExpression(source) ? (float64 ? 'float64[]' : 'number[]') : undefined;
+      const array = arrayValue(lowering, source, scope, mode, target, true);
+      if (!array || (array.sort !== 'number[]' && array.sort !== 'float64[]'))
+        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+      const sort =
+        array.sort === 'float64[]' || operands.some((x) => x.sort === 'float64' || x.sort === 'float32')
+          ? 'float64'
+          : 'number';
+      const args = operands.map((value, i) => convert(value, sort, fixed[i]!));
+      return { sort, expr: { kind: 'math', loc, method, args, spread: array.expr } };
+    }
     const divisor = local && quotients.get(local);
     if (divisor && exact(divisor))
       return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };

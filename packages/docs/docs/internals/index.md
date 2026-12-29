@@ -93,7 +93,7 @@ Three properties matter more than the list:
 - **JavaScript stays visible.** Rounding, `NaN`, signed zeros, UTF-16 strings, `null` and `undefined` are part of the language, because a proof about ideal numbers would say little about a program with floats.
 - **What does not fit is an error.** Lowering accepts a fixed set of syntax. Anything else gets a diagnostic at its source position and no proof.
 
-Many forms disappear during lowering. A counted `for` and a `for...of` both become a `while`, so only one kind of loop needs a proof rule.
+Many forms disappear during lowering. A counted `for`, a `for...of` and a `do` loop all become a `while`, so only one kind of loop needs a proof rule.
 
 ## From a function to questions
 

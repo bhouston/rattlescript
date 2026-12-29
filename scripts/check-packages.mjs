@@ -69,6 +69,46 @@ try {
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['discount.js', '--json'])).verified, ['discount']);
   assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['vsc build']);
+  // Within the default solver limits, the installed release proves the bound of a rounded quotient, and finds the
+  // input that breaks it for a divisor below one.
+  const quotient = (divisor) => {
+    writeFileSync(
+      join(cwd, 'quotient.ts'),
+      `/** @numeric float64
+ * @requires -3 <= x && x <= 3
+ * @ensures result === 1 */
+function bounded(x: number): number { return 1; }
+
+/** @numeric float64
+ * @requires Number.isFinite(x)
+ * @ensures result === (-3 < x && x < 3 ? 1 : 0) */
+function probe(x: number): number {
+  if (x <= -3 || x >= 3) return 0;
+  return bounded(x / ${divisor});
+}
+
+/** @numeric float64
+ * @ensures result */
+function edges(): boolean {
+  return probe(0) === 1 && probe(-0) === 1 && probe(2.9999999999999996) === 1 && probe(-2.9999999999999996) === 1
+    && probe(3) === 0 && probe(-3) === 0;
+}
+`,
+    );
+    const { status, stdout } = spawn.sync(bin, ['check', '--safe-integer', '--json', 'quotient.ts'], {
+      cwd,
+      encoding: 'utf8',
+    });
+    return { status, ...JSON.parse(stdout) };
+  };
+  const proved = quotient(3);
+  assert.deepEqual([proved.status, proved.diagnostics], [0, []]);
+  assert.deepEqual(proved.verified.toSorted(), ['bounded', 'edges', 'probe']);
+  const wrong = quotient(0.5);
+  assert.equal(wrong.status, 1);
+  const [failure] = wrong.diagnostics;
+  assert.deepEqual([failure.line, failure.message], [11, 'Precondition failed calling bounded']);
+  assert.ok(Math.abs(failure.counterexample.x) < 3 && Math.abs(failure.counterexample.x / 0.5) > 3);
   install(tarballs[2]);
   const plugin = manifest('typescript-plugin');
   assert.equal(plugin.version, core.version);

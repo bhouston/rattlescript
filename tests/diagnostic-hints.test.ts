@@ -52,7 +52,10 @@ test.each([
     ),
     'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
   ],
-  [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
+  [
+    fn('number', 'number', 'result === x', 'do { return x; } while (true);'),
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+  ],
 ])('explains unsupported input %#', async (code, message) => {
   const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);

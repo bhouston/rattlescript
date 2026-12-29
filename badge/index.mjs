@@ -13,8 +13,12 @@ const {
   INPUT_TOKEN,
 } = process.env;
 const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
-if (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== 'refs/heads/' + event.repository.default_branch || event.deleted)
-  throw new Error('Publish only on pushes to the default branch');
+if (
+  !['push', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
+  GITHUB_REF !== 'refs/heads/' + event.repository.default_branch ||
+  event.deleted
+)
+  throw new Error('Publish only from pushes to the default branch or manual runs on it');
 
 const request = async (path, method = 'GET', body) => {
   const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/${path}`, {

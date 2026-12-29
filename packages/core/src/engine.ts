@@ -153,6 +153,7 @@ import {
   constant as constantText,
   exactReplacement,
   joinedText,
+  matchLengths,
   splitParts,
   stringOperation,
   type StringTerm,
@@ -2323,6 +2324,7 @@ class Execution {
       e.kind === 'chunks' ||
       e.kind === 'pick' ||
       e.kind === 'sorted' ||
+      e.kind === 'matchLengths' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       e.kind === 'keys' ||
@@ -2386,11 +2388,16 @@ class Execution {
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'string[]', name, length);
       }
+      case 'matchLengths':
       case 'parts': {
         const { z } = this.expr(e.operand, env, path) as StringTerm;
         // Only facts about the parts are known, so a counterexample can be impossible.
         this.fresh++;
-        const array = splitParts(this.ctx, z, e, (assume) => this.queries.push({ assume }));
+        const define = (assume: Bool) => this.queries.push({ assume });
+        const array =
+          e.kind === 'parts'
+            ? splitParts(this.ctx, z, e, define)
+            : matchLengths(this.ctx, z, e.regex, e.floating, define);
         // JavaScript throws a RangeError for more parts than an array can hold.
         this.reach('string', lengthBound({ sort: 'string', z }), path, e.loc, this.short(z));
         this.queries.push({ assume: array.length.le(z.length().add(1)) });
@@ -3742,6 +3749,28 @@ class Execution {
           if (this.words || a.sort === 'float64' || b.sort === 'float64')
             return fromBits(toWord(a).mul(toWord(b)), 'int32');
         }
+        if (e.spread) {
+          const array = this.arrayValue(e.spread, env, path);
+          const remaining = 9 - terms.length;
+          this.queries.push({
+            loc: e.spread.loc,
+            message: 'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
+            formula: path.and(array.length.gt(remaining)),
+          });
+          // Repeating the first input has no effect, even for NaN and signed zeros.
+          // Guard every symbolic slot with the length and reuse the ordinary max fold.
+          const seed = terms[0]!;
+          for (let i = 0; i < remaining; ++i) {
+            const item = array.read(this.ctx.Int.val(i));
+            if (item.sort !== 'number' && item.sort !== 'float64')
+              throw new Unsupported(loc, 'Expected numeric elements');
+            const value =
+              seed.sort === 'float64' && item.sort === 'number'
+                ? fp.floating(fp.promote(item.z, item.negativeZero))
+                : item;
+            terms.push(select<Term>(this.ctx, array.length.gt(i), value, seed, loc));
+          }
+        }
         if (terms[0]?.sort === 'float64') {
           const args = terms.map((term) => {
             if (term.sort !== 'float64') throw new Unsupported(loc, 'Expected binary64 operands');
@@ -4149,6 +4178,7 @@ class Execution {
       case 'chunks':
       case 'pick':
       case 'sorted':
+      case 'matchLengths':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -4314,12 +4344,17 @@ class Execution {
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
-    this.queries.push({
-      loc: decreases.loc,
-      coverage: this.coverage('decreases', decreases.loc, running),
-      ...clause('decreases', 'Loop measure may be negative'),
-      formula: running.and(before.z.lt(0)),
-    });
+    const bounded = (z: Arith, guard: Bool, loc = decreases.loc) =>
+      this.queries.push({
+        loc,
+        coverage: this.coverage('decreases', decreases.loc, guard),
+        ...clause('decreases', 'Loop measure may be negative'),
+        formula: guard.and(z.lt(0)),
+      });
+    // Without a test at the start, each back edge begins another pass. The bound is owed there, and not before the
+    // first pass, which may be the only one.
+    const endless = test.kind === 'literal' && test.value === true;
+    if (!endless) bounded(before.z, running);
     const next = new Map(env);
     // Only back edges (fallthrough and continue) owe preservation and progress.
     // Returns carry their own guard to the function postconditions, even in nested loops.
@@ -4337,6 +4372,7 @@ class Execution {
       establish(state, guard, 'Loop invariant not preserved' + suffix, at);
       const after = this.clause(decreases, state, guard);
       if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+      if (endless) bounded(after.z, guard, at);
       this.queries.push({
         loc: at ?? decreases.loc,
         coverage: this.coverage('decreases', decreases.loc, guard),
@@ -4352,9 +4388,13 @@ class Execution {
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
-    // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
-    for (const { env: state, path: from, loc } of jumps.continue)
-      back(state, this.block(stmt.update, state, from, exits), loc);
+    // The update runs outside each `try` that the `continue` leaves, and after its `finally`. In a `do` loop it can break.
+    for (const { env: state, path: from, loc } of jumps.continue) {
+      this.jumps.push(jumps);
+      const again = this.block(stmt.update, state, from, exits);
+      this.jumps.pop();
+      back(state, again, loc);
+    }
     const step = body.find((s) => s.kind === 'assign' && s.name === inferred.counter);
     for (const q of this.queries.slice(first))
       if (
@@ -4490,7 +4530,10 @@ class Execution {
       }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
+        const { testing } = this;
+        this.testing ||= !!stmt.loops;
         const value = this.expr(stmt.test, env, path);
+        this.testing = testing;
         path = this.step.returned ?? path;
         const test = predicate(value, stmt.loc);
         const sides = apart(value);

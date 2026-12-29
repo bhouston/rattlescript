@@ -677,3 +677,89 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   const expr: Expr = { kind: 'string', loc, method: name as StringMethod, args: [receiver, ...args] };
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };
 }
+
+/** The built-in string iterator, consumed by next() or Array.from. */
+export const isMatchAll = (
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === 'matchAll' &&
+  stringType(checker.getTypeAtLocation(node.expression.expression));
+
+export function matchAllPattern(
+  value: ts.CallExpression & { expression: ts.PropertyAccessExpression },
+  checker: ts.TypeChecker,
+): string {
+  const declarations = checker.getSymbolAtLocation(value.expression.name)?.declarations;
+  if (ts.isOptionalChain(value) || !declarations?.length || !declarations.every(builtIn))
+    return fail(value, 'Expected the built-in String.matchAll method');
+  const [argument] = value.arguments;
+  const literal = argument && unwrap(argument);
+  if (!literal || value.arguments.length !== 1 || !ts.isRegularExpressionLiteral(literal))
+    return fail(
+      value,
+      'matchAll needs a regular expression literal in the call. Another object can have a lastIndex or a matcher of its own',
+    );
+  if (!/g[a-z]*$/.test(literal.text)) return fail(literal, 'matchAll throws a TypeError without the g flag');
+  const regex = withoutGlobal(literal);
+  let match: Match;
+  try {
+    match = parseMatch(regex);
+  } catch (error) {
+    return fail(literal, (error as Error).message);
+  }
+  if (match.start || match.end) return fail(literal, 'matchAll needs a regular expression without ^ and $');
+  return regex;
+}
+
+/** Consume a fresh match iterator immediately. Only the whole match is visible to this mapper. */
+export function mappedMatchLengths(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  target?: ArraySort,
+): { sort: ArraySort; expr: Expr } | undefined {
+  const { checker } = lowering;
+  const [input, mapper] = call.arguments;
+  if (!input || !isMatchAll(input, checker)) return;
+  const source = input.expression.expression;
+  const regex = matchAllPattern(input, checker);
+  const message = 'Map each match to its length with m => m[0].length';
+  if (
+    !mapper ||
+    !ts.isArrowFunction(mapper) ||
+    mapper.modifiers?.length ||
+    mapper.parameters.length !== 1 ||
+    ts.isBlock(mapper.body)
+  )
+    return fail(call, message);
+  const p = mapper.parameters[0]!;
+  const body = unwrap(mapper.body);
+  if (
+    p.dotDotDotToken ||
+    p.initializer ||
+    !ts.isIdentifier(p.name) ||
+    !ts.isPropertyAccessExpression(body) ||
+    body.name.text !== 'length'
+  )
+    return fail(mapper, message);
+  const item = body.expression;
+  if (
+    !ts.isElementAccessExpression(item) ||
+    !ts.isNumericLiteral(item.argumentExpression) ||
+    item.argumentExpression.text !== '0' ||
+    !ts.isIdentifier(item.expression) ||
+    !checker.getSymbolAtLocation(p.name) ||
+    checker.getSymbolAtLocation(item.expression) !== checker.getSymbolAtLocation(p.name)
+  )
+    return fail(mapper, message);
+  const operand = lowering.expected(source, scope, mode, 'string');
+  const floating = target === 'float64[]';
+  return {
+    sort: floating ? 'float64[]' : 'number[]',
+    expr: { kind: 'matchLengths', operand, regex, floating, loc: location(call) },
+  };
+}
