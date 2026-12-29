@@ -206,7 +206,7 @@ export function css(value: string | bigint): string {
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
 - Unsupported members are objects other than `Date`, a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
-- A function can read a class field with such a union, but the methods of the class cannot. A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
+- A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
 
 ## Values of any type
 

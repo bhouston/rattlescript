@@ -97,6 +97,12 @@ export function typeofLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   return [{ kind: 'const', name: stored.name, expr, loc: location(d) }];
 }
 
+/** Whether an expression is a comparison such as `typeof x === 'number'`. */
+export const asksTypeof = (node: ts.Expression) =>
+  ts.isBinaryExpression(node) &&
+  /^[!=]==?$/.test(node.operatorToken.getText()) &&
+  [node.left, node.right].some((side) => ts.isTypeOfExpression(inner(side)));
+
 /** The value that a test asks about. */
 function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Scope, mode: Mode): Expr {
   const given = lowering.expression(value, scope, mode);

@@ -36,7 +36,7 @@ import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
 import { bindings, parameterKey, presentType, whenThere } from './records.js';
-import { listedValues } from './string-tokens.js';
+import { booleanOrLiterals, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
@@ -967,7 +967,7 @@ export class Lowering {
     const array = arrayType(type, this.checker);
     const numericType =
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
-      (this.fn.heap ? listedValues(type) : this.listed(type, isArray(sort)));
+      (this.fn.heap ? (listedValues(type) ?? booleanOrLiterals(type)) : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
         numericType,
