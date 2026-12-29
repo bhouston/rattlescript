@@ -1,0 +1,19 @@
+name: Check runtime helpers
+on:
+  push:
+    branches: [study/self-1401]
+permissions:
+  contents: read
+jobs:
+  helpers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm exec tsx scripts/check-core.ts --update
+      - uses: actions/upload-artifact@v7
+        with:
+          name: snapshot
+          path: scripts/self-coverage.json

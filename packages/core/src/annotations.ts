@@ -34,6 +34,7 @@ export type NormalizedFloat = number;
  *
  * @param condition - Condition the caller must establish.
  * @throws Error if the condition is false at runtime.
+ * @ensures accepted: condition
  */
 export function requires(condition: boolean): void {
   if (!condition) throw new Error('Precondition failed');
@@ -65,6 +66,7 @@ export function ensures<T>(_predicate: (result: T) => boolean): void {}
  *
  * @param condition - Expression to prove on every path reaching the assertion.
  * @throws Error if the condition is false at runtime.
+ * @ensures holds: condition
  */
 export function assert(condition: boolean): asserts condition {
   if (!condition) throw new Error('Assertion failed');
@@ -76,6 +78,7 @@ export function assert(condition: boolean): asserts condition {
  * The verifier checks the condition at entry and after each iteration.
  * @param condition - Fact that must hold before the next loop test.
  * @throws Error if a runtime call receives a false condition.
+ * @ensures holds: condition
  */
 export function invariant(condition: boolean): void {
   if (!condition) throw new Error('Loop invariant failed');
@@ -137,6 +140,7 @@ export function exists(lower: number, upper: number, test: (i: number) => boolea
  * @param value - Number to test. Negative zero is in the range.
  * @param limit - Inclusive bound. A contract needs a safe integer literal or a limit such as `Uint32.MAX_VALUE`.
  * @returns True when the value is an integer in the range.
+ * @ensures bounded: result === (Number.isSafeInteger(value) && value >= 0 && value <= limit)
  */
 export function uintRange(value: number, limit: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= limit;
@@ -147,6 +151,7 @@ export function uintRange(value: number, limit: number): boolean {
  *
  * @param value - Number to test.
  * @returns True when the value is an integer in the range.
+ * @ensures length: result === (Number.isSafeInteger(value) && value >= 0 && value <= 4294967295)
  */
 export function validCapacity(value: number): boolean {
   return uintRange(value, 0xffffffff);
@@ -191,6 +196,7 @@ export function boundedSequence(values: readonly unknown[], capacity: number): b
  *
  * @param values - Array to test.
  * @returns True when no element is NaN.
+ * @ensures finiteOrInfinite: result === values.every(x => !Number.isNaN(x))
  */
 export function noNaN(values: readonly number[]): boolean {
   return !values.some(Number.isNaN);
@@ -202,6 +208,7 @@ export function noNaN(values: readonly number[]): boolean {
  * @param values - Array to test.
  * @param limit - Smallest value that counts.
  * @returns True when an element is greater than or equal to the limit. False for an empty array.
+ * @ensures threshold: result === !values.every(x => !(x >= limit))
  */
 export function someAtLeast(values: readonly number[], limit: number): boolean {
   return values.some((x) => x >= limit);
@@ -212,6 +219,7 @@ export function someAtLeast(values: readonly number[], limit: number): boolean {
  *
  * @param values - Array to search. A NaN element is never selected.
  * @returns The first smallest element, or `Infinity` for an empty array.
+ * @ensures empty: values.length !== 0 || result === Infinity
  */
 export function firstMinimum(values: readonly number[]): number {
   return values.reduce((best, x) => (x < best ? x : best), Infinity);
@@ -222,6 +230,7 @@ export function firstMinimum(values: readonly number[]): number {
  *
  * @param values - Array to search. A NaN element is never selected.
  * @returns The first largest element, or `-Infinity` for an empty array.
+ * @ensures empty: values.length !== 0 || result === -Infinity
  */
 export function firstMaximum(values: readonly number[]): number {
   return values.reduce((best, x) => (x > best ? x : best), -Infinity);

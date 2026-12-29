@@ -6,6 +6,7 @@ import { replayFeasibility, witnesses, type Witness } from './replay-feasibility
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
+  'core/src/annotations.ts': { numericMode: 'mixed', approvedContracts: ['es'], contractsOnly: true },
   'cli/src/verified-exploration.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-clock.js': {
     numericMode: 'mixed',
@@ -46,7 +47,8 @@ for (const pkg of ['core', 'cli']) {
     for (const node of source.statements) {
       if (ts.isFunctionDeclaration(node) && node.body && node.name) {
         declarations++;
-        functions.set(node.name.text, node);
+        if (!modules[key]?.contractsOnly || ts.getJSDocTags(node).some((tag) => tag.tagName.text === 'ensures'))
+          functions.set(node.name.text, node);
       }
       if (ts.isClassDeclaration(node))
         for (const member of node.members) {
@@ -59,7 +61,7 @@ for (const pkg of ['core', 'cli']) {
             declarations++;
         }
     }
-    if (!/(^|\/)verified-/.test(path)) continue;
+    if (!modules[key] && !/(^|\/)verified-/.test(path)) continue;
     const options = modules[key];
     ok(options, 'Missing self-check policy for ' + key);
     const report = await verifyWithEvidence([file], options);
