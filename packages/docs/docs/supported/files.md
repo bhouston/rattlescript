@@ -79,7 +79,7 @@ export default function unit(x: number): number {
 - `export default` needs a name. Expressions and functions without a name are unsupported.
 - `import './setup.js'`, which has no name, works when the implementation is part of the check. A change to a built-in in that file still prevents proofs that rely on it.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
-- An imported `let`, and a constant of a package, are errors where a function uses them.
+- An imported `let`, except [one with an arrow function](functions.md#let-arrows), and a constant of a package, are errors where a function uses them.
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - With `verbatimModuleSyntax`, only `import type` and `export type` load nothing. Node.js also runs `./b.ts` for `import { type T } from './b.ts'`. The file is still not checked, but VerifyScript looks for [changes to built-in objects](#code-that-is-not-checked) in it.
 - Other module systems are not modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.

@@ -100,7 +100,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Generators                          | Unsupported | Checked functions [return one value](supported/functions.md).                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](supported/statements.md#variables-declared-with-var)                                                    |
 | Locals without an initial value     | Supported   | [Scalars](supported/statements.md#locals-without-an-initial-value)                                                                                        |
-| Module-level `let`                  | Unsupported | Use a module-level [constant](supported/statements.md).                                                                                                   |
+| Module-level `let`                  | Unsupported | Use a module-level [constant](supported/statements.md), except for [arrow functions](supported/functions.md#let-arrows).                                  |
 | Repeated and shadowed names         | Supported   | [TypeScript's scoping rules](supported/statements.md)                                                                                                     |
 | Recursion                           | Supported   | Needs [`@decreases`](supported/functions.md).                                                                                                             |
 | Calls between checked functions     | Supported   | The caller knows the [contract of the callee](supported/functions.md#calls-as-statements).                                                                |
