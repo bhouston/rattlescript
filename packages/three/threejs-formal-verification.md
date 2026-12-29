@@ -205,13 +205,13 @@ These numbers depend on the following:
 
 ## Declaration coverage and blocker tracking
 
-Run `pnpm check:three` with the pinned submodule. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
+Run `pnpm check:three` with the pinned study snapshot. Open `coverage/three/index.html` to search for a declaration, filter by status or kind, expand directories and files, and follow links to exact source lines. CI publishes it in the `three-coverage` artifact alongside `results.json` (IDs, diagnostics and counts) and `changes.md` (gains and regressions).
 
 This inventory includes top-level function declarations and top-level class members in src JavaScript files. Constructors, static and computed members are explicit exclusions. Nested functions, expressions and object literals are outside the inventory.
 
 Only a successful isolated check with a nontrivial postcondition counts. Missing contracts do not imply frontend support. No speculative syntax classification is made for untested bodies. The first local diagnostic determines the primary blocker for a contracted declaration. Solver inconclusiveness is grouped with timeouts. Unmatched failures remain unclassified or unchecked. Counterexamples require replay before being called bugs.
 
-The tracked baseline stores the fork revision, SHA-256 of sorted source paths and contents, and verified IDs. CI fails on source drift or a lost proof. For an intentional update, compare the old IDs with `coverage/three/baseline.txt`, review every loss, set the first line to the new submodule commit and replace `packages/three/scripts/three-baseline.txt`. Rerun the check and include the delta in the PR.
+The tracked baseline stores the fork revision, SHA-256 of sorted source paths and contents, and verified IDs. CI fails on source drift or a lost proof. For an intentional update, put the new study sources in `build/three.js/src` and run `pnpm exec tsx packages/three/scripts/check-three.ts` directly to produce a candidate baseline. Compare the old IDs with `coverage/three/baseline.txt`, review every loss, set the first line to the new study branch commit and replace `packages/three/scripts/three-baseline.txt`. Rerun the check and include the delta in the PR.
 
 ### Feature checklist
 
@@ -505,14 +505,13 @@ The test is in `packages/three/tests/three-runtime.test.ts`. The method has no c
 
 ## Reproduce the checks
 
-From the VerifyScript repository root, use the pinned submodule and run the source checker.
+From the VerifyScript repository root, use the pinned study snapshot and run the source checker.
 
 ```sh
-git-dedup submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
 pnpm build
 pnpm check:three
-pnpm vsc check --isolated --float64 submodules/three.js/src/math/Triangle.js
+pnpm vsc check --isolated --float64 build/three.js/src/math/Triangle.js
 ```
 
 To reproduce the centroid failure at 0152311, copy the math source directory to a temporary directory. In the copy, replace the precondition on `Triangle.getMidpoint` with the following line and check the copied file with the same flags.
@@ -627,7 +626,7 @@ The vector sum overflows before multiplication by one half. A repair could halve
 
 ## Conditional center writes and defaults (#109)
 
-Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned submodule initialized. Five wrapper contracts pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
+Run `pnpm exec vitest run tests/js-branches.test.ts` with the pinned study sources prepared. Five wrapper contracts pass in float64 mode against unmodified fork bodies. These are caller proofs and add no annotations to the fork.
 
 - Four wrappers call `Box2.getCenter` and `Box3.getCenter`, each with an arbitrary target that may alias a bound and with a freshly allocated vector. Under the non-NaN requirements of `isEmpty`, the proofs check target identity or freshness and every coordinate against the entry bounds. Empty boxes yield zero. Otherwise the expected operation is addition followed by multiplication by 0.5, which still permits the overflow above.
 - A fifth wrapper checks that `Vector3.clone().set(3, 2)` returns a distinct vector with x set to 3 and the original z. Separate synthetic tests reject a different returned target and a reordered write.

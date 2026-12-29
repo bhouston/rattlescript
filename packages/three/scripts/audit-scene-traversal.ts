@@ -1,5 +1,5 @@
 // Stop at the first repeated visit rather than intentionally exhausting the stack.
-const source = new URL('../../../submodules/three.js/src/core/Object3D.js', import.meta.url);
+const source = new URL('../../../build/three.js/src/core/Object3D.js', import.meta.url);
 const { Object3D } = await import(source.href);
 const a = new Object3D();
 const b = new Object3D();

@@ -7,7 +7,7 @@ import { expect, test } from 'vitest';
 import { compile } from '../../core/src/verify.js';
 
 test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma', async ({ onTestFinished }) => {
-  const path = resolve('submodules/three.js/src/math/MathUtils.js');
+  const path = resolve('build/three.js/src/math/MathUtils.js');
   const three = await import(/* @vite-ignore */ pathToFileURL(path).href);
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022);
   const clamp = source.statements.filter(ts.isFunctionDeclaration).find((fn) => fn.name?.text === 'clamp');

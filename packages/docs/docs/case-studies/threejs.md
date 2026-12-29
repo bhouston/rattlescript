@@ -246,7 +246,7 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 
 ## How it was integrated
 
-The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the VerifyScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
+The [study branch](https://github.com/bhouston/three.js/tree/proofscript-math) lives on the Three.js fork. [PR #447](https://github.com/bhouston/three.js/pull/447) shows the contracts, fixes and regression tests together. Three.js is plain JavaScript with JSDoc, so the integration is comments:
 
 - **Contracts.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
@@ -269,13 +269,13 @@ On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math
 From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
 
 ```sh
-git submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
+pnpm setup:three
 pnpm build
-pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
+pnpm vsc check --isolated --float64 build/three.js/src/math/Line3.js
 ```
 
-It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
+It verifies twelve methods of `Line3`. To see a failure, copy `build/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
 
 `pnpm check:three` checks the whole fork.
 

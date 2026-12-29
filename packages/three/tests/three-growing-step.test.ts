@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 import { compile } from '../../core/src/verify.js';
 
 test('a generic step consumes Three.js update ranges, including a zero count', async () => {
-  const path = pathToFileURL(resolve('submodules/three.js/src/core/BufferAttribute.js')).href;
+  const path = pathToFileURL(resolve('build/three.js/src/core/BufferAttribute.js')).href;
   const { BufferAttribute } = await import(/* @vite-ignore */ path);
   const attribute = new BufferAttribute(new Float32Array(30), 3);
   attribute.addUpdateRange(0, 3);

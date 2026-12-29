@@ -1,6 +1,6 @@
-import { Box3 } from '../../../submodules/three.js/src/math/Box3.js';
-import { Sphere } from '../../../submodules/three.js/src/math/Sphere.js';
-import { Vector3 } from '../../../submodules/three.js/src/math/Vector3.js';
+import { Box3 } from '../../../build/three.js/src/math/Box3.js';
+import { Sphere } from '../../../build/three.js/src/math/Sphere.js';
+import { Vector3 } from '../../../build/three.js/src/math/Vector3.js';
 
 export function create() {
   return { box: new Box3(new Vector3(), new Vector3(4, 0, 0)), target: new Sphere() };

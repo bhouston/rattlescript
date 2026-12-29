@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verify, verifyBounds, type Binary64Domain } from '@verifyscript/core';
 
-const load = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
+const load = (name: string) => import(pathToFileURL('build/three.js/src/math/' + name + '.js').href);
 const { Vector3 } = await load('Vector3');
 const { Sphere } = await load('Sphere');
 const epsilon = 2 ** -40;

@@ -103,7 +103,7 @@ test('bounded IR and emitted JS agree on guarded reads, aliases and Three.js cla
   const emitted = await execute(javascript);
   const pick = functions.find((fn) => fn.name === 'pick')!;
   const clamp = functions.find((fn) => fn.name === 'clamp')!;
-  const path = pathToFileURL(resolve('submodules/three.js/src/math/MathUtils.js')).href;
+  const path = pathToFileURL(resolve('build/three.js/src/math/MathUtils.js')).href;
   const three = await import(/* @vite-ignore */ path);
   const values = [-Infinity, -1, -0, 0, Number.MIN_VALUE, 1, Infinity, NaN];
   for (const x of values)

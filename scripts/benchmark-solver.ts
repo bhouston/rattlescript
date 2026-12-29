@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createVerificationSession, type QueryTiming } from '@verifyscript/core';
 
 const cases = {
-  three: ['submodules/three.js/src/math/Box3.js', 'submodules/three.js/src/math/Sphere.js'],
+  three: ['build/three.js/src/math/Box3.js', 'build/three.js/src/math/Sphere.js'],
   mixed: ['examples/native/samples.vts'],
 };
 const name = process.argv[2];

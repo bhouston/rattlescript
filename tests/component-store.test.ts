@@ -7,7 +7,7 @@ import { afterAll, test, expect } from 'vitest';
 import { TypedStore, verify } from '../packages/core/src/verify.js';
 
 const owner = 'InterleavedBufferAttribute';
-const core = resolve('submodules/three.js/src/core');
+const core = resolve('build/three.js/src/core');
 const load = (name: string) => import(pathToFileURL(join(core, name + '.js')).href);
 
 const layouts = [

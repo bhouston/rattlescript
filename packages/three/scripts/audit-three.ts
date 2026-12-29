@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compile, verifyWithEvidence } from '@verifyscript/core';
 
-const math = resolve('submodules/three.js/src/math');
+const math = resolve('build/three.js/src/math');
 const load = (name: string) => import(pathToFileURL(join(math, name + '.js')).href);
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-audit-'));
 try {

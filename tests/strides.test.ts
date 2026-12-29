@@ -76,7 +76,7 @@ test('checks a quantified prefix and all early returns in a projection of Interp
   const result = await compile(fixture(source));
   expect(result.diagnostics).toEqual([]);
   const { upper } = await import('data:text/javascript,' + encodeURIComponent(result.outputs[0]!.javascript));
-  const path = resolve('submodules/three.js/src/math/interpolants/DiscreteInterpolant.js');
+  const path = resolve('build/three.js/src/math/interpolants/DiscreteInterpolant.js');
   const { DiscreteInterpolant } = await import(/* @vite-ignore */ pathToFileURL(path).href);
   const pp = [0, 2, 4, 6, 8, 10, 12, 14];
   const interpolant = new DiscreteInterpolant(new Float64Array(pp), new Float64Array(pp.map((_, i) => i)), 1);

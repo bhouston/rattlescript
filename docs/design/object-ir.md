@@ -203,7 +203,7 @@ The tests compare 40 random programs with execution on every heap of four object
 
 ## Measurements
 
-The unit is Z3's resource count, which does not depend on the load of the machine unless a query times out. Each method has its own process and only its own contract. The Three.js files are those of the submodule.
+The unit is Z3's resource count, which does not depend on the load of the machine unless a query times out. Each method has its own process and only its own contract. The Three.js files are from the pinned [study branch](https://github.com/bhouston/three.js/pull/447).
 
 The verifier has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/verifyscript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir).
 

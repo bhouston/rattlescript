@@ -72,7 +72,7 @@ test.each([
 });
 
 test('checks the fork’s real push twice and rejects a reordered suffix', async () => {
-  const source = readFileSync('submodules/three.js/src/core/InterleavedBuffer.js', 'utf8');
+  const source = readFileSync('build/three.js/src/core/InterleavedBuffer.js', 'utf8');
   const start = source.indexOf('addUpdateRange( start, count ) {');
   const body = source.slice(start, source.indexOf('}', source.indexOf(';', start)) + 1);
   expect(body).toContain('this.updateRanges.push');

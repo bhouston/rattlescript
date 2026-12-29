@@ -9,12 +9,11 @@ Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 ```sh
 git clone https://github.com/bhouston/verifyscript.git
 cd verifyscript
-git submodule update --init --depth 1
 pnpm install --frozen-lockfile
 pnpm build
 ```
 
-The submodule is a fork of Three.js that some tests read. You can skip it if you only change documentation.
+Some regression tests read the [Three.js study](https://github.com/bhouston/three.js/pull/447). The first `pnpm test` or `pnpm check:three` prepares the pinned source in `build/three.js`. Run `pnpm setup:three` first if you run these tests directly with Vitest. See [the study setup](packages/three/README.md) for offline use.
 
 Check that the verifier runs, first on a correct program and then on one with a bug:
 

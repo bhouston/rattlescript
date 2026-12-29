@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@verifyscript/core';
 import { threeSuggesters } from '../src/suggesters.js';
 
-const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
+const mathModule = (name: string) => import(pathToFileURL('build/three.js/src/math/' + name + '.js').href);
 
 function close(x: number, y: number, tolerance: number) {
   if (!(Math.abs(x - y) <= tolerance)) throw new Error(`Expected ${x} within ${tolerance} of ${y}`);
@@ -20,7 +20,7 @@ function writeCopy(file: string, text: string, original: string) {
 
 // Replace the formula contract with independent expected values. Separate
 // queries let the solver propagate the exact inputs before bit-blasting.
-const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
+const path = 'build/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-three-'));
 try {
@@ -38,7 +38,7 @@ try {
   console.log('✓ Reproduced the Bézier flat time tangent failure');
 
   // Exercise the fork's actual implementation with conditional guarantees.
-  const math = readFileSync('submodules/three.js/src/math/MathUtils.js', 'utf8');
+  const math = readFileSync('build/three.js/src/math/MathUtils.js', 'utf8');
   // Keep the implementation and its original contract together.
   const inverse = math.indexOf('function inverseLerp(');
   const inverseFile = join(dir, 'inverse.js');
@@ -65,7 +65,7 @@ try {
   }
   console.log('✓ Reproduced Line3 endpoint projection overflow and underflow');
 
-  const [containment] = await suggestProperties('submodules/three.js/src/math/Sphere.js', {
+  const [containment] = await suggestProperties('build/three.js/src/math/Sphere.js', {
     suggesters: threeSuggesters,
   });
   deepStrictEqual(containment?.name, 'Sphere.containsPoint');
@@ -88,7 +88,7 @@ try {
   // Keep the method body intact and challenge it with the independent hit
   // above. Copy sibling classes for isolated method resolution.
   const mathDir = join(dir, 'math');
-  cpSync('submodules/three.js/src/math', mathDir, { recursive: true });
+  cpSync('build/three.js/src/math', mathDir, { recursive: true });
   const rayFile = join(mathDir, 'Ray.js');
   const raySource = readFileSync(rayFile, 'utf8');
   const inputs = {
@@ -188,7 +188,7 @@ try {
     console.log(`✓ LinearInterpolant.interpolate_ at ${time} yields ${expected} in component zero`);
   }
 
-  const lightPath = 'submodules/three.js/src/lights/RectAreaLight.js';
+  const lightPath = 'build/three.js/src/lights/RectAreaLight.js';
   const light = readFileSync(lightPath, 'utf8');
   const getter = light.replace(
     /\* @snapshot\b(?:(?!\*\/)[^])*(?=\*\/\s*get power\s*\()/,
@@ -216,7 +216,7 @@ try {
   )
     throw new Error(`RectAreaLight power checks failed: ${JSON.stringify(report)}`);
   console.log('✓ RectAreaLight power getter and setter preserve the two finite overflow cases');
-  const vectorFile = 'submodules/three.js/src/math/Vector2.js';
+  const vectorFile = 'build/three.js/src/math/Vector2.js';
   const vectors = await verifyWithAssumptions([vectorFile], { isolated: true, numericMode: 'float64' });
   deepStrictEqual(vectors.diagnostics, []);
   const fields = vectors.assumptions.find((item) => item.name === 'Vector2.copy')?.fields;

@@ -14,7 +14,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Without a limit, git waits forever for a stalled submodule download. It retries a clone that fails.
+# Bound stalls while fetching the study sources.
 env:
   GIT_HTTP_LOW_SPEED_LIMIT: 1000
   GIT_HTTP_LOW_SPEED_TIME: 60
@@ -27,7 +27,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: true
       - uses: ./.github/actions/setup
       - run: pnpm tsc
       - run: pnpm lint
@@ -58,8 +57,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: true
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/three-study
       - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -75,7 +74,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: true
       - uses: ./.github/actions/setup
       - run: pnpm check:sound
 
@@ -86,8 +84,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: true
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/three-study
       - run: pnpm check:three
       - uses: actions/upload-artifact@v7
         if: always()

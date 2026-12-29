@@ -18,7 +18,7 @@ function check(source: string) {
 }
 function vertex(interleaved = false) {
   const owner = interleaved ? 'InterleavedBufferAttribute' : 'BufferAttribute';
-  const file = 'submodules/three.js/src/core/' + owner + '.js';
+  const file = 'build/three.js/src/core/' + owner + '.js';
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const method = source.statements
     .filter(ts.isClassDeclaration)
@@ -115,7 +115,7 @@ test('rejects a stale fact through a shifted view while proving an untouched suf
   );
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('2, 5)', '1, 5)'))).diagnostics[0]?.message).toBe('Postcondition failed');
-  const path = join(process.cwd(), 'submodules/three.js/src/core/BufferAttribute.js');
+  const path = join(process.cwd(), 'build/three.js/src/core/BufferAttribute.js');
   const { BufferAttribute } = await import(/* @vite-ignore */ path);
   const array = new Float64Array(9);
   const saved = array.subarray(4);

@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
-import * as math from '../../../submodules/three.js/src/math/MathUtils.js';
-import { Box2 } from '../../../submodules/three.js/src/math/Box2.js';
-import { Box3 } from '../../../submodules/three.js/src/math/Box3.js';
-import { Vector2 } from '../../../submodules/three.js/src/math/Vector2.js';
-import { Vector3 } from '../../../submodules/three.js/src/math/Vector3.js';
-const source = readFileSync(new URL('../../../submodules/three.js/src/math/MathUtils.js', import.meta.url), 'utf8');
+import * as math from '../../../build/three.js/src/math/MathUtils.js';
+import { Box2 } from '../../../build/three.js/src/math/Box2.js';
+import { Box3 } from '../../../build/three.js/src/math/Box3.js';
+import { Vector2 } from '../../../build/three.js/src/math/Vector2.js';
+import { Vector3 } from '../../../build/three.js/src/math/Vector3.js';
+const source = readFileSync(new URL('../../../build/three.js/src/math/MathUtils.js', import.meta.url), 'utf8');
 function midpoint(name, args, expected) {
   const start = source.indexOf('function ' + name + '(');
   if (start < 0) throw new Error('Missing ' + name);

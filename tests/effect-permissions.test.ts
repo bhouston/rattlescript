@@ -80,7 +80,7 @@ test('a permission change rechecks its method, and a body change also the caller
   expect((await session.verify(write(source.replace('this.x=n;', 'this.x=n; this.x=n;')), options)).checked).toBe(2);
 });
 test('fork Quaternion replacement may preserve or invalidate the set postcondition', async () => {
-  const file = resolve('submodules/three.js/src/math/Quaternion.js');
+  const file = resolve('build/three.js/src/math/Quaternion.js');
   const js = readFileSync(file, 'utf8');
   const start = js.indexOf('set( x, y, z, w ) {');
   const method = js.slice(js.lastIndexOf('/**', start), js.indexOf('}', start) + 1);

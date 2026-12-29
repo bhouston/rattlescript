@@ -103,7 +103,7 @@ test.each([
 });
 
 const fork = (name: string) =>
-  import(/* @vite-ignore */ pathToFileURL(resolve('submodules/three.js/src/math/' + name + '.js')).href);
+  import(/* @vite-ignore */ pathToFileURL(resolve('build/three.js/src/math/' + name + '.js')).href);
 
 test('binary64 record projections agree with Three.js Box2.getSize', async () => {
   const source = `export function size(x:number,y:number,w:number,h:number):{readonly x:number;readonly y:number}

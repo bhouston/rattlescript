@@ -19,7 +19,7 @@ if (process.argv[2] === '--batch') {
   });
   process.stdout.write(JSON.stringify(report));
 } else {
-  const root = 'submodules/three.js/src';
+  const root = 'build/three.js/src';
   const paths = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((path) => path.endsWith('.js'))
     .toSorted();

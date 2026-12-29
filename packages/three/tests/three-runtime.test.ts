@@ -2,7 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { expect, test, vi } from 'vitest';
 
-const load = (name: string) => import(pathToFileURL('submodules/three.js/src/' + name + '.js').href);
+const load = (name: string) => import(pathToFileURL('build/three.js/src/' + name + '.js').href);
 
 test('the pinned ImageBitmapLoader publishes an in-flight decode after fetch abort', async () => {
   const { ImageBitmapLoader } = await load('loaders/ImageBitmapLoader');

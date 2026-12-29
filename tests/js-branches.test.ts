@@ -10,7 +10,7 @@ function check(text: string) {
   writeFileSync(file, text);
   return verify([file], { isolated: true, numericMode: 'float64' });
 }
-const math = resolve('submodules/three.js/src/math');
+const math = resolve('build/three.js/src/math');
 const imported = (name: string) =>
   'import { ' + name + " } from './" + relative(dir, join(math, name + '.js')).replaceAll('\\', '/') + "';";
 test.skipIf(!existsSync(math))('checks actual getCenter calls on the fork with shared and fresh storage', async () => {

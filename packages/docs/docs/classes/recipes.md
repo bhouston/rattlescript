@@ -120,10 +120,9 @@ The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 ## Check Three.js contracts
 
-The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
+VerifyScript checks a pinned revision of the [Three.js study branch](https://github.com/bhouston/three.js/pull/447). From a checkout with dependencies installed, run
 
 ```sh
-git submodule update --init --depth 1 submodules/three.js
 pnpm check:three
 ```
 
@@ -132,7 +131,7 @@ The command discovers tagged JavaScript files throughout Three.js `src`, reports
 To check a single file and follow its method calls, run
 
 ```sh
-pnpm vsc check --isolated submodules/three.js/src/math/Vector3.js
+pnpm vsc check --isolated build/three.js/src/math/Vector3.js
 ```
 
 A passing declaration establishes only its stated contracts under the documented assumptions. For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result, and overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. None of these guarantees a general error bound against real arithmetic.

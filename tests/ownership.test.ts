@@ -7,7 +7,7 @@ import { verifyWithAssumptions, createVerificationSession } from '../packages/co
 
 const dir = mkdtempSync(join(tmpdir(), 'ownership-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const load = (name: string) => import(pathToFileURL(resolve('submodules/three.js/src/math', name + '.js')).href);
+const load = (name: string) => import(pathToFileURL(resolve('build/three.js/src/math', name + '.js')).href);
 const file = join(dir, 'Box.js');
 const options = { isolated: true, numericMode: 'float64' } as const;
 const helpers = `
@@ -130,7 +130,7 @@ test('rejects temporary writes even if restored on return', async () => {
   expect((await check(text)).diagnostics[0].message).toContain('preservation of this.x');
 });
 test('compose actual fork Vector3 writes through a nested sphere center', async () => {
-  copyFileSync(resolve('submodules/three.js/src/math/Vector3.js'), join(dir, 'Vector3.js'));
+  copyFileSync(resolve('build/three.js/src/math/Vector3.js'), join(dir, 'Vector3.js'));
   const helper = `import {Vector3} from './Vector3.js';
     export class Sphere {
       constructor(){

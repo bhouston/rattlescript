@@ -59,7 +59,7 @@ test('rejects implicit or invalid budgets', async () => {
   }
 });
 test('pinned Box2.getCenter with a named, independent two-axis postcondition', async () => {
-  const math = 'submodules/three.js/src/math';
+  const math = 'build/three.js/src/math';
   cpSync(math, dir, { recursive: true });
   const path = join(dir, 'Box2.js');
   const source = readFileSync(path, 'utf8');
