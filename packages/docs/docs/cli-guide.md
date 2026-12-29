@@ -110,6 +110,14 @@ Details:
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
 - A verifier diagnostic gives exit code 1 for every replay outcome.
 
+### Smaller replay examples
+
+After confirming a failure on a supported array, `vsc replay` automatically tries deleting chunks and simplifying individual elements or record fields. Each candidate runs in a fresh Node process. The command may load your module and run its side effects repeatedly. It tries at most 48 additional calls within the diagnostic's `--timeout` budget.
+
+A reduced example must still satisfy the preconditions and fail the same clause. A timeout, exception or different outcome leaves the last confirmed example intact. The reducer keeps record fields and shared references. It may stop before finding the smallest example.
+
+When a reduction succeeds, the `Reduced` line shows a JavaScript call you can copy into a test that imports the function. In JSON, the replay's `shrink` object includes the original and reduced calls, the reduced result and the number of attempts. The original diagnostic and replay result stay unchanged.
+
 ## Numeric counterexamples
 
 With `vsc check`, simple single-return float64 arithmetic contracts get boundary inputs automatically. If the solver is inconclusive, the checker can also try a reproducible sample of inputs. It checks candidates against the original proof obligation without executing your code. Missing a counterexample proves nothing.

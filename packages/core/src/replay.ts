@@ -1,3 +1,4 @@
+import { shrinkReplay } from './replay-shrink.js';
 import type { Diagnostic, Report } from './ir.js';
 import { analyze } from './pipeline.js';
 import { renderInputs } from './replay-arrays.js';
@@ -11,6 +12,17 @@ export type ReplayObservation =
       status: 'confirmed' | 'not-reproduced';
       /** Node's display of the returned value, preserving bigint and negative zero. */
       actual: string;
+      /** A smaller call confirmed against the same failed clause, if one was found. */
+      shrink?: {
+        /** JavaScript call with the original arguments. */
+        original: string;
+        /** JavaScript call with the reduced arguments. */
+        reduced: string;
+        /** Returned value for the reduced call. */
+        actual: string;
+        /** Number of additional candidate calls attempted. */
+        attempts: number;
+      };
     }
   | {
       /** The input was outside the contract or the child exceeded its time limit. */
@@ -35,6 +47,29 @@ type Plan = ReturnType<typeof replayPlan>;
 
 /** The child runs with the user's permissions. File descriptor 3 keeps the report separate from project output. */
 export function replayCounterexample(file: string, plan: Plan, timeout: number): ReplayObservation {
+  const deadline = performance.now() + timeout;
+  const original = observe(file, plan, timeout);
+  if (original.status !== 'confirmed' || plan.reason !== undefined || !plan.shrinkable || !plan.structured)
+    return original;
+  const smaller = shrinkReplay(plan.structured, (structured) => {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) return { status: 'timeout' };
+    return observe(file, { ...plan, structured }, remaining);
+  });
+  if (!smaller) return original;
+  const call = (args: string) => plan.name + '(' + (args.startsWith('[') ? args.slice(1, -1) : '...' + args) + ')';
+  return {
+    ...original,
+    shrink: {
+      original: call(renderInputs(plan.structured)),
+      reduced: call(renderInputs(smaller.inputs)),
+      actual: smaller.actual,
+      attempts: smaller.attempts,
+    },
+  };
+}
+
+function observe(file: string, plan: Plan, timeout: number): ReplayObservation {
   if (plan.reason !== undefined) return { status: 'skipped', reason: plan.reason };
   const { pathToFileURL } = process.getBuiltinModule('node:url');
   const input = `
