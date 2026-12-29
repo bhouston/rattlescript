@@ -557,6 +557,7 @@ async function checkGroup(
       (object, cls) =>
         (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls),
       config.contractsOnly && !config.projected,
+      program.getCompilerOptions(),
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
