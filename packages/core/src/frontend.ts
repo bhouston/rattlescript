@@ -215,6 +215,7 @@ import {
   namedConstant,
   resolveSymbol,
   typeImport,
+  unstableArrow,
   valueSymbol,
   type CheckedFunction,
   type Constants,
@@ -2257,6 +2258,11 @@ export function lower(
     const problem = sources.includes(d.getSourceFile()) ? undefined : library?.typeProblem(d);
     if (problem) fail(d, problem);
   };
+  // A top-level `let` with an arrow function is a function only while no code gives it another value.
+  const stableArrow = (use: ts.Identifier, d: ts.Declaration | undefined) => {
+    const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
+    if (unstable) fail(use, unstable);
+  };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
   function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
@@ -2302,6 +2308,7 @@ export function lower(
       const d = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)?.valueDeclaration
         : symbol?.valueDeclaration;
+      stableArrow(node, d);
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
         if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
@@ -2348,6 +2355,7 @@ export function lower(
       return typeOf(declaration);
     }
     const name = declaration && names.get(declaration);
+    stableArrow(node, declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
@@ -2446,6 +2454,15 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
+        const unstable = !projected && unstableArrow(item, checker);
+        if (unstable) {
+          if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
+          // Without a contract it is a variable like any other, so only the code that reads it has a problem.
+          unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         if (inertArrowBinding(item) && !arrowBinding(item)) {
           const given = constantType(item.initializer, checker);
           if (!given) fail(item, 'Unsupported top-level arrow declaration');

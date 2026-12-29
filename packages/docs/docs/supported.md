@@ -104,7 +104,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Repeated and shadowed names         | Supported   | [TypeScript's scoping rules](supported/statements.md)                                                                                                     |
 | Recursion                           | Supported   | Needs [`@decreases`](supported/functions.md).                                                                                                             |
 | Calls between checked functions     | Supported   | The caller knows the [contract of the callee](supported/functions.md#calls-as-statements).                                                                |
-| Arrow functions                     | Partial     | Top-level constants, also with [a type on the constant](supported/functions.md#arrow-functions-with-a-type-on-the-constant)                               |
+| Arrow functions                     | Partial     | Top-level `const` or [`let`](supported/functions.md#let-arrows), also with [a type](supported/functions.md#arrow-functions-with-a-type-on-the-constant)   |
 | Destructured parameters             | Partial     | [Object patterns](vts/records.md#destructure-a-parameter) in top-level functions                                                                          |
 | Parameter defaults                  | Partial     | [Constant expressions](supported/functions.md#parameter-defaults)                                                                                         |
 | Overload signatures                 | Partial     | The [implementation](supported/functions.md#overloads) is checked.                                                                                        |

@@ -3,7 +3,7 @@
 import ts from 'typescript';
 import { classInvariants, contractClass } from './methods.js';
 import { hasContractTag } from './contract-expression.js';
-import { constArrow } from './module-scope.js';
+import { boundArrow } from './module-scope.js';
 import { javascriptFile } from './extensions.js';
 import { statesContract } from './frontend.js';
 import { marker } from './lowering.js';
@@ -214,7 +214,7 @@ export function numberWarnings(
   for (const source of files)
     for (const statement of source.statements) {
       if (contractClass(statement)) visitClass(statement);
-      const fn = ts.isFunctionDeclaration(statement) ? statement : constArrow(statement)?.fn;
+      const fn = ts.isFunctionDeclaration(statement) ? statement : boundArrow(statement)?.fn;
       if (fn && statesContract(fn, checker)) visitFunction(statement, fn);
     }
   return [...found.values()].sort(
