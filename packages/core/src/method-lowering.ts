@@ -1453,6 +1453,32 @@ function lowerWith(
     const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
+    /** A direct, unconditional call can establish a field before a postcondition reads it.
+     * Overrides use only their contract and need not execute the assignment. */
+    function callsStore(call: ts.CallExpression, key: string) {
+      const callee = call.expression;
+      if (
+        !isMethod ||
+        !ts.isPropertyAccessExpression(callee) ||
+        callee.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        call.questionDotToken ||
+        callee.questionDotToken
+      )
+        return false;
+      if (part || code || placeholder) return false;
+      const cls = methods.classDeclaration(type);
+      const target = cls?.members.find(
+        (member): member is ts.MethodDeclaration =>
+          ts.isMethodDeclaration(member) &&
+          !isStaticMember(member) &&
+          ts.isIdentifier(member.name) &&
+          member.name.text === callee.name.text,
+      );
+      if (!cls || !target || isAsync(target) || !setsField(target.body, key)) return false;
+      // The ordinary lowering of the call also checks replacement, arguments and preconditions.
+      return !methods.overriding(cls, target).length;
+    }
+
     /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
     function access({ object }: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
       // A postcondition can say what the method stores.
@@ -1460,7 +1486,7 @@ function lowerWith(
         object?.path === 'this' &&
         !mode.entry &&
         (mode.inContract && !inLoop(node)
-          ? mode.post && setsField(declaration.body, key)
+          ? mode.post && setsField(declaration.body, key, undefined, (call) => callsStore(call, key))
           : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
