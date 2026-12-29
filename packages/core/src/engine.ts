@@ -1005,7 +1005,7 @@ class Execution {
     try {
       const result = this.anyExpr(body, scope, path);
       for (let i = first; i < this.queries.length; i++)
-        if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure function argument');
+        if (impure(this.queries[i]!)) throw new Unsupported(loc, 'Impure function argument');
       return result;
     } finally {
       this.quantifierDepth--;
