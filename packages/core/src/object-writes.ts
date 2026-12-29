@@ -17,8 +17,11 @@ import {
   type ObjectForms,
   type Signature,
 } from './lowering.js';
-import { parameterSort, scalarSort, type Policy } from './declared-sorts.js';
-import { recordShape, refuseKey } from './records.js';
+import { arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import { parameterType } from './signature-types.js';
+import { reading, recordShape, refuseKey } from './records.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
@@ -47,7 +50,7 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape };
+type Reference = ObjectType & { shape: Shape; dense?: Sort };
 
 function callable(node: ts.Node): Callable | undefined {
   if (ts.isFunctionDeclaration(node) && node.name && node.body && ts.isSourceFile(node.parent) && !trustedBody(node))
@@ -85,7 +88,11 @@ function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecke
   const declaration = checker.getSymbolAtLocation(at)?.valueDeclaration;
   if (!declaration) return false;
   if (ts.isParameter(declaration))
-    return declaration.parent === fn && isObject(checker.getTypeAtLocation(declaration), checker);
+    return (
+      declaration.parent === fn &&
+      (isObject(checker.getTypeAtLocation(declaration), checker) ||
+        (isAsync(fn) && checker.isArrayType(checker.getTypeAtLocation(declaration))))
+    );
   return (
     ts.isVariableDeclaration(declaration) &&
     !!declaration.initializer &&
@@ -123,6 +130,14 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** Leave arrays of records to the record checker, which diagnoses a field of one of their elements. */
+function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
+  const type = checker.getTypeAtLocation(node);
+  if (!checker.isArrayType(type)) return false;
+  const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  return !!element && !(element.flags & ts.TypeFlags.Object);
+}
+
 const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
 
 /**
@@ -141,11 +156,20 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
   const found = new Set<ts.Node>(
     all.filter((fn) =>
       some(fn.body, (node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'push' &&
+          scalarArray(node.expression.expression, checker) &&
+          fromParameter(node.expression.expression, fn, checker)
+        )
+          return true;
         const target = written(node);
         return (
           !!target &&
           (ts.isPropertyAccessExpression(target) ||
-            (ts.isElementAccessExpression(target) && ts.isStringLiteral(target.argumentExpression))) &&
+            (ts.isElementAccessExpression(target) &&
+              (ts.isStringLiteral(target.argumentExpression) || scalarArray(target.expression, checker)))) &&
           fromParameter(target.expression, fn, checker)
         );
       }),
@@ -170,14 +194,8 @@ function checkFields(at: ts.Node, given: Shape, wanted: Shape) {
   }
 }
 
-/** Replacing a nested object through one alias must preserve the optional data fields
- * the other aliases expect to read. */
-function optionalPaths(shape: Shape): string[] {
-  return shape
-    .flatMap(({ name, optional, sort }) =>
-      typeof sort === 'string' ? (optional ? [name] : []) : optionalPaths(sort).map((path) => name + '.' + path),
-    )
-    .toSorted();
+function hasArrays(shape: Shape): boolean {
+  return shape.some((field) => field.array || (typeof field.sort !== 'string' && hasArrays(field.sort)));
 }
 
 const scalars = new Set<Sort>(['number', 'float64', 'bigint', 'boolean', 'string']);
@@ -247,6 +265,8 @@ export class ObjectWrites {
     const async = isAsync(node);
     const promises: NonNullable<Fn['functions']> = {};
     const params: Param[] = [];
+    const arrayParams = new Map<string, ts.ParameterDeclaration>();
+    let sharedArrays = async;
     for (const param of node.parameters) {
       if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
         fail(param, 'A function that takes an object which can change supports only simple required parameters');
@@ -262,6 +282,7 @@ export class ObjectWrites {
         const shape = this.shape(param, type, param.type ?? ts.getJSDocType(param), policy);
         known.set(id, { shape, path: id } as Reference);
         if (async) this.checkShared(param, shape);
+        sharedArrays ||= hasArrays(shape);
         params.push({ name: id, sort: 'object' });
         continue;
       }
@@ -276,10 +297,28 @@ export class ObjectWrites {
           param,
           `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, or an object. Pass the values of ${id} that the function needs`,
         );
-      if (async && isArray(sort))
-        fail(param, 'An async function that changes an object cannot also take an array. Pass the values it needs');
+      if (isArray(sort)) arrayParams.set(id, param);
       params.push({ name: id, sort });
     }
+    // An ordinary parameter can alias an array in a mutable object, even a
+    // readonly parameter. Model both with the same heap in that case.
+    if (sharedArrays)
+      for (const input of params) {
+        if (!isArray(input.sort)) continue;
+        const param = arrayParams.get(input.name)!;
+        const element = arrayType(parameterType(param, checker), checker)?.element;
+        const dense = elementSort(input.sort);
+        if (!element || !checker.isArrayType(checker.getTypeAtLocation(param)))
+          fail(param, 'Give the array a required scalar element type');
+        declareArray(
+          param,
+          this.heap,
+          dense,
+          !!numericAnnotationName(element, checker) || !!literalValues(checker.getTypeFromTypeNode(element)),
+        );
+        known.set(input.name, { shape: [], path: input.name, dense } as Reference);
+        input.sort = 'object';
+      }
     const signature = checker.getSignatureFromDeclaration(node);
     if (!signature) return fail(node, 'Missing function signature');
     const declared = checker.getReturnTypeOfSignature(signature);
@@ -345,9 +384,10 @@ export class ObjectWrites {
   /** The fields of an object parameter. */
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
-    const shape = recordShape(annotation, this.checker, policy);
+    const shape = recordShape(annotation, this.checker, policy, { ...reading(), arrays: true });
     if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
     this.oneType(at, shape);
+    arrayFields(at, this.heap, shape);
     return shape;
   }
 
@@ -361,13 +401,13 @@ export class ObjectWrites {
       const type = {
         sort: nested ? 'object' : (sort as Sort),
         ...rest,
-        ...(nested && { optionalPaths: optionalPaths(nested) }),
+        ...(nested && { children: nested.map((child) => child.name).toSorted() }),
       };
       const text = (of: typeof type) =>
         (of.sort === 'object'
           ? 'an object'
           : (of.refinement ?? { number: 'int', float64: 'number' }[of.sort as string] ?? of.sort)) +
-        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement' && key !== 'optionalPaths')
+        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement' && key !== 'children')
           ? ' in an optional field or a union'
           : '');
       const declared = this.declared.get(name);
@@ -376,7 +416,7 @@ export class ObjectWrites {
         if (type.sort === 'object' && declared.sort === 'object')
           fail(
             at,
-            `The field ${name} can be replaced through another alias. Declare the same optional fields in both objects`,
+            `The field ${name} can be replaced through another alias. Declare the same fields in both nested objects`,
           );
         fail(
           at,
@@ -397,7 +437,11 @@ export class ObjectWrites {
   }
 
   /** The type of a field, which the functions then use. */
-  private field(shape: Shape, key: string, node: ts.Node): { sort: Sort; refinement?: string; shape?: Shape } {
+  private field(
+    shape: Shape,
+    key: string,
+    node: ts.Node,
+  ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
     const found = shape.find(({ name }) => name === key);
     if (!found) {
       refuseKey(node, shape, key);
@@ -408,14 +452,18 @@ export class ObjectWrites {
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
       );
+    // An array has a length that a write changes together with its elements.
+    if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
+    if (found.array) {
+      if (!this.heap.some(({ name }) => name === key)) this.heap.push({ name: key, sort: 'object' });
+      return { sort: 'object', shape: [], dense: found.sort as Sort };
+    }
     const nested = typeof found.sort === 'string' ? undefined : found.sort;
     const sort = nested ? 'object' : (found.sort as Sort);
     if (isNullable(sort) && found.refinement)
       fail(node, `A refinement on a nullable field is unsupported. Give ${key} a scalar type without a refinement`);
     if (!nested && !scalars.has(sortParts(sort).base!))
       fail(node, `The field ${key} is unsupported in an object that can change. Its type must be ${fieldTypes}`);
-    // An array has a length that a write changes together with its elements.
-    if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     const refinement = nested ? undefined : found.refinement;
     if (!this.heap.some(({ name }) => name === key))
       this.heap.push({ name: key, sort, ...(refinement && { refinement }) });
@@ -440,7 +488,8 @@ export class ObjectWrites {
 
     /** Whether an expression is an object that can change, and not a value that is read from one. */
     const isReference = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
-      refers(lowering, node, scope) && isObject(checker.getTypeAtLocation(node), checker);
+      refers(lowering, node, scope) &&
+      (isObject(checker.getTypeAtLocation(node), checker) || checker.isArrayType(checker.getTypeAtLocation(node)));
 
     const object = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) => {
       const value = lowering.expression(node, scope, mode);
@@ -458,9 +507,11 @@ export class ObjectWrites {
           'A field of an object that can change is unsupported in a quantifier or a callback. Read it into a const first',
         );
       const { value, shape } = object(lowering, node.expression, scope, mode);
+      const dense = (value.object as Reference).dense;
+      if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       const key = keyOf(node);
       const field = this.field(shape, key, node);
-      if (field.shape) this.refuseClass(node, checker.getTypeAtLocation(node));
+      if (field.shape && !field.dense) this.refuseClass(node, checker.getTypeAtLocation(node));
       return {
         sort: field.sort,
         expr: {
@@ -470,7 +521,9 @@ export class ObjectWrites {
           field: key,
           ...(mode.entry && { entry: true }),
         },
-        ...(field.shape && { object: { shape: field.shape, path: value.object?.path + '.' + key } as Reference }),
+        ...(field.shape && {
+          object: { shape: field.shape, dense: field.dense, path: value.object?.path + '.' + key } as Reference,
+        }),
       };
     };
 
@@ -535,9 +588,10 @@ export class ObjectWrites {
               `${declaredName(source)} can change this object, or another function changes an object that it reads. Pass an object parameter, a const for one or an object in a field of one`,
             );
           const supplied = object(lowering, arg, scope, mode);
-          const wanted = (target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined)?.shape;
-          if (!wanted) fail(arg, 'Expected an object parameter with declared fields');
-          checkFields(arg, supplied.shape, wanted);
+          const wanted = target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined;
+          if (!wanted || wanted.dense !== (supplied.value.object as Reference).dense)
+            fail(arg, 'Expected an object parameter with declared fields');
+          checkFields(arg, supplied.shape, wanted.shape);
           return supplied.value.expr;
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
@@ -568,8 +622,21 @@ export class ObjectWrites {
       if (!refers(lowering, target.expression, scope)) return;
       const loc = location(update);
       const { value: owner, shape } = object(lowering, target.expression, scope, {});
+      const dense = (owner.object as Reference).dense;
+      if (dense) {
+        if (
+          !ts.isElementAccessExpression(target) ||
+          !ts.isBinaryExpression(update) ||
+          update.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          returning ||
+          target.questionDotToken
+        )
+          fail(target, 'Write one element in a statement, as in xs[i] = value');
+        return writeArray(lowering, scope, owner.expr, dense, update.right, target.argumentExpression);
+      }
       const key = keyOf(target);
       const field = this.field(shape, key, target);
+      if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
       const id = this.temporaries++;
       const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
       const before: Stmt[] = [{ kind: 'const', name: '#owner' + id, expr: owner.expr, loc }];
@@ -695,6 +762,19 @@ export class ObjectWrites {
         }
         if (!ts.isExpressionStatement(node)) return;
         const effect = unwrap(node.expression);
+        if (
+          ts.isCallExpression(effect) &&
+          ts.isPropertyAccessExpression(effect.expression) &&
+          effect.expression.name.text === 'push' &&
+          refers(lowering, effect.expression.expression, scope) &&
+          checker.isArrayType(checker.getTypeAtLocation(effect.expression.expression))
+        ) {
+          const { value } = object(lowering, effect.expression.expression, scope, {});
+          const dense = (value.object as Reference).dense;
+          if (!dense || effect.questionDotToken || effect.expression.questionDotToken || effect.arguments.length !== 1)
+            fail(effect, 'Append one element at a time, as in xs.push(value)');
+          return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
+        }
         if (
           ts.isBinaryExpression(effect) &&
           ts.isAwaitExpression(unwrap(effect.right)) &&

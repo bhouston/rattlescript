@@ -607,6 +607,8 @@ export interface HeapField {
   nullable?: boolean;
   /** The class of a reference, if the class has invariants. */
   class?: string;
+  /** A dense array's length cannot be negative zero, even though a uint32 can. */
+  arrayLength?: true;
   /** The sort of the key, if each object has a value for every key, as the entries of a map. */
   keys?: Sort;
 }

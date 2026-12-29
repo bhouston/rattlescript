@@ -463,7 +463,11 @@ const rejected: [name: string, body: string, message: string][] = [
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
   ['an optional narrowed number', 'export function f(a: { note?: uint8 }): void { a.note = 1; }', 'unsupported'],
   ['a nullable literal', 'export function f(a: { note: 1 | null }): void { a.note = 1; }', 'unsupported'],
-  ['an array in a field', 'export function f(a: { xs: number[] }): void { a.xs = []; }', 'Record fields must be'],
+  [
+    'an array in a field',
+    'export function f(a: { xs: number[] }): void { a.xs = []; }',
+    'instead of replacing the whole array',
+  ],
   ['a field named length', 'export function f(a: { length: int }, xs: number[]): void { a.length = 0; }', 'length'],
   [
     'one name with two types',
@@ -710,4 +714,108 @@ export function checkField(box: {y: uint8}): number { return box.y = 256; }`;
   const report = await verify([save(source)]);
   expect(report.verified).toEqual([]);
   expect(messages(report)).toEqual(['Return type invariant failed: uint8', 'Type invariant failed: uint8']);
+});
+
+test('array fields use one length and one element at each index across aliases', async () => {
+  const source = `type Bag = { items: bigint[] };
+/** @requires bag.items.length < 4294967295
+ * @ensures bag.items.length === old(bag.items.length) + 1
+ * @ensures bag.items[old(bag.items.length)] === 4n */
+export function append(bag: Bag): void { bag.items.push(4n); }
+/** @requires a.items.length > 0 && b.items.length > 0
+ * @ensures a.items[0] === 1n */
+export function wrong(a: Bag,b: Bag): void { a.items[0]=1n; b.items[0]=2n; }
+/** @requires a.items.length > 0 && b.items.length > 0 && a.items !== b.items
+ * @ensures a.items[0] === 1n */
+export function right(a: Bag,b: Bag): void { a.items[0]=1n; b.items[0]=2n; }
+/** @requires bag.items.length < 4294967295
+ * @ensures xs.length === old(xs.length) */
+export function wrongSize(bag:Bag, xs: readonly bigint[]): void { append(bag); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['append', 'right']);
+  expect(messages(report)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  const { append, wrong, right, wrongSize } = await load(source);
+  const bag = { items: [0n] };
+  append(bag);
+  expect(bag.items).toEqual([0n, 4n]);
+  right(bag, { items: [0n] });
+  expect(bag.items[0]).toBe(1n);
+  wrong(bag, { items: bag.items });
+  expect(bag.items[0]).toBe(2n);
+  const xs = bag.items;
+  wrongSize(bag, xs);
+  expect(xs.length).toBe(3);
+});
+
+test('an argument can grow the array before the outer push chooses its index', async () => {
+  const source = `type Bag = { items: string[] };
+/** @requires bag.items.length < 4294967295 */
+function first(bag:Bag):string { bag.items.push('first'); return 'last'; }
+/** @requires bag.items.length <= 4294967293
+ * @ensures bag.items.length === old(bag.items.length)+2
+ * @ensures bag.items[old(bag.items.length)] === 'first'
+ * @ensures bag.items[old(bag.items.length)+1] === 'last' */
+export function both(bag:Bag):void { bag.items.push(first(bag)); }`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['first', 'both']);
+  const bag = { items: [] };
+  (await load(source)).both(bag);
+  expect(bag.items).toEqual(['first', 'last']);
+});
+
+test.each([
+  ['bag.xs.push(1n);', 'Type invariant failed: uint32'],
+  ['bag.xs[0] = 1n;', 'array index in bounds'],
+  ['bag.xs.push(bag.xs[0]!);', 'Array index out of bounds'],
+  ['bag.xs.length = 0;', 'Write one element'],
+])('checks bounds and capacity for %s', async (body, message) => {
+  const report = await verify([
+    save(`/** @ensures true */
+export function write(bag:{xs:bigint[]}):void { ${body} }`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain(message);
+});
+
+test('replacing a nested object through an alias cannot hide an array field', async () => {
+  const source = `type Base = {name: string};
+type Full = {name: string; items: bigint[]};
+/** @ensures result */
+export function hidden(a:{child:Base}, b:{child:Full}, other:Base):boolean {
+  a.child = other;
+  return b.child.items.length >= 0;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('Declare the same fields');
+  const root = { child: { name: 'initial', items: [] } };
+  const extra = { name: 'other', items: { length: -1 } };
+  expect((await load(source)).hidden(root, root, extra)).toBe(false);
+});
+
+test('an indexed write preserves the other elements and treats minus zero as zero', async () => {
+  const source = `type Bag = { items:number[] };
+/** @requires bag.items.length >= 2
+ * @ensures Object.is(bag.items[1],old(bag.items[1]))
+ * @ensures Object.is(bag.items[0],-0) */
+export function reset(bag:Bag):void { bag.items[-0]=-0; }`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['reset']);
+  const bag = { items: [1, NaN] };
+  (await load(source)).reset(bag);
+  expect(bag.items).toEqual([-0, NaN]);
+  expect(messages(await verify([save(source.replace('[-0]=-0', '[-0]=0'))]))).toEqual(['Postcondition failed']);
+});
+
+test('a field named length cannot double as the heap length of an array', async () => {
+  const report = await verify([
+    save(`/** @ensures true */
+export function change(bag:{ length: bigint[] }):void {
+  if (bag.length.length > 0) bag.length[0] = 0n;
+}`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('field named length');
 });
