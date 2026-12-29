@@ -1061,7 +1061,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     return true;
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) return;
+    // An assignment used as a value has already run.
+    if (ts.isFunctionLike(node) || lowering.updates.has(node as ts.Expression)) return;
     if (isParse(node, lowering.checker)) {
       const name = hidden(lowering, 'parsed');
       const { path, made } = parsed(lowering, node, name, scope)!;

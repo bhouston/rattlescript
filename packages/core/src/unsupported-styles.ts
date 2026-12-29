@@ -5,6 +5,8 @@ import { isGlobal } from './scopes.js';
 export const oldClassUnsupported = 'Methods that are added to a prototype are unsupported. Declare a class';
 export const thisUnsupported =
   'this is unsupported outside a class. Declare a class, or take the object as a parameter';
+export const assignmentUnsupported =
+  'Unsupported binary operator =. An assignment is a value only for a scalar let or parameter, where the statement always runs it after nothing but names and constants. Otherwise write it in a statement of its own';
 export const commaUnsupported = 'The comma operator is unsupported. Write a statement for each expression';
 const prototypes = 'because the members of an object depend on its prototype. Declare a class';
 const protoUnsupported = `__proto__ is unsupported, ${prototypes}`;

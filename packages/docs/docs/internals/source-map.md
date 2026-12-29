@@ -52,20 +52,21 @@ The [contract packs](https://github.com/bhouston/verifyscript/tree/main/packages
 
 Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each function, which lowers the contract and the body. `statement` and `expression` lower the simple forms and pass every other form to the module of its feature:
 
-| Module                           | What it lowers                                                                 |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `lower-loops`                    | Loops                                                                          |
-| `lower-switch`                   | `switch`                                                                       |
-| `lower-locals`                   | Declarations and assignments                                                   |
-| `lower-arrays`                   | Arrays and their callbacks                                                     |
-| `lower-collections`              | `Map` and `Set`                                                                |
-| `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                               |
-| `lower-records`, `lower-objects` | Records, and objects of a library                                              |
-| `lower-dates`                    | `Date`                                                                         |
-| `lower-calls`                    | Calls                                                                          |
-| `lower-await`                    | Async functions. A promise parameter is a function without arguments in the IR |
-| `lower-unknown`                  | `typeof`, `instanceof` and casts                                               |
-| `local-functions`                | A function inside a function, or one that a call passes                        |
+| Module                           | What it lowers                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------ |
+| `lower-loops`                    | Loops                                                                                |
+| `lower-switch`                   | `switch`                                                                             |
+| `lower-locals`                   | Declarations and assignments                                                         |
+| `lower-updates`                  | `++`, `--` and assignments used as values, which run before or after their statement |
+| `lower-arrays`                   | Arrays and their callbacks                                                           |
+| `lower-collections`              | `Map` and `Set`                                                                      |
+| `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                                     |
+| `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
+| `lower-dates`                    | `Date`                                                                               |
+| `lower-calls`                    | Calls                                                                                |
+| `lower-await`                    | Async functions. A promise parameter is a function without arguments in the IR       |
+| `lower-unknown`                  | `typeof`, `instanceof` and casts                                                     |
+| `local-functions`                | A function inside a function, or one that a call passes                              |
 
 These functions take the `Lowering` of the current function, defined in `lowering.ts`. It holds the names, locals and other state that the features share, and they lower a nested expression through it. A `Mode` passed with each expression says whether it is in a contract, an assertion, a loop test, a quantifier or an array callback, and so what it may contain.
 

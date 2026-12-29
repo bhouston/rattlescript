@@ -13,6 +13,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                                        |
 | `++` and `--` as values             | Partial     | [At the start of a `while` condition](../vts/loops.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](../vts/loops.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
+| `x = v` as a value                  | Partial     | [Where the statement always runs it](#assignments-as-values), as in `Number.isFinite(x = +x)`.                                                                                                                                      |
 | `break`, `continue`                 | Supported   | [Labels](older-javascript.md#labels-and-the-comma-operator) are rejected.                                                                                                                                                           |
 | `for...in`                          | Unsupported | [On purpose](older-javascript.md#for-in). Use `for...of` over [`Object.keys(o)`](../vts/records.md#visit-the-keys-of-an-object) or a readonly array, or a counted loop.                                                             |
 | `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](../classes.md#check-class-methods-in-isolation).                                                                                                            |
@@ -219,6 +220,30 @@ A statement such as `console.warn('Invalid count', count)` checks each argument.
 - Printing an object can run user code, so pass the fields you need.
 - The verifier assumes the standard host console. Output may throw and does not change program values.
 - Isolated JavaScript includes the logging declarations. In a TypeScript project, include the platform types that declare the console.
+
+## Assignments as values
+
+An assignment to a `let` local or a parameter can be part of a larger expression.
+
+```js
+/**
+ * @param {float64} value
+ * @returns {float64}
+ * @ensures Number.isFinite(result)
+ */
+export function finite(value) {
+  return Number.isFinite((value = +value)) ? value : 0;
+}
+```
+
+It is checked as `value = +value` before the statement, so everything after it reads the new value. In `@ensures`, a parameter still means the value that the caller passed.
+
+**Limits.**
+
+- The assignment has to be in a `return`, an expression statement, an `if` condition or the first variable of a declaration, and the statement always has to run it. In the right operand of `&&`, `||` or `??`, a branch of `?:`, a loop condition, a callback or a contract, it is rejected.
+- Whatever JavaScript evaluates before it in the statement can only be a name or a constant, and cannot read the variable. So `f(x, x = 1)` and `g() + (x = 1)` are rejected.
+- The value is a string, a number, a boolean, another scalar or a `Date`. An array, an object, a `Map` or a `Set` needs a statement of its own, with the [rules for its type](../vts/collections.md).
+- Elsewhere, write the assignment in its own statement. `++` and compound assignments such as `+=` have [their own places](../vts/loops.md#update-a-counter-in-an-index).
 
 ## Powers of constants
 
