@@ -405,6 +405,20 @@ test.each<[string, string, string, string, unknown[]]>([
   ['', 'ReadonlyMap<string,boolean>', 'return new Map();', 'result.size === 0', []],
   ['', 'Set<string>', "const s = new Set<string>(); s.add('x'); return s;", "result.has('x') && result.size === 1", []],
   ['', 'ReadonlySet<number>', 'return new Set<number>();', 'result.size === 0', []],
+  [
+    '',
+    'Map<string | null | undefined, bigint>',
+    'const m = new Map<string | null | undefined, bigint>(); m.set(null, 3n); m.set(undefined, 5n); return m;',
+    'result.size === 2 && result.get(null) === 3n && result.get(undefined) === 5n',
+    [],
+  ],
+  [
+    'index: {readonly keys: ReadonlySet<string | null>}',
+    'boolean',
+    'return index.keys.has(null);',
+    'result === index.keys.has(null)',
+    [{ keys: new Set([null]) }],
+  ],
   ['s: Set<string>', 'Set<string>', 'return s;', 'result.size === s.size', [new Set(['a'])]],
   [
     'm: ReadonlyMap<string,boolean> | null',
