@@ -455,6 +455,8 @@ export function certifyUnsat(formulas: Bool[]): boolean {
 
 /** Identity and original symbolic inputs of one proof obligation. */
 export interface LinearProofGoal {
+  /** This group relies on runtime length limits and checks for a normal return. */
+  limited?: true;
   /** Resolved path of the lowered function. */
   file: string;
   /** Lowered function identifier. */
@@ -496,6 +498,10 @@ export interface LinearProof {
 // verifier. Rebuild all of them from the unsimplified symbolic query.
 export class ProofTape {
   private cursor = 0;
+  limited = false;
+  get nextLimited() {
+    return this.replay?.steps[this.cursor]?.limited === true;
+  }
   readonly recording: LinearProof = { format: 'verifyscript-linear-v1', steps: [] };
   constructor(readonly replay?: LinearProof) {}
   get remaining() {
@@ -504,6 +510,7 @@ export class ProofTape {
 
   step(file: string, name: string, goal: number, formulas: Bool[], feasible: boolean): string | undefined {
     const expected: LinearProofGoal = { file, name, goal, formulas: formulas.map((f) => f.sexpr()) };
+    if (this.limited) expected.limited = true;
     if (!this.replay) {
       if (feasible) this.recording.steps.push({ ...expected, rule: 'feasibility' });
       else {
@@ -518,6 +525,7 @@ export class ProofTape {
     if (feasible ? step.rule !== 'feasibility' : step.rule !== 'linear-combination' && step.rule !== 'derivation')
       return 'Unsupported or unexpected proof step';
     if (
+      step.limited !== expected.limited ||
       step.file !== file ||
       step.name !== name ||
       step.goal !== goal ||

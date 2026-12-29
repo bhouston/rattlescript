@@ -5550,7 +5550,7 @@ async function solveAlone(
         return other?.map(([, version]) => version);
       };
       const first = new Map<Fn, ProofDiagnostic>();
-      const limitable = !certify && !members.some((fn) => fn.lemma || fn.spec);
+      const limitable = !members.some((fn) => fn.lemma || fn.spec);
       const each = async (widened: Proof['widened']): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
@@ -5590,10 +5590,12 @@ async function solveAlone(
       const names = members.map((fn) => fn.name);
       const needs = members.some((fn) => [...calls.get(fn)!.keys()].some((name) => limited.has(name)));
       const check = async (widened: Proof['widened'] = new Map()) => {
-        limits = needs ? new Set([...limited, ...names]) : undefined;
+        const start = tape?.recording.steps.length ?? 0;
+        limits = needs || (limitable && tape?.nextLimited) ? new Set([...limited, ...names]) : undefined;
+        if (tape) tape.limited = !!limits;
         readsLength = false;
         const answer = await each(widened);
-        if (needs || !answer || !readsLength || !limitable) return answer;
+        if (tape?.replay || needs || !answer || !readsLength || !limitable) return answer;
         const guesses = () => {
           const all: Expr[] = [];
           for (const fn of members) forEachLoop(fn.body, (loop) => all.push(...(loop.candidates ?? [])));
@@ -5611,6 +5613,11 @@ async function solveAlone(
         };
         const known = new Set([...limited, ...names]);
         const { size } = widened;
+        // Discard the failed attempt. Replay reconstructs only the successful proof.
+        if (tape) {
+          tape.recording.steps.length = start;
+          tape.limited = true;
+        }
         const second = await again(known);
         // The float64 form alone can be enough. Then an assertion can still call the function.
         if (!second && widened.size > size) {
