@@ -142,9 +142,9 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 ## What it can check today
 
-- **Works on:** synchronous functions using numbers, bigints, booleans, strings, records, arrays, `Map` and `Set` parameters that the function only reads, local `Map` and `Set` values, and [async functions](packages/docs/docs/supported/async.md) that only read the objects and arrays they get. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
-- **Does not work on:** most async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
-- **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's budget. That is reported as inconclusive and fails the check.
+- **Supported code** includes functions that use numbers, bigints, booleans, strings, records, arrays, `Map` and `Set`. [Async functions](packages/docs/docs/supported/async.md) can write fields and array elements, and [async methods](packages/docs/docs/classes/rules.md#async-methods) can update their receiver. Some loops need an invariant in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
+- **Limits** include calls to libraries without contracts and some combinations of shared writes and `await`. For example, an async function that changes a caller’s array cannot also use `Promise.all`. If unsupported code is reported as verified, please [report the soundness bug](SECURITY.md).
+- **Inconclusive checks** can occur when hard arithmetic, especially floating point, exhausts the solver’s budget. These checks fail.
 
 [Supported JavaScript](packages/docs/docs/supported.md) has the full list. The [Three.js case study](packages/docs/docs/case-studies/threejs.md) shows what happens on a large codebase.
 

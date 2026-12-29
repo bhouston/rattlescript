@@ -7,7 +7,7 @@ sidebar_label: axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. It tracks the last event ID and decides how long to wait before reconnecting.
 
-We added and verified contracts on **6 of 30 functions**.
+We added and verified contracts on **7 of 30 functions**.
 
 ## How it was integrated
 
@@ -19,6 +19,8 @@ pnpm verify
 ```
 
 See the [contract changes](https://github.com/bhouston/axios-eventsource/pull/108/files) for the implementation.
+
+The [reconnect configuration contract](https://github.com/bhouston/axios-eventsource/pull/115/files) checks the final object for both finite and unlimited retry policies. It orders the delays between zero and the timer limit and preserves a supplied retry count, including zero.
 
 ## Bugs found
 
@@ -105,6 +107,12 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 ### Credentials differed across runtimes
 
 [Basic authentication](https://github.com/bhouston/axios-eventsource/pull/105/files) failed for Unicode credentials. Passing `demo:⚡` directly to `btoa` threw, and `démo:secret` produced different bytes depending on which encoder ran. The client now encodes credentials as UTF-8 before Base64 conversion.
+
+### A malformed ID erased a valid ID
+
+Starting with event ID `42`, we split a block containing `id: 7`, a second ID containing U+0000 and a data line across chunks. The event inherited `42` instead of `7`. The invalid field also undid an explicit reset. The [regression test and parser upgrade](https://github.com/bhouston/axios-eventsource/pull/112/files) cover both cases.
+
+We also reproduced a [separate issue with ID-only blocks](https://github.com/bhouston/axios-eventsource/issues/113). With the same initial ID, `id: 7\n\ndata: next\n\n` still gives the message ID `42`. The parser does not report the first block to the message callback. The contract on event conversion only covers messages the parser delivers.
 
 ## Limits to further coverage
 

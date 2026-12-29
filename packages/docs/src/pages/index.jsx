@@ -102,6 +102,18 @@ const comparison = [
   ],
 ];
 
+const verifiedExamples = {
+  'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
+  'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
+  'Reads Zod and Effect 3 schemas': ['Zod safeParse', '/docs/contracts#zod-schemas'],
+  'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
+  'null and undefined': ['Nullable fields', '/docs/supported/values'],
+  'Generic functions': ['Typed callbacks', '/docs/supported/functions'],
+  'Writes to object parameters': ['Async writes', '/docs/supported/async'],
+  Classes: ['Async methods', '/docs/classes/rules#async-methods'],
+  await: ['Promise.all', '/docs/supported/async#promiseall'],
+};
+
 // A different shape for each answer, so the table does not depend on colour alone.
 const marks = {
   Yes: ['✓', styles.yes],
@@ -248,9 +260,9 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can only read the
-              objects it gets, and a class method cannot be async.{' '}
-              <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> Async methods can update fields, but other code can
+              change shared objects during an <code>await</code>. The checker drops facts about those fields when it
+              resumes. <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
@@ -298,6 +310,11 @@ export default function Home() {
                             </span>
                           ) : (
                             cell
+                          )}
+                          {i === 0 && verifiedExamples[capability] && (
+                            <Link className={styles.exampleLink} to={verifiedExamples[capability][1]}>
+                              {verifiedExamples[capability][0]}
+                            </Link>
                           )}
                         </td>
                       ))}

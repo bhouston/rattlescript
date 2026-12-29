@@ -7,7 +7,7 @@ sidebar_label: ies-tools
 
 [ies-tools](https://github.com/bhouston/ies-tools) works with IES photometric files, which describe how much light a fixture emits in different directions. It converts the measurements and plots them on charts.
 
-We added and verified contracts on **14 of 102 functions**.
+We added and verified contracts on **15 of 102 functions**.
 
 ## How it was integrated
 
@@ -18,7 +18,9 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-See the [contract changes](https://github.com/bhouston/ies-tools/pull/204/files) for the implementation.
+The original [contract changes](https://github.com/bhouston/ies-tools/pull/204/files) gave 10 verified functions on [bd53d4e](https://github.com/bhouston/ies-tools/tree/bd53d4e74b059198757114a6ba19008ee2892422). The previous count of 14 could not be reproduced at that revision. Both the pinned VerifyScript 0.0.19 and [9d27becb](https://github.com/bhouston/verifyscript/commit/9d27becb) checked 10 before [PR #208](https://github.com/bhouston/ies-tools/pull/208) and 15 afterward. The remaining 87 functions have no contract.
+
+The five new checks cover radians, linear interpolation, the tolerance for classifying luminous dimensions, ratios and rounded percentages. For example, `ratio` must return `null` when the denominator is zero. Changing `whole > 0` to `whole >= 0` failed that postcondition on both versions.
 
 ## Bugs found
 

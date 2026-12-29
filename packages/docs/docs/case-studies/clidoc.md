@@ -7,7 +7,7 @@ sidebar_label: clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation from command definitions. It can publish the same options and subcommands users see in `--help` to Docusaurus.
 
-We added and verified contracts on **10 of 49 functions**. VerifyScript checks that usage text keeps the flag name and that readable route names stay within the length and character limits.
+We added and verified contracts on **11 of 49 functions**. VerifyScript checks that usage text keeps the flag name and that readable route names stay within the length and character limits.
 
 ## How it was integrated
 
@@ -19,6 +19,8 @@ pnpm verify
 ```
 
 See the [contract changes](https://github.com/bhouston/clidoc/pull/246/files) for the implementation.
+
+The [additional contract for `unscopedName`](https://github.com/bhouston/clidoc/pull/250/files) checks that the default executable name is a suffix of the package name. A name without a slash must survive unchanged.
 
 ## Example contract
 

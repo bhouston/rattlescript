@@ -52,11 +52,11 @@ For a synchronous export with scalar inputs in code you trust, try [`vsc replay 
 
 ## Will it work on my existing code?
 
-On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `vsc check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
+On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. For example, [async functions](supported/async.md) can change fields and array elements, but an `await` can invalidate facts about shared data. In a TypeScript project, `vsc check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
 
-As one data point, 885 of 3,909 eligible declarations in Three.js verify (22.6%), including 377 of 541 functions and methods in its math code (69.7%). Those contracts were written for this project on a fork, not inferred by VerifyScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
+As one data point, 898 of 3,909 eligible declarations in Three.js verify (23.0%), including 376 of 541 functions and methods in its math code (69.5%). Those contracts were written for this project on a fork, not inferred by VerifyScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
-In [five other open-source TypeScript projects](case-studies/index.md), 588 of 5,500 functions verify with a contract (10.7%), from 3.6% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
+In [five other open-source TypeScript projects](case-studies/index.md), 605 of 5,500 functions verify with a contract (11.0%), ranging from 3.7% in PixiJS to 37.5% in date-fns.
 
 ## How slow is it?
 

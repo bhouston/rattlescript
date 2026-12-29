@@ -1,6 +1,6 @@
 # Three.js verification with VerifyScript
 
-VerifyScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
+VerifyScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/adad9d3893e75d645dc6fc202a828b9c26e7c83b) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
 
 ## Summary
 
@@ -178,6 +178,10 @@ The corrections of the first two rows are [merged into Three.js](https://github.
 | `RectAreaLight.power`                                                                            | With an intensity or a width of 1e308 the getter gives infinity and the setter stores 0.            | Fixed |
 | `cubicBezierSlope`, an internal helper                                                           | Control points near ±1e308 give NaN at an endpoint. We do not know a public call that reaches this. | Fixed |
 
+### Ellipse sampling can loop forever
+
+The [original loop](https://github.com/mrdoob/three.js/blob/66e8c9b1d96946332886b8d14f13aff911b8efc1/src/extras/curves/EllipseCurve.js) adds or subtracts one turn at a time. With start angle 0 and end angle `1e20` or `-1e20`, the update rounds back to its input. A child process running `getPoint(0.5)` timed out for each sign. The [fork correction](https://github.com/bhouston/three.js/pull/443) bounds the work and tests the distinction between a zero sweep and complete turns. After that change, 13 turns produced a tiny positive remainder. The [follow-up](https://github.com/bhouston/three.js/pull/444) checks for a safe integer multiple of a full turn before reducing the angle. This is a runtime regression test. Only the line curves gained proofs in this change.
+
 ### Observations that are not bugs
 
 [Layer 31](#layer-31-has-two-numeric-representations) has a signed and an unsigned form with the same meaning. [`ImageBitmapLoader.abort`](#cancellation-during-image-decoding-118) stops a fetch but not the decoding after it, as documented. [`getVectorLength`](#gpu-buffer-layout-interleaving-and-update-ranges) did not state its units. A missing proof or an inconclusive result of the solver is not a bug either.
@@ -192,11 +196,11 @@ The maintainer of the fork decides what is proposed upstream.
 
 ## Coverage and assumptions
 
-VerifyScript verifies **881 of 3,909 eligible declarations (22.5%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 408 of 3,178 functions and methods outside math (12.8%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
+VerifyScript verifies **898 of 3,909 eligible declarations (23.0%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 425 of 3,178 functions and methods outside math (13.4%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 
-- **Contracts written for this project in a fork, not inferred.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines. A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
+- **Contracts written for this project in a fork, not inferred.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines. A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
 - **Isolated, float64 checking.** Checks run in isolated mode under binary64 arithmetic. The model assumes stable object references and data fields, static dispatch, and no proxies or arbitrary callbacks. Getters that return an expression over fields are expanded; other getters are rejected. Sine, cosine, tangent, acos and atan2 are abstract functions; square root is assumed correctly rounded. Constructors are excluded and not checked. Matrix proofs assume ordinary dense numeric arrays, and buffer proofs assume stable Float64Array storage. Many proofs also require distinct destination objects or a state-preserving change callback. See [Verification model and remaining gaps](#verification-model-and-remaining-gaps).
 
 ## Declaration coverage and blocker tracking
