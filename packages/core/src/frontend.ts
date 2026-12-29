@@ -16,6 +16,7 @@ import {
   packageRecord,
   pairShape,
   patternInputs,
+  parameterKey,
   patternShape,
   reading,
   readableField,
@@ -1632,7 +1633,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   for (const [i, parameter] of declaration.parameters.entries())
     if (isDestructured(parameter)) {
-      const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
+      const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
@@ -2425,13 +2426,13 @@ export function lower(
               );
             for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
               if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
-            records.push({ name: name.getText(), sort: shape });
-            // Two empty patterns bind nothing, but calls find the fields by the text.
-            for (const text of [name.getText(), ...boundNames(name).map((id) => id.text)]) {
+            const key = parameterKey(param);
+            records.push({ name: key, sort: shape });
+            for (const text of [key, ...boundNames(name).map((id) => id.text)]) {
               if (taken.has(text)) fail(param, 'Duplicate parameter');
               taken.add(text);
             }
-            params.push(...patternInputs(name, shape));
+            params.push(...patternInputs(name, shape, key));
             continue;
           }
           const id = parameterName(param, true).text;

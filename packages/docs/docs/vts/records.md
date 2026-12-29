@@ -401,7 +401,7 @@ export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; s
 }
 ```
 
-- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`. Empty patterns can repeat. Each argument must meet its own type, including the fields a package function leaves out of the pattern.
 - A field with a constant default can be left out, or be optional in the type. The default replaces `undefined`, but not `null`. Without a default, an optional field can be `undefined`. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
 - Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
 - A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.

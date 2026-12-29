@@ -35,7 +35,7 @@ import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type 
 import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { isAccess } from './module-writes.js';
-import { bindings, presentType, whenThere } from './records.js';
+import { bindings, parameterKey, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
@@ -466,7 +466,7 @@ export class Lowering {
     this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
-      const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
+      const { name } = this.declaration.parameters.find((p) => parameterKey(p) === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
       for (const [id, { sort, nil, array }] of bound)

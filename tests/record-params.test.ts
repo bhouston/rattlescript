@@ -288,3 +288,18 @@ export function bad(): number { return g(outside()); }`),
   expect(report.verified).not.toContain('bad');
   expect(report.diagnostics.map((d) => d.message).join(' ')).toMatch(/precondition/i);
 });
+
+test('two empty parameter patterns keep their own field types and evaluate both arguments', async () => {
+  const source = `export function zero({}: {a: bigint}, {}: {a: boolean}): bigint
+    ensures result === 0n;
+    {return 0n;}
+    export function run(n: bigint): bigint
+    ensures result === 0n;
+    {return zero({a: n}, {a: true});}`;
+  const report = await verify([save(source)]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['zero', 'run']);
+  expect((await verify([save(source.replace('a: true', 'a: 1n / n === 1n'))])).diagnostics[0]?.message).toContain(
+    'Division by zero',
+  );
+});
