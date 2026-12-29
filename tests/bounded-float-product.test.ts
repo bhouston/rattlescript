@@ -266,7 +266,8 @@ export function count(n: int, all: boolean): number {
 
 test('an index from such a call reads the same element', async () => {
   const report = (requires: string, value: string) =>
-    check(`/** @trusted
+    check(
+      `/** @trusted
  * @ensures Number.isInteger(result)
  * @ensures implies(Number.isSafeInteger(x), Number.isSafeInteger(result) && result === x) */
 function toInteger(x: number): number { return Math.trunc(x); }
@@ -276,7 +277,9 @@ function toInteger(x: number): number { return Math.trunc(x); }
 export function takeRight(xs: readonly number[], n?: int): readonly number[] {
   ${value}
   return xs.slice(from < 0 ? 0 : from);
-}`);
+}`,
+      300_000,
+    );
   const small = '@requires n === undefined || n >= xs.length - 9007199254740991';
   for (const value of [
     'const from: int = xs.length - (n === undefined ? 1 : toInteger(n));',
@@ -287,7 +290,10 @@ export function takeRight(xs: readonly number[], n?: int): readonly number[] {
     expect(verified).toEqual(['takeRight']);
     // The difference can pass 2^53, and then it is rounded.
     expect((await report('', value)).verified).toEqual([]);
-    expect((await report(small.replace('991', '992'), value)).verified).toEqual([]);
+    const boundary = await report(small.replace('991', '992'), value);
+    expect(boundary.verified).toEqual([]);
+    expect(boundary.diagnostics[0]?.message).toBe('Conversion to int requires a safe integer');
+    expect(boundary.diagnostics[0]?.counterexample).toBeDefined();
   }
 }, 60_000);
 
@@ -436,3 +442,43 @@ export function rest(array: readonly number[], size: number): number { return ar
   },
   60_000,
 );
+
+test('the endpoints at 2^53 are exact summands but unsafe comparison bounds', async () => {
+  const report = await check(
+    `/** @requires n >= 1
+ * @ensures result <= 0 */
+export function negative(n:int):int { return n + -9007199254740992; }
+/** @requires n >= 1
+ * @ensures result >= 0 */
+export function positive(n:int):int { return 9007199254740992 - n; }
+/** @requires n === 1
+ * @ensures result > 9007199254740992 */
+export function wrong(n:int):number { return n + 9007199254740992; }
+/** @requires n === 1
+ * @ensures result < -9007199254740992 */
+export function wrongNegative(n:int):number { return -9007199254740992 - n; }`,
+    300_000,
+  );
+  expect(report.verified).toEqual(['negative', 'positive']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('nonnegative integer sums can eventually overflow binary64', async () => {
+  const file = join(dir, 'overflow.ts');
+  // Start at 2^53. The 971st doubling reaches 2^1024, which rounds to Infinity.
+  const additions = Array.from({ length: 971 }, (_, i) => `const x${i + 1} = x${i} + x${i};`).join('\n');
+  const run = (negate: string) => {
+    writeFileSync(
+      file,
+      `/** @ensures ${negate}Number.isFinite(result) && ${negate}Number.isInteger(result) */
+export function double(): number {
+  const x0 = 4503599627370496 + 4503599627370496;
+  ${additions}
+  return x971;
+}`,
+    );
+    return verify([file], { numericMode: 'float64', queryResourceLimit: 100_000 });
+  };
+  expect((await run('!')).verified).toEqual(['double']);
+  expect((await run('')).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});

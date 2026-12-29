@@ -7,7 +7,7 @@ import type { Word } from './int32.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
- * A sum or a difference of two safe integers, or a sum of more that are not negative. If its size is at most 2^53, every
+ * A sum or a difference of two integers of magnitude at most 2^53, or a longer nonnegative sum. If its size is at most 2^53, every
  * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
  * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
  */
@@ -88,7 +88,8 @@ export function fromWhole(whole: Omit<Whole, 'minusZero'>): FloatTerm {
 /** The `bits` of a term, also of a safe integer. */
 export function bitsOf(x: FloatTerm): number | undefined {
   if (x.bits || x.integer) return x.bits ?? 53;
-  return Number.isSafeInteger(constant(x.z)) ? 53 : undefined;
+  const value = constant(x.z);
+  return value !== undefined && Number.isInteger(value) && Math.abs(value) <= 2 ** 53 ? 53 : undefined;
 }
 
 /**
@@ -102,7 +103,7 @@ export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | und
   return bits <= 1000 ? bits : undefined;
 }
 
-/** A safe integer as a sum of one part. */
+/** An exact integer of magnitude at most 2^53 as a sum of one part. */
 export function part(z: Arith): Sum {
   const { ctx } = z;
   const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
@@ -458,10 +459,11 @@ export function classify(method: string, term: FloatTerm): Bool {
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
   if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
     return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
-  if (term.sum) {
-    // The rounded sum is a whole number, and a safe one exactly where the sum is.
+  if (term.sum && method === 'isSafeInteger') {
+    // A rounded sum is safe exactly where the mathematical sum is.
+    // For finiteness, use the bit bound below. A long sequence of
+    // nonnegative additions can eventually overflow to infinity.
     const { z } = term.sum;
-    if (method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
     return z.ge(Number.MIN_SAFE_INTEGER).and(z.le(Number.MAX_SAFE_INTEGER));
   }
   if (term.scaled) {
