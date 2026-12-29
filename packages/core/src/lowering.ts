@@ -390,7 +390,9 @@ export class Lowering {
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
-  /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
+  /** A let can receive another array, so its presence must be checked on every read. */
+  readonly reboundArrays = new Set<string>();
+  /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
   readonly optionalArrays = new Map<string, Nullable>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
@@ -729,6 +731,22 @@ export class Lowering {
     return !!node.questionDotToken && !this.decided.has(node);
   }
 
+  // Built-in array methods give another array if they run, so a later ?.
+  // here can skip only where the first optional access already skipped.
+  private afterArray(node: ts.AccessExpression) {
+    const call = node.expression;
+    return (
+      ts.isCallExpression(call) &&
+      ts.isOptionalChain(call) &&
+      !call.questionDotToken &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      ['filter', 'slice', 'map', 'flatMap', 'toSorted'].includes(call.expression.name.text) &&
+      this.checker.isArrayType(
+        this.checker.getNonNullableType(this.checker.getTypeAtLocation(call.expression.expression)),
+      )
+    );
+  }
+
   /** Whether `?.` can skip an expression. */
   chains(node: ts.Expression): boolean {
     let link = node;
@@ -743,7 +761,8 @@ export class Lowering {
   skipping(node: ts.Expression): { name: string; link: ts.AccessExpression } | undefined {
     if (!ts.isOptionalChain(node)) return;
     let link: ts.Expression = node;
-    while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+    while (ts.isCallExpression(link) || (isAccess(link) && (!link.questionDotToken || this.afterArray(link))))
+      link = link.expression;
     const name = isAccess(link) && this.skips(link) && this.missing(link.expression);
     return name ? { name, link: link as ts.AccessExpression } : undefined;
   }
@@ -756,11 +775,24 @@ export class Lowering {
 
   /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
   chain<T>(name: string, link: ts.Node, lower: () => T): T {
-    this.decided.add(link);
+    const decided = [link];
+    for (
+      let current = link;
+      ts.isOptionalChain(current.parent) && current.parent.expression === current;
+      current = current.parent
+    ) {
+      const next = current.parent;
+      if (ts.isCallExpression(next) && next.questionDotToken) break;
+      if (isAccess(next) && this.skips(next)) {
+        if (!this.afterArray(next)) break;
+        decided.push(next);
+      }
+    }
+    for (const node of decided) this.decided.add(node);
     try {
       return this.where(name, lower);
     } finally {
-      this.decided.delete(link);
+      for (const node of decided) this.decided.delete(node);
     }
   }
 
@@ -984,7 +1016,8 @@ export class Lowering {
     const before = this.there;
     // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
     const changes = (name: string) =>
-      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+      this.reboundArrays.has(name) ||
+      (name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name)));
     const arrays = [...this.optionalArrays.keys()].filter((name) => !changes(name));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;

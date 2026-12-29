@@ -112,7 +112,7 @@ const optionalScalar =
 
 /** The call in `xs.filter(...).length` or `xs.slice(...).length`, where the new array has no name. */
 export function counted(node: ts.Expression) {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || ts.isOptionalChain(node)) return;
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length') return;
   let call: ts.Expression = node.expression;
   while (ts.isParenthesizedExpression(call)) call = call.expression;
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
@@ -163,6 +163,27 @@ export function optionalPath(
     const path = binding && recordParams.get(binding);
     if (path?.array) lowering.reads(path.name);
     return path;
+  }
+  // An element chosen from one array can keep that array and a single selected position.
+  if (
+    stored &&
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    ts.isCallExpression(node.left) &&
+    ts.isPropertyAccessExpression(node.left.expression) &&
+    node.left.expression.name.text === 'find' &&
+    ts.isElementAccessExpression(node.right)
+  ) {
+    const a = optionalPath(lowering, node.left, scope, mode);
+    const b = a?.index && optionalPath(lowering, node.right, scope, mode);
+    if (a?.index && b?.index && isElement(a) && isElement(b) && a.name === b.name && !a.optional && !b.optional) {
+      const loc = location(node);
+      const chosen = withIndex(lowering, a, (index) => ({
+        sort: 'number',
+        expr: { kind: 'conditional', test: there(lowering, { ...a, index }, loc), yes: index, else: b.index!, loc },
+      }));
+      return { ...a, index: chosen.expr };
+    }
   }
   const map = lowering.entriesOf(node);
   if (map) return map;
@@ -404,7 +425,7 @@ export function there(lowering: Lowering, path: RecordPath, loc: Location): Expr
 }
 
 /** A boolean if a path leads to an object, and otherwise null or undefined, as the path would give. */
-function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { sort: Nullable; expr: Expr } {
+export function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { sort: Nullable; expr: Expr } {
   const { nil, optional, index } = path;
   const loc = location(node);
   const parts = nil ? sortParts(nil) : { null: false, undefined: false };

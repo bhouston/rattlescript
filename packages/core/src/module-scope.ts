@@ -323,7 +323,18 @@ export function closed(
               ts.TypeFlags.Undefined)
           );
     const type = checker.getTypeAtLocation(read);
-    return read === node ? scalar(type) : checker.isArrayType(type);
+    if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
+      return (
+        checker.isArrayType(checker.getNonNullableType(type)) &&
+        ts.isBinaryExpression(node.parent) &&
+        ts.isParameter(node.parent.parent) &&
+        node.parent.parent.initializer === node.parent &&
+        node.parent.left === node &&
+        node.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        ts.isNumericLiteral(node.parent.right)
+      );
+    return checker.isArrayType(type);
   }
   if (constantTable(node, checker, constants)) return false;
   if (

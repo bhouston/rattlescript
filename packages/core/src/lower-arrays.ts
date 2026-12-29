@@ -472,7 +472,10 @@ export function iterate(
       : method === 'filter'
         ? sort
         : undefined;
-  if (method === 'filter' && !(target && isNullable(target)) && dropsMissing(lowering, node)) {
+  if (
+    method === 'filter' &&
+    (records ? !(target && isNullable(target)) && dropsMissing(lowering, node) : isNullable(elementSort(sort)))
+  ) {
     // The callback has to keep only elements that are there.
     let kept: Expr | undefined;
     if (records) {
@@ -486,20 +489,28 @@ export function iterate(
           loc,
         );
     } else if (isNullable(elementSort(sort))) {
-      const { base } = sortParts(elementSort(sort));
-      result = arrayOf(base as Scalar);
+      const before = sortParts(elementSort(sort));
+      const after = lowering.checker.getIndexTypeOfType(lowering.checker.getTypeAtLocation(node), ts.IndexKind.Number);
+      const inferred = after ? nilOf(after) : before;
+      const requested = target && sortParts(target);
+      const next = nullable(before.base, {
+        null: before.null && (inferred.null || !!requested?.null),
+        undefined: before.undefined && (inferred.undefined || !!requested?.undefined),
+      });
+      result = arrayOf(next as Exclude<Sort, 'object'>);
       const present = narrowTo(
         { sort: elementSort(sort), expr: { kind: 'var', name: element, loc } },
-        base!,
+        next,
         keepsMissing(elementSort(sort)),
       );
-      kept = {
-        kind: 'binding',
-        name: lowering.freshCallbackBinding(),
-        value: present.expr,
-        body: { kind: 'literal', value: true, loc },
-        loc,
-      };
+      if (next !== elementSort(sort))
+        kept = {
+          kind: 'binding',
+          name: lowering.freshCallbackBinding(),
+          value: present.expr,
+          body: { kind: 'literal', value: true, loc },
+          loc,
+        };
     }
     if (kept) value = { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: value.expr, right: kept, loc } };
   }
@@ -739,7 +750,7 @@ export function withoutName(array: ts.Expression, mode: Mode): never {
 /** The length of `xs.filter(...)` or `xs.slice(...)` without a name for the new array. */
 export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const call = counted(node);
-  if (!call) return;
+  if (!call || lowering.chains(node) || lowering.chains(call)) return;
   const { expression: object, name: method } = call.expression;
   const source = receiver(lowering, object, scope, mode);
   if (!source) {
@@ -822,7 +833,8 @@ export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: t
 export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
   ts.isConditionalExpression(node) ||
   (ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      node.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
     !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
