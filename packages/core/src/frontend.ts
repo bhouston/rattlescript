@@ -1805,6 +1805,15 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
+// ArrayLike promises a numeric length, not array bounds, integer length or a value at any index.
+// Keep only its named data field. Strings satisfy ArrayLike<string> too.
+function arrayLikeShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  if (!type || !ts.isTypeReferenceNode(type) || type.typeArguments?.length !== 1) return;
+  const symbol = checker.getTypeFromTypeNode(type).getSymbol();
+  if (symbol?.name !== 'ArrayLike' || !symbol.declarations?.length || !symbol.declarations.every(builtIn)) return;
+  return [{ name: 'length', sort: policy.defaultSort }];
+}
+
 const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
@@ -2440,6 +2449,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, {
@@ -2470,6 +2480,7 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              arrayLikeShape(array, checker, numericPolicy) ??
               pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, { ...reading(keys), ...withUnions(checker, numericPolicy) }) ??
               taggedShape(type, checker, numericPolicy, true))

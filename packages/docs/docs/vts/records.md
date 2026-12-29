@@ -294,6 +294,17 @@ export function none(): bigint {
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
 - An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. A tagged union, a record that is changed, and a parameter of a package function or a field of one cannot.
 
+### Read the length of an array-like value
+
+A top-level function can read `length` on a parameter typed `ArrayLike<T>`. Its length is a number and can be negative, fractional or `NaN`. The type does not guarantee elements at any index. For indexed reads, use a readonly array parameter.
+
+```ts
+/** @ensures Object.is(result, xs.length) */
+export function size(xs: ArrayLike<number>): number {
+  return xs.length;
+}
+```
+
 ### Read a key of an index signature
 
 `Record<string, T>`, an index signature such as `{ [key: string]: T }` and `Object<string, T>` in JSDoc can be the type of a parameter or of a field. A function can read a key by its name:
