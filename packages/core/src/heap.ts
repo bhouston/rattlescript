@@ -1,12 +1,23 @@
 import { Z3_decl_kind as Op, type Arith, type BitVec, type Bool, type Context, type Expr } from 'z3-solver';
 import { isHidden } from './ir.js';
 import type { HeapField, Sort } from './ir.js';
-import { difference, reference, type Apart, type ObjectTerm, type Place, type Term, type AnyTerm } from './terms.js';
+import {
+  difference,
+  reference,
+  type Apart,
+  type ObjectTerm,
+  type Place,
+  type Term,
+  type NullableTerm,
+  type AnyTerm,
+} from './terms.js';
+
+export type FieldValue = Term | NullableTerm;
 
 /** The current value of one field in every object, or of every element of the views. Merging branches and writing a field make a new map. */
 export type FieldMap = {
   sort: 'field';
-  read: (object: Place) => Term;
+  read: (object: Place) => FieldValue;
   /** Where the object has no value, for {@link Heap.unset}. */
   unset: (object: ObjectTerm) => Bool | undefined;
 };
@@ -18,10 +29,10 @@ export type Moment = { holds: Bool; fields: ReadonlyMap<string, FieldMap> };
 /** What the entry heap needs from the execution that owns it. */
 interface Host {
   ctx: Context;
-  symbol(sort: Sort, name: string): Term;
+  symbol(sort: Sort, name: string): FieldValue;
   /** Equality that also tells NaN from numbers and -0 from +0. */
-  same(a: Term, b: Term): Bool;
-  select: (test: Bool, yes: Term, no: Term) => Term;
+  same(a: FieldValue, b: FieldValue): Bool;
+  select: (test: Bool, yes: FieldValue, no: FieldValue) => FieldValue;
   assume(fact: Bool): void;
   /** What the declared type of a field says about its entry value. */
   domain(field: HeapField, value: Term): Bool | undefined;
@@ -40,7 +51,7 @@ export class Heap {
   /** The entry value of each field. */
   readonly entry = new Map<string, FieldMap>();
   /** Entry values that the method or its contract reads, for counterexamples. */
-  readonly inputs: { name: string; value: Term }[] = [];
+  readonly inputs: { name: string; value: FieldValue }[] = [];
   /** Entry objects by the first path that leads to them. */
   readonly objects: { name: string; value: ObjectTerm }[] = [];
   readonly null: ObjectTerm;
@@ -162,7 +173,7 @@ export class Heap {
   }
 
   private start(view: ObjectTerm) {
-    return this.entry.get('#view start')!.read({ sort: 'object', z: view.z }).z as Arith;
+    return (this.entry.get('#view start')!.read({ sort: 'object', z: view.z }) as Term).z as Arith;
   }
 
   /** Where no element of one view is an element of the other. */
@@ -174,7 +185,7 @@ export class Heap {
 
   /** The length of a view, which never changes. */
   size(view: ObjectTerm) {
-    return this.entry.get('length')!.read(view).z as Arith;
+    return (this.entry.get('length')!.read(view) as Term).z as Arith;
   }
 
   /** The name of the fact that two views are {@link disjoint}. */
@@ -289,8 +300,8 @@ export class Heap {
    */
   arbitrary(field: HeapField, shown?: [string, AnyTerm][], before?: FieldMap): FieldMap {
     const { host } = this;
-    const seen: { object: Place; value: Term }[] = [];
-    const read = (object: Place): Term => {
+    const seen: { object: Place; value: FieldValue }[] = [];
+    const read = (object: Place): FieldValue => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
       // Each arm tells when an object in its field can come to exist. A read of null is an error of its own.
@@ -326,11 +337,12 @@ export class Heap {
         if (shown) shown.push([name + ' (iteration start)', value]);
         else this.inputs.push({ name, value });
       }
-      const domain = host.domain(field, value);
+      const domain = value.sort !== 'nullable' && host.domain(field, value);
       if (domain) host.assume(domain);
       // A map with a key has an entry.
       const size = !shown && field.keys && value.sort === 'boolean' && this.entry.get('#map size');
-      if (size) host.assume((value.z as Bool).implies((size.read({ sort: 'object', z: object.z }).z as Arith).ge(1)));
+      if (size && value.sort === 'boolean')
+        host.assume(value.z.implies(((size.read({ sort: 'object', z: object.z }) as Term).z as Arith).ge(1)));
       return value;
     };
     return { sort: 'field', read, unset: before?.unset ?? ((object) => this.among(object, this.made)) };
@@ -350,7 +362,7 @@ export class Heap {
     };
   }
 
-  write(map: FieldMap, object: Place, value: Term): FieldMap {
+  write(map: FieldMap, object: Place, value: FieldValue): FieldMap {
     const read = this.memo((other) =>
       this.same(other, object)
         ? value

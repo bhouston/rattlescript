@@ -16,7 +16,7 @@ import { smtSort, type Coll } from './collections.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
-import type { Heap } from './heap.js';
+import type { FieldValue, Heap } from './heap.js';
 import {
   arrayName,
   elementName,
@@ -235,6 +235,8 @@ export interface Problem {
   args: (AnyTerm | Coll)[];
   /** The objects of a method at entry. */
   heap?: Heap;
+  /** Index of the first synthetic alias flag, after real input fields such as alias.x. */
+  firstAlias?: number;
   /** What the type alone says about each parameter. */
   domains: Bool[];
   /** A query may rely on every assumption before it. */
@@ -275,8 +277,8 @@ export interface Problem {
 
 // Entry values and possible aliases take part in models like parameters.
 function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
-  const shown: [name: string, term: Term][] = [
-    ...inputs.map(({ name, value }): [string, Term] => [name, value]),
+  const shown: [name: string, term: FieldValue][] = [
+    ...inputs.map(({ name, value }): [string, FieldValue] => [name, value]),
     ...objects.flatMap((a, i) =>
       objects.slice(i + 1).map((b): [string, Term] => [`alias.${a.name}.${b.name}`, bool(a.value.z.eq(b.value.z))]),
     ),
@@ -284,7 +286,17 @@ function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
   const { fn, args } = problem;
   return {
     ...problem,
-    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort: sort as Sort }))] },
+    firstAlias: fn.params.length + inputs.length,
+    fn: {
+      ...fn,
+      params: [
+        ...fn.params,
+        ...shown.map(([name, value]) => ({
+          name,
+          sort: value.sort === 'nullable' ? value.type : (value.sort as Sort),
+        })),
+      ],
+    },
     args: [...args, ...shown.map(([, term]) => term)],
   };
 }
@@ -816,13 +828,13 @@ export class Answering {
           const describe = (model: Model) => {
             const complete = new Map<string, readonly string[]>();
             // Objects are different unless a line says otherwise.
-            const distinct = (name: string, i: number) =>
-              !!problem.heap &&
-              name.startsWith('alias.') &&
+            const distinct = (i: number) =>
+              problem.firstAlias !== undefined &&
+              i >= problem.firstAlias &&
               !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
             const counterexample = Object.fromEntries(
               fn.params.flatMap(({ name, sort, range, set }, i) =>
-                sort === 'object' || (range && range.min === range.max) || distinct(name, i)
+                sort === 'object' || (range && range.min === range.max) || distinct(i)
                   ? []
                   : [
                       [

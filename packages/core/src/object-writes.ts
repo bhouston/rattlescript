@@ -6,7 +6,7 @@
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
 import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from './ir.js';
-import { declaredName, elementSort, isArray, isCollection, sortParts } from './ir.js';
+import { declaredName, elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
 import {
   convert,
   declaredFunction,
@@ -158,6 +158,26 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
   }
   known.set(key, found);
   return found;
+}
+
+/** A structural subtype can omit the declaration of an optional field, hiding a getter or
+ * a value of a different type. Check the original shape, even through a const alias. */
+function checkFields(at: ts.Node, given: Shape, wanted: Shape) {
+  for (const field of wanted) {
+    const found = given.find(({ name }) => name === field.name);
+    if (!found) fail(at, 'Declare the field ' + field.name + ' in the type of this object, even when it is optional');
+    if (typeof field.sort !== 'string' && typeof found.sort !== 'string') checkFields(at, found.sort, field.sort);
+  }
+}
+
+/** Replacing a nested object through one alias must preserve the optional data fields
+ * the other aliases expect to read. */
+function optionalPaths(shape: Shape): string[] {
+  return shape
+    .flatMap(({ name, optional, sort }) =>
+      typeof sort === 'string' ? (optional ? [name] : []) : optionalPaths(sort).map((path) => name + '.' + path),
+    )
+    .sort();
 }
 
 const scalars = new Set<Sort>(['number', 'float64', 'bigint', 'boolean', 'string']);
@@ -317,7 +337,7 @@ export class ObjectWrites {
   private checkShared(at: ts.Node, shape: Shape) {
     for (const { name, sort, refinement } of shape) {
       if (typeof sort !== 'string') this.checkShared(at, sort);
-      else if (refinement || sort === 'number' || sort === 'float32')
+      else if (refinement || sortParts(sort).base === 'number' || sortParts(sort).base === 'float32')
         fail(at, `Other code can store any number in ${name} during an await. Use a number field without a refinement`);
     }
   }
@@ -338,21 +358,31 @@ export class ObjectWrites {
   private oneType(at: ts.Node, shape: Shape) {
     for (const { name, sort, ...rest } of shape) {
       const nested = typeof sort === 'string' ? undefined : sort;
-      const type = { sort: nested ? 'object' : (sort as Sort), ...rest };
+      const type = {
+        sort: nested ? 'object' : (sort as Sort),
+        ...rest,
+        ...(nested && { optionalPaths: optionalPaths(nested) }),
+      };
       const text = (of: typeof type) =>
         (of.sort === 'object'
           ? 'an object'
           : (of.refinement ?? { number: 'int', float64: 'number' }[of.sort as string] ?? of.sort)) +
-        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement')
+        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement' && key !== 'optionalPaths')
           ? ' in an optional field or a union'
           : '');
       const declared = this.declared.get(name);
       if (!declared) this.declared.set(name, type);
-      else if (JSON.stringify(declared) !== JSON.stringify(type))
+      else if (JSON.stringify(declared) !== JSON.stringify(type)) {
+        if (type.sort === 'object' && declared.sort === 'object')
+          fail(
+            at,
+            `The field ${name} can be replaced through another alias. Declare the same optional fields in both objects`,
+          );
         fail(
           at,
           `The field ${name} is ${text(type)} here and ${text(declared)} in another object that can change. Two such objects can be the same one, so give the fields one type or different names`,
         );
+      }
       if (nested) this.oneType(at, nested);
     }
   }
@@ -373,14 +403,16 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
-    if (found.nil || found.optional || found.indexed || found.tag || found.when || found.cases)
+    if (found.nil || found.indexed || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
       );
     const nested = typeof found.sort === 'string' ? undefined : found.sort;
     const sort = nested ? 'object' : (found.sort as Sort);
-    if (!nested && !scalars.has(sort))
+    if (isNullable(sort) && found.refinement)
+      fail(node, `A refinement on a nullable field is unsupported. Give ${key} a scalar type without a refinement`);
+    if (!nested && !scalars.has(sortParts(sort).base!))
       fail(node, `The field ${key} is unsupported in an object that can change. Its type must be ${fieldTypes}`);
     // An array has a length that a write changes together with its elements.
     if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
@@ -502,7 +534,10 @@ export class ObjectWrites {
               arg,
               `${declaredName(source)} can change this object, or another function changes an object that it reads. Pass an object parameter, a const for one or an object in a field of one`,
             );
-          return object(lowering, arg, scope, mode).value.expr;
+          const supplied = object(lowering, arg, scope, mode);
+          const wanted = (target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined)?.shape;
+          if (wanted) checkFields(arg, supplied.shape, wanted);
+          return supplied.value.expr;
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
         if (isArray(sort)) {
@@ -539,7 +574,8 @@ export class ObjectWrites {
       const before: Stmt[] = [{ kind: 'const', name: '#owner' + id, expr: owner.expr, loc }];
       let operand: Typed | undefined;
       if (waitsToStore(update)) {
-        if (field.shape) return fail(update, 'Await a scalar value before assigning the field');
+        if (field.shape || (isNullable(field.sort) && update.operatorToken.kind !== ts.SyntaxKind.EqualsToken))
+          return fail(update, 'Await a scalar value before assigning the field');
         // A nested path can point to a new object after suspension. Keep its original
         // owner, and for += etc. read the old value before the call on the right starts.
         if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) {
@@ -557,8 +593,11 @@ export class ObjectWrites {
       }
       let stored: Typed;
       if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-        if (field.shape) stored = object(lowering, update.right, scope, {}).value;
-        else stored = { sort: field.sort, expr: lowering.expected(update.right, scope, {}, field.sort) };
+        if (field.shape) {
+          const supplied = object(lowering, update.right, scope, {});
+          checkFields(update.right, supplied.shape, field.shape);
+          stored = supplied.value;
+        } else stored = { sort: field.sort, expr: lowering.expected(update.right, scope, {}, field.sort) };
       } else {
         if (field.shape) fail(update, 'Expected a number, bigint or string');
         // Exactly the lowering of `a.x = a.x op e`, so every obligation of the long form applies.
@@ -568,7 +607,7 @@ export class ObjectWrites {
         if (!op) return fail(update, 'Unsupported assignment to a field');
         const { float64, mixed } = lowering;
         const one: Typed =
-          field.sort === 'bigint'
+          sortParts(field.sort).base === 'bigint'
             ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
             : {
                 sort: float64 && !mixed ? 'float64' : 'number',
@@ -580,7 +619,7 @@ export class ObjectWrites {
           loc,
           op,
           target,
-          operand ?? read(lowering, target, scope, {}),
+          operand ?? lowering.expression(target, scope, {}),
           right,
           assignment ? lowering.expression(right, scope, {}) : one,
           float64,
@@ -621,8 +660,16 @@ export class ObjectWrites {
         if (
           (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
           refers(lowering, node.expression, scope)
-        )
+        ) {
+          // The length of a string field is a scalar operation, not a nested heap read.
+          if (
+            ts.isPropertyAccessExpression(node) &&
+            node.name.text === 'length' &&
+            checker.getNonNullableType(checker.getTypeAtLocation(node.expression)).flags & ts.TypeFlags.StringLike
+          )
+            return;
           return read(lowering, node, scope, mode);
+        }
       },
       statement: (lowering, node, scope) => {
         if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.Const))
