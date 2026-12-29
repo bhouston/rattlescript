@@ -1,7 +1,7 @@
 import { rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
-import { withUpdates } from './lower-updates.js';
+import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
@@ -635,7 +635,8 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
-  if (updated) return updated;
+  // The variable can also hold null or undefined, and an assignment has the type of the value alone.
+  if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
@@ -1278,7 +1279,9 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
-  ...withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ...withUpdates(lowering, node, scope, () =>
+    withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ),
   ...afterStatement(lowering, node),
 ];
 

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { commaUnsupported } from './unsupported-styles.js';
+import { assignmentUnsupported, commaUnsupported } from './unsupported-styles.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
@@ -218,6 +218,7 @@ export function scalar(
         'The operator in is supported only for a lookup table. For another object, compare its tag, or an optional field with undefined',
       );
     if (node.operatorToken.kind === ts.SyntaxKind.CommaToken) fail(node, commaUnsupported);
+    if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) fail(node.operatorToken, assignmentUnsupported);
     if (!op) fail(node.operatorToken, `Unsupported binary operator ${node.operatorToken.getText()}`);
     return binary(
       node,

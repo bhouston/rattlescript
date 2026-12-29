@@ -90,6 +90,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](supported/statements.md#values-as-conditions).                                                                            |
 | `for`, `for...of`, `while`          | Partial     | Some need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                               |
 | `++` and `--`                       | Partial     | As statements, and as values in [two places](supported/statements.md)                                                                                     |
+| `x = v` as a value                  | Partial     | [Where the statement always runs it](supported/statements.md#assignments-as-values)                                                                       |
 | `break`, `continue`                 | Supported   | [Labels](supported/older-javascript.md#labels-and-the-comma-operator) are rejected.                                                                       |
 | `for...in`                          | Unsupported | [On purpose](supported/older-javascript.md#for-in). Use `for...of` over [`Object.keys(o)`](vts/records.md#visit-the-keys-of-an-object) or an array.       |
 | `switch`                            | Supported   | [Cases need constants](supported/statements.md#switch).                                                                                                   |

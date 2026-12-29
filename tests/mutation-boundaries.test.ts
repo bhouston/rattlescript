@@ -41,7 +41,7 @@ test.each([
 test.each([
   ['this.x=identity(n);', 'Expected a parameter with a supported JSDoc type'],
   ['this.x=n[0];', 'Expected a readonly array parameter'],
-  ['this.x=(n=1);', 'Unsupported binary operator ='],
+  ['this.x=n+(n=1);', expect.stringContaining('Unsupported binary operator =')],
   ['this.x=new n();', 'Field x holds new n(), which is not a number. Declare its type'],
   ['this.x=new Point();', 'Field x holds new Point(), which is not a number. Declare its type'],
   ['let n;', 'Expected valid declarations'],
