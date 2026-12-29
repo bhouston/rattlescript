@@ -1570,3 +1570,23 @@ test('an isolated check has no functions inside functions', async () => {
   expect(statements.verified).toEqual([]);
   expect(statements.messages).toContain('checked with --isolated is unsupported');
 });
+
+test('a passed function can compose exact Math operations on scalars', async () => {
+  const source = (claim: string, body: string) => `/** @pure g
+ * @ensures Object.is(result, g(x)) */
+export function use(g: (n: number) => number, x: number): number { return g(x); }
+/** @ensures ${claim} */
+export function f(): number { return use((n) => ${body}, -7); }`;
+  const body = 'Math.min(10, Math.max(Math.abs(n), Math.sign(n)))';
+  const right = source('result === 7', body);
+  expect(await check(right)).toMatchObject({ verified: ['use', 'f'], messages: '' });
+  const wrong = source('result === 6', body);
+  expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(run(wrong).f()).toBe(7);
+  for (const invalid of ['Math.abs(Math.random())', 'Math.min(0, n = 1)']) {
+    expect((await check(source('true', invalid))).verified).not.toContain('f');
+  }
+  expect(
+    (await check('const Math = { abs(n: number) { return n; } };\n' + source('result === 7', 'Math.abs(n)'))).verified,
+  ).not.toContain('f');
+});
