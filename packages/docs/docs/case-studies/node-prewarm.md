@@ -53,4 +53,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The formatting contracts cover units and suffixes. Exact decimal digits depend on [`toFixed` rounding](https://github.com/bhouston/verifyscript/issues/1202).
+The formatting contracts check units and suffixes. VerifyScript checks the precision passed to `toFixed` and knows the string is nonempty. The [exact decimal digits](https://github.com/bhouston/verifyscript/issues/1395) remain unspecified.

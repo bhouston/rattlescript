@@ -73,4 +73,4 @@ npm run verify
 
 ## Limits to further coverage
 
-The study covers helpers and selectors. Functions that return JSX account for many of the [remaining components](https://github.com/bhouston/verifyscript/issues/813).
+The study covers helpers and selectors. VerifyScript can check functions in TSX files, but it rejects [JSX inside a function with a contract](https://github.com/bhouston/verifyscript/issues/1396).
