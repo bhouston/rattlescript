@@ -4,6 +4,7 @@ import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
+import { guardedPrimitive } from './lower-unknown.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { integer } from './lower-strings.js';
@@ -70,7 +71,10 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   const { sort, expr } = value;
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
   if (sort === 'unknown' && method === 'Number')
-    return { sort: 'float64', expr: convertAny(expr, 'float64', !!value.kinds) };
+    return {
+      sort: 'float64',
+      expr: convertAny(expr, 'float64', !!value.kinds || guardedPrimitive(arg!, lowering.checker)),
+    };
   // The text decides the number, and the engine knows only that it is one. Nothing else runs.
   if (sort === 'string' && method === 'Number')
     return { sort: 'float64', expr: { kind: 'coerce', loc: location(node), to: 'float64', operand: expr, text: true } };

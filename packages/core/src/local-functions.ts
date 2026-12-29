@@ -3,10 +3,12 @@ import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
+import { changedParameter } from './field-types.js';
+import { integerDomain } from './numeric-refinement.js';
+import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
-import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
+import { byPlace, declaredName, isArray, isCollection, isGeneric, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
@@ -755,6 +757,51 @@ function refuseNarrow(
 }
 
 /**
+ * A generic callback can receive any source of T. Only direct scalar arguments
+ * with a known integer range qualify here. Another callback returning T, an
+ * array, a default or an overload could introduce a value outside that range.
+ */
+function genericRange(
+  lowering: Lowering,
+  arg: ts.Expression,
+  target: Signature,
+  parameter: ts.ParameterDeclaration,
+  at: number,
+  range: string,
+) {
+  const { checker } = lowering;
+  const call = arg.parent as ts.CallExpression;
+  const { fn, declaration } = target;
+  const generic = fn.functions?.[parameter.name.getText()]?.params[at];
+  if (
+    !isGeneric(generic) ||
+    !integerDomain(range) ||
+    target.trusted ||
+    fn.records?.length ||
+    checker.getResolvedSignature(call)?.declaration !== declaration
+  )
+    return false;
+  if (Object.values(fn.functions ?? {}).some((other) => sortParts(other.sort).base === generic)) return false;
+  let source = false;
+  for (const input of fn.params) {
+    if (isArray(input.sort) || isCollection(input.sort)) return false;
+    if (sortParts(input.sort).base !== generic) continue;
+    const i = declaration.parameters.findIndex((p) => p.name.getText() === input.name);
+    if (i < 0 || i >= call.arguments.length || input.sort !== generic || declaration.parameters[i]!.dotDotDotToken)
+      return false;
+    source = true;
+    const value = strip(call.arguments[i]!);
+    if (ts.isNumericLiteral(value) && constantFits(value, range)) continue;
+    if (!ts.isIdentifier(value)) return false;
+    const d = checker.getSymbolAtLocation(value)?.valueDeclaration;
+    if (!d || !ts.isParameter(d) || d.parent !== lowering.declaration || changedParameter(d)) return false;
+    const name = numericAnnotationName(parameterType(d, checker), checker);
+    if (!name || !typeFits(name, range)) return false;
+  }
+  return source;
+}
+
+/**
  * Reject a function that takes less than the type of the parameter that gets it allows. Its body has a value for more
  * arguments than its own types do, so nothing else would show that the callee can break them. TypeScript takes every
  * numeric type for a number.
@@ -765,6 +812,7 @@ function takesAll(
   fn: Inner,
   type: FunctionType,
   parameter: ts.ParameterDeclaration,
+  callee: Signature,
 ) {
   const { checker } = lowering;
   const target = lowering.signatureOf(strip(arg) as ts.Identifier);
@@ -793,7 +841,9 @@ function takesAll(
     const sort = type.params[i];
     if (!sort) continue;
     const { base } = sortParts(sort as Sort);
-    const wide = name === 'float64' || (name === 'int' && base === 'number');
+    const wide =
+      name === 'float64' ||
+      (base === 'number' && (name === 'int' || (!!name && genericRange(lowering, arg, callee, parameter, i, name))));
     // The word number means a safe integer in a function with @numeric int.
     const integers = !name && base === 'float64' && policy?.defaultSort === 'number';
     const own = checker.getTypeAtLocation(p);
@@ -815,6 +865,7 @@ export function functionArgument(
   type: FunctionType,
   to: ts.ParameterDeclaration,
   scope: Scope,
+  callee: Signature,
 ): FunctionArgument {
   const parameter = to.name.getText();
   const { checker, declaration, fn: caller } = lowering;
@@ -841,7 +892,7 @@ export function functionArgument(
   }
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');
   const { fn, scope: outer } = passed(lowering, arg, scope);
-  takesAll(lowering, arg, fn, type, to);
+  takesAll(lowering, arg, fn, type, to, callee);
   const body = bodyOf(fn, outer === scope ? undefined : checker);
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
