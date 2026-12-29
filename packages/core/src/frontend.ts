@@ -557,7 +557,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
-  if (own) return own;
+  // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
+  if (own) return own.expr.kind === 'field' && isNullable(own.sort) ? narrowed(lowering, node, own, mode) : own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {

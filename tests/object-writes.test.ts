@@ -450,7 +450,7 @@ const rejected: [name: string, body: string, message: string][] = [
   ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
   [
     'a write in an expression',
-    'export function f(a: Account): bigint { return (a.value = 1n); }',
+    'export function f(a: Account): bigint { return (a.value = 1n) + 1n; }',
     'statement of its own',
   ],
   ['a let for an object', 'export function f(a: Account): void { let b = a; b.value = 1n; }', 'must be const'],
@@ -461,8 +461,8 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
-  ['an optional field', 'export function f(a: { note?: bigint }): void { a.note = 1n; }', 'can be missing'],
-  ['a field that can be null', 'export function f(a: { note: bigint | null }): void { a.note = 1n; }', 'unsupported'],
+  ['an optional narrowed number', 'export function f(a: { note?: uint8 }): void { a.note = 1; }', 'unsupported'],
+  ['a nullable literal', 'export function f(a: { note: 1 | null }): void { a.note = 1; }', 'unsupported'],
   ['an array in a field', 'export function f(a: { xs: number[] }): void { a.xs = []; }', 'Record fields must be'],
   ['a field named length', 'export function f(a: { length: int }, xs: number[]): void { a.length = 0; }', 'length'],
   [
@@ -539,4 +539,175 @@ export function reset(a: Account): void { a.value = 1n; }`),
     { checkedExports: true },
   );
   expect(messages(built)).toEqual(['Checked exports cannot change an object parameter. Return the new values']);
+});
+
+test('a write preserves null and undefined as distinct field values across calls and aliases', async () => {
+  const source = `type Data = { score?: bigint; text: string | null; flag?: boolean | null | undefined };
+/** @ensures a.score === (old(a.score) ?? 0n) + 1n && a.text === null && a.flag === undefined */
+export function bump(a: Data): void {
+  if (a.score === undefined) a.score = 0n;
+  a.score++;
+  a.text = null;
+  a.flag = undefined;
+}
+/** @ensures result */
+export function right(a: Data): boolean {
+  const prev = a.score;
+  bump(a);
+  return a.score === (prev ?? 0n) + 1n && a.text === null && a.flag === undefined;
+}
+/** @ensures a.flag === null */
+export function wrong(a: Data,b: Data): void {
+  a.flag = null;
+  bump(b);
+}`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['bump', 'right']);
+  expect(report.diagnostics[0]?.counterexample).toMatchObject({ 'alias.a.b': 'true' });
+  const { right, wrong } = await load(source);
+  const data = { text: 'x' };
+  expect(right(data)).toBe(true);
+  expect(data).toEqual({ score: 1n, text: null, flag: undefined });
+  wrong(data, data);
+  expect(data).toHaveProperty('flag', undefined);
+});
+
+test('an alias can invalidate the type checker narrowing an optional field', async () => {
+  const source = `type Box = { x?: bigint | undefined };
+export function clear(box: Box): void { box.x = undefined; }
+/** @ensures true */
+export function wrong(a: Box,b: Box): bigint { if (a.x === undefined) return 0n; clear(b); return a.x; }
+/** @requires a !== b
+ * @ensures true */
+export function right(a: Box,b: Box): bigint { if (a.x === undefined) return 0n; clear(b); return a.x; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['clear', 'right']);
+  expect(messages(report).join()).toContain('can be undefined');
+  const { wrong } = await load(source);
+  const box = { x: 1n };
+  expect(wrong(box, box)).toBeUndefined();
+});
+
+test('a counterexample can name an absent field and a call can preserve negative zero', async () => {
+  const source = `type Box = { x?: number | undefined };
+/** @ensures Object.is(a.x,old(a.x)) */
+export function keep(a: Box): void { a.x = a.x; }
+/** @ensures result */
+export function wrong(alias: Box): boolean { keep(alias); return alias.x !== undefined; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['keep']);
+  expect(report.diagnostics[0]?.counterexample).toMatchObject({ 'alias.x': 'undefined' });
+  const box = { x: -0 };
+  const { keep, wrong } = await load(source);
+  keep(box);
+  expect(Object.is(box.x, -0)).toBe(true);
+  expect(wrong({})).toBe(false);
+});
+
+test.each(['fill(box);', 'const alias = box; fill(alias);', 'parent.box = box;'])(
+  'an optional data field cannot be hidden in %s',
+  async (body) => {
+    const source = `type Base = { id: string };
+type Full = { id: string; count?: bigint };
+function fill(box: Full): void { box.count = 1n; }
+/** @ensures true */
+export function unsafe(box: Base, parent: {box:Full}): void { ${body} }`;
+    const report = await verify([save(source)]);
+    expect(report.verified).not.toContain('unsafe');
+    expect(messages(report).join()).toContain('Declare the field count');
+  },
+);
+
+test('different optional children cannot be installed through an alias', async () => {
+  const source = `type Base = {id: string};
+type Full = {id: string; counter?: bigint};
+/** @ensures true */
+export function alias(a:{box:Full}, b:{box:Base}, other:Base): void {
+  b.box = other;
+  a.box.counter = 1n;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('The field box');
+});
+
+test('a nullable value may be replaced while waiting', async () => {
+  const source = `type State = {text: string | null};
+/** @ensures result */
+export async function wrong(s: State): Promise<boolean> {
+  s.text = null;
+  await null;
+  return s.text === null;
+}
+/** @ensures result */
+export async function right(s: State): Promise<boolean> {
+  await null;
+  s.text = null;
+  return s.text === null;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['right']);
+  const { right, wrong } = await load(source);
+  for (const fn of [right, wrong]) {
+    const s = { text: 'before' };
+    const pending = fn(s);
+    s.text = 'other';
+    expect(await pending).toBe(fn === right);
+  }
+});
+
+test('a guard can justify a nullable field read and a wrong length fails', async () => {
+  const source = `type A = { name: string | null; count?: bigint };
+/** @ensures a.count !== undefined && a.count >= 0n
+ * @ensures a.name !== null && a.name.length === 2 */
+export function set(a: A): void {
+  a.name = 'ok';
+  a.count = 0n;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['set'], diagnostics: [] });
+  expect(messages(await verify([save(source.replace("= 'ok'", "= 'x'"))]))).toEqual(['Postcondition failed']);
+});
+
+test('a returned field assignment evaluates its original owner and right side once', async () => {
+  const source = `type Box = {score:bigint};
+type Pair = {child:Box};
+function swap(a:Pair,other: Box): bigint {
+  a.child=other;
+  other.score++;
+  return 5n;
+}
+/** @requires a.child !== other
+ * @ensures other.score === old(other.score) + 1n
+ * @ensures old(a.child).score === result && result === 5n */
+export function update(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === a.child.score */
+export function wrong(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === old(b.score) + 1n && b.score === result */
+export function bump(b: Box):bigint { return b.score += 1n; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['swap', 'update', 'bump']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const { update, wrong, bump } = await load(source);
+  const first = { score: 0n },
+    second = { score: 0n };
+  const pair = { child: first };
+  expect(update(pair, second)).toBe(5n);
+  expect(first.score).toBe(5n);
+  expect(second.score).toBe(1n);
+  expect(bump(second)).toBe(2n);
+  expect(wrong(pair, first)).not.toBe(pair.child.score);
+});
+
+test('a returned assignment must establish both field and result refinements', async () => {
+  const source = `import type { uint8 } from '@verifyscript/core';
+export function checkResult(box: {x: number}): uint8 { return box.x = 256; }
+export function checkField(box: {y: uint8}): number { return box.y = 256; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual(['Return type invariant failed: uint8', 'Type invariant failed: uint8']);
 });

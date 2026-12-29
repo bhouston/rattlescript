@@ -165,7 +165,7 @@ import {
   values,
   type Civil,
 } from './dates.js';
-import { Heap, type FieldMap, type Moment } from './heap.js';
+import { Heap, type FieldMap, type FieldValue, type Moment } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
 import {
@@ -792,15 +792,29 @@ class Execution {
   }
 
   private createHeap(fields: HeapField[], params: number) {
+    const same = (a: Term, b: Term) => {
+      const equal = (a.z as Bool).eq(b.z as Bool);
+      return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
+    };
     return new Heap(
       {
         ctx: this.ctx,
-        symbol: (sort, name) => this.symbol(this.termSort(sort), name),
-        same: (a, b) => {
-          const equal = (a.z as Bool).eq(b.z as Bool);
-          return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
+        symbol: (sort, name) => {
+          if (!isNullable(sort)) return this.symbol(this.termSort(sort), name);
+          const { term, domain } = this.arbitrary(sort, name);
+          this.queries.push({ assume: domain });
+          return term as NullableTerm;
         },
-        select: (test, yes, no) => select<Term>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
+        same: (a, b) => {
+          if (a.sort !== 'nullable' && b.sort !== 'nullable') return same(a, b);
+          if (a.sort !== 'nullable' || b.sort !== 'nullable' || a.type !== b.type || !a.value || !b.value)
+            throw new Error('Incompatible field types');
+          return a.null
+            .eq(b.null)
+            .and(a.undefined.eq(b.undefined))
+            .and(a.null.or(a.undefined).or(same(a.value, b.value)));
+        },
+        select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
         assume: (assume) => this.queries.push({ assume }),
         domain: (field, value) => {
           const facts: Bool[] = [];
@@ -4151,7 +4165,7 @@ class Execution {
         if (!field && isHidden(stmt.field)) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
-        const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
@@ -4166,7 +4180,7 @@ class Execution {
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
-        if (map?.sort !== 'field' || value.sort !== this.termSort(field.sort))
+        if (map?.sort !== 'field' || value.sort === 'unknown' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
