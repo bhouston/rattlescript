@@ -994,11 +994,8 @@ export class Methods {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
     if (!fn?.body || fn.asteriskToken || ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric'))
       throw new Error('Expected a top-level function: ' + type.name);
-    // A hidden type error in the body would reach the method.
-    if (trustedBody(fn))
-      throw new Error(
-        `A method runs the body of a function that it calls, so it cannot call ${type.name}, which has @trusted. Take its result as a parameter`,
-      );
+    // The method links to the checked contract. Do not inspect a trusted implementation.
+    if (trustedBody(fn)) return fn;
     if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));

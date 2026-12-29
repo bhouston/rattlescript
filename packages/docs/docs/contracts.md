@@ -435,7 +435,8 @@ The function has to be a top-level function declaration with a body, or a `const
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. So is a write to an object of a module that a caller can have too, as in `items[0].id = 9` with `const items: Item[] = []`. The function can change a constant that no other code can get, such as a cache: `cache.set(key, value)` is accepted with `const cache = new Map()` if the file does not export it, pass it on or return it. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
-- A method cannot have the tag, and a method cannot call a trusted function.
+- A method can call a synchronous function declaration with `@trusted` in the same file. Supply every argument. The parameters and result must be `number`, `bigint`, `string` or `boolean`. The function must have a contract that stands on its own, without calls to other project functions. The method proves the preconditions and can use the postconditions on return. It also checks the class invariant if the call throws. The helper promises no observable writes, but the contract does not limit reads, so a method with `@reads` cannot rely on it.
+- A method itself cannot have the tag. Trusting the body would need a contract for its effects on the receiver, including what happens on a throw.
 
 #### Pass a named function
 

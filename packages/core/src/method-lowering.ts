@@ -16,7 +16,7 @@ import {
   primitive,
   type Policy,
 } from './declared-sorts.js';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBody } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -134,6 +134,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
+  /** Calls that link to a top-level trusted declaration after the ordinary functions have been lowered. */
+  trustedHelpers?: { name: string; params: Sort[]; sort: Sort; loc: Location }[];
   /** The method and all code that it runs: methods, constructors, getters and helper functions. */
   callees: ts.Node[];
   returnsVoid: boolean;
@@ -418,6 +420,7 @@ function lowerWith(
   numbers: Numbers,
   base?: Overridable,
 ) {
+  const trustedHelpers: NonNullable<LoweredMethod['trustedHelpers']> = [];
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
@@ -2226,6 +2229,58 @@ function lowerWith(
           : ts.isIdentifier(callee)
             ? methods.helper(cls)
             : methods.method(cls, callee.name.text, true, superUser(callee, method));
+      if (ts.isFunctionDeclaration(target) && trustedBody(target)) {
+        // A trusted function promises no observable writes. Only immutable scalar arguments and
+        // results cross this boundary, so no reference to the method heap can escape through it.
+        const loc = location(node);
+        const binding = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+        if (
+          target.getSourceFile() !== source ||
+          file !== source ||
+          !binding ||
+          !ts.isFunctionDeclaration(binding) ||
+          !ts.isSourceFile(binding.parent) ||
+          binding.name?.text !== name ||
+          !ts.isCallExpression(node) ||
+          isAsync(target)
+        )
+          return fail(node, 'A method can call only a synchronous @trusted function declared in its own file');
+        const scalar = (type?: ts.TypeNode): Sort => {
+          switch (type?.kind) {
+            case ts.SyntaxKind.NumberKeyword:
+              return plainSort;
+            case ts.SyntaxKind.BigIntKeyword:
+              return 'bigint';
+            case ts.SyntaxKind.StringKeyword:
+              return 'string';
+            case ts.SyntaxKind.BooleanKeyword:
+              return 'boolean';
+            default:
+              return fail(
+                node,
+                'A @trusted function called from a method must take and return only numbers, bigints, strings or booleans',
+              );
+          }
+        };
+        if (
+          target.parameters.length !== node.arguments.length ||
+          target.parameters.some(
+            (p) => !!p.initializer || !!p.questionToken || !!p.dotDotDotToken || !ts.isIdentifier(p.name),
+          )
+        )
+          fail(
+            node,
+            'A method must pass every argument of a @trusted function without defaults or optional parameters',
+          );
+        const params = target.parameters.map((p) => scalar(ts.getJSDocType(p)));
+        const sort = scalar(returnType(target));
+        const args = node.arguments.map((arg, i) => lowering.expected(arg, scope, mode, params[i]!));
+        trustedHelpers.push({ name, params, sort, loc });
+        // The contract rules out writes but does not describe reads through shared references.
+        accesses.push({ kind: 'read', key: 'any field' });
+        own.add(callee);
+        return { sort, expr: { kind: 'call', name, args, loc } };
+      }
       if (target === root && !base) fail(node, 'Recursive method call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
       // Only its contract says what a method does that an object of a subclass can have another one for.
@@ -3139,6 +3194,7 @@ function lowerWith(
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
+    trustedHelpers,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
