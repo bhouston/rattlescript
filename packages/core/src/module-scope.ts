@@ -134,13 +134,52 @@ const scalarKeywords = new Set([
 const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
+/** String literals and earlier string constants in a module-level RegExp constructor. */
+function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (
+    !ts.isNewExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'RegExp' ||
+    !builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration) ||
+    node.typeArguments ||
+    !node.arguments ||
+    node.arguments.length > 2
+  )
+    return;
+  const literal = (e: ts.Expression) => {
+    const declaration = namedConstant(e, checker, constants);
+    if (declaration && (declaration.getSourceFile() !== node.getSourceFile() || declaration.end > node.pos)) return;
+    const value = unwrap(declaration?.initializer ?? e);
+    return ts.isStringLiteralLike(value) ? value.text : undefined;
+  };
+  const [pattern, flags] = node.arguments;
+  if (!pattern) return;
+  let source = literal(pattern);
+  if (ts.isTemplateExpression(pattern)) {
+    source = pattern.head.text;
+    for (const span of pattern.templateSpans) {
+      const part = literal(span.expression);
+      if (part === undefined) return;
+      source += part + span.literal.text;
+    }
+  }
+  const options = flags ? literal(flags) : '';
+  if (source === undefined || options === undefined) return;
+  try {
+    return ts.factory.createRegularExpressionLiteral(new RegExp(source, options).toString());
+  } catch {
+    return;
+  }
+}
+
 /** The regular expression literal that a top-level constant holds. */
 export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
   const node = unwrap(given);
   if (ts.isRegularExpressionLiteral(node)) return node;
   const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
   const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer && unwrap(d.initializer);
-  return value && ts.isRegularExpressionLiteral(value) ? value : undefined;
+  if (!value) return;
+  return ts.isRegularExpressionLiteral(value) ? value : constructedRegex(value, checker, constants);
 }
 
 const isRegex = (d: ts.Declaration): boolean =>
@@ -527,7 +566,10 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (isRegex(d)) {
+    else if (
+      isRegex(d) ||
+      (ts.isIdentifier(d.name) && d.initializer && constructedRegex(unwrap(d.initializer), checker, constants))
+    ) {
       const problem = regexProblem(d, checker);
       if (problem) unknown(d, problem);
       else constants.add(d);

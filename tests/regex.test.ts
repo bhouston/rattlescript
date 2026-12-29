@@ -426,3 +426,17 @@ test('fresh RegExp tests start at zero and respect sticky matching', async () =>
   expect(r.messages).toEqual(['Postcondition failed']);
   expect(r.verified.toSorted()).toEqual(['dig', 'sticky']);
 });
+
+test('a constant RegExp assembled from earlier literals remains subject to mutation checks', async () => {
+  const code = (extra: string, flags = '') =>
+    "const part = '[0-9]';\nconst re = new RegExp(`^${part}+$`, '" +
+    flags +
+    "');\n" +
+    extra +
+    `
+ /** @ensures result === /^[0-9]+$/.test(s) */
+ export function digits(s: string): boolean { return re.test(s); }`;
+  expect((await check(code(''))).verified).toEqual(['digits']);
+  expect((await check(code('export { re };'))).verified).toEqual([]);
+  expect((await check(code('', 'g'))).verified).toEqual([]);
+});
