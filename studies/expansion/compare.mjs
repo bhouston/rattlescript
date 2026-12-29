@@ -1,14 +1,18 @@
+import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
+
+import { checkInventory } from './inventory.mjs';
 
 const [name, directory] = process.argv.slice(2);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, args, added } = projects[name];
+const { manager, args, added, strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
-const cwd = resolve(directory);
+const cwd = realpathSync(directory);
 
 function run(command, params) {
   const child = spawnSync(command, params, { cwd, stdio: 'inherit' });
@@ -16,13 +20,18 @@ function run(command, params) {
 }
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
-else if (manager.startsWith('yarn@'))
+else if (manager?.startsWith('yarn@'))
   run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
-else run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
+else if (manager) run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
+
+for (const { source: input, output } of strip ?? []) {
+  const source = readFileSync(join(cwd, input), 'utf8');
+  writeFileSync(join(cwd, output), stripTypeScriptTypes(source));
+}
 
 mkdirSync('study-results', { recursive: true });
-function verify(label) {
-  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
+function verify(label, params = args) {
+  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 50 * 1024 * 1024,
@@ -36,20 +45,38 @@ function verify(label) {
   return report;
 }
 
-const baseline = verify('baseline');
-run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
-const report = verify('expanded');
-// Names can repeat in different modules. Preserve their multiplicity.
-const remaining = [...report.verified];
-for (const proof of [...baseline.verified, ...added]) {
-  const index = remaining.indexOf(proof);
-  if (index === -1) throw new Error('Missing proof for ' + proof);
-  remaining.splice(index, 1);
-}
-for (const diagnostic of report.diagnostics) {
-  const known =
-    name === 'pixijs' &&
-    diagnostic.message === 'Rectangle.containsRect may be replaced by code in init.ts' &&
-    baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
-  if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
+if (projects[name].proofs) {
+  checkInventory(cwd, projects[name], verify('fork'));
+  // These supplementary checks omit the return statement. Keep their
+  // results separate from the count of directly verified functions.
+  if (name === 'gl-matrix') {
+    run(process.execPath, [
+      '--permission',
+      '--allow-fs-read=src',
+      '--allow-fs-read=verification',
+      '--allow-fs-write=verification/writes.ts',
+      'verification/writes.mjs',
+    ]);
+    const writes = verify('writes', ['verification/writes.ts']);
+    deepStrictEqual(writes.diagnostics, []);
+    deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
+  }
+} else {
+  const baseline = verify('baseline');
+  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+  const report = verify('expanded');
+  // Names can repeat in different modules. Preserve their multiplicity.
+  const remaining = [...report.verified];
+  for (const proof of [...baseline.verified, ...added]) {
+    const index = remaining.indexOf(proof);
+    if (index === -1) throw new Error('Missing proof for ' + proof);
+    remaining.splice(index, 1);
+  }
+  for (const diagnostic of report.diagnostics) {
+    const known =
+      name === 'pixijs' &&
+      diagnostic.message === 'Rectangle.containsRect may be replaced by code in init.ts' &&
+      baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
+    if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
+  }
 }

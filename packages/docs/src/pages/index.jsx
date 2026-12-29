@@ -61,6 +61,8 @@ const studies = [
     '173 of 1,167',
     'Interpolation missed its endpoint, and a zoom window could fall below its minimum width.',
   ],
+  ['D3 Array', 'd3-array', '23 of 151', 'Missing observations made the median index point to the wrong value.'],
+  ['Fastify', 'fastify', '18 of 533', 'A handler saw status 200.5 while the HTTP response reported 200.'],
   ['zstdify', 'zstdify', '11 of 172', 'A request for a dictionary of at most 64 bytes could return 256.'],
 ];
 
@@ -272,7 +274,7 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We added contracts to 20 projects and verified 1,818 functions and methods. Writing the contracts exposed
+            We added contracts to 35 projects and verified 2,201 functions and methods. Writing the contracts exposed
             bugs in code that is tested and widely used.
           </p>
           <table className={styles.studies}>
@@ -295,7 +297,7 @@ export default function Home() {
               ))}
             </tbody>
           </table>
-          <Link to="/docs/case-studies">See all 20 case studies</Link>
+          <Link to="/docs/case-studies">See all 35 case studies</Link>
         </section>
 
         <section aria-labelledby="comparison">
