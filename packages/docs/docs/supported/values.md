@@ -23,6 +23,8 @@ This page lists the types that a checked function can use and shows how to handl
 | Literal unions                | Partial     | [Literal types](#literal-types)                                                                                                                      |
 | `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
 | `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter                                                                                         |
+| Functions as values           | Partial     | [Beside `undefined`, `null` or scalars](#a-function-as-a-value)                                                                                      |
+| Properties of `window`        | Partial     | [Properties that the project declares](#properties-of-a-global-object)                                                                               |
 | Generic functions             | Partial     | [Type parameters](generics.md)                                                                                                                       |
 | `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
 | Zod schemas                   | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
@@ -237,6 +239,66 @@ export function first(command: string | readonly string[] | undefined): string {
 - After `Array.isArray`, TypeScript gives the elements of a `readonly` array the type `any`. Test an element, or test the parameter with `typeof x === 'string'` instead.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object or an array parameter.
 - A checked function cannot pass an array literal or another array for such a parameter. Results, locals, fields and parameters of methods cannot have such a type.
+
+### A function as a value
+
+A parameter, result or local can be a function beside `undefined`, `null` or scalars. The function can test it with `typeof` or a comparison, pass it on and return it:
+
+```ts
+type Listener = (name: string) => void;
+
+/** @ensures result === (own ?? fallback) */
+export function pick(own: Listener | undefined, fallback: Listener | undefined): Listener | undefined {
+  return own ?? fallback;
+}
+```
+
+The proof knows that the value is a function, and whether two values are the same one. It knows nothing about a call. A result can also have the function type alone, as in `(): Listener`. A cast such as `x as Listener` proves nothing, so test a value of type `unknown` or `any` first.
+
+**Limits.**
+
+- The function cannot call such a value. A parameter that it calls needs a function type alone and [`@pure`](functions.md#function-parameters).
+- A type with properties of its own, such as `{ (): void; count: number }`, and classes are unsupported.
+
+## Properties of a global object
+
+A top-level function can read and assign the properties of `window` that the project declares, and those of a variable that it only declares, as in `declare const page: { tag?: () => void }`. The proof covers a run without the global, so test `typeof window` first. In a contract, a property reads as it is when the function returns, and `old(window.tag)` is its value when the function was called:
+
+```ts
+export {};
+declare global {
+  interface Window {
+    queue?: unknown[];
+    tag?: () => void;
+  }
+}
+
+function tag(): void {}
+
+/**
+ * @ensures typeof window === 'undefined' ? result === undefined : typeof result === 'function'
+ * @ensures typeof window === 'undefined' || old(window.tag) === undefined || result === old(window.tag)
+ */
+export function getTag(): Window['tag'] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  window.queue = window.queue || [];
+  window.tag ??= tag;
+  return window.tag;
+}
+```
+
+- **Declared types.** The proof assumes that a property has its declared type when the function starts, or is `undefined`, also where the type leaves that out. Each assignment has to prove the type. A property of type `any` or `unknown` can have every value.
+- **Assignments.** Write `window.x = v`, `||=`, `&&=` or `??=` as a statement of its own. The value can also be the name of a function of the file, or `[]`.
+
+**Limits.**
+
+- A property can hold a function, an array, a `string`, `number`, `bigint` or `boolean`, or a union of these with `null` and `undefined`. The elements of an array are unknown, and `push` on one is unsupported.
+- A property cannot have the name of another global, such as a function of a script.
+- The function can use one global, only under its own name. `self.x`, `globalThis.x`, `window?.x`, `window['x']` and `const w = window` are unsupported.
+- Other code could change the properties, so the function cannot call other functions, convert an object to a string or number, or be `async`. Checked functions cannot call it.
+- Its parameters and result are scalars, functions or values of any type. An object parameter could be the global itself.
+- The proof assumes that each property is an ordinary one, without a getter or setter, and that the global is not frozen.
+- `--checked-exports` rejects these functions.
 
 ## Values of any type
 

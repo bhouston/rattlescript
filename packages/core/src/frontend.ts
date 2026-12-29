@@ -233,6 +233,7 @@ import {
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
 import { ObjectWrites } from './object-writes.js';
+import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
@@ -2100,6 +2101,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (returnsVoid) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
+  methods?.finished?.(lowering);
   // Leave out the strings and booleans that nothing mentions. Every string input brings its length
   // limit into each query, which no linear certificate covers.
   fn.params = fn.params.filter(
@@ -2431,7 +2433,12 @@ export function lower(
       stableArrow(node, d);
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
-        if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
+        if (
+          !ts.findAncestor(node, ts.isTypeNode) &&
+          !parse &&
+          !namesType(node) &&
+          (projected || !usesPage(node, checker))
+        )
           fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
@@ -2898,13 +2905,17 @@ export function lower(
                       ? undefined
                       : list.sort
                     : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
-          const maybe = missing
-            ? (nullableSchema(array, checker, numericPolicy) ??
-              arrayLikeShape(array, checker, numericPolicy) ??
-              pairShape(array, checker, numericPolicy) ??
-              recordShape(array, checker, numericPolicy, { ...reading(keys), ...withUnions(checker, numericPolicy) }) ??
-              taggedShape(type, checker, numericPolicy, true))
-            : undefined;
+          const maybe =
+            missing && !union
+              ? (nullableSchema(array, checker, numericPolicy) ??
+                arrayLikeShape(array, checker, numericPolicy) ??
+                pairShape(array, checker, numericPolicy) ??
+                recordShape(array, checker, numericPolicy, {
+                  ...reading(keys),
+                  ...withUnions(checker, numericPolicy),
+                }) ??
+                taggedShape(type, checker, numericPolicy, true))
+              : undefined;
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
@@ -3028,7 +3039,9 @@ export function lower(
           proofOnly(node) ||
           (float64 && !numericPolicy.mixed)
         );
-        const object = plain && !hasDate(result) ? objectResult(node, checker, numericPolicy) : undefined;
+        // Nothing reads a field of a Date or a function.
+        const whole = !!scalarUnion(result, undefined, true);
+        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -3096,7 +3109,7 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
-        const first = plain && !(hasDate(result) || (fields && !missing) || arrayResult);
+        const first = plain && !(whole || (fields && !missing) || arrayResult);
         const elements = mapResult ?? (first && list ? elementsShape(list, checker, numericPolicy) : undefined);
         const recordsResult = elements
           ? { sort: elements, array: true as const }
@@ -3165,6 +3178,11 @@ export function lower(
           },
         });
         if (changing) signatures.set(name, changing);
+        const page =
+          !changing && !external && !trusted && !uncallable && !projected
+            ? pageSignature(signatures.get(name)!, checker, [...sources, ...loaded, ...elsewhere])
+            : undefined;
+        if (page) signatures.set(name, page);
         if (!external && !uncallable) for (const part of readParts(node)) checkNames(part);
       }, item);
     }

@@ -1086,7 +1086,8 @@ class Execution {
   private object(e: Expr, env: Env, path: Bool): ObjectTerm {
     const value = this.expr(e, env, path);
     if (value.sort !== 'object' || !this.heap) throw new Unsupported(e.loc, 'Expected an object');
-    this.notNull(value, 'The object can be null', e.loc, path);
+    const page = e.kind === 'var' && this.functions.some((fn) => fn.page === e.name);
+    this.notNull(value, page ? e.name + ' can be undefined' : 'The object can be null', e.loc, path);
     return value;
   }
 

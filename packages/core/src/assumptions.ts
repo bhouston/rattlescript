@@ -196,6 +196,11 @@ export function collectAssumptions(
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
+        ...(fn.page ? fn.heap! : []).map(({ name: property, sort, refinement }) => ({
+          name: `${fn.page}.${property}`,
+          sort,
+          ...(refinement && { refinement }),
+        })),
         ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
       callees: [

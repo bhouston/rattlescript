@@ -20,6 +20,7 @@ import {
 import {
   arrayName,
   collectionParts,
+  declaredName,
   elementSort,
   isArray,
   isCollection,
@@ -199,6 +200,8 @@ export interface ObjectForms {
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
+  /** A check of the lowered body. */
+  finished?(lowering: Lowering): void;
   /** What runs in place of the body, if only the contract of the method matters. */
   instead?(lowering: Lowering): Stmt[];
 }
@@ -921,6 +924,11 @@ export class Lowering {
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
+    if (signature?.fn.page && node)
+      fail(
+        node,
+        `${declaredName(signature.fn.name)} uses properties of ${signature.fn.page}, so checked code cannot call it. Pass its result as a parameter`,
+      );
     return signature;
   }
 
@@ -995,7 +1003,9 @@ export class Lowering {
     const array = arrayType(type, this.checker);
     const numericType =
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
-      (this.fn.heap ? (listedValues(type) ?? booleanOrLiterals(type)) : this.listed(type, isArray(sort)));
+      (this.fn.heap && !this.fn.page
+        ? (listedValues(type) ?? booleanOrLiterals(type))
+        : this.listed(type, isArray(sort)));
     if (numericType) {
       const expr = numericRefinement(
         numericType,
