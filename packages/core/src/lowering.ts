@@ -889,6 +889,7 @@ export class Lowering {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
     // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     return signature;
   }

@@ -321,6 +321,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'count'; array: Expr }
   // `array.join(separator)` for an array of strings.
   | { kind: 'joined'; array: Expr; separator: Expr }
+  // The row lengths of consecutive slices with a stride of at least one.
+  | { kind: 'chunks'; name: string }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
@@ -367,6 +369,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'var':
     case 'length':
     case 'array':
+    case 'chunks':
     case 'pick':
     case 'sorted':
     case 'size':
@@ -683,6 +686,7 @@ export interface FunctionType {
 }
 
 export interface Fn {
+  rows?: ArraySort;
   effectKey?: string;
   /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
   constrained?: true;

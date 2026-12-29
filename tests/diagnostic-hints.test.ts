@@ -26,8 +26,8 @@ test.each([
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
-    fn('number', 'number[][]', 'result.length === 1', 'return [[x]];'),
-    'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
+    fn('number', 'number[][]', 'result.length === 1', 'const matrix = [[x]]; return matrix;'),
+    'Return an array of rows or build it by pushing slices with a positive stride',
   ],
   [
     `export class A {\n${fn('Map<string, number>', 'number', 'result >= 0', 'return 0;').replace('export function f', 'f')}}\n`,
