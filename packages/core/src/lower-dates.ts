@@ -244,7 +244,7 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   if (node.arguments.length) fail(node, `Expected no arguments for Date.${method}`);
   if (exact) return { sort: 'float64', expr: date };
   // A temporary has ordinary UTC methods even when its time was copied from a subclass.
-  let source = receiver;
+  let source: ts.Expression = receiver;
   while (ts.isParenthesizedExpression(source)) source = source.expression;
   const utc = (own || isDateCall(source, checker)) && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
