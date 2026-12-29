@@ -31,7 +31,7 @@ import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from '
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
-import { typedParameter, widened } from './lower-arrays.js';
+import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
 import {
   armOf,
@@ -474,6 +474,25 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
 
+// A later default substitutes this argument. Never duplicate a call, a read through a
+// reference, or a computation that can run user code. Local scalar bindings cannot be
+// assigned by another argument of a supported call.
+function repeatableArgument(expr: Expr): boolean {
+  switch (expr.kind) {
+    case 'literal':
+      return true;
+    case 'var':
+      return !expr.guard;
+    case 'convert':
+    case 'unary':
+      return repeatableArgument(expr.operand);
+    case 'binary':
+      return repeatableArgument(expr.left) && repeatableArgument(expr.right);
+    default:
+      return false;
+  }
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -552,8 +571,8 @@ export function functionCall(
     const sort = target.fn.params.find((p) => p.name === presenceOf(input) || p.name === input)?.sort;
     return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
-  if (rest >= 0 && node.arguments.some(ts.isSpreadElement))
-    fail(node, 'A spread argument is unsupported in a call of a function with a rest parameter. Pass each value');
+  if (rest >= 0 && node.arguments.slice(0, rest + offset).some(ts.isSpreadElement))
+    fail(node, 'A spread cannot supply a fixed parameter. Pass each argument before the rest parameter separately');
   const given =
     node.arguments.length > rest && rest >= 0 ? inputs.length : node.arguments.length - offset - Number(generic);
   if (
@@ -724,11 +743,11 @@ export function functionCall(
     })).expr;
   };
   // The default of a parameter that the call leaves out. It can read the parameters before it. Each of them gets a
-  // name or a literal of the caller, or its own default, so that nothing is evaluated twice.
+  // repeatable expression in the caller, or its own default.
   const defaultOf = (i: number): Expr => {
     const sort = sortOf(target.fn.params.find((p) => p.name === inputs[i])!.sort) as Sort;
     const reads: [ts.Expression, Typed][] = [];
-    const valueOf = (j: number, length: boolean, at: ts.Expression): Typed => {
+    const valueOf = (j: number, at: ts.Expression): Typed => {
       const input = inputs[j]!;
       const param = target.fn.params.find((p) => p.name === input);
       const passed = passedTo(j);
@@ -741,7 +760,13 @@ export function functionCall(
       if (!param || isCollection(param.sort) || target.fn.records?.some((r) => r.name === input)) return refuse();
       if (isArray(param.sort)) {
         const name = arg && ts.isIdentifier(arg) ? lowering.irName(arg) : '';
-        if (!length || !isArray(scope.get(name))) return refuse();
+        if (!isArray(scope.get(name))) return refuse();
+        if (ts.isElementAccessExpression(at)) {
+          if (scope.get(name) !== param.sort) return refuse();
+          const index = lowering.expected(at.argumentExpression, new Map(), mode, 'number');
+          return { sort: elementSort(param.sort), expr: { kind: 'index', name, index, loc: location(at) } };
+        }
+        if (!ts.isPropertyAccessExpression(at) || at.name.text !== 'length') return refuse();
         return { sort: 'number', expr: { kind: 'length', name, loc: location(at) } };
       }
       const own = sortOf(param.sort);
@@ -752,20 +777,25 @@ export function functionCall(
           expr: convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, own, node),
         };
       const given = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
-      if (given.expr.kind !== 'literal' && (given.expr.kind !== 'var' || given.expr.guard)) return refuse();
+      if (!repeatableArgument(given.expr)) return refuse();
       return { sort: own, expr: supplied(j, arg, given, own) };
     };
     const visit = (part: ts.Node): void => {
-      const id = ts.isPropertyAccessExpression(part) ? part.expression : part;
+      const id = ts.isPropertyAccessExpression(part) || ts.isElementAccessExpression(part) ? part.expression : part;
       const declared = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
       const j = declared ? parameters.indexOf(declared as ts.ParameterDeclaration) : -1;
       if (j < 0) ts.forEachChild(part, visit);
-      else reads.push([part as ts.Expression, valueOf(j, part !== id, part as ts.Expression)]);
+      else {
+        // An index may itself read a previous parameter or the length of an array.
+        if (ts.isElementAccessExpression(part)) visit(part.argumentExpression);
+        const value = valueOf(j, part as ts.Expression);
+        reads.push([part as ts.Expression, value]);
+        lowering.updates.set(part as ts.Expression, value);
+      }
     };
-    visit(defaults[i]!);
-    if (!reads.length) return lowering.expected(defaults[i]!, new Map(), mode, sort);
-    for (const [part, value] of reads) lowering.updates.set(part, value);
     try {
+      visit(defaults[i]!);
+      if (!reads.length) return lowering.expected(defaults[i]!, new Map(), mode, sort);
       const value = lowering.expected(defaults[i]!, new Map(), mode, sort);
       const bound = (e: Expr): string[] => [...(e.kind === 'binding' ? [e.name] : []), ...children(e).flatMap(bound)];
       const known = new Set([...reads.flatMap(([, read]) => names(read.expr)), ...bound(value)]);
@@ -812,8 +842,11 @@ export function functionCall(
     }
     if (i === rest) {
       const sort = target.fn.params.find((p) => p.name === input)!.sort as ArraySort;
-      const values = node.arguments.slice(rest).map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
-      return [{ kind: 'elements', loc: location(node.arguments[rest] ?? node), sort, values }];
+      const start = rest + offset;
+      const remaining = node.arguments.slice(start);
+      if (remaining.some(ts.isSpreadElement)) return [joined(lowering, node, scope, mode, sort, start).expr];
+      const values = remaining.map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
+      return [{ kind: 'elements', loc: location(node.arguments[start] ?? node), sort, values }];
     }
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;

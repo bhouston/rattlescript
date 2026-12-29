@@ -2422,7 +2422,8 @@ class Execution {
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
-      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
+      const none =
+        x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
@@ -5274,6 +5275,8 @@ function escaping(body: Stmt[]): Stmt[] {
 // An unmatched surrogate causes URIError. A flatMap with many large chunks can
 // reach the safe integer limit of FlattenIntoArray, even after array length stops growing.
 const intrinsicCanThrow = (e: Expr): boolean =>
+  // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
+  (e.kind === 'join' && !!e.spreadArgs) ||
   (e.kind === 'string' && e.method === 'encodeURIComponent') ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
