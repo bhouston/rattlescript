@@ -22,7 +22,15 @@ import { recordShape, refuseKey } from './records.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
-import { isAsync } from './lower-await.js';
+import {
+  afterWait,
+  fulfilled,
+  isAsync,
+  promiseType,
+  refuseUnawaited,
+  resultAnnotation,
+  waitsToStore,
+} from './lower-await.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
 import { handedOver } from './read-keys.js';
@@ -196,11 +204,6 @@ export class ObjectWrites {
   signature(at: ts.Node, name: string, policy: Policy): Signature | undefined {
     const node = callable(ts.isArrowFunction(at) ? at.parent : at);
     if (!node || node !== at) return;
-    if (isAsync(node) && this.changing.has(node))
-      fail(
-        node,
-        `${declaredName(name)} changes an object, or calls a function that does. An async function can only read the objects that it gets. Return the new values instead`,
-      );
     if (this.called.has(node)) {
       try {
         this.bodies.push(this.declare(node, copyName(name), policy, true));
@@ -221,15 +224,26 @@ export class ObjectWrites {
       );
     if (proofOnly(node) || isLemma(node)) fail(node, 'A specification or lemma cannot change an object');
     const known = new Map<string, ObjectType>();
-    const params = node.parameters.map((param): Param => {
+    const async = isAsync(node);
+    const promises: NonNullable<Fn['functions']> = {};
+    const params: Param[] = [];
+    for (const param of node.parameters) {
       if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
         fail(param, 'A function that takes an object which can change supports only simple required parameters');
       const id = param.name.text;
+      const promise = promiseType(param, checker, policy);
+      if (promise) {
+        if (expanded) fail(param, 'Await a promise before passing its value to a function that changes an object');
+        promises[id] = promise;
+        continue;
+      }
       const type = checker.getTypeAtLocation(param);
       if (isObject(type, checker)) {
         const shape = this.shape(param, type, param.type ?? ts.getJSDocType(param), policy);
         known.set(id, { shape, path: id } as Reference);
-        return { name: id, sort: 'object' };
+        if (async) this.checkShared(param, shape);
+        params.push({ name: id, sort: 'object' });
+        continue;
       }
       let sort: Param['sort'];
       try {
@@ -242,13 +256,16 @@ export class ObjectWrites {
           param,
           `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, or an object. Pass the values of ${id} that the function needs`,
         );
-      return { name: id, sort };
-    });
+      if (async && isArray(sort))
+        fail(param, 'An async function that changes an object cannot also take an array. Pass the values it needs');
+      params.push({ name: id, sort });
+    }
     const signature = checker.getSignatureFromDeclaration(node);
     if (!signature) return fail(node, 'Missing function signature');
-    const result = checker.getReturnTypeOfSignature(signature);
+    const declared = checker.getReturnTypeOfSignature(signature);
+    const result = async ? (fulfilled(declared, checker) ?? fail(node, 'Write the result as Promise<T>')) : declared;
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
-    const annotation = node.type ?? ts.getJSDocReturnType(node);
+    const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
     let sort: Sort = 'boolean';
     if (!returnsVoid) {
       try {
@@ -264,6 +281,8 @@ export class ObjectWrites {
     }
     const fn: Fn = {
       heap: this.heap,
+      ...(async && { promise: true }),
+      ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
       ...(returnsVoid && { void: true }),
       lemma: false,
@@ -291,6 +310,16 @@ export class ObjectWrites {
       methods: this.forms(known),
       fn,
     };
+  }
+
+  // A fresh heap at an await satisfies the declared types. TypeScript cannot protect refinements
+  // from another writer, so never rely on them in a shared object, including nested objects.
+  private checkShared(at: ts.Node, shape: Shape) {
+    for (const { name, sort, refinement } of shape) {
+      if (typeof sort !== 'string') this.checkShared(at, sort);
+      else if (refinement || sort === 'number' || sort === 'float32')
+        fail(at, `Other code can store any number in ${name} during an await. Use a number field without a refinement`);
+    }
   }
 
   /** The fields of an object parameter. */
@@ -457,7 +486,12 @@ export class ObjectWrites {
           node,
           `Unverified callee ${declaredName(source)}. ${this.copyErrors.get(source) ?? 'Check the function on its own, or pass the values of its fields'}`,
         );
-      if (target.returnsVoid && !statement) fail(node, 'Void functions cannot be used as values');
+      if (isAsync(callee)) {
+        if (!isAsync(lowering.declaration) || lowering.started.has(node))
+          fail(node, 'Await each call that can change an object in a separate statement of an async function');
+        refuseUnawaited(lowering, node);
+      }
+      if (target.returnsVoid && !statement && !isAsync(callee)) fail(node, 'Void functions cannot be used as values');
       if (node.arguments.length !== target.fn.params.length || node.questionDotToken)
         fail(node, 'Wrong argument count');
       const args = node.arguments.map((arg, i): Expr => {
@@ -578,6 +612,29 @@ export class ObjectWrites {
               fail(initializer, 'A name for an object that can change must be const');
         if (!ts.isExpressionStatement(node)) return;
         const effect = unwrap(node.expression);
+        if (
+          ts.isBinaryExpression(effect) &&
+          ts.isAwaitExpression(unwrap(effect.right)) &&
+          !ts.isIdentifier(effect.left)
+        ) {
+          // Evaluate the right side once and forget all shared fields *before* the store. A nested
+          // path or a compound assignment would need a saved owner or operand as well.
+          if (
+            !waitsToStore(effect) ||
+            !ts.isPropertyAccessExpression(effect.left) ||
+            effect.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+            !ts.isIdentifier(effect.left.expression) ||
+            !refers(lowering, effect.left, scope)
+          )
+            return fail(effect, 'Give the awaited value a name first, then assign the field in a separate statement');
+          const loc = location(effect);
+          const name = '#awaited' + this.temporaries++;
+          const { sort, expr } = lowering.expression(effect.right, scope, {});
+          lowering.updates.set(effect.right, { sort, expr: { kind: 'var', name, loc } });
+          const stored = store(lowering, effect, scope)!;
+          lowering.updates.delete(effect.right);
+          return [{ kind: 'const', name, expr, loc }, ...afterWait(lowering, loc), ...stored];
+        }
         const stored = store(lowering, effect, scope);
         if (stored) return stored;
         const called = ts.isCallExpression(effect) && !entryOf(effect) && call(lowering, effect, scope, {}, true);
