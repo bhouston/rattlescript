@@ -560,3 +560,49 @@ export function below(x:number):boolean {return Math.sqrt(x) >= 1;}`,
   expect(report.verified).toEqual(['guarded', 'strict', 'inclusive']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
+
+test('date setters use signed and half-open bounds on fractional arguments', async () => {
+  const file = join(directory, 'components.ts');
+  const changes = [
+    ['hours', 'd.setHours(n)', '0 <= n && n < 24', 75],
+    ['minutes', 'd.setMinutes(n)', '-59 <= n && n <= 59', 75],
+    ['seconds', 'd.setSeconds(n)', '0 <= n && n <= 59', 75],
+    ['milliseconds', 'd.setMilliseconds(n)', '0 <= n && n <= 999', 75],
+    ['day', 'd.setDate(n)', '1 <= n && n <= 31', 840],
+    ['dayOfYear', 'd.setMonth(0); d.setDate(n)', '1 <= n && n <= 366', 9120],
+  ] as const;
+  writeFileSync(
+    file,
+    changes
+      .map(
+        ([name, body, range, hours]) => `/** @fresh
+ * @ensures implies(Math.abs(+x) <= 8.6e15 && ${range}, Math.abs(+result - +x) <= ${hours} * 3600000) */
+export function ${name}(x:Date, n:number):Date {
+  const d = new Date(x); ${body}; return d;
+}`,
+      )
+      .join('\n'),
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(changes.length);
+});
+
+test('a strict bound at zero can be lost when a date setter truncates', async () => {
+  const file = join(directory, 'zero.ts');
+  writeFileSync(
+    file,
+    `/** @requires n === 0.5
+ * @ensures implies(n > 0, result > 0) */
+export function wrong(n:number):number {
+  const d = new Date(0); d.setUTCSeconds(n); return +d;
+}
+/** @requires n === -0.5
+ * @ensures implies(n < 0, result < 0) */
+export function wrongNegative(n:number):number {
+  const d = new Date(0); d.setUTCSeconds(n); return +d;
+}`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
