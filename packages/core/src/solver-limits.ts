@@ -87,5 +87,5 @@ export function watch(interrupt: () => void, stop: () => void) {
 
 /** Steps taken so far in the solver's context, modulo 2 ** 32. */
 export function resourceCount(solver: Solver): number {
-  return [...solver.statistics()].find((entry) => entry.key === 'rlimit count')!.value;
+  return solver.statistics().get('rlimit count');
 }

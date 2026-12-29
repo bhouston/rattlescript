@@ -730,7 +730,7 @@ export function checkModule(
     }
   }
   if ((relative || alias) && target && !isNative(source) && implementationFile(target.fileName)) {
-    const mapping = mapped(resolve(target.fileName));
+    const mapping = mapped(resolve(target.fileName), checker);
     if (mapping) fail(node, `Ambiguous import. A bundler can replace '${path}' because ${mapping}`);
   }
   for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {

@@ -2928,6 +2928,7 @@ function excludes(type: Member, value: ts.Expression) {
  * only the variables in it.
  */
 export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.Expression) {
+  if (!misfits.length) return;
   const whole = around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
