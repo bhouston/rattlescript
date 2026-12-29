@@ -21,6 +21,10 @@ A method can store an object in a field and state which object the field holds. 
 
 The field type is never inferred, and `null`, `undefined` and nullable types are unsupported. The checker rejects a field that shares its name with an accessor or method of the class or of a base class, and a base class it cannot resolve. A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them. As with numeric fields, the assumption report lists the field as a writable own data property.
 
+A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`. A contract can check that the replacement is fresh with `@ensures this.attributes !== old(this.attributes)`. This checks identity only. Reading and writing entries by key and looping over the keys remain unsupported.
+
+The check of other stores to a field recognizes `if (Array.isArray(index)) { ... } else { this.index = index; }` for a parameter such as `Array<number> | Attribute`. The assignment must be the first statement of the `else` arm. The checker rejects reassignment of the parameter, a shadowed `Array`, or writes that could replace `Array.isArray`, including computed writes.
+
 ## Keep a Map or a Set in a field
 
 A field can hold a `Map`, `Set`, `WeakMap` or `WeakSet`. Declare its type where the constructor creates it:

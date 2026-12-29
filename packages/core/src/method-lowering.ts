@@ -2854,6 +2854,19 @@ function lowerWith(
       const [first] = places;
       for (const { key, declared } of places) if (declared.sort === 'object') replaced.add(key);
       const none = right.kind === ts.SyntaxKind.NullKeyword && places.every(({ declared }) => declared.nullable);
+      if (
+        places.length === 1 &&
+        first?.declared.type &&
+        ts.isObjectLiteralExpression(right) &&
+        !right.properties.length &&
+        ts.isBinaryExpression(right.parent) &&
+        right.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        right.parent.right === right &&
+        ts.isPropertyAccessExpression(right.parent.left) &&
+        methods.dictionary(first.declared.type)
+      ) {
+        return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
+      }
       if (!none && places.some(({ declared }) => declared.array)) {
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;

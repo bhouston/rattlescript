@@ -2118,6 +2118,71 @@ export class Methods {
     return problem;
   }
 
+  /** A direct store in the else arm of an unshadowed Array.isArray test.
+   * Only the first statement is eligible, before any user code could change the value. */
+  private nonArrayStore(value: ts.Expression, cls: ts.ClassDeclaration) {
+    const store = value.parent;
+    if (
+      !ts.isIdentifier(value) ||
+      !ts.isBinaryExpression(store) ||
+      store.right !== value ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(store.left) ||
+      store.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isExpressionStatement(store.parent)
+    )
+      return false;
+    const line = store.parent;
+    const arm = ts.isBlock(line.parent) && line.parent.statements[0] === line ? line.parent : line;
+    const test = arm.parent;
+    if (!ts.isIfStatement(test) || test.elseStatement !== arm || !ts.isCallExpression(test.expression)) return false;
+    const { expression: call, arguments: args } = test.expression;
+    if (
+      !ts.isPropertyAccessExpression(call) ||
+      call.name.text !== 'isArray' ||
+      !ts.isIdentifier(call.expression) ||
+      call.expression.text !== 'Array' ||
+      !isGlobal(call.expression) ||
+      args.length !== 1 ||
+      !ts.isIdentifier(args[0]!)
+    )
+      return false;
+    const name = bindingOf(value);
+    if (
+      !name ||
+      !ts.isParameter(name.parent) ||
+      bindingOf(args[0]!) !== name ||
+      !ts.isMethodDeclaration(name.parent.parent) ||
+      name.parent.parent.body !== test.parent ||
+      reassigned(name)
+    )
+      return false;
+    for (const file of this.filesOf(cls)) {
+      const writes = moduleWrites(file);
+      if (
+        writes.properties.has('isArray') ||
+        writes.computed.length ||
+        writes.bindings.has('Array') ||
+        writes.globals.has('Array')
+      )
+        return false;
+    }
+    return true;
+  }
+
+  /** A fresh empty object fits an explicitly declared dictionary. The model tracks only its identity. */
+  dictionary(type: ClassRef) {
+    const field = type.field;
+    if (!type.generic || globalName(type) !== 'Object' || !field?.owner) return false;
+    const node = this.fieldTypeNode(field.owner, field.key);
+    return (
+      !!node &&
+      ts.isTypeReferenceNode(node) &&
+      node.typeArguments?.length === 2 &&
+      node.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword
+    );
+  }
+
   // `members` are the types that the field may hold, if a contract or an array literal says it instead of a comment.
   private findDisagreement(
     cls: ts.ClassDeclaration,
@@ -2148,7 +2213,14 @@ export class Methods {
       // fills a plain object.
       if (!members || held !== true) continue;
       const value = placeValue(place);
-      const clash = value && this.origins(value).find((origin) => this.clashes(members, origin));
+      const clash =
+        value &&
+        this.origins(value).find((origin) => {
+          if (!this.clashes(members, origin)) return false;
+          if (!origin.types || !this.nonArrayStore(value, cls)) return true;
+          const remaining = origin.types.filter((member) => this.kindOf(member) !== 'Array');
+          return !remaining.length || this.clashes(members, { types: remaining });
+        });
       if (clash || (value && !hasContract(node) && members.every((type) => excludes(type, value))))
         return (
           `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +

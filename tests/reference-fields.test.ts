@@ -397,3 +397,79 @@ export class Raycaster {
   expect(unchecked.verified).toEqual(['Ray.set']);
   expect(unchecked.diagnostics[0]?.message).toContain('Precondition failed calling Ray.set');
 });
+
+const geometry = `class Attribute {
+  constructor() { this.id = 0; }
+}
+class Geometry {
+  constructor() {
+    /** @type {?Attribute} */
+    this.index = null;
+    /** @type {Object<string, Attribute>} */
+    this.attributes = {};
+  }
+  /** @param {Array<number>|Attribute} index */
+  setIndex(index) {
+    if (Array.isArray(index)) {
+      this.index = new Attribute();
+    } else {
+      this.index = index;
+    }
+  }
+  /** @param {Geometry} other
+    * @ensures result === this
+    * @ensures this.index === other.index */
+  copy(other) { this.index = other.index; return this; }
+}`;
+
+test('a non-array branch stores the class member of a union', async () => {
+  expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
+  for (const bad of [
+    geometry.replace('Array.isArray(index)', 'Array.isArray([])'),
+    geometry.replace('Array.isArray(index)', '!Array.isArray(index)'),
+    geometry.replace('this.index = index;', 'index = []; this.index = index;'),
+    geometry.replace('setIndex(index)', 'setIndex(index, Array)'),
+    geometry + ' Array.isArray = () => false;',
+    geometry + ' const test = "isArray"; Array[test] = () => false;',
+    geometry + ' Object.defineProperty(Array, "isArray", {value: () => false});',
+    geometry.replace('Array<number>|Attribute', 'Array<number>|Attribute|string'),
+    geometry.replace('this.index = index;', 'this.index = new Attribute(); this.index = index;'),
+    geometry.replace('new Attribute();', 'index;'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
+});
+
+test('a dictionary field can be reset to a fresh empty object', async () => {
+  const reset = geometry
+    .replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;')
+    .replace(
+      '@ensures result === this',
+      '@ensures this.attributes !== old(this.attributes)\n    * @ensures result === this',
+    );
+  expect(await check(reset)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
+  expect((await check(reset.replace('this.attributes = {}; this.index', 'this.index'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+  for (const bad of [
+    reset.replace('this.attributes = {}; this.index', 'this.attributes = { a: sideEffect() }; this.index'),
+    reset.replace('this.attributes = {}; this.index', 'this.attributes += {}; this.index'),
+    reset.replace('this.attributes = {}; this.index', 'this.attributes = {}; this.attributes.a.id = 1; this.index'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
+});
+
+test('a derived geometry sees the replacement made by its base class', async () => {
+  const source =
+    geometry.replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;') +
+    `class Derived extends Geometry {
+      /** @param {Derived} source
+       * @ensures result === this
+       * @ensures this.attributes !== old(source.attributes)
+       * @ensures this.attributes !== old(this.attributes) */
+      copy(source) { super.copy(source); return this; }
+    }`;
+  const tested = await check(source);
+  expect(tested.diagnostics).toEqual([]);
+  expect(tested.verified).toContain('Derived.copy');
+  expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
+});
