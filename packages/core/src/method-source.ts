@@ -245,7 +245,11 @@ export class MethodSources {
       ];
       return (type.isUnion() ? type.types : [type]).every(
         (member) =>
-          !!(member.flags & ts.TypeFlags.Object) && !primitives.some((t) => types.isTypeAssignableTo(t, member)),
+          !!(member.flags & ts.TypeFlags.Object) &&
+          // Ordinary arrays need their own element and alias checks, including through a nullable alias.
+          !types.isArrayType(member) &&
+          !types.isTupleType(member) &&
+          !primitives.some((t) => types.isTypeAssignableTo(t, member)),
       );
     };
     const findMisfits = () => {
