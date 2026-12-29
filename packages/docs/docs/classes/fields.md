@@ -18,9 +18,35 @@ A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a
 - A string literal differs from every other literal, so `@ensures result === 'buffer'` checks `return 'buffer'`.
 - `this.name = name` in a constructor takes its type from a required `@param {string} name` only when the constructor has simple parameters without defaults.
 - A contract cannot read an undeclared field that the class gives a string, `null`, an array or another value that is plainly not a number.
-- Unions with `null`, `string` or numbers, and indexing, are unsupported in isolated methods. Plain functions support [more string operations](../strings.md).
+- Unions of string literals with `null`, `string` or numbers, and indexing, are unsupported in isolated methods. Plain functions support [more string operations](../strings.md).
 - A default such as `order = this.order` refers to a declared string field. A numeric default may be arithmetic (`+`, `-`, `*`, `/`) over literals and numeric parameters to its left, such as `headLength = length * 0.2`.
 - A default has to fit the type of its parameter, as in `b: uint8 = a + 1`. This check assumes only the `@requires` clauses before the first one that names the parameter or a later one. So write `@requires a < 255` as a clause of its own before `@requires b > a`, and not as `@requires a < 255 && b > a`.
+
+## Combine booleans with listed strings
+
+A setting that is on, off or has a named mode can be declared as `boolean | "class_only"`, on a field, a parameter and a result:
+
+```js
+export class Settings {
+  /** @type {boolean | "class_only"} */
+  mode = false;
+
+  /**
+   * @param {boolean | "class_only"} value
+   * @returns {void}
+   * @ensures this.mode === value
+   */
+  setMode(value) {
+    this.mode = value;
+  }
+}
+```
+
+A caller must pass `true`, `false` or a listed string, and each store must be proved to be one of them. With `this.mode = !!value`, the proof fails for `value = "class_only"`, because every string except `""` is truthy.
+
+`===`, `!==`, conditions and text need no test of the type. Before you use the value as a boolean or a string, test it with `typeof this.mode === 'boolean'` or `this.mode !== 'class_only'`. A store to the field of an object that can be the same one ends what a test has shown.
+
+**Limits.** The union can list `boolean`, `true`, `false` and string literals. In a method, `null`, `undefined` and numbers cannot join it, and a parameter with such a type cannot be optional or have a default.
 
 ## Clear a cache or reset an optional field
 

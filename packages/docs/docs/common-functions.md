@@ -117,6 +117,8 @@ export function pageRange(
  * @requires low <= high
  * @ensures inRange: low <= result && result <= high
  * @ensures unchanged: implies(low <= x && x <= high, result === x)
+ * @ensures below: implies(x < low, result === low)
+ * @ensures above: implies(x > high, result === high)
  * @ensures notANumber: implies(Number.isNaN(x), result === low)
  */
 export function clamp(x, low, high) {
@@ -126,6 +128,8 @@ export function clamp(x, low, high) {
 ```
 
 **Make it fail:** remove the first line of the body, and `inRange` fails with `x = NaN`. If callers never pass NaN, you can add `@requires !Number.isNaN(x)` instead.
+
+Without `below` and `above`, any value in the range would do for an `x` outside it. [`--review`](ai-agents.md#review-the-contract) finds such gaps.
 
 ## Back off between retries
 

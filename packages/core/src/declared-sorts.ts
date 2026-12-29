@@ -10,6 +10,7 @@ import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { parameterType, resultType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
+import { isVoidZero } from './scopes.js';
 
 const written = (node: ts.Node) =>
   (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)
@@ -383,6 +384,7 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
     const literal = (side: ts.Expression) =>
       ts.isLiteralExpression(side) ||
       side.kind === ts.SyntaxKind.NullKeyword ||
+      isVoidZero(side) ||
       (ts.isIdentifier(side) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(side)!));
     if (/^[!=]==?$/.test(operator)) return !(literal(parent.left) || literal(parent.right));
   }
@@ -444,6 +446,19 @@ export function refuseFalsy(
       node,
       'TypeScript leaves false values such as NaN out of the type of this value. Declare the variable or parameter that takes it as number or string, or write a condition with ? and :',
     );
+}
+
+/**
+ * Whether TypeScript accepts a value such as '' or 0 for an object type, as for `{ length: number }`. A type without
+ * required fields gets one by way of `{}`.
+ */
+export function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
+  const object = checker.getNonNullableType(type);
+  const values = [checker.getStringType(), checker.getNumberType(), checker.getBigIntType(), checker.getFalseType()];
+  return (
+    object.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional) ||
+    values.some((value) => checker.isTypeAssignableTo(value, object))
+  );
 }
 
 export const generic = (type: ts.Type): boolean =>

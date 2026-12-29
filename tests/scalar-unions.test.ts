@@ -427,6 +427,123 @@ test('a class method cannot take one', async () => {
   expect(messages).toEqual(['Expected a parameter with a supported JSDoc type']);
 });
 
+const mode = 'boolean | "class_only"';
+/** A class with such a field and the methods, written as the lines of the comment and the code. */
+const settings = (methods: [doc: string[], code: string][], type = mode, initial = 'false') =>
+  `export class Settings {
+/** @type {${type}} */
+mode = ${initial};
+${methods.map(([doc, code]) => `/**\n${doc.map((line) => ` * ${line}\n`).join('')} */\n${code}`).join('\n')}
+}`;
+const setter = (body: string, param = mode): [string[], string] => [
+  [`@param {${param}} value`, '@returns {void}', '@ensures this.mode === value'],
+  `setMode(value) { ${body} }`,
+];
+async function isolated(text: string) {
+  const { verified, diagnostics } = await verify([fixture(text, 'js')], { isolated: true });
+  return { verified, diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+
+test('a method takes, stores and tests a boolean or a listed string', async () => {
+  const returns = (ensures: string) => ['@returns {boolean}', `@ensures ${ensures}`];
+  const source = settings([
+    setter('this.mode = value;'),
+    [[`@returns {${mode}}`, '@ensures result === this.mode'], 'get() { return this.mode; }'],
+    [returns('result === (this.mode !== false)'), 'truthy() { return !!this.mode; }'],
+    [returns("result === (this.mode === 'class_only')"), "text() { return typeof this.mode === 'string'; }"],
+    [returns("result === (this.mode === 'class_only')"), "listed() { return this.mode === 'class_only'; }"],
+    [
+      returns('result === (this.mode === true)'),
+      "only() { if (this.mode !== 'class_only') return this.mode; return false; }",
+    ],
+  ]);
+  const { verified, messages } = await isolated(source);
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['setMode', 'get', 'truthy', 'text', 'listed', 'only'].map((name) => 'Settings.' + name));
+
+  // The claims above hold in JavaScript.
+  const { Settings } = (await load(source)) as unknown as {
+    Settings: new () => Record<string, (value?: unknown) => unknown>;
+  };
+  for (const value of [true, false, 'class_only']) {
+    const object = new Settings();
+    object.setMode!(value);
+    expect([object.get!(), object.truthy!(), object.text!(), object.listed!(), object.only!()]).toEqual([
+      value,
+      value !== false,
+      value === 'class_only',
+      value === 'class_only',
+      value === true,
+    ]);
+  }
+});
+
+test.each(['!!value', 'Boolean(value)'])('a setter that stores %s loses the listed string', async (coerced) => {
+  const source = settings([setter(`this.mode = ${coerced};`)]);
+  const { verified, diagnostics } = await isolated(source);
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      line: source.split('\n').findIndex((line) => line.includes('@ensures')) + 1,
+      counterexample: { value: '"class_only"' },
+    },
+  ]);
+});
+
+test('a TypeScript class can have such a field', async () => {
+  const source = (stored: string) => `export class Settings {
+  mode: boolean | 'class_only' = false;
+  /** @ensures this.mode === value */
+  setMode(value: boolean | 'class_only'): void { this.mode = ${stored}; }
+}`;
+  expect(await check(source('value'))).toEqual({ verified: ['Settings.setMode'], messages: [] });
+  const { diagnostics } = await verify([fixture(source('!!value'))]);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { value: '"class_only"' } }]);
+});
+
+test('an empty string in such a union is falsy', async () => {
+  const claim = (ensures: string) =>
+    isolated(
+      settings([[['@returns {boolean}', `@ensures ${ensures}`], 'on() { return !!this.mode; }']], 'boolean | ""'),
+    );
+  expect((await claim('result === (this.mode === true)')).messages).toEqual([]);
+  expect((await claim('result === (this.mode !== false)')).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  // A value outside the union.
+  [setter('this.mode = value;', 'string'), /^Type invariant failed: boolean\|"class_only"/],
+  [setter("this.mode = 'other';"), /^Type invariant failed: boolean\|"class_only"/],
+  [setter('this.mode = null;'), /^Field mode is declared as .* but holds null/],
+  [
+    [['@param {string} s', '@returns {void}', '@ensures true'], 'pass(s) { this.setMode(s); }'],
+    /^Precondition failed calling Settings\.setMode/,
+  ],
+  [
+    [['@param {string} s', `@returns {${mode}}`, '@ensures true'], 'give(s) { return s; }'],
+    /boolean\|"class_only"|boolean \| "class_only"/,
+  ],
+  // A store through another reference can change what a test found.
+  [
+    [
+      ['@param {Settings} other', '@returns {boolean}', '@ensures true'],
+      "alias(other) { if (this.mode !== 'class_only') { other.mode = 'class_only'; return this.mode; } return false; }",
+    ],
+    /can be something other than boolean/,
+  ],
+  // Operations and unions that have no model.
+  [[['@returns {number}', '@ensures true'], 'twice() { return this.mode * 2; }'], /^\* is unsupported on a value/],
+  [setter('this.mode = true;', 'boolean | 1'), /^Expected a parameter with a supported JSDoc type/],
+  [setter('this.mode = true;', mode + ' | null'), /^Expected a parameter with a supported JSDoc type/],
+] as [[string[], string], RegExp][])('it rejects %j', async (method, message) => {
+  const good: [string[], string] = [setter('')[0], 'setMode(value) { this.mode = value; }'];
+  const own = method[1].startsWith('setMode');
+  const { verified, messages } = await isolated(settings(own ? [method] : [good, method]));
+  expect(verified).toEqual(own ? [] : ['Settings.setMode']);
+  expect(messages).toEqual([expect.stringMatching(message)]);
+});
+
 test('a specification tests each type that it uses', async () => {
   const source = (test: string) => `spec function small(x: string | number): boolean
 { return typeof x === 'string' ? x === 'a' : ${test}x < 5; }

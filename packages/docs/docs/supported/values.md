@@ -48,7 +48,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 }
 ```
 
-- **Tests.** Compare with `===`, `!==`, `==` or `!=`, or use `??`. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
+- **Tests.** Compare with `===`, `!==`, `==` or `!=`, or use `??`. `void 0` means `undefined`, and `void` before anything but a number is unsupported. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
 - **Optional chaining.** `s?.length`, `s?.trim().length` and other reads of a string that can be missing give `undefined` without one. `?.` also reads a [record that can be missing](../vts/records.md#pass-a-record-that-can-be-missing).
 - **Optional parameters.** A caller can omit the argument, and a default also replaces the argument `undefined`. A function whose result type includes `undefined` can end without a `return`.
 - **Locals.** Give a local that starts as `null` a type, as in `let best: int | null = null`. A local [without an initial value](statements.md#locals-without-an-initial-value) is `undefined` at first.
@@ -206,7 +206,7 @@ export function css(value: string | bigint): string {
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
 - Unsupported members are objects other than `Date`, a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
-- A function can read a class field with such a union, but the methods of the class cannot. A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
+- A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
 
 ## Values of any type
 

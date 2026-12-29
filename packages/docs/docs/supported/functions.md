@@ -13,7 +13,7 @@ This page lists which calls, parameters, overloads, arrow functions, function pa
 | Calls between checked functions  | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                                                         |
 | `async` and `await`              | Partial     | See [Async functions](async.md).                                                                                                                                                                                                                 |
 | Generators                       | Unsupported | Checked functions return one value.                                                                                                                                                                                                              |
-| Arrow functions                  | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). It can be [`async`](async.md). Also [inside a function](#functions-inside-functions). |
+| Arrow functions                  | Partial     | In a top-level `const` or [`let`](#let-arrows) of its own, with types on parameters and result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). It can be [`async`](async.md). Also [inside a function](#functions-inside-functions). |
 | Destructured parameters          | Partial     | [Object patterns](../vts/records.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                                                |
 | Parameter defaults               | Partial     | [Constant expressions](#parameter-defaults) that can read earlier parameters.                                                                                                                                                                    |
 | Overload signatures              | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                                                             |
@@ -108,7 +108,28 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 - If the result is `void`, the function cannot return a value.
 - In JavaScript, a type with `@template` and one from `@callback` are not supported.
 - A contract on the type itself is an error, also in another file.
-- `satisfies`, `let` and `.vts` files are not supported here.
+- `satisfies` and `.vts` files are not supported here.
+
+## `let` arrows
+
+A top-level `let` with an arrow function is checked like a `const` if no code can give it another value:
+
+```js
+/**
+ * @param {unknown} x
+ * @returns {boolean}
+ * @ensures result === (x === true || x === false)
+ */
+export let isBoolean = (x) => typeof x === 'boolean';
+```
+
+A file that imports `isBoolean` cannot assign to it, so only its own file counts. The function and every checked function that uses it are rejected in these cases:
+
+- Any code of the file assigns to it, also inside another function, in a pattern or as the variable of a `for` loop. A local variable with the same name does not count.
+- The file uses `eval`.
+- The file can run as a script, where other scripts can assign to it. A JavaScript file needs an `import` or `export`. A TypeScript file needs [an export that is not only a type](statements.md#variables-declared-with-var).
+
+In each case, declare it with `const`. In a `.vts` file, it has to be a `const`.
 
 ## Functions inside functions
 

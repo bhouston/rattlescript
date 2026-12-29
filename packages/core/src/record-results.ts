@@ -106,6 +106,7 @@ import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
+import { isVoidZero } from './scopes.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 
@@ -1061,7 +1062,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     return true;
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) return;
+    // An assignment used as a value has already run.
+    if (ts.isFunctionLike(node) || lowering.updates.has(node as ts.Expression)) return;
     if (isParse(node, lowering.checker)) {
       const name = hidden(lowering, 'parsed');
       const { path, made } = parsed(lowering, node, name, scope)!;
@@ -1352,7 +1354,8 @@ function staysIn(lowering: Lowering, local: ts.Symbol): boolean {
     const read = ts.isCallExpression(node) ? node.expression : node;
     if (ts.isIdentifier(node)) {
       if (!checker.isUndefinedSymbol(checker.getSymbolAtLocation(node)!)) name(checker.getSymbolAtLocation(node));
-    } else if (ts.isElementAccessExpression(node)) array(node.expression);
+    } else if (isVoidZero(node)) return;
+    else if (ts.isElementAccessExpression(node)) array(node.expression);
     else if (ts.isPropertyAccessExpression(read) && ['find', 'findLast', 'at'].includes(read.name.text))
       array(read.expression);
     else arrays.add(undefined);
@@ -1472,8 +1475,7 @@ export function returnedRecords(
   if (tag && ts.isObjectLiteralExpression(node))
     fail(tag, literalProblem(lowering.declaration, checker, lowering.policy));
   if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
-  if (result.optional && ts.isIdentifier(node) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(node)!))
-    return [noElement(result, loc)];
+  if (result.optional && isUndefined(lowering, node, scope)) return [noElement(result, loc)];
   if (result.made) {
     const own = ts.isObjectLiteralExpression(node) ? undefined : recordPath(lowering, node, scope, executable);
     if (ts.isObjectLiteralExpression(node) || (own && !own.index && !own.array))

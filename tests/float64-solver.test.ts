@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
-import { booleanContradiction, classify, floating, withinError } from '../packages/core/src/float64.js';
+import { booleanContradiction, classify, floating, withinError, zeroTest } from '../packages/core/src/float64.js';
 import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -98,5 +98,85 @@ test('x - x % 1 is the integral part of x', async () => {
     expect(await names('Number.isNaN(result) || Number.isInteger(result)', other)).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test('the test of a calculated value for zero agrees with JavaScript', async () => {
+  const ctx = await getContext();
+  const sort = ctx.Float.sort64();
+  const rm = ctx.FloatRM.RNE();
+  const val = (n: number) => (Object.is(n, -0) ? ctx.Float.zero(sort, true) : ctx.Float.val(n, sort));
+  const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, sort)) as [FP, FP];
+  const difference = x.sub(rm, y);
+  const cases: [term: FP, calculate: (x: number, y: number) => number][] = [
+    [x.add(rm, y), (a, b) => a + b],
+    [difference, (a, b) => a - b],
+    [x.mul(rm, y), (a, b) => a * b],
+    [x.mul(rm, x), (a) => a * a],
+    [x.sqrt(rm), (a) => Math.sqrt(a)],
+    [x.abs(), (a) => Math.abs(a)],
+    [difference.mul(rm, difference), (a, b) => (a - b) * (a - b)],
+    [x.mul(rm, x).add(rm, y.abs()), (a, b) => a * a + Math.abs(b)],
+    [x.mul(rm, x).add(rm, y.abs()).sqrt(rm), (a, b) => Math.sqrt(a * a + Math.abs(b))],
+    [x.sqrt(rm).add(rm, val(-0)), (a) => Math.sqrt(a) + -0],
+    [difference.sub(rm, y.abs()), (a, b) => a - b - Math.abs(b)],
+    [x.abs().sub(rm, y.sqrt(rm)), (a, b) => Math.abs(a) - Math.sqrt(b)],
+  ];
+  const positive = [
+    0,
+    Number.MIN_VALUE,
+    2 ** -1022,
+    1e-200,
+    0.1,
+    1,
+    1 + Number.EPSILON,
+    1e200,
+    Number.MAX_VALUE,
+    Infinity,
+  ];
+  const values = [...positive, ...positive.map((n) => -n), NaN];
+  const agree: Bool[] = [];
+  for (const [term, calculate] of cases) {
+    const { zero, minus } = zeroTest(term, [])!;
+    // Whether a product underflows is open. It is so for at least the value that JavaScript has.
+    const open = [...new Set((zero.sexpr() + minus.sexpr()).match(/#(?:underflow|negative)\d+/g))].map((name) =>
+      ctx.Bool.const(name),
+    );
+    for (const a of values)
+      for (const b of values) {
+        const result = calculate(a, b);
+        const same = zero.eq(ctx.Bool.val(result === 0)).and(minus.eq(ctx.Bool.val(Object.is(result, -0))));
+        const known = ctx.substitute(same, [x, val(a)], [y, val(b)]) as Bool;
+        const choices = [true, false].flatMap((first) => [true, false].map((second) => [first, second]));
+        agree.push(
+          ctx.Or(
+            ...choices.map((choice) =>
+              open.length
+                ? (ctx.substitute(
+                    known,
+                    ...open.map((flag, i): [Bool, Bool] => [flag, ctx.Bool.val(choice[i]!)]),
+                  ) as Bool)
+                : known,
+            ),
+          ),
+        );
+      }
+  }
+  expect(ctx.isTrue(await ctx.simplify(ctx.And(...agree)))).toBe(true);
+  // An operand is not calculated, and a rounding other than to nearest can give -0.
+  expect(zeroTest(x, [])).toBeUndefined();
+  expect(zeroTest(x.add(ctx.FloatRM.RTN(), y), [])).toBeUndefined();
+});
+
+test('the solver confirms the test of a sum and a difference for zero for all operands', async () => {
+  const ctx = await getContext();
+  const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, ctx.Float.sort64())) as [FP, FP];
+  const rm = ctx.FloatRM.RNE();
+  for (const term of [x.add(rm, y), x.sub(rm, y), x.abs(), x.abs().add(rm, y.abs())]) {
+    const { zero, minus } = zeroTest(term, [])!;
+    const solver = new ctx.Solver();
+    solver.add(ctx.Or(zero.neq(term.isZero()), minus.neq(term.eq(ctx.Float.zero(ctx.Float.sort64(), true)))));
+    expect(await solver.check()).toBe('unsat');
+    solver.release();
   }
 }, 120_000);

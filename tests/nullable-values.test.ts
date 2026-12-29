@@ -895,3 +895,80 @@ export function unguarded(xs: readonly int[]): int { return xs[0]; }
 `),
   ).toEqual({ verified: [], messages: [...Array(3).fill('Postcondition failed'), 'Array index out of bounds'] });
 });
+
+test('a logical OR gives a fallback for a missing or falsy array element', async () => {
+  await verifies(
+    `
+/** The English ordinals of Day.js.
+ * @param {int} n
+ * @returns {string}
+ * @requires 0 <= n && n <= 9
+ * @ensures result === (n === 1 ? "st" : "th") */
+export function suffix(n) {
+  const labels = ["th", "st"];
+  return labels[n] || labels[0];
+}`,
+    { isolated: true },
+    '.js',
+  );
+  await verifies(`
+/** @ensures result === (xs.length > 0 && xs[0] !== '' ? xs[0] : 'none') */
+export function first(xs: readonly string[]): string { return xs[0] || 'none'; }
+/** @ensures result === (i === 1 ? 2 : 9) */
+export function changed(i: number): number { const xs = [1]; xs.push(2); xs[0] = 0; return xs[i] || 9; }
+/** @ensures result !== '' */
+export function held(xs: readonly (string | null)[], i: int): string { const x = xs[i]; return x || 'none'; }
+/** @ensures result === (xs[i] || 1n) */
+export function clause(xs: readonly bigint[], i: int): bigint { return (xs[i]) || 1n; }
+/** @requires 0 <= n && n <= 99
+ * @ensures result === 'st' || result === 'th' */
+export function ordinal(n: int): string { const s = ['th', 'st']; return s[n - 20] || s[n] || s[0]; }
+/** @requires 0 <= n && n <= 99
+ * @ensures result === (n === 1 || n === 21 ? 7 : 5) */
+export function twice(n: int): number { const s = [5, 7]; return s[n - 20] || s[n] || s[0]; }
+/** @ensures result === (x !== null ? x : xs.length > 1 ? xs[1] : 5n) */
+export function chain(x: bigint | null, xs: readonly bigint[]): bigint { return x ?? xs[1] ?? 5n; }
+`);
+});
+
+test('a fallback for an array element agrees with Node', async () => {
+  const lines: string[] = [];
+  for (const table of ["['a', '']", '[0, 5]', '[0n, 7n]'])
+    for (const index of ['-1', '-0', '0.5', '1', '2', 'NaN', '-Infinity'])
+      for (const operator of ['||', '??']) {
+        const fallback = table.includes("'") ? "'none'" : table.includes('n') ? '9n' : '9';
+        // oxlint-disable-next-line no-new-func
+        const value = new Function(`return ${table}[${index}] ${operator} ${fallback}`)() as string | number | bigint;
+        const shown = typeof value === 'bigint' ? `${value}n` : typeof value === 'string' ? `'${value}'` : value;
+        const add = (name: string, test: string) =>
+          lines.push(`/** @requires ${index === 'NaN' ? 'Number.isNaN(i)' : `i === ${index}`}
+ * @ensures result ${test} ${shown} */
+export function ${name}${lines.length}(i: number) { const xs = ${table}; return xs[i] ${operator} ${fallback}; }`);
+        add('right', '===');
+        add('wrong', '!==');
+      }
+  const { verified, messages } = await check(lines.join('\n'));
+  expect(verified).toEqual(lines.flatMap((_, k) => (k % 2 ? [] : [`right${k}`])));
+  expect(messages).toEqual(Array(lines.length / 2).fill('Postcondition failed'));
+}, 300_000);
+
+test('a fallback leaves the bounds check on every other array read', async () => {
+  const report = await check(`
+/** @requires 0 <= n && n <= 9
+ * @ensures result === (n === 1 ? 'st' : 'nd') */
+export function wrong(n: int): string { const labels = ['th', 'st']; return labels[n] || labels[0]; }
+/** @requires 0 <= n && n <= 9 */
+export function second(n: int): string { const labels = ['th', 'st']; return labels[n] || labels[n + 1]; }
+export function right(xs: readonly string[], s: string): string { return s || xs[0]; }
+export function last(xs: readonly string[]): string { return xs[0] || xs[1] || xs[2]; }
+export function not(xs: readonly boolean[], b: boolean): boolean { return !(b || xs[0]); }
+export function plain(xs: readonly string[]): string { return xs[0]; }
+export function test(xs: readonly boolean[]): boolean { return xs[0] || false; }
+export function later(xs: readonly string[]): int { const x = xs[0]; const y = x || 'none'; return x.length + y.length; }
+`);
+  const bounds = 'Array index out of bounds';
+  expect(report).toEqual({
+    verified: [],
+    messages: ['Postcondition failed', bounds, bounds, bounds, bounds, bounds, bounds, 'x can be undefined'],
+  });
+});

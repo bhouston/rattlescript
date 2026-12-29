@@ -6,6 +6,7 @@ import { declarationFile } from './extensions.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { analyze } from './pipeline.js';
 import type { Options } from './verify.js';
+import { isVoidZero } from './scopes.js';
 
 /** One finding of {@link suggestContracts} about a function that has no contract. */
 export interface ContractSuggestion extends Diagnostic {
@@ -113,7 +114,11 @@ const operators = new Set([
 function simple(e: ts.Expression, params: ReadonlySet<string>): boolean {
   if (ts.isIdentifier(e)) return params.has(e.text) || ['undefined', 'NaN', 'Infinity'].includes(e.text);
   if (ts.isNumericLiteral(e) || ts.isBigIntLiteral(e) || ts.isStringLiteral(e)) return !/[@*]/.test(e.text);
-  if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind)) return true;
+  if (
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind) ||
+    isVoidZero(e)
+  )
+    return true;
   if (ts.isParenthesizedExpression(e) || ts.isTypeOfExpression(e)) return simple(e.expression, params);
   if (ts.isPrefixUnaryExpression(e))
     return (

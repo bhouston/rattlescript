@@ -125,7 +125,7 @@ export function pageCount(items, perPage) {
 }
 ```
 
-This verifies too. The contract copies the mistake, so it cannot catch it, and `--review` does not flag it. Describe what a caller can rely on: every item fits, and no page is empty.
+This verifies too. The contract copies the mistake, so it cannot catch it. `--review` marks it with `repeats the body`. Describe what a caller can rely on: every item fits, and no page is empty.
 
 ## Review the contract
 
@@ -133,7 +133,19 @@ This verifies too. The contract copies the mistake, so it cannot catch it, and `
 vsc check --isolated --review pages.js
 ```
 
-`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string, and misses many weak contracts, including the restated formula above.
+`--review` says how much each verified contract rules out:
+
+| Status                      | Meaning                                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `exact`                     | The contract allows at most one result for each permitted input. It can still state the wrong rule         |
+| `loose`                     | It allows two results for some input. The report shows the input and both results                          |
+| `no guarantee`              | There is no `@ensures`                                                                                     |
+| `inconclusive`              | The solver gave up, so the contract can be either                                                          |
+| `not supported by --review` | The review covers functions that return a number, bigint, boolean or string, write nothing and never throw |
+
+`repeats the body` is a note beside the status. For a one-line function, the formula may be the best contract.
+
+A loose contract is not wrong. "Any valid index" should allow several results. Read the example and decide whether a caller would accept both. The review also tries a few trivial replacements of the body, such as a constant or one of the parameters, and lists each one that is `allowed`. Add `--review-changes` to see which small mistakes would pass, such as `<` in place of `<=`. [Diagnostics](diagnostics.md#check-whether-a-contract-permits-another-result) has the details.
 
 For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
 
@@ -164,13 +176,15 @@ Each function below verifies, and the change described after it makes the check 
  * @requires low <= high && !Number.isNaN(x)
  * @ensures inRange: low <= result && result <= high
  * @ensures unchanged: implies(low <= x && x <= high, result === x)
+ * @ensures below: implies(x < low, result === low)
+ * @ensures above: implies(x > high, result === high)
  */
 export function clamp(x, low, high) {
   return Math.min(high, Math.max(low, x));
 }
 ```
 
-`inRange` alone would accept a function that always returns `low`. Returning `x <= low ? low : high` breaks `unchanged`. Without the NaN precondition, `inRange` fails for `x = NaN`.
+`inRange` alone would accept a function that always returns `low`. Returning `x <= low ? low : high` breaks `unchanged`. Without `below` and `above`, both `2` and `10` would satisfy the contract for `x = -3, low = 0, high = 10`. Without the NaN precondition, `inRange` fails for `x = NaN`.
 
 ### Bound a rounded amount from both sides
 

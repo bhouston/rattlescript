@@ -1,7 +1,7 @@
 import { rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
-import { withUpdates } from './lower-updates.js';
+import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
@@ -178,7 +178,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { known, typeTest, unknownLength } from './lower-unknown.js';
+import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
 import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
@@ -215,6 +215,7 @@ import {
   namedConstant,
   resolveSymbol,
   typeImport,
+  unstableArrow,
   valueSymbol,
   type CheckedFunction,
   type Constants,
@@ -437,11 +438,12 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope);
   if (ts.isBinaryExpression(parent)) {
-    if (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return parent.left === node;
-    return (
-      /^[!=]==?$/.test(parent.operatorToken.getText()) &&
-      isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope)
-    );
+    const op = parent.operatorToken.getText();
+    // Between booleans, || is a test and no fallback.
+    if (op === '||' && lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLike) return false;
+    // The right operand is itself the value, as xs[j] in `xs[i] || xs[j] || 0`.
+    if (op === '??' || op === '||') return parent.left === node || testsMissingIndex(lowering, parent, scope);
+    return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (
@@ -633,7 +635,8 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
-  if (updated) return updated;
+  // The variable can also hold null or undefined, and an assignment has the type of the value alone.
+  if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
@@ -643,7 +646,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
-  if (own) return own.expr.kind === 'field' && isNullable(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {
@@ -730,13 +733,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return value;
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
-  if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  if (use.condition && neverMissing(lowering, node, scope, true)) return always(true);
   const exists = use.condition && hasElement(lowering, node, scope, mode, true);
   if (exists) return exists;
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-    neverMissing(lowering, node.left, scope)
+    neverMissing(lowering, node.left, scope, true)
   )
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
@@ -773,7 +776,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ? (objectAnd(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
-    : undefined;
+    : asksTypeof(node)
+      ? typeTest(lowering, node, scope, mode)
+      : undefined;
   if (tested) return tested;
   const only =
     ts.isConditionalExpression(node) && !mode.inContract && !lowering.proofContext(mode) && onlyBranch(node, checker);
@@ -1274,7 +1279,9 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
-  ...withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ...withUpdates(lowering, node, scope, () =>
+    withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ),
   ...afterStatement(lowering, node),
 ];
 
@@ -2257,6 +2264,11 @@ export function lower(
     const problem = sources.includes(d.getSourceFile()) ? undefined : library?.typeProblem(d);
     if (problem) fail(d, problem);
   };
+  // A top-level `let` with an arrow function is a function only while no code gives it another value.
+  const stableArrow = (use: ts.Identifier, d: ts.Declaration | undefined) => {
+    const unstable = d && !projected && names.has(d) && !inTypeQuery(use) && unstableArrow(d, checker);
+    if (unstable) fail(use, unstable);
+  };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
   function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
@@ -2302,6 +2314,7 @@ export function lower(
       const d = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)?.valueDeclaration
         : symbol?.valueDeclaration;
+      stableArrow(node, d);
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
         if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
@@ -2348,6 +2361,7 @@ export function lower(
       return typeOf(declaration);
     }
     const name = declaration && names.get(declaration);
+    stableArrow(node, declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
@@ -2446,6 +2460,15 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
+        const unstable = !projected && unstableArrow(item, checker);
+        if (unstable) {
+          if (statesContract(node, checker)) fail((item as ts.VariableDeclaration).name, unstable);
+          // Without a contract it is a variable like any other, so only the code that reads it has a problem.
+          unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
         if (inertArrowBinding(item) && !arrowBinding(item)) {
           const given = constantType(item.initializer, checker);
           if (!given) fail(item, 'Unsupported top-level arrow declaration');

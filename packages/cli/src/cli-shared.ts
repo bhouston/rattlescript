@@ -4,6 +4,7 @@ import { styleText } from 'node:util';
 import type { Argv } from 'yargs';
 import {
   loadProject,
+  type ContractStrength,
   type ContractSummary,
   type Diagnostic,
   type Options,
@@ -155,15 +156,77 @@ function annotation(d: Diagnostic) {
   return `::error file=${escapeProperty(file)},line=${d.line},col=${d.column}::${escapeData(message)}`;
 }
 
+const strengths = {
+  exact: 'exact',
+  loose: 'loose',
+  none: 'no guarantee',
+  inconclusive: 'inconclusive',
+  unsupported: 'not supported by --review',
+};
+
+/** How many contracts have each strength. */
+export function strengthCounts(strength: ContractStrength[]) {
+  const counts = { exact: 0, loose: 0, none: 0, inconclusive: 0, unsupported: 0 };
+  for (const { status } of strength) counts[status]++;
+  const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
+  const text = [
+    counts.exact &&
+      `${counts.exact} exact${restated ? ` (${restated} ${restated === 1 ? 'repeats' : 'repeat'} the body)` : ''}`,
+    counts.loose && counts.loose + ' loose',
+    counts.none && counts.none + ' without a guarantee',
+    counts.inconclusive && counts.inconclusive + ' inconclusive',
+    counts.unsupported && counts.unsupported + ' unsupported',
+  ];
+  return { counts, text: `${strength.length} verified: ${text.filter(Boolean).join(', ') || 'none'}` };
+}
+
+function strengthLabel({ status, restated, changes }: ContractStrength) {
+  const tried = changes && changes.rejected + changes.allowed + changes.inconclusive;
+  return [
+    strengths[status],
+    restated && 'repeats the body',
+    tried && `${changes.rejected} of ${count(tried, 'change')} rejected`,
+    tried && changes.inconclusive && changes.inconclusive + ' inconclusive',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function printCase({ replacement, line, status, reason, abstract }: ReviewCase, indent: string) {
+  if (status !== 'allowed' && status !== 'inconclusive') return;
+  const detail = reason ?? (abstract && 'difference may be abstract');
+  console.log(
+    `${indent}${line ? `line ${line}:` : 'return'} ${replacement} is ${status}${detail ? ` (${detail})` : ''}`,
+  );
+}
+
 /** What a report says about the project files that are not checked. */
 export const leftOut = ({ skipped, tests }: Project) => ({
   skippedFiles: skipped.length || tests.length ? [...skipped, ...tests] : undefined,
   testFiles: tests.length ? tests : undefined,
 });
 
+function printSummary(summary: ContractSummary) {
+  const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;
+  const trivial = trivialPostconditions ? ' (' + trivialPostconditions + ' literal true)' : '';
+  console.log(
+    '  ' +
+      [
+        count(preconditions, 'precondition'),
+        count(postconditions, 'postcondition') + trivial,
+        count(returnRefinements, 'return refinement'),
+        'built-in checks passed',
+        'number defaults to ' + summary.defaultNumber,
+      ].join(', '),
+  );
+  if (summary.requiresPostcondition && postconditions === trivialPostconditions)
+    console.log('  No functional guarantee from explicit postconditions');
+}
+
 export function printReport(
   report: Report & {
     review?: ReviewCase[];
+    strength?: ContractStrength[];
     summaries?: ContractSummary[];
     skippedFiles?: string[];
     testFiles?: string[];
@@ -173,40 +236,39 @@ export function printReport(
   github = false,
   warnNumberTypes = false,
 ) {
-  const { review } = report;
   if (json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
+    // Names can repeat in different files, so take each entry once.
+    const strength = [...(report.strength ?? [])];
+    const review = new Set(report.review);
+    const width = strength.length && Math.max(...report.verified.map((name) => name.length));
     for (const [i, name] of report.verified.entries()) {
-      console.log('✓ ' + name);
+      const at = strength.findIndex((item) => item.name === name);
+      const [own] = at < 0 ? [] : strength.splice(at, 1);
+      console.log('✓ ' + (own ? `${name.padEnd(width)}   ${strengthLabel(own)}` : name));
       if (report.mayThrow?.includes(name)) console.log('  May throw. Its postconditions hold whenever it returns');
       const summary = report.summaries?.[i];
-      if (!summary) continue;
-      const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;
-      const trivial = trivialPostconditions ? ' (' + trivialPostconditions + ' literal true)' : '';
-      console.log(
-        '  ' +
-          [
-            count(preconditions, 'precondition'),
-            count(postconditions, 'postcondition') + trivial,
-            count(returnRefinements, 'return refinement'),
-            'built-in checks passed',
-            'number defaults to ' + summary.defaultNumber,
-          ].join(', '),
-      );
-      if (summary.requiresPostcondition && postconditions === trivialPostconditions)
-        console.log('  No functional guarantee from explicit postconditions');
+      if (summary) printSummary(summary);
+      if (!own) continue;
+      if (own.witness) {
+        const { input, results, abstract } = own.witness;
+        const inputs = Object.entries(input).map(([key, value]) => key + ' = ' + value);
+        console.log(
+          `    ${inputs.join(', ') || 'The contract'} allows both ${results.join(' and ')}${abstract ? ' (may be abstract)' : ''}`,
+        );
+      }
+      if (own.reason) console.log('    ' + own.reason);
+      for (const item of review) {
+        if (item.name !== name || item.file !== own.file) continue;
+        printCase(item, '    ');
+        review.delete(item);
+      }
     }
     for (const name of report.trusted ?? []) console.log(`? ${name} is trusted, not checked`);
-    if (review) {
-      for (const item of review) {
-        if (item.status === 'allowed' || item.status === 'inconclusive') {
-          const detail = item.reason ?? (item.abstract ? 'difference may be abstract' : 'differs from implementation');
-          console.log(`  ${item.name}: return ${item.replacement} — ${item.status} (${detail})`);
-        }
-      }
-      console.log(`${review.length} alternative returns checked`);
-    }
+    // The cases of a helper that the report does not list.
+    for (const item of review) printCase(item, `  ${item.name}: `);
+    if (report.strength) console.log(strengthCounts(report.strength).text);
     for (const d of report.diagnostics) {
       console.error(
         `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,

@@ -80,3 +80,13 @@ if (projects[name].proofs) {
     if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
   }
 }
+
+const { strength } = verify('strength', ['--review', ...args]);
+const counts = Object.groupBy(strength, ({ status }) => status);
+const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
+console.log(
+  'contract strength:',
+  Object.entries(counts)
+    .map(([status, items]) => items.length + ' ' + status)
+    .join(', ') + `, ${restated} exact ones repeat the body`,
+);

@@ -6,6 +6,7 @@ import { typeofSwitch } from './lower-unknown.js';
 import { closed } from './module-scope.js';
 import { binary, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { isVoidZero } from './scopes.js';
 
 /**
  * A `switch` runs the bodies of its clauses in order, from the first case that equals the value, or from the default if
@@ -23,7 +24,7 @@ export function switchStatement(lowering: Lowering, node: ts.SwitchStatement, sc
   const kept: Expr = { kind: 'var', name, loc: location(node.expression) };
   const matches = (label: ts.Expression): Expr => {
     if (type) return type.is(kept, label);
-    const missing = ts.isIdentifier(label) && label.text === 'undefined';
+    const missing = isVoidZero(label) || (ts.isIdentifier(label) && label.text === 'undefined');
     if (!missing && !closed(label, checker, constants, true))
       fail(label, 'A case needs a constant, such as a literal. Use if and else for other conditions');
     const found = lowering.expression(label, new Map(), executable);

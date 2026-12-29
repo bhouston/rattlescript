@@ -1,10 +1,12 @@
 import ts from 'typescript';
-import { isGlobal } from './scopes.js';
+import { isGlobal, isVoidZero } from './scopes.js';
 
 // Features that docs/unsupported.md leaves out on purpose. `replacesNames` and its neighbors have the others.
 export const oldClassUnsupported = 'Methods that are added to a prototype are unsupported. Declare a class';
 export const thisUnsupported =
   'this is unsupported outside a class. Declare a class, or take the object as a parameter';
+export const assignmentUnsupported =
+  'Unsupported binary operator =. An assignment is a value only for a scalar let or parameter, where the statement always runs it after nothing but names and constants. Otherwise write it in a statement of its own';
 export const commaUnsupported = 'The comma operator is unsupported. Write a statement for each expression';
 const prototypes = 'because the members of an object depend on its prototype. Declare a class';
 const protoUnsupported = `__proto__ is unsupported, ${prototypes}`;
@@ -39,6 +41,8 @@ export function unsupportedStyle(given: ts.Node, checker: ts.TypeChecker): strin
     if (node.operatorToken.kind === ts.SyntaxKind.CommaToken) return commaUnsupported;
     if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) node = node.left;
   }
+  if (ts.isVoidExpression(node) && !isVoidZero(node))
+    return 'void is supported only before a number, as in void 0. Write a statement for the expression, and undefined for its value';
   if (ts.isDeleteExpression(node)) return 'delete is unsupported. Make a new object without the field, or use a Map';
   if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && isGlobal(node.expression)) {
     const { text } = node.expression;

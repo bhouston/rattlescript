@@ -10,9 +10,10 @@ import {
   type Term,
   type NullableTerm,
   type AnyTerm,
+  type UnknownTerm,
 } from './terms.js';
 
-export type FieldValue = Term | NullableTerm;
+export type FieldValue = Term | NullableTerm | UnknownTerm;
 
 /** The current value of one field in every object, or of every element of the views. Merging branches and writing a field make a new map. */
 export type FieldMap = {
@@ -35,7 +36,7 @@ interface Host {
   select: (test: Bool, yes: FieldValue, no: FieldValue) => FieldValue;
   assume(fact: Bool): void;
   /** What the declared type of a field says about its entry value. */
-  domain(field: HeapField, value: Term): Bool | undefined;
+  domain(field: HeapField, value: Term | UnknownTerm): Bool | undefined;
   /** Called once for each object that is there at entry or `since` these moments, when it is first read. */
   entered(object: ObjectTerm, declared: Pick<HeapField, 'class' | 'nullable'>, since?: Moment[]): void;
 }

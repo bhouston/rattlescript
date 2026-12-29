@@ -77,7 +77,7 @@ The contract is a comment, so it adds no runtime cost. You need Node.js 22.12 or
 | Find a guarantee or loop invariant        | `vsc suggest --ensures --loops file.ts`         | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
 | See which promises got a proof            | `vsc check --clause-coverage file.ts`           | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
 | Keep a failing example as a test          | `vsc check --gen-tests pages.test.mjs pages.js` | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
-| Review a suspiciously easy pass           | `vsc check --review file.ts`                    | [Review a contract](ai-agents.md#review-the-contract)                                |
+| See if a contract allows wrong results    | `vsc check --review file.ts`                    | [Review a contract](ai-agents.md#review-the-contract)                                |
 
 ## Install it in a project
 

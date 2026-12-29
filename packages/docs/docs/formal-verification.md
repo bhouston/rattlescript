@@ -48,7 +48,7 @@ Keep the check in [continuous integration](tutorial.md#8-run-it-in-ci), so the s
 
 ## Would giving everything away pass?
 
-Yes. `return 0n` also satisfies `result >= 0n`. Run `vsc check --review checkout.js` to see which simple replacements the contract allows.
+Yes. `return 0n` also satisfies `result >= 0n`. Run `vsc check --review checkout.js` to see an input for which the contract allows two results, and the simple replacements that it allows.
 
 To protect the shop as well as the customer, add these two promises to the same JSDoc comment.
 

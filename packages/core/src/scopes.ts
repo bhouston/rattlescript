@@ -108,6 +108,14 @@ export const isGlobal = (use: ts.Identifier) =>
     (name) => ts.getCombinedModifierFlags(name.parent as ts.Declaration) & ts.ModifierFlags.Ambient,
   );
 
+/** Whether an expression is `void 0`, which gives undefined. Any other operand of `void` could run code. */
+export function isVoidZero(node: ts.Node): boolean {
+  if (!ts.isVoidExpression(node)) return false;
+  let operand: ts.Expression = node.expression;
+  while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
+  return ts.isNumericLiteral(operand);
+}
+
 /** Whether a name is a `var` of the file, also one inside a block. */
 export const isFileVar = (use: ts.Identifier) =>
   bindingsOf(use).some((name) => {
