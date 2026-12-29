@@ -306,8 +306,12 @@ test('an array guard in a class method', async () => {
 });
 
 test.each([
-  ['x: { readonly a: int }', 'return !x;', 'Pass a record directly'],
-  ['x: { readonly a: int }', 'return x == null;', 'Pass a record directly'],
+  ['x: { readonly a: int }', 'const y = x || x; return true;', 'Pass a record directly'],
+  ['x: { readonly a: { readonly b: int } }', 'return !x.a;', 'Pass a record directly'],
+  ['x: { readonly length: int }', 'return !x;', "TypeScript accepts values such as '' and 0"],
+  ['x: { readonly length: int }', 'return x && x.length > 0;', "TypeScript accepts values such as '' and 0"],
+  ['x: { readonly a?: int }', 'return !!x;', "TypeScript accepts values such as '' and 0"],
+  ['x: { readonly [key: string]: int }', 'return !!x;', "TypeScript accepts values such as '' and 0"],
   ['x: readonly int[]', 'return x.slice(1) == null;', 'Bind a slice result'],
   ['x: readonly int[], y: readonly int[]', 'return x == y;', 'Arrays support only'],
   ['x: readonly int[], undefined: readonly int[]', 'return x == undefined;', 'Arrays support only'],
@@ -316,6 +320,69 @@ test.each([
   const { verified, messages } = await check(fn('f', params, 'boolean', 'true', body));
   expect(verified).toEqual([]);
   expect(messages.join('\n')).toContain(message);
+});
+
+test('a guard on a required record in an isolated check', async () => {
+  const run = (type: string, ensures: string) =>
+    verify(
+      [
+        file(
+          `/**
+ * @param {${type}} obj
+ * @returns {boolean}
+ * @ensures ${ensures}
+ */
+export function isElement(obj) {
+  return !!(obj && obj.nodeType === 1);
+}`,
+          'js',
+        ),
+      ],
+      { isolated: true },
+    );
+  const required = '{readonly nodeType: int}';
+  expect(await run(required, 'result === (obj.nodeType === 1)')).toMatchObject({
+    verified: ['isElement'],
+    diagnostics: [],
+  });
+  expect(await run(required, 'result === (obj.nodeType === 2)')).toMatchObject({
+    verified: [],
+    diagnostics: [{ line: 4, message: 'Postcondition failed', counterexample: expect.anything() }],
+  });
+  // An optional record keeps its test.
+  const optional = `${required} | null`;
+  expect(await run(optional, 'result === (obj !== null && obj.nodeType === 1)')).toMatchObject({
+    verified: ['isElement'],
+    diagnostics: [],
+  });
+  expect(await run(optional, 'result || obj !== null')).toMatchObject({
+    verified: [],
+    diagnostics: [{ line: 4, message: 'Postcondition failed', counterexample: { obj: 'null' } }],
+  });
+});
+
+const record = 'x: { readonly a: int }';
+test.each([
+  [record, 'return x && x.a;', 'result === x.a'],
+  [record, 'const n = x && x.a; return n;', 'result === x.a'],
+  [record, 'if (!x) return 0; return 1;', 'result === 1'],
+  [record, 'return x ? 1 : 0;', 'result === 1'],
+  [record, 'return x == null || x === undefined ? 0 : 1;', 'result === 1'],
+  // '' is not null either.
+  ['x: { readonly length: int }', 'return x === null ? 0 : 1;', 'result === 1'],
+  ['{ x }: { readonly x: { readonly a: int } }', 'return x && x.a;', 'result === x.a'],
+  ['x?: { readonly a: int }', 'return x ? 1 : 0;', 'result === (x === undefined ? 0 : 1)'],
+  ['{ x }: { readonly x?: { readonly a: int } }', 'return x ? 1 : 0;', 'result === (x === undefined ? 0 : 1)'],
+  // The declaration hides that the local can be missing.
+  [
+    `y: int, ${record}`,
+    'let z!: { readonly a: int }; if (y > 0) z = x; return z ? 1 : 0;',
+    'result === (y > 0 ? 1 : 0)',
+  ],
+])('a record is true where it is there: (%s) with %s', async (params, body, ensures) => {
+  expect(await check(fn('f', params, 'int', ensures, body))).toEqual({ verified: ['f'], messages: [] });
+  const wrong = await check(fn('f', params, 'int', `!(${ensures})`, body));
+  expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
 
 // TypeScript does not say that the element can be missing.

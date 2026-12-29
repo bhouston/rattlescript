@@ -45,12 +45,12 @@ export function limit(n: number): number {
 - `a && b` and `a || b` give one of the operands. With operands of different types, such as a string and a number, the value is a [union](values.md#unions-of-scalar-types) of both.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type.
-- A [record parameter that can be missing](../vts/records.md#pass-a-record-that-can-be-missing) works as a condition if no string, number or `false` fits its type.
+- The name of a record, such as a parameter, works as a condition if no string, number or `false` fits its type. It is always true, unless the record [can be missing](../vts/records.md#pass-a-record-that-can-be-missing). So `p && p.x` has the value `p.x` for a record that is always there, and `p == null` is false.
 
 **Limits.**
 
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
-- Other records, objects, values of a [type parameter](generics.md) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
+- A record in a field that cannot be missing, as in `if (p.inner)`, other objects, values of a [type parameter](generics.md) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 - `xs || other` with an array, `Map` or `Set` is rejected.
 - `n && 1` with `n: number` can be `NaN`, although TypeScript gives it the type `0 | 1`. It is accepted in calculations, where a `number` is wanted, and as an argument or a result of type [`0 | 1`](values.md#literal-types), where the proof has to exclude `NaN`. Elsewhere it is an error, as in an assignment. With `n: int` there is no `NaN`. The same goes for a left operand of a [type parameter](generics.md) or of a type such as `Uppercase<string>`.
 

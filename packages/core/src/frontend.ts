@@ -730,13 +730,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return value;
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
-  if (use.condition && neverMissing(lowering, node, scope)) return always(true);
+  if (use.condition && neverMissing(lowering, node, scope, true)) return always(true);
   const exists = use.condition && hasElement(lowering, node, scope, mode, true);
   if (exists) return exists;
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-    neverMissing(lowering, node.left, scope)
+    neverMissing(lowering, node.left, scope, true)
   )
     return lowering.expression(node.right, scope, mode);
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
