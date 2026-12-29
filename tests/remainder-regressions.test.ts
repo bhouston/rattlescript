@@ -467,17 +467,23 @@ const distance = (ensures: string, requires: string) => `
 export function f(ax, ay, bx, by) { return Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2); }`;
 const finite = ['ax', 'ay', 'bx', 'by'].map((name) => `Number.isFinite(${name})`).join(' && ');
 
-test('checks a distance with squares', async () => {
-  for (const ensures of ['result >= 0', 'implies(ax === bx && ay === by, Object.is(result, 0))'])
-    expect(await verify([source(distance(ensures, finite))]), ensures).toEqual({ verified: ['f'], diagnostics: [] });
-  for (const ensures of ['Number.isFinite(result)', 'result > 0']) {
-    const report = await verify([source(distance(ensures, finite))]);
-    expect(
-      report.diagnostics.map((d) => d.message),
-      ensures,
-    ).toEqual(['Postcondition failed']);
-  }
-  const { ax, ay, bx, by } = (await verify([source(distance('result > 0', finite))])).diagnostics[0]!.counterexample!;
+test.each(['result >= 0', 'implies(ax === bx && ay === by, Object.is(result, 0))'])(
+  'proves for a distance with squares: %s',
+  async (ensures) => {
+    expect(await verify([source(distance(ensures, finite))])).toEqual({ verified: ['f'], diagnostics: [] });
+  },
+  60_000,
+);
+
+test('does not prove that a distance with squares is finite', async () => {
+  const { diagnostics } = await verify([source(distance('Number.isFinite(result)', finite))]);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+}, 60_000);
+
+test('gives a counterexample for a distance with squares that is 0', async () => {
+  const { diagnostics } = await verify([source(distance('result > 0', finite))]);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  const { ax, ay, bx, by } = diagnostics[0]!.counterexample!;
   expect(Math.sqrt((Number(ax) - Number(bx)) ** 2 + (Number(ay) - Number(by)) ** 2)).toBe(0);
 }, 60_000);
 
