@@ -32,6 +32,8 @@ const literal = (value: string, type: string, other: string): Rule => ({
 // Each rule that gives a fact. `fact` is what the proof may use of a value `$`, and `more` is a little more, which a
 // value that the library accepts breaks.
 export const rules: Rule[] = [
+  { rule: 'Schema.Int', type: 'number', fact: 'Number.isSafeInteger($)', more: '$ >= 0' },
+  { rule: 'Schema.Positive', type: 'number', fact: '$ > 0', more: '$ >= 1' },
   { rule: N, type: 'number', fact: 'typeof $ === "number"', more: '!Number.isNaN($)' },
   number('nonNaN()', '!Number.isNaN($)', 'Number.isFinite($)'),
   number('finite()', 'Number.isFinite($)', '$ <= 1e308'),
@@ -75,6 +77,12 @@ const form = (rule: string, type: string, fact: string, more: string) => ({ rule
 const array = (rule: string, fact: string, more: string) => form(rule, 'number[]', fact, more);
 /** Fields of other kinds. `fact` and `more` are conditions on the value `$`, and some value breaks `more`. */
 export const forms = [
+  form('Schema.NullOr(Schema.Positive)', 'number | null', '$ === null || $ > 0', '$ !== null'),
+  array(
+    'Schema.NonEmptyArray(Schema.Int)',
+    '$.length >= 1 && $.every((x) => Number.isSafeInteger(x))',
+    '$.length >= 2',
+  ),
   form(`Schema.optional(${one})`, 'number | undefined', '$ === undefined || $ >= 1', '$ !== undefined'),
   form(`Schema.optional(${T})`, 'string | undefined', '$ === undefined || $.length >= 0', '$ !== undefined'),
   form('Schema.Literal("a", "ab")', 'string', '$ === "a" || $ === "ab"', '$ === "a"'),
