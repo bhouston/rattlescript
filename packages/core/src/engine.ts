@@ -678,6 +678,7 @@ class Execution {
   private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  private usesExp = false;
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
   /** The content of each local Map or Set that a function got, in some order. */
@@ -689,7 +690,10 @@ class Execution {
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
-  /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
+  /** Sums with a constant in the body and products that follow them. */
+  private readonly shifted = new Set<number>();
+  private readonly shiftedProducts = new Map<number, FP>();
+  /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   /** The float64 values that the test of a loop compares with an integer. */
@@ -3134,6 +3138,10 @@ class Execution {
             const comparison = compareIntegers(e.op, (leftPart ?? a.sum!).z, (rightPart ?? b.sum!).z);
             if (comparison) return bool(comparison);
           }
+          // A reflexive strict comparison tests only for NaN. This keeps
+          // the operands of a quotient visible to a matching input guard.
+          if (a.nanCondition && (e.op === '===' || e.op === '!==') && a.z.eqIdentity(b.z))
+            return bool(e.op === '===' ? a.nanCondition.not() : a.nanCondition);
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
           // A widened safe integer (for example a string length), a scaled one
@@ -3185,6 +3193,8 @@ class Execution {
             if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
               return bool(fp.classify('isNaN', upper).not());
           }
+          const root = fp.rootLowerBound(e.op, a.z, b.z);
+          if (root) return bool(root);
           const rounded = fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
@@ -3231,7 +3241,38 @@ class Execution {
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
             if (scaled) return { ...scaled, ...quotient };
           }
-          if (result && e.op === '/' && !a.integer && !this.quantifierDepth) {
+          if (result && this.usesExp && !this.quantifierDepth) {
+            const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
+            if (facts) {
+              this.relaxed.push([result.z, this.ctx.Float.const('#blend' + result.z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(...facts);
+            }
+          }
+          if (result && e.op === '*' && this.shifted.size && !this.quantifierDepth)
+            this.shiftedProducts.set(result.z.id(), result.z);
+          if (
+            result &&
+            e.op === '+' &&
+            !this.quantifierDepth &&
+            Number.isFinite(floatingLiteral(e.right)) &&
+            this.ctx.isConst(a.z)
+          ) {
+            // The guard and an assignment can use the same rounded sum.
+            // Monotonicity bounds it against the representable addend, even
+            // when an input so close to zero leaves that addend unchanged.
+            const z = result.z;
+            if (!this.inClause) this.shifted.add(z.id());
+            else if (this.shifted.delete(z.id())) {
+              this.relaxed.push([z, this.ctx.Float.const('#shift' + z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(a.z.le(0).implies(z.le(b.z)), a.z.ge(0).implies(z.ge(b.z)));
+              // A guard can exclude the branches that use these products.
+              // Their values need not be known to show those paths impossible.
+              for (const [id, product] of this.shiftedProducts)
+                this.relaxed.push([product, this.ctx.Float.const('#product' + id, this.ctx.Float.sort64())]);
+              this.shiftedProducts.clear();
+            }
+          }
+          if (result && e.op === '/' && !a.integer && !this.quantifierDepth && floatingLiteral(e.left) === undefined) {
             const divisor = floatingLiteral(e.right);
             if (divisor !== undefined && Number.isFinite(divisor) && divisor >= 1) {
               // See integerQuotient. Date fields are safe integers or NaN.
@@ -4989,6 +5030,7 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
       if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
         this.wholeTimes = true;

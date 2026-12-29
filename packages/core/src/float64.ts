@@ -126,6 +126,23 @@ export function sqrt(input: FloatTerm): FloatTerm {
   };
 }
 
+// Compare a rounded square root to a power of two p without expanding
+// the operation. Keep p² and both its neighbours normal. With e = 2^-52,
+// the lower rounding midpoint at p has square p²(1 - e/2 + e²/16),
+// strictly above the predecessor of p². The upper midpoint has square
+// p²(1 + e + e²/4), strictly between its first and second successors.
+// Neither tie is representable. Negative inputs and NaN fail both tests.
+export function rootLowerBound(op: string, left: FP, right: FP): Bool | undefined {
+  if (op !== '>' && op !== '>=' && op !== '<' && op !== '<=') return;
+  const [root, bound] = op === '>' || op === '>=' ? [left, right] : [right, left];
+  if (!root.ctx.isApp(root) || root.decl().kind() !== Op.Z3_OP_FPA_SQRT) return;
+  if (!root.arg(0).eqIdentity(root.ctx.FloatRM.RNE())) return;
+  const p = constant(bound);
+  if (p === undefined || !(p >= 2 ** -510 && p <= 2 ** 511) || p !== 2 ** Math.round(Math.log2(p))) return;
+  const threshold = op === '>' || op === '<' ? p * p * (1 + 2 * Number.EPSILON) : p * p;
+  return (root.arg(1) as FP).ge(threshold);
+}
+
 export function sharedEquality(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   if (op !== '===' && op !== '!==') return;
   const { ctx } = a.z;
@@ -586,6 +603,28 @@ export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
       ? ctx.Function.declare('Math.' + method, sort, sort).call(args[0])
       : ctx.Function.declare('Math.' + method, sort, sort, sort).call(args[0], args[1]);
   return floating(fn);
+}
+
+// In exponential interpolation the weight t and its complement 1-t
+// are both in [0,1]. Multiplying a finite value by either cannot overflow.
+export function interpolationFacts(op: string, x: FP, y: FP, z: FP): Bool[] | undefined {
+  const finite = (a: FP) => a.isNaN().or(a.isInf()).not();
+  const unit = (a: FP) => a.ge(0).and(a.le(1));
+  if (op === '-' && constant(x) === 1) return [unit(y).implies(unit(z))];
+  if (op === '+') return [finite(x).and(finite(y)).implies(z.isNaN().not())];
+  if (op !== '*') return;
+  return [
+    finite(x).and(finite(y)).implies(z.isNaN().not()),
+    x
+      .le(0)
+      .and(y.ge(0))
+      .or(x.ge(0).and(y.le(0)))
+      .implies(z.isNaN().or(z.le(0))),
+    unit(x)
+      .and(finite(y))
+      .or(unit(y).and(finite(x)))
+      .implies(finite(z)),
+  ];
 }
 
 // Track just the unit bounds for clamped coordinates. For min an upper
