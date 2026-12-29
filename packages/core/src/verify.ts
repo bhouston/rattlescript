@@ -407,6 +407,8 @@ export type Output = {
   declarations: string;
   /** Checked exports that scan a complete array, in function.parameter form, or function.result for a result. */
   arrayScans?: string[];
+  /** Export names, entry checks and candidate argument expressions for Node tests of trusted contracts. */
+  trustedTests?: { name: string; guard: string; samples: string[][] }[];
 };
 
 /** Verification options for building modules. */

@@ -414,7 +414,7 @@ export function startTime(start: number): number {
 
 A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
 
-**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`vsc build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time. Add `--gen-tests contracts.test.mjs` to generate Node tests for exported trusted functions.
 
 You trust the same things as for a [package function](#contracts-of-packages):
 
