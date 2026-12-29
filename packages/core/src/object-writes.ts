@@ -68,7 +68,10 @@ function written(node: ts.Node): ts.Expression | undefined {
 /** Whether an expression is a parameter of the function, a const for one, or an object in a field of one. */
 function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecker, depth = 0): boolean {
   const at = unwrap(node);
-  if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at))
+  if (
+    ts.isPropertyAccessExpression(at) ||
+    (ts.isElementAccessExpression(at) && ts.isStringLiteral(at.argumentExpression))
+  )
     return fromParameter(at.expression, fn, checker, depth);
   if (!ts.isIdentifier(at) || depth > 20) return false;
   const declaration = checker.getSymbolAtLocation(at)?.valueDeclaration;
@@ -133,7 +136,8 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
         const target = written(node);
         return (
           !!target &&
-          (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+          (ts.isPropertyAccessExpression(target) ||
+            (ts.isElementAccessExpression(target) && ts.isStringLiteral(target.argumentExpression))) &&
           fromParameter(target.expression, fn, checker)
         );
       }),
