@@ -81,6 +81,8 @@ A function can [read fields of the elements, search, and use `filter`, `slice`, 
 
 ## `Map` and `Set`
 
+A grouping function can return a fresh `Map<string, T[]>`. Its contract can read `size` and test membership with `has`. In one `for...of` pass, bind the result of `get` to a constant. If it is `undefined`, set the key to a new singleton array. Otherwise push the current item through that constant. This keeps each bucket associated with one key. The checker rejects intervening writes, reads of the returned buckets and calls that return these maps.
+
 A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](../vts/collections.md#use-map-and-set) or to a [field of a class](../classes/fields.md#keep-a-map-or-a-set-in-a-field).
 
 - `for...of` and spreads work over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order.
