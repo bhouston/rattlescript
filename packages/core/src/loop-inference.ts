@@ -270,6 +270,11 @@ export function guess(
     seen.add(k);
     to.push(e);
   };
+  // A binary search shrinks both ends. Propose the array length as an
+  // upper bound on the moving limit. Houdini checks entry and every update.
+  if (sort === 'number' && limit.kind === 'var' && modified.has(limit.name) && scope.get(limit.name) === 'number')
+    for (const { name, sort } of fn.params)
+      if (isArray(sort) && scope.has(name)) add(bin('<=', limit, { kind: 'length', name, loc }));
   // A loop building a Map or Set may add at most one entry per step.
   // Check this candidate like any other, including on paths with two updates.
   if (fn.collectionResult && sort === 'number')

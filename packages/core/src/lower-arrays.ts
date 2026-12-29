@@ -669,6 +669,35 @@ export function reduce(
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
+  // For a nonnegative sum, propose just the sign. The ordinary invariant
+  // obligations still check the initial value and the rounded callback.
+  if (
+    !invariants.length &&
+    init.sort === 'float64' &&
+    next.kind === 'binary' &&
+    next.op === '+' &&
+    next.left.kind === 'var' &&
+    next.left.name === acc &&
+    next.right.kind === 'var' &&
+    next.right.name === element
+  ) {
+    const zero = (e: Expr): boolean => (e.kind === 'convert' ? zero(e.operand) : e.kind === 'literal' && e.value === 0);
+    const positive = (e: Expr, x: string): boolean => {
+      if (e.kind !== 'binary') return false;
+      if (e.op === '&&') return positive(e.left, x) || positive(e.right, x);
+      return (
+        (e.op === '<=' && zero(e.left) && e.right.kind === 'var' && e.right.name === x) ||
+        (e.op === '>=' && zero(e.right) && e.left.kind === 'var' && e.left.name === x)
+      );
+    };
+    if (
+      zero(init.expr) &&
+      lowering.fn.requires.some(
+        (e) => e.kind === 'iterate' && e.method === 'every' && e.name === name && positive(e.body, e.element),
+      )
+    )
+      invariants.push({ kind: 'binary', op: '>=', left: { kind: 'var', name: acc, loc }, right: init.expr, loc });
+  }
   return {
     sort: init.sort,
     expr: {
