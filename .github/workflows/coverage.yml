@@ -22,7 +22,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: ./.github/actions/three-study
       - run: pnpm test --coverage
       - uses: actions/upload-artifact@v7
         if: always()

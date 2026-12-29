@@ -321,15 +321,6 @@ importers:
         specifier: ^5.5.0
         version: 5.5.0
 
-  packages/three:
-    dependencies:
-      '@verifyscript/core':
-        specifier: workspace:*
-        version: link:../core
-      typescript:
-        specifier: ~6.0.3
-        version: 6.0.3
-
   packages/typescript-plugin:
     dependencies:
       '@verifyscript/core':

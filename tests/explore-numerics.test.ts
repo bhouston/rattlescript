@@ -1,7 +1,5 @@
 import { test, expect } from 'vitest';
 import { exploreNumerics, numericTests, literal } from '../packages/cli/src/explore-numerics.js';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 test('replays concrete witnesses and enforces the domain even while shrinking', async () => {
   const p = {
     name: 'negative zero',
@@ -24,16 +22,21 @@ function f(x){return x;}`,
   expect(r.results[0]).toMatchObject({ minimized: '-0', symbolic: { status: 'replayed' } });
   expect(numericTests(r, './test.mjs')).toContain('const x=-0');
 });
-test('exercises the pinned fork and distinct extreme families reproducibly', async () => {
-  const { properties } = await import(pathToFileURL(resolve('packages/three/scripts/three-numerics.mjs')).href);
-  const runtime = properties.map((p: object) => ({ ...p, symbolic: undefined }));
+test('exercises distinct overflow families reproducibly', async () => {
+  const accepts = (x: number) => x > 0 && x / 2 > 0 && (x / 2) * 2 === x;
+  const runtime = [
+    { name: 'product', accepts, holds: (x: number) => ((x / 2) * x) / x === x / 2 },
+    { name: 'ratio', accepts, holds: (x: number) => x / (x + x) === 0.5 },
+    { name: 'midpoint', accepts, holds: (x: number) => (x + x) / 2 === x },
+    { name: 'stable midpoint', accepts, holds: (x: number) => x / 2 + x / 2 === x },
+  ];
   const run = () => exploreNumerics(runtime, 114, 64);
   const r = await run();
   expect(r).toEqual(await run());
-  expect(r.results.slice(0, 6).map((p) => p.examples)).toMatchObject(
-    r.results.slice(0, 6).map((_, i) => expect.arrayContaining([i === 0 ? '1e+200' : '1e+308'])),
+  expect(r.results.slice(0, 3).map((p) => p.examples)).toMatchObject(
+    r.results.slice(0, 3).map((_, i) => expect.arrayContaining([i === 0 ? '1e+200' : '1e+308'])),
   );
-  expect(r.results[6].failures).toBe(0);
+  expect(r.results[3].failures).toBe(0);
 });
 test('special inputs require opt-in and keep their JS spellings', async () => {
   const p = { name: 'finite', accepts: () => true, holds: Number.isFinite };

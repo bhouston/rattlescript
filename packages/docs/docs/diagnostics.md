@@ -325,5 +325,5 @@ A suggester receives the declaration, its owner class, name, parameters, whether
 **Details**
 
 - Passing `suggesters` replaces the default list, which has only `writeSpanSuggester`. For a direct indexed write to a parameter, it suggests that cells outside the intended span keep their old values. That needs a user-specified span, so it is reported as unsupported.
-- Core rules never depend on class, method or field names. The private [`packages/three`](https://github.com/bhouston/verifyscript/tree/main/packages/three) workspace package has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies.
+- Core rules never depend on class, method or field names. The [Three.js study](https://github.com/bhouston/three.js/blob/proofscript-math/verification/src/suggesters.ts) has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies.
 - Each check uses its own in-memory copy of the original file. No candidate becomes a premise for another suggestion or changes the public contract.

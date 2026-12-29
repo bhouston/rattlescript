@@ -1,13 +1,11 @@
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verifyWithAssumptions, createVerificationSession } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'ownership-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const load = (name: string) => import(pathToFileURL(resolve('build/three.js/src/math', name + '.js')).href);
 const file = join(dir, 'Box.js');
 const options = { isolated: true, numericMode: 'float64' } as const;
 const helpers = `
@@ -108,17 +106,6 @@ test('checks receiver invariant even if the explicit postcondition says nothing 
     'Span invariant',
   );
 });
-test('fork Box3 target sharing mutates either endpoint', async () => {
-  const { Box3 } = await load('Box3');
-  const { Vector3 } = await load('Vector3');
-  const { Sphere } = await load('Sphere');
-  for (const key of ['min', 'max']) {
-    const b = new Box3(new Vector3(), new Vector3(4, 0, 0));
-    const before = b[key].x;
-    b.getBoundingSphere(new Sphere(b[key]));
-    expect(b[key].x).not.toBe(before);
-  }
-});
 test('rejects temporary writes even if restored on return', async () => {
   const text = `class V {
     x = 0;
@@ -129,8 +116,18 @@ test('rejects temporary writes even if restored on return', async () => {
   }`;
   expect((await check(text)).diagnostics[0].message).toContain('preservation of this.x');
 });
-test('compose actual fork Vector3 writes through a nested sphere center', async () => {
-  copyFileSync(resolve('build/three.js/src/math/Vector3.js'), join(dir, 'Vector3.js'));
+test('compose imported vector writes through a nested sphere center', async () => {
+  writeFileSync(
+    join(dir, 'Vector3.js'),
+    `export class Vector3 {
+  x=0; y=0; z=0;
+  /** @param {Vector3} other
+   * @writes this.x, this.y, this.z
+   * @ensures Object.is(this.x, old(other.x))
+   */
+  copy(other){this.x=other.x;this.y=other.y;this.z=other.z;return this;}
+}`,
+  );
   const helper = `import {Vector3} from './Vector3.js';
     export class Sphere {
       constructor(){

@@ -5,7 +5,7 @@ import type { Solver } from 'z3-solver';
 // other files do not matter either. But an edit to the function renumbers its
 // terms and can change a count by some tens of percent, so leave at least that
 // much headroom. The limits were calibrated for z3-solver 5.5.0 on
-// the test suite, `pnpm check:core` and `pnpm check:three`. The largest proofs
+// the test suite, `pnpm check:core` and the Three.js study. The largest proofs
 // take about 6 million steps, or 7.7 million in isolated mode. Much higher
 // limits delay the retries, which often answer sooner. Recalibrate from
 // `vsc check --trace-solver` when upgrading it.

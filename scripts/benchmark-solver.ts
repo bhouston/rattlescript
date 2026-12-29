@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createVerificationSession, type QueryTiming } from '@verifyscript/core';
 
 const cases = {
-  three: ['build/three.js/src/math/Box3.js', 'build/three.js/src/math/Sphere.js'],
+  isolated: ['examples/isolated/queue.js', 'examples/isolated/strided-write.js'],
   mixed: ['examples/native/samples.vts'],
 };
 const name = process.argv[2];
@@ -14,13 +14,13 @@ if (!name) {
       execFileSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), key], { stdio: 'inherit' });
     }
 } else {
-  if (name !== 'mixed' && name !== 'three') throw new Error('Expected mixed or three');
+  if (name !== 'mixed' && name !== 'isolated') throw new Error('Expected mixed or isolated');
   const session = createVerificationSession();
   for (const phase of ['cold', 'warm']) {
     const timings: QueryTiming[] = [];
     const start = performance.now();
     const { checked, reused, diagnostics } = await session.verify(cases[name], {
-      ...(name === 'three' ? { isolated: true, numericMode: 'float64' as const } : {}),
+      ...(name === 'isolated' ? { isolated: true, numericMode: 'float64' as const } : {}),
       onQuery: (t) => timings.push(t),
     });
     const elapsedMs = performance.now() - start;

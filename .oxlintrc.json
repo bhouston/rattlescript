@@ -93,7 +93,7 @@
       }
     }
   ],
-  "ignorePatterns": ["studies/libraries/samples/**", "build/three.js/**", "dist/**", "coverage/**"],
+  "ignorePatterns": ["studies/libraries/samples/**", "dist/**", "coverage/**"],
   "options": {
     "typeAware": true
   }

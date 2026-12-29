@@ -122,7 +122,7 @@ vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
 node --test regression.mjs
 ```
 
-The repository has a complete fixture in `packages/three/scripts/box3-aliases.mjs`. [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
+The Three.js study has a complete fixture in [`box3-aliases.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/box3-aliases.mjs). [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
 
 ### Explore numerics
 
@@ -133,7 +133,7 @@ vsc explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
 node --test repro.mjs
 ```
 
-The repository has a complete fixture in `packages/three/scripts/three-numerics.mjs`. A fixture follows these rules:
+The Three.js study has a complete fixture in [`three-numerics.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/three-numerics.mjs). A fixture follows these rules:
 
 - It exports a `properties` array. Each property has a unique `name` and two synchronous functions of one number: `accepts(x)` says whether the input is allowed, and `holds(x)` says whether the property holds for it.
 - One number can stand for several related inputs, such as two opposite endpoints.

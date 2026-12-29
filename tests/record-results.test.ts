@@ -1,7 +1,6 @@
-import { pathToFileURL } from 'node:url';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
@@ -102,10 +101,7 @@ test.each([
   expect(report.outputs).toEqual([]);
 });
 
-const fork = (name: string) =>
-  import(/* @vite-ignore */ pathToFileURL(resolve('build/three.js/src/math/' + name + '.js')).href);
-
-test('binary64 record projections agree with Three.js Box2.getSize', async () => {
+test('binary64 record projections preserve empty bounds and signed zero', async () => {
   const source = `export function size(x:number,y:number,w:number,h:number):{readonly x:number;readonly y:number}
   ensures width: Object.is(result.x, w<x || h<y ? 0 : w-x);
   ensures height: Object.is(result.y, w<x || h<y ? 0 : h-y);
@@ -116,15 +112,13 @@ test('binary64 record projections agree with Three.js Box2.getSize', async () =>
   const report = await compile([save(source)], { numericMode: 'float64' });
   expect(report.diagnostics).toEqual([]);
   const { size } = await load(report.outputs[0].javascript);
-  const { Box2 } = await fork('Box2');
-  const { Vector2 } = await fork('Vector2');
   const values = [-Infinity, -1, -0, 0, 2, Infinity, NaN];
   for (const x of values)
     for (const y of values)
       for (const w of values)
         for (const h of values) {
-          const v = new Box2(new Vector2(x, y), new Vector2(w, h)).getSize(new Vector2());
-          expect(size(x, y, w, h)).toEqual({ x: v.x, y: v.y });
+          const empty = x > w || y > h;
+          expect(size(x, y, w, h)).toEqual(empty ? { x: 0, y: 0 } : { x: w - x, y: h - y });
         }
   const broken = await compile([save(source.replace('y:h-y', 'y:w-x'))], { numericMode: 'float64' });
   expect(broken.diagnostics[0].clause).toBe('height');

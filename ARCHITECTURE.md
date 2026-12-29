@@ -6,15 +6,14 @@ This document is for people about to read or change `packages/core/src`. For wha
 
 ## The packages
 
-| Path                                                         | Contents                                                                                                         |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| [packages/core](packages/core/src)                           | The verifier, the `.vts` compiler and the contract packs                                                         |
-| [packages/cli](packages/cli/src)                             | The `vsc` command. It parses options, calls core and prints the report                                           |
-| [packages/typescript-plugin](packages/typescript-plugin/src) | Shows the results in editors. `index.ts` runs in `tsserver` and `verifier.mts` calls core in a separate process  |
-| [packages/docs](packages/docs/docs)                          | The documentation site                                                                                           |
-| [packages/three](packages/three)                             | Checks the [Three.js study branch](https://github.com/bhouston/three.js/pull/447) using a pinned source snapshot |
-| [examples](examples), [tests](tests)                         | Programs to try, and the test suite for core and CLI                                                             |
-| [scripts](scripts), [studies](studies)                       | Self-verification, package checks, latency and library studies                                                   |
+| Path                                                         | Contents                                                                                                        |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| [packages/core](packages/core/src)                           | The verifier, the `.vts` compiler and the contract packs                                                        |
+| [packages/cli](packages/cli/src)                             | The `vsc` command. It parses options, calls core and prints the report                                          |
+| [packages/typescript-plugin](packages/typescript-plugin/src) | Shows the results in editors. `index.ts` runs in `tsserver` and `verifier.mts` calls core in a separate process |
+| [packages/docs](packages/docs/docs)                          | The documentation site                                                                                          |
+| [examples](examples), [tests](tests)                         | Programs to try, and the test suite for core and CLI                                                            |
+| [scripts](scripts), [studies](studies)                       | Self-verification, package checks, latency and library studies                                                  |
 
 ## Follow one function through the code
 
@@ -189,7 +188,7 @@ Say what was found and what to write instead. Report the position in the text yo
 
 ## Tests
 
-Vitest runs the files in [tests](tests) and [packages/three/tests](packages/three/tests). Most are named after a feature or a source module, write short programs to a temporary folder and call `verify` from source. Some tests import `@verifyscript/core` by name, which resolves to `dist`, so build first. Useful groups:
+Vitest runs the files in [tests](tests). Most are named after a feature or a source module, write short programs to a temporary folder and call `verify` from source. Some tests import `@verifyscript/core` by name, which resolves to `dist`, so build first. Useful groups:
 
 | Files                                                          | What they check                                                                   |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -199,6 +198,5 @@ Vitest runs the files in [tests](tests) and [packages/three/tests](packages/thre
 | `differential`, `generated-differential`, `runtime`            | Agreement between verified programs or the IR and real execution in Node          |
 | `certificates`, `proof-replay`, `evidence`, `proof-boundaries` | Certificates, replay and the recorded inputs to a proof                           |
 | `self-*`, `core-contracts`, `core-certificate-contracts`       | Runtime behaviour and mutations of the `verified-*.js` helpers                    |
-| `packages/three/tests`                                         | Three.js reports and suggesters                                                   |
 
-Solver budgets count Z3's steps, so they do not depend on machine load. Vitest's test timeouts do. Run single files while you work. CI also builds the examples, checks the helpers and the Three.js fork, and installs the packed packages in an empty project.
+Solver budgets count Z3's steps, so they do not depend on machine load. Vitest's test timeouts do. Run single files while you work. CI also builds the examples, checks the helpers, and installs the packed packages in an empty project.

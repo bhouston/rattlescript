@@ -16,7 +16,7 @@ VerifyScript found:
 - 27 cases that mostly take extreme numbers;
 - parameters that the documentation wrongly marks as optional, a correction that is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) lists the cases and includes examples. The sections below show five of them.
+The [full report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) lists the cases and includes examples. The sections below show five of them.
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
@@ -238,7 +238,7 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [adad9d3](https://github.com/bhouston/three.js/tree/adad9d3893e75d645dc6fc202a828b9c26e7c83b).
 
-- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
+- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
@@ -250,7 +250,7 @@ The [study branch](https://github.com/bhouston/three.js/tree/proofscript-math) l
 
 - **Contracts.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
-- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
+- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `npm run check` in the fork’s `verification` directory checks the whole study.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
@@ -266,18 +266,16 @@ Some of what the contracts state:
 
 On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`.
 
-From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
+For the full study, run these commands from the root of the [fork](https://github.com/bhouston/three.js/tree/proofscript-math).
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm setup:three
-pnpm build
-pnpm vsc check --isolated --float64 build/three.js/src/math/Line3.js
+cd verification
+npm ci
+npm test
+npm run check
 ```
 
-It verifies twelve methods of `Line3`. To see a failure, copy `build/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
-
-`pnpm check:three` checks the whole fork.
+The Line3 example verifies twelve methods. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body above, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
 
 ## Limits to further coverage
 
