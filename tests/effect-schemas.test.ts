@@ -391,3 +391,33 @@ const decode = Schema.decodeUnknownSync(Order);
   expect((await check(source.replace('const decode', 'let decode'))).verified).toEqual([]);
   expect((await check(source.replace('Sync(Order)', 'Sync(Order, { exact: false })'))).verified).toEqual([]);
 });
+
+test('decode a nonempty array of nullable structs', async () => {
+  const rule =
+    'Schema.Array(Schema.NullOr(Schema.Struct({ id: Schema.String.pipe(Schema.minLength(2)) }))).pipe(Schema.minItems(1))';
+  const inputs = [[null], [{ id: 'ok' }], [{ id: 'x' }], [{}], []];
+  expect(
+    outputs(
+      library,
+      rule,
+      inputs.map((x) => ({ x })),
+    ),
+  ).toEqual([[null], [{ id: 'ok' }]]);
+  const { verified, messages } = await check(
+    start +
+      `
+const Records = ${rule};
+/** @ensures result */
+export function guarded(x: unknown): boolean {
+  const xs = Schema.decodeUnknownSync(Records)(x);
+  return xs[0] === null || xs[0].id.length >= 2;
+}
+/** @ensures result */
+export function wrong(x: unknown): boolean {
+  const xs = Schema.decodeUnknownSync(Records)(x);
+  return xs[0] !== null;
+}`,
+  );
+  expect(verified).toEqual(['guarded']);
+  expect(messages).toEqual(['Postcondition failed']);
+});

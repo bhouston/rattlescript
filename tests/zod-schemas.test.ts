@@ -356,7 +356,7 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ x: z.array(z.number().transform((n) => -n)) })', '.transform() is unsupported'],
   ['z.object({ x: z.array(z.number().min(1)).refine((v) => v.push(0)) })', 'and can change the elements'],
   ['z.object({ x: z.array(z.array(z.number())) })', 'An array in the elements of another array, or in an object'],
-  ['z.object({ x: z.array(z.object({ a: z.number() }).nullable()) })', 'supported in a schema only as a field'],
+  ['z.object({ x: z.array(z.object({ a: z.number() }).optional()) })', 'supported in a schema only as a field'],
   [
     'z.object({ x: z.object({ a: z.number().min(1) }).nullable().refine((o) => !!o) })',
     'Its function gets the object and can change the fields',
@@ -1708,4 +1708,38 @@ export function f(c: boolean, x: unknown): boolean { ${body} }`;
     source('if (c) { const a = A.parse(x); return a !== null; } const b = B.parse(x); return b !== null;'),
   );
   expect(good.verified).toEqual(['f']);
+});
+
+test('a nonempty array of nullable records keeps field rules on present elements', async () => {
+  const rule = 'z.array(z.object({ id: z.string().min(2) }).nullable()).min(1)';
+  for (const z of Object.values(libraries)) {
+    const inputs = [[null], [{ id: 'ok' }], [{ id: 'x' }], [{}], []];
+    expect(
+      outputs(
+        z,
+        rule,
+        inputs.map((x) => ({ x })),
+      ),
+    ).toEqual([[null], [{ id: 'ok' }]]);
+  }
+  const { verified, messages } = await check(`import { z } from 'zod';
+const Records = ${rule};
+const Holder = z.object({ items: Records });
+/** @ensures result */
+export function guarded(x: unknown): boolean {
+  const xs = Records.parse(x);
+  return xs[0] === null || xs[0].id.length >= 2;
+}
+/** @ensures result */
+export function field(x: unknown): boolean {
+  const r = Holder.safeParse(x);
+  return !r.success || r.data.items[0] === null || r.data.items[0].id.length >= 2;
+}
+/** @ensures result */
+export function wrong(x: unknown): boolean {
+  const xs = Records.parse(x);
+  return xs[0] !== null;
+}`);
+  expect(verified.toSorted()).toEqual(['field', 'guarded']);
+  expect(messages).toEqual(['Postcondition failed']);
 });

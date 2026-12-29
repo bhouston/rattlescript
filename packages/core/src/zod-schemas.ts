@@ -14,6 +14,8 @@ import {
   arraysOf,
   explain,
   inputsOf,
+  maybeElement,
+  maybeOf,
   mixedElement,
   presentType,
   reasonOf,
@@ -474,7 +476,7 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
       };
     fail(
       node,
-      'An object that can be null or undefined is supported in a schema only as a field, and not in an array or a result',
+      'An object that can be null or undefined is supported in a schema only as a field or as a nullable element of an array that is not a result',
     );
   }
   if (fields) return { sort: shapeOf(fields, policy, within) };
@@ -485,10 +487,13 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
         ? 'An array in an object that can be null or undefined is unsupported in a schema'
         : 'An array in the elements of another array, or in an object that a function returns, is unsupported in a schema',
     );
-  const { sort } = partOf(element!, policy, 'array');
+  // Use the same presence array as for (Record | null)[], separate from the presence of the array itself.
+  const item = element!;
+  const canBeNull = item.fields && item.nil.null && !item.nil.undefined;
+  const { sort } = partOf(canBeNull ? { ...item, nil: none } : item, policy, 'array');
   if (!inputsIn('', { sort }).length) fail(node, 'No field of the objects in this array can be read');
   return {
-    sort,
+    sort: canBeNull ? maybeElement(sort as Shape, 'boolean|null') : sort,
     array: true,
     ...((nil.null || nil.undefined) && { nil: nullable('boolean', nil) as Nullable }),
     ...(nil.undefined && { optional: true }),
@@ -564,11 +569,20 @@ function factsOf(
     const upper: Expr = { kind: 'length', name: arraysOf(name, sort)[0]!.name, loc };
     const at: Expr = { kind: 'var', name: '#element', loc };
     const lower: Expr = { kind: 'literal', value: 0, loc };
+    const item = typeof sort === 'string' ? name : name + '[]';
+    const maybe = typeof sort === 'string' ? undefined : maybeOf(sort);
+    const facts = factsOf(schema.element!, { sort: maybe?.sort ?? sort }, item, loc, read, at);
     return [
       ...sizeFacts(schema.size, upper),
-      ...factsOf(schema.element!, { sort }, typeof sort === 'string' ? name : name + '[]', loc, read, at).map(
-        (body): Expr => ({ kind: 'quantifier', op: 'forall', name: at.name, lower, upper, body, loc }),
-      ),
+      ...facts.map((fact): Expr => ({
+        kind: 'quantifier',
+        op: 'forall',
+        name: at.name,
+        lower,
+        upper,
+        body: maybe ? ifPresent(whenThere(item, maybe.nil), fact, at.name) : fact,
+        loc,
+      })),
     ];
   }
   if (typeof sort !== 'string')
@@ -753,7 +767,7 @@ export function schemaElement(type: ts.TypeNode, checker: ts.TypeChecker, policy
       'A result cannot have the type of a schema for an array that can be null or undefined. Write the type out, as in readonly number[] | undefined',
     );
   if (!objects?.fields) return;
-  if (schema!.nil.null || schema!.nil.undefined || objects.nil.null || objects.nil.undefined) partOf(schema!, policy);
+  if (objects.nil.null || objects.nil.undefined) partOf(objects, policy);
   const { sort } = partOf(objects, policy, 'array');
   refuseUnread(sort as Shape, objects, type);
   return { sort: sort as Shape, ...(schema!.element && { array: true as const }) };
