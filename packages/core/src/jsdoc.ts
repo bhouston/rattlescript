@@ -514,7 +514,7 @@ export function annotate(
   function comment(start: number, end: number, kind: ts.CommentKind) {
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = project
-      ? /^(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)$/
+      ? /^(?:requires|ensures|decreases|invariant|assert|spec|snapshot|reads|writes|preserves)$/
       : /^(?:requires|ensures|decreases|invariant|assert|lemma|spec)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
