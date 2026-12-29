@@ -1416,7 +1416,10 @@ test('an await of a parse can stand in an expression that no other code affects'
 test('other uses of parseAsync have a message', async () => {
   for (const [body, message] of [
     ['S.parseAsync(x); return true;', 'S.parseAsync gives a promise. Read its value with await S.parseAsync(x)'],
-    ['const p = S.parseAsync(x); return true;', 'Only a parameter can hold a promise'],
+    [
+      'const p = S.parseAsync(x); return true;',
+      'A local promise needs a direct async call in a const and one await in the next statement',
+    ],
     ['const [p] = await Promise.all([S.parseAsync(x)]); return true;', 'S.parseAsync gives a promise'],
     ['return (await S.parseAsync(x)).q >= 0;', 'Give the value a name first'],
     ['const p = await T.parseAsync(x); return p.q >= 0;', 'T has a field then, which a promise calls'],

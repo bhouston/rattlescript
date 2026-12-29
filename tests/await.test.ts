@@ -1206,7 +1206,11 @@ test.each([
     'Give each value of this Promise.all a name, as in const [a, b] = await Promise.all([p, 1])',
   ],
   ['Promise.all without await', wrap('Promise.all([p]); return 1;'), 'Promise.all gives a promise. Read its values'],
-  ['the promise of Promise.all', wrap('const q = Promise.all([p]); return 1;'), 'Only a parameter can hold a promise'],
+  [
+    'the promise of Promise.all',
+    wrap('const q = Promise.all([p]); return 1;'),
+    'A local promise needs a direct async call in a const and one await in the next statement',
+  ],
   ...['allSettled', 'race', 'any'].map(
     (name) =>
       [
@@ -1313,7 +1317,7 @@ test.each([
   [
     'a promise in a local used twice',
     one + wrap('const q = one(); await q; return await q;', 'x: number'),
-    'Only a parameter can hold a promise. Read the value with await, as in const q = await ...',
+    'A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const q = await ...',
   ],
   ['a promise as a value', wrap('return p === p ? 1 : 1;'), 'p is a promise. Read its value with await p'],
   [
@@ -2137,7 +2141,7 @@ export async function change(${params}):Promise<void> {
 });
 
 test('an immediately awaited call keeps its preconditions and postconditions', async () => {
-  const source = `
+  const example = `
 /** @requires x >= 0n
  * @ensures result === x */
 export async function step(x: bigint): Promise<bigint> { return x; }
@@ -2147,17 +2151,17 @@ export async function wait(x: bigint): Promise<bigint> {
   const p = step(x);
   return await p;
 }`;
-  expect(await check(source)).toMatchObject({ verified: ['step', 'wait'], messages: [] });
-  expect((await check(source.replace('step(x);', 'step(-1n);'))).messages).toContain(
+  expect(await check(example)).toMatchObject({ verified: ['step', 'wait'], messages: [] });
+  expect((await check(example.replace('step(x);', 'step(-1n);'))).messages).toContain(
     'Precondition failed calling step',
   );
-  expect((await check(source.replace('step(x);', 'step(x + 1n);'))).messages).toContain('Postcondition failed');
+  expect((await check(example.replace('step(x);', 'step(x + 1n);'))).messages).toContain('Postcondition failed');
   for (const code of ['return p;', 'return x;', 'await null; return await p;'])
-    expect((await check(source.replace('return await p;', code))).messages[0]).toContain('Only a parameter');
+    expect((await check(example.replace('return await p;', code))).messages[0]).toContain('A local promise needs');
 });
 
 test('an immediately awaited rejection reaches catch and a fulfilled call forgets shared fields', async () => {
-  const source = `
+  const example = `
 /** @ensures result === x */
 export async function step(x: bigint): Promise<bigint> {
   if (x < 0n) throw new Error('negative');
@@ -2172,10 +2176,10 @@ export async function wait(o: { x: bigint }): Promise<boolean> {
     return resultOfStep === before;
   } catch { return true; }
 }`;
-  expect((await check(source)).messages).toEqual([]);
-  expect((await check(source.replace('return true;', 'return false;'))).messages).toContain('Postcondition failed');
-  expect((await check(source.replace('=== before', '=== o.x'))).messages).toContain('Postcondition failed');
-  expect(await run(source, 'wait').wait({ x: -1n })).toBe(true);
+  expect((await check(example)).messages).toEqual([]);
+  expect((await check(example.replace('return true;', 'return false;'))).messages).toContain('Postcondition failed');
+  expect((await check(example.replace('=== before', '=== o.x'))).messages).toContain('Postcondition failed');
+  expect(await run(example, 'wait').wait({ x: -1n })).toBe(true);
 });
 
 const bounded = `

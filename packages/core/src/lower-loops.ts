@@ -252,7 +252,7 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   const list = node.initializer;
   const source = node.expression;
   const type = ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
-  const binding = ts.isVariableDeclarationList(list) && list.declarations[0]?.name;
+  const binding = ts.isVariableDeclarationList(list) && list.declarations.at(0)?.name;
   if (
     !type ||
     !type.asyncIterable ||

@@ -228,7 +228,7 @@ export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecke
   )
     return;
   const block = list.parent.parent;
-  const next = block.statements[block.statements.indexOf(list.parent) + 1];
+  const next = block.statements.at(block.statements.indexOf(list.parent) + 1);
   if (!next) return;
   const value =
     ts.isReturnStatement(next) || ts.isExpressionStatement(next)
@@ -327,7 +327,7 @@ export function checkAsync(
     if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !immediateAwait(n, checker))
       fail(
         n,
-        `Only a parameter can hold a promise. Read the value with await, as in const ${n.name.getText()} = await ...`,
+        `A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const ${n.name.getText()} = await ...`,
       );
     if (held.length && ts.isAwaitExpression(n) && !standsAlone(n))
       fail(
