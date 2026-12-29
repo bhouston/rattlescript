@@ -16,7 +16,7 @@ jobs:
           persist-credentials: false
       - id: projects
         run: |
-          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("lodash"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
+          echo "targets=$(jq -c 'to_entries | map(select(.key | IN("date-fns", "recharts"))) | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
   study:
     needs: list
     runs-on: ubuntu-latest
