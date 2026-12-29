@@ -1288,7 +1288,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   // The result is the array itself, so it would change with it.
   if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
-      if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
+      if (methods || (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store'].includes(s.expr.kind))))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
   return {
     loc: location(node),

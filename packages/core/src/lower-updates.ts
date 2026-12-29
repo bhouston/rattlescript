@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { always } from './evaluation-order.js';
+import { shift } from './lower-arrays.js';
 import { assign } from './lower-locals.js';
 import { executable, type Lowering } from './lowering.js';
 import { marker } from './contract-expression.js';
@@ -114,9 +115,10 @@ function evaluatedBefore(node: ts.Expression, statement: ts.Statement, checker: 
 }
 
 /**
- * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`. Each one runs
- * before the statement, in the order of JavaScript, and its value is the variable. So what JavaScript evaluates before
- * it has to be names and constants, and cannot read the variable. `expression` refuses every other assignment.
+ * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`, or with calls of
+ * `parts.shift()`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
+ * value is the variable. So what JavaScript evaluates before it has to be names and constants, and cannot read the
+ * variable. `expression` refuses every other one.
  */
 export function withAssignments(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
   const { checker, fn, updates } = lowering;
@@ -148,6 +150,16 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     if (ts.isFunctionLike(part)) return;
     // The assignments inside the value run first.
     ts.forEachChild(part, visit);
+    if (ts.isCallExpression(part) && part.parent !== node) {
+      const change = shift(lowering, part, scope);
+      if (!change) return;
+      updates.delete(part);
+      const { text } = (part.expression as ts.PropertyAccessExpression).expression as ts.Identifier;
+      if (!evaluatedBefore(part, node, checker)?.every((other) => settled(other, text))) return;
+      made.push(change.first, ...change.rest);
+      updates.set(part, change.value);
+      return;
+    }
     if (!isAssignment(part) || part.parent === node || waits(part)) return;
     // An unrolled loop lowers its body more than once.
     updates.delete(part);

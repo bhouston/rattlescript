@@ -265,7 +265,7 @@ const refused: [...Case, message: string][] = [
     'string',
     'true',
     "const p = s.split(','); return p.pop()!;",
-    'The named array of a split cannot change',
+    'Only shift() can change the named array of a split',
   ],
   ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'The index is a literal from 0 to 8, or -1'],
   ['s: string', 'string', 'true', "let p = s.split(','); return p[0];", 'Array locals must be const'],

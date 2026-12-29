@@ -32,6 +32,7 @@ import type { Scope } from './loop-inference.js';
 import { resolveSymbol } from './module-scope.js';
 import {
   convert,
+  nothing,
   executable,
   generated,
   marker,
@@ -378,6 +379,11 @@ export function iterate(
   if (/^find(?:Last)?$/.test(method) && !lowering.nullable)
     fail(node, `Array ${method} is unsupported in a method. Use ${method}Index and an indexed read`);
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
+  if (method === 'shift' && mutable.has(name))
+    fail(
+      node,
+      'Call shift as a statement, or where the statement always evaluates it first, as in const first = parts.shift()',
+    );
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
@@ -1146,8 +1152,13 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
   if (objects.has(name)) return;
   if (callee.name.text !== 'push') {
+    const change = shift(lowering, call, scope);
+    if (change) return change.rest;
     if (isArray(scope.get(name)))
-      fail(call, 'Unsupported array method ' + callee.name.text + '. Only push can change a local array');
+      fail(
+        call,
+        `Unsupported array method ${callee.name.text}. Only push, or shift on the array of a split, can change a local array`,
+      );
     return;
   }
   if (!mutable.has(name) || call.questionDotToken || callee.questionDotToken) return fail(call, aliasing('push'));
@@ -1158,4 +1169,48 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   });
   const loc = location(call);
   return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
+}
+
+/**
+ * `parts.shift()` on the array of a split that `splitLocal` keeps in a let: a const for the first element, or for
+ * undefined if there is none, and the statements that take it off. Undefined for any other call.
+ */
+export function shift(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+): { value: Typed; first: Stmt; rest: Stmt[] } | undefined {
+  const { checker, mutable, mutated, shifted } = lowering;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'shift' || !ts.isIdentifier(callee.expression))
+    return;
+  const symbol = checker.getSymbolAtLocation(callee.expression);
+  const name = lowering.irName(callee.expression);
+  // Another array that changes keeps its elements in a form that only push and an index assignment know.
+  if (!symbol || !shifted.has(symbol) || mutated.has(symbol) || !mutable.has(name)) return;
+  if (call.arguments.length || ts.isOptionalChain(call)) return;
+  const loc = location(call);
+  const literal = (value: number): Expr => ({ kind: 'literal', value, loc });
+  const element = elementSort(scope.get(name) as ArraySort);
+  const sort = nullable(element, { null: false, undefined: true });
+  const first: Typed = { sort: element, expr: { kind: 'index', name, index: literal(0), loc } };
+  const kept = '#shifted' + call.pos;
+  const rest = '#rest' + call.pos;
+  scope.set(kept, sort);
+  const expr: Expr = {
+    kind: 'conditional',
+    test: { kind: 'binary', op: '<', left: literal(0), right: { kind: 'length', name, loc }, loc },
+    yes: convert(first, sort, call),
+    else: convert(nothing(undefined, loc), sort, call),
+    loc,
+  };
+  return {
+    value: { sort, expr: { kind: 'var', name: kept, loc } },
+    // None of these can throw, so a handler sees the new array.
+    first: { kind: 'const', name: kept, expr, loc, calls: false },
+    rest: [
+      { kind: 'const', name: rest, expr: { kind: 'slice', name, from: literal(1), loc }, loc, calls: false },
+      { kind: 'assign', name, expr: { kind: 'array', name: rest, loc }, loc, calls: false },
+    ],
+  };
 }

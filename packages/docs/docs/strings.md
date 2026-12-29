@@ -145,6 +145,27 @@ Of a part at a variable index, VerifyScript knows that:
 - it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
 - it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
 
+### Take parts off with shift
+
+`parts.shift()` removes the first part of a split that a `const` holds, and moves the others down by one:
+
+```ts
+/**
+ * @ensures implies(path === '', result.length === 0)
+ * @ensures implies(!path.includes('/') && path !== '', result.length === 1 && result[0] === path)
+ */
+export function splitPath(path: string): string[] {
+  const paths = path.split('/');
+  if (paths[0] === '') paths.shift();
+  return paths;
+}
+```
+
+- The value of `parts.shift()` is `undefined` if no part is left, and the array then stays empty. Handle that case, as in `parts.shift() ?? ''`.
+- To use the value, call `shift` where the statement always evaluates it first, as in `const first = parts.shift()` or `if (parts.shift() === '')`. In a class method, `shift` on a named split works only as a statement.
+- The array cannot get a second name, be stored in an object or be changed in a closure. Copy it with `[...parts]` or `parts.slice()`. No other method can change it.
+- A loop that calls `shift` needs an invariant and `@decreases parts.length`.
+
 ### Join the parts of a split
 
 `join` with the separator of the split gives a part of the string back, and the result is exact:
