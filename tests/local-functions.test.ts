@@ -1590,3 +1590,26 @@ export function f(): number { return use((n) => ${body}, -7); }`;
     (await check('const Math = { abs(n: number) { return n; } };\n' + source('result === 7', 'Math.abs(n)'))).verified,
   ).not.toContain('f');
 });
+
+test('a passed function reads scalar inputs of a captured record', async () => {
+  const code = `${apply}
+  /** @ensures result === x + options.step */
+  export function add(options: { readonly step: bigint }, x: bigint): bigint {
+    return apply(n => n + options.step, x);
+  }`;
+  expect((await check(code)).verified).toContain('add');
+  const wrong = code.replace('x + options.step', 'x');
+  expect((await check(wrong)).messages).toContain('Postcondition failed');
+  expect(run(wrong).add({ step: 2n }, 3n)).toBe(5n);
+});
+
+test('a passed function rounds fractions and preserves negative zero', async () => {
+  const code = `/** @pure g
+ * @ensures Object.is(result, g(x)) */
+export function use(g: (n: number) => number, x: number): number { return g(x); }
+/** @ensures Object.is(result, -0) */
+export function f(): number { return use(n => Math.fround(Math.round(n)), -0.5); }`;
+  expect((await check(code)).verified).toContain('f');
+  expect((await check(code.replace('result, -0', 'result, 0'))).messages).toContain('Postcondition failed');
+  expect(run(code).f()).toBe(-0);
+});

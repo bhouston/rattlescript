@@ -633,7 +633,7 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
   const refuse = (): never =>
     fail(
       node,
-      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, with no calls except Math.abs, Math.sign, Math.min and Math.max, and no fields or assignments`,
+      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, including scalar fields of record parameters. Only supported Math calls are allowed, with no assignments`,
     );
   const each = (...parts: ts.Expression[]) => {
     for (const part of parts) onlyComputes(lowering, part, scope, own);
@@ -663,7 +663,7 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
       ts.isIdentifier(expression) &&
       expression.text === 'Math' &&
       builtIn(lowering.checker.getSymbolAtLocation(expression)?.valueDeclaration) &&
-      ['abs', 'sign', 'min', 'max'].includes(name.text)
+      ['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'trunc', 'round', 'fround'].includes(name.text)
     )
       return each(...node.arguments);
     return refuse();
@@ -675,7 +675,23 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     return !own.has(name) && isArray(scope.get(name)) && !lowering.mutable.has(name);
   };
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length')
-    return array(node.expression) ? undefined : refuse();
+    if (array(node.expression)) return;
+  // A record parameter is flattened at entry. Read only its scalar inputs, never a getter or a mutable element.
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.expression)) {
+    const symbol = lowering.checker.getSymbolAtLocation(node.expression);
+    const record = symbol && lowering.recordParams.get(symbol);
+    if (
+      record &&
+      !record.array &&
+      !record.index &&
+      typeof record.sort !== 'string' &&
+      symbol.valueDeclaration?.parent === lowering.declaration &&
+      ts.isParameter(symbol.valueDeclaration)
+    ) {
+      const field = record.sort.find((part) => part.name === node.name.text);
+      if (field && !field.array && typeof field.sort === 'string' && isScalar(field.sort)) return;
+    }
+  }
   const element = ts.isNonNullExpression(node) ? node.expression : node;
   if (ts.isElementAccessExpression(element) && !element.questionDotToken && array(element.expression))
     return each(element.argumentExpression);
