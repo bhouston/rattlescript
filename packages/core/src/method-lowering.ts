@@ -1170,15 +1170,28 @@ function lowerWith(
         );
       nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
-      const readsField = !!fields && stringDefault(param, fields);
+      const numericField =
+        ts.isMethodDeclaration(method) &&
+        fallback &&
+        ts.isPropertyAccessExpression(fallback) &&
+        !fallback.questionDotToken &&
+        fallback.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.getJSDocType(param)?.kind === ts.SyntaxKind.NumberKeyword &&
+        methods.fieldTypeNode(type, fallback.name.text)?.kind === ts.SyntaxKind.NumberKeyword &&
+        !methods.accessor(type, fallback.name.text);
+      const readsField = numericField || (!!fields && stringDefault(param, fields));
       // A call records what the default reads. The method itself can be called without the argument too.
       if (readsField) {
         const key = (fallback as ts.PropertyAccessExpression).name.text;
+        if (numericField) methods.checkNumber(type, key);
         needsValue(type, key, param);
         if (!expanded) accesses.push({ root: 'this', key, kind: 'read' });
       }
       const created = declared?.type && !declared.union && methods.freshDefault(fallback, method);
-      const fresh = !!created && methods.sameType(created, declared.type!);
+      const fresh =
+        !!created &&
+        methods.sameType(created, declared.type!) &&
+        !(integers && fallback && ts.isNewExpression(fallback) && fallback.arguments?.length);
       const stands = nil && isNullByDefault(param);
       const empty = declared?.array && fallback && isEmptyArray(fallback);
       if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
@@ -2617,6 +2630,70 @@ function lowerWith(
       return [{ kind: 'let', name, expr, loc: location(node) }];
     }
 
+    /** A pattern reads its object once and takes its fields in source order. */
+    function unpack(lowering: Lowering, pattern: ts.ObjectBindingPattern, init: ts.Expression, scope: Scope): Stmt[] {
+      const object = lowering.expression(init, scope, {});
+      const owner = object.object?.type;
+      if (!owner || object.object?.union || object.object?.nil || !pattern.elements.length)
+        return fail(init, 'Expected an object of a known class with fields to read');
+      const loc = location(init);
+      const name = '#pattern' + temporaries++;
+      const saved: Typed = { ...object, expr: { kind: 'var', name, loc } };
+      const result: Stmt[] = [{ kind: 'const', name, expr: object.expr, loc }];
+      for (const item of pattern.elements) {
+        const key = item.propertyName ?? item.name;
+        if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
+          fail(item, 'Name each field separately, as in const { x, y } = point');
+        const declared = data(object, key.text, item);
+        if (declared.sort === 'object' || declared.nullable || declared.missing)
+          fail(item, 'Declare this field in a separate const');
+        const slot = field(key.text, declared, item, owner);
+        access(object, key.text, 'read', item, {});
+        const id = lowering.introduce(item.name, scope);
+        scope.set(id, declared.sort);
+        result.push({ kind: 'const', name: id, expr: load(saved, slot, declared, location(item)).expr, loc });
+      }
+      return result;
+    }
+
+    /** The first assignment can be in both arms of a branch. Each side must set the same open let. */
+    function initializeEither(lowering: Lowering, node: ts.IfStatement, scope: Scope): Stmt[] | undefined {
+      const assigned = (s: ts.Statement | undefined) => {
+        const one = s && ts.isBlock(s) && s.statements.length === 1 ? s.statements[0] : s;
+        const expr = one && ts.isExpressionStatement(one) && one.expression;
+        return expr &&
+          ts.isBinaryExpression(expr) &&
+          expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isIdentifier(expr.left)
+          ? expr
+          : undefined;
+      };
+      const yes = assigned(node.thenStatement);
+      const no = assigned(node.elseStatement);
+      if (!yes || !no) return;
+      const local = checker.getSymbolAtLocation(yes.left)?.valueDeclaration;
+      if (
+        !local ||
+        !ts.isVariableDeclaration(local) ||
+        !isOpen(local) ||
+        local.type ||
+        local.parent.parent.parent !== node.parent ||
+        checker.getSymbolAtLocation(no.left)?.valueDeclaration !== local ||
+        !ts.isIdentifier(local.name)
+      )
+        return;
+      const name = lowering.irName(local.name);
+      if (scope.has(name) || local.end > node.pos) return;
+      const test = truth(lowering.expression(node.expression, scope, {}, { condition: true }), node.expression, fail);
+      const first = lowering.expression(yes.right, scope, {});
+      const other = lowering.expression(no.right, scope, {});
+      if (first.sort !== other.sort || first.sort === 'object' || first.sort === 'unknown')
+        fail(node, 'Assign scalar values of the same type in both branches');
+      const loc = location(node);
+      scope.set(name, first.sort);
+      return [{ kind: 'let', name, expr: { kind: 'conditional', test, yes: first.expr, else: other.expr, loc }, loc }];
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
       if (ts.isIterationStatement(node, false)) {
@@ -2642,6 +2719,16 @@ function lowerWith(
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
       const [local, other] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
+      if (
+        local?.initializer &&
+        !other &&
+        !local.type &&
+        !ts.getJSDocType(local) &&
+        ts.isObjectBindingPattern(local.name) &&
+        (local.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+        refers(lowering, local.initializer, scope, {})
+      )
+        return unpack(lowering, local.name, local.initializer, scope);
       if (local?.initializer && !other && views.nulls.has(local.initializer.getText())) {
         const state = nullish(lowering, local.initializer, scope, {});
         if (!state || !(local.parent.flags & ts.NodeFlags.Const)) fail(node, notNumber);
@@ -2650,6 +2737,8 @@ function lowerWith(
         return [{ kind: 'assert', expr: { kind: 'binary', op: '===', left: state.kind, right: zero, loc }, loc }];
       }
       if (ts.isIfStatement(node)) {
+        const initialized = initializeEither(lowering, node, scope);
+        if (initialized) return initialized;
         // The default of a parameter that is there.
         const test = compareUndefined(lowering, node.expression, scope, {});
         // A precondition rules out this branch, so its statements need no meaning. No path may reach it.
@@ -2928,6 +3017,9 @@ function lowerWith(
       globals.length ||
       fn.sort === 'object' ||
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
+      copy.parameters.some(
+        (p) => !!p.initializer && some(p.initializer, (n) => n.kind === ts.SyntaxKind.ThisKeyword),
+      ) ||
       some(copy.body!, ({ kind }) =>
         [ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.SuperKeyword, ts.SyntaxKind.NullKeyword].includes(kind),
       ),
