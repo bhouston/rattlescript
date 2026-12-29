@@ -1268,7 +1268,20 @@ async function checkClasses(
   previous: NonNullable<Checked['checked']>,
   kinds = false,
 ): Promise<Checked> {
+  const lines = new Map<string, ts.SourceFile>();
+  const locate = <T extends Location>(loc: T): T => {
+    const entry = classes.generated.get(resolve(loc.file));
+    if (!entry) return loc;
+    let text = lines.get(loc.file);
+    if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
+    const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
+    const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
+    return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
+  };
   const offset = collectors.clauses?.goals.length ?? 0;
+  // The caller gets each summary at once and not in the result, so give it its place here.
+  const { onSummary } = config;
+  if (onSummary) config.onSummary = (summary) => onSummary(locate(summary));
   const result = await checkProgram(classes.roots, config, collectors, {
     trustedHelper(file, name) {
       const path = resolve(classes.generated.get(file)?.source.fileName ?? file);
@@ -1284,16 +1297,6 @@ async function checkClasses(
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });
-  const lines = new Map<string, ts.SourceFile>();
-  const locate = <T extends Location>(loc: T): T => {
-    const entry = classes.generated.get(resolve(loc.file));
-    if (!entry) return loc;
-    let text = lines.get(loc.file);
-    if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
-    const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
-    const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
-    return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
-  };
   const goals = collectors.clauses?.goals;
   if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.

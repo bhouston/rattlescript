@@ -74,6 +74,8 @@ console.log(summaries, report.diagnostics);
 
 The CLI equivalents are `vsc check --require-postconditions discount.js` and the `summaries` array of `check --json`, which is in the order of `verified`.
 
+Each summary has the `file`, `line` and `column` of the function or method in your source.
+
 **What a summary counts**
 
 - The explicit preconditions and postconditions, as source clauses, even when several return paths create separate proof obligations.
