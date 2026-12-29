@@ -1,6 +1,27 @@
 # Case study contracts
 
-Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Each job checks out one source revision from [projects.json](projects.json), installs dependencies with lifecycle scripts disabled where needed and runs the workspace verifier. It applies the corresponding `expanded.patch` in that disposable checkout and checks the same files again. The patches belong to this study. Upstream CI runs its own contracts.
+Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
+
+To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
+
+```sh
+name=fastify
+ref=$(node -p "require('./studies/expansion/projects.json')['$name'].ref")
+target=$(mktemp -d)
+git-dedup clone --branch verifyscript-contracts "https://github.com/bhouston/$name.git" "$target"
+git-dedup -C "$target" checkout --detach "$ref"
+node studies/expansion/compare.mjs "$name" "$target"
+```
+
+## Contracts on study branches
+
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
+
+[The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A small sample of proofs says little about the rest of a library.
+
+## Projects with additional patches
+
+For entries with an `added` list, the job checks the pinned checkout, applies the corresponding `expanded.patch` and checks the same files again. The patches belong to this study. Upstream CI runs its own contracts.
 
 Each job uploads both JSON reports. It requires all original proof names and each additional entry in `added`, including repeated names. A contract can also strengthen an existing proof without adding a function. The study counts explicitly contracted functions once. CLI output can include unannotated dependencies. PixiJS has a known diagnostic for replacement of `Rectangle.containsRect` in `init.ts`, which the job accepts only if it also occurs on the unpatched checkout.
 

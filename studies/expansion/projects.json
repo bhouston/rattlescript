@@ -120,5 +120,228 @@
     "manager": "pnpm@12.16.1",
     "args": ["--safe-integer", "--project", "packages/vitest-environment-webgpu-node"],
     "added": []
+  },
+  "axios": {
+    "upstream": "axios/axios",
+    "base": "e9c14fc86c19d0ae803f6b4f0cb318e6c94b1787",
+    "ref": "e691971f25777923463d0f04afe789ec24051cf4",
+    "args": ["--isolated", "lib/utils.js"],
+    "roots": ["lib"],
+    "total": 599,
+    "proofs": ["lib/utils.js#endsWith", "lib/utils.js#isBoolean", "lib/utils.js#isObject", "lib/utils.js#stripBOM"]
+  },
+  "color.js": {
+    "upstream": "color-js/color.js",
+    "base": "f70892151238c0c3f34113b363ed088711ee6900",
+    "ref": "6f1f57106090ef6127d9d10de97fd1939066f29a",
+    "args": ["--isolated", "src/util.js"],
+    "roots": ["src"],
+    "total": 388,
+    "proofs": [
+      "src/util.js#clamp",
+      "src/util.js#copySign",
+      "src/util.js#isNone",
+      "src/util.js#skipNone",
+      "src/util.js#zdiv"
+    ]
+  },
+  "d3-array": {
+    "upstream": "d3/d3-array",
+    "base": "24c015e4d894ee44af6cf6a2cc9e300b1885b0d9",
+    "ref": "82a6e8d24c1e4d3cda7cb8833d52e0775643278f",
+    "args": ["--isolated", "src/ascending.js", "src/descending.js", "src/identity.js", "src/number.js"],
+    "roots": ["src"],
+    "total": 139,
+    "proofs": [
+      "src/ascending.js#ascending",
+      "src/descending.js#descending",
+      "src/identity.js#identity",
+      "src/number.js#number"
+    ]
+  },
+  "d3-ease": {
+    "upstream": "d3/d3-ease",
+    "base": "4a37057588130cd791ebaaaf079f1a8f9be2b88e",
+    "ref": "4c013d73a7579ab24a625be2cb1442a6fafedd1a",
+    "args": ["--isolated", "src/quad.js", "src/cubic.js"],
+    "roots": ["src"],
+    "total": 44,
+    "proofs": ["src/cubic.js#cubicIn", "src/quad.js#quadIn", "src/quad.js#quadOut"]
+  },
+  "dayjs": {
+    "upstream": "iamkun/dayjs",
+    "base": "5dbb6d880be9b4e86d34e5d8272776db3374f70b",
+    "ref": "a413200f3167b7ba15b73e621e51b19472a2a7e9",
+    "args": ["--isolated", "src/plugin/duration/index.js", "src/utils.js"],
+    "roots": ["src"],
+    "total": 523,
+    "proofs": [
+      "src/plugin/duration/index.js#absolute",
+      "src/plugin/duration/index.js#isNegative",
+      "src/plugin/duration/index.js#roundNumber",
+      "src/utils.js#absFloor",
+      "src/utils.js#isUndefined"
+    ]
+  },
+  "express": {
+    "upstream": "expressjs/express",
+    "base": "2b40687138943154feb41dbf378b3c795db54c72",
+    "ref": "ad80c5bed2fdeef5284b4f8d1d67fc49781caf87",
+    "args": ["--isolated", "--safe-integer", "lib/request.js", "lib/response.js"],
+    "roots": ["lib", "index.js"],
+    "total": 114,
+    "proofs": [
+      "lib/request.js#allowsFreshResponse",
+      "lib/request.js#canCheckFreshness",
+      "lib/request.js#firstProtocol",
+      "lib/request.js#hostnameFromHost",
+      "lib/response.js#isInvalidStatus"
+    ]
+  },
+  "fastify": {
+    "upstream": "fastify/fastify",
+    "base": "cacaf30e2d2b7e476baa06760ccf9aea4cd1d49a",
+    "ref": "0d3b6aba710a7101e8a611f76c11ea5f38df6ec8",
+    "args": ["--isolated", "lib/plugin-override.js", "lib/request.js", "lib/reply.js"],
+    "roots": ["lib", "fastify.js"],
+    "total": 520,
+    "proofs": [
+      "lib/plugin-override.js#buildRoutePrefix",
+      "lib/reply.js#isHttp2ResponseClosed",
+      "lib/request.js#getLastEntryInMultiHeaderValue"
+    ]
+  },
+  "gl-matrix": {
+    "upstream": "toji/gl-matrix",
+    "base": "6f96d577ee0217b5cfce334e2cad92a6ac3572d2",
+    "ref": "6f57251ff1e3e089202d6dfca2045b044fc39295",
+    "args": [
+      "--isolated",
+      "src/vec2.js",
+      "src/vec3.js",
+      "src/vec4.js",
+      "src/mat2.js",
+      "src/mat3.js",
+      "src/mat4.js",
+      "src/mat2d.js",
+      "src/quat2.js"
+    ],
+    "roots": ["src"],
+    "total": 306,
+    "proofs": [
+      "src/mat2.js#exactEquals (mat2.js)",
+      "src/mat2d.js#exactEquals (mat2d.js)",
+      "src/mat3.js#exactEquals (mat3.js)",
+      "src/mat4.js#exactEquals (mat4.js)",
+      "src/quat2.js#exactEquals (quat2.js)",
+      "src/vec2.js#dot (vec2.js)",
+      "src/vec2.js#exactEquals (vec2.js)",
+      "src/vec2.js#squaredLength (vec2.js)",
+      "src/vec3.js#dot (vec3.js)",
+      "src/vec3.js#exactEquals (vec3.js)",
+      "src/vec3.js#squaredLength (vec3.js)",
+      "src/vec4.js#dot (vec4.js)",
+      "src/vec4.js#exactEquals (vec4.js)",
+      "src/vec4.js#squaredLength (vec4.js)"
+    ]
+  },
+  "immer": {
+    "upstream": "immerjs/immer",
+    "base": "06364d1444eb72619418154391762dc589c65890",
+    "ref": "9c0c88dd16647c0b08ef6ba2edd6cfcb1555530f",
+    "strip": {
+      "source": "src/utils/common.ts",
+      "output": "verifyscript-common.js"
+    },
+    "args": ["--isolated", "verifyscript-common.js"],
+    "roots": ["src"],
+    "total": 197,
+    "proofs": ["src/utils/common.ts#is", "src/utils/common.ts#isArrayIndex"]
+  },
+  "koa": {
+    "upstream": "koajs/koa",
+    "base": "9b54e65a98baee24d52a6c3b59b672b0b5f28504",
+    "ref": "2e47076f1ac798094c0355ea429570a8bf86bb32",
+    "args": ["-p", "tsconfig.verifyscript.json"],
+    "roots": ["src"],
+    "total": 164,
+    "proofs": [
+      "src/header-values.ts#forwardedProtocol",
+      "src/header-values.ts#getMediaType",
+      "src/header-values.ts#searchValue"
+    ]
+  },
+  "node-semver": {
+    "upstream": "npm/node-semver",
+    "base": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "ref": "c9902b2dee5baa88004bfa464bf16474f58aa1f7",
+    "args": ["--isolated", "internal/trim-comparator-whitespace.js", "functions/truncate.js"],
+    "roots": ["classes", "functions", "internal", "ranges", "index.js", "preload.js"],
+    "total": 134,
+    "proofs": [
+      "functions/truncate.js#isPrerelease",
+      "internal/trim-comparator-whitespace.js#isDigit",
+      "internal/trim-comparator-whitespace.js#isIdentifierCharacter",
+      "internal/trim-comparator-whitespace.js#isLetter",
+      "internal/trim-comparator-whitespace.js#isVersionStart"
+    ]
+  },
+  "nodemon": {
+    "upstream": "remy/nodemon",
+    "base": "0285b6a830a13b4b9b10e26a5c44e6dad31340c3",
+    "ref": "1baefd0d3b6ab231013253842c62421f2dadf282",
+    "args": ["--isolated", "lib/cli/parse.js", "lib/config/command.js", "lib/cli/index.js"],
+    "roots": ["lib"],
+    "total": 190,
+    "proofs": [
+      "lib/cli/index.js#endsQuote",
+      "lib/cli/index.js#leadingCharacter",
+      "lib/cli/parse.js#secondsToMillis",
+      "lib/config/command.js#scriptIndex"
+    ]
+  },
+  "ramda": {
+    "upstream": "ramda/ramda",
+    "base": "18b27a4e1a1fb22b1c243d73797e8e2cf5a7ddfa",
+    "ref": "c7415b9e25908ecd41cd54512d998e0405439ecc",
+    "args": ["--isolated", "source/internal/_nth.js", "source/internal/_objectIs.js", "source/internal/_identity.js"],
+    "roots": ["source"],
+    "total": 594,
+    "proofs": [
+      "source/internal/_identity.js#_identity",
+      "source/internal/_nth.js#_nth",
+      "source/internal/_objectIs.js#_objectIs"
+    ]
+  },
+  "tween.js": {
+    "upstream": "tweenjs/tween.js",
+    "base": "09f2a635d7021d4f0c6be50a182ebc5be79ee2ba",
+    "ref": "523c5c4c69ef8bce613b011c41dc27f49e5020e9",
+    "args": ["-p", "verifyscript.tsconfig.json"],
+    "roots": [
+      "src/Curve.ts",
+      "src/Easing.ts",
+      "src/Group.ts",
+      "src/Index.ts",
+      "src/Interpolation.ts",
+      "src/Now.ts",
+      "src/Sequence.ts",
+      "src/TimeScaler.ts",
+      "src/Timeline.ts",
+      "src/Tween.ts",
+      "src/Version.ts",
+      "src/mainGroup.ts"
+    ],
+    "total": 188,
+    "proofs": ["src/Curve.ts#cubicBezier", "src/Curve.ts#quadraticBezier"]
+  },
+  "underscore": {
+    "upstream": "jashkenas/underscore",
+    "base": "6b47c22d0271cc166391de342a71b024a609a48c",
+    "ref": "af015bb232d80d1294242b4839eef0f5b7280122",
+    "args": ["--isolated", "modules/isNull.js", "modules/isObject.js", "modules/identity.js"],
+    "roots": ["modules"],
+    "total": 193,
+    "proofs": ["modules/identity.js#identity", "modules/isNull.js#isNull", "modules/isObject.js#isObject"]
   }
 }
