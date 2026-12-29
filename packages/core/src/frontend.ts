@@ -110,6 +110,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { isGlobal, namesOf } from './scopes.js';
@@ -654,6 +655,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
   if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  const matched = matchRead(lowering, node, scope);
+  if (matched) return matched;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {
@@ -1286,6 +1289,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 }
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
+  ...matchReads(lowering, node, scope),
   ...withUpdates(lowering, node, scope, () =>
     withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
   ),
@@ -1357,6 +1361,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  // `matchReads` has lowered `it.next();`.
+  if (update && lowering.matches.has(unwrap(update))) return [];
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);

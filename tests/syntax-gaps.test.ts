@@ -244,7 +244,7 @@ test.each(['min', 'max'])('points out the unsupported spread in Math.%s', async 
     /** @ensures values.length !== 0 || !result */
     export function usable(values: readonly number[]): boolean {
       if (values.length === 0) return false;
-      return Math.${method}(${method === 'max' ? '1, ' : ''}...values) > 0;
+      return Math.${method}(...values) > 0;
     }`,
     'mixed',
   );
@@ -253,6 +253,52 @@ test.each(['min', 'max'])('points out the unsupported spread in Math.%s', async 
     messages: [
       `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
     ],
+  });
+});
+
+test('Math.max spreads a bounded dense array after its fixed arguments', async () => {
+  expect(
+    await check(
+      `
+    /**
+     * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
+     * @ensures result >= 0
+     */
+    export function maximum(xs: readonly number[]): number { return Math.max(0, ...xs); }
+    /** @ensures Object.is(result, 0) */
+    export function empty(): number { return Math.max(0, ...[]); }
+    /** @ensures Object.is(result, 0) */
+    export function zero(): number { return Math.max(0, ...[-0]); }
+    /** @ensures result === 3 */
+    export function three(): number { return Math.max(0, ...[1, 3, 2]); }
+    /** @ensures result <= 2 */
+    export function wrong(): number { return Math.max(0, ...[3]); }
+    /** @ensures Number.isNaN(result) === Number.isNaN(x) */
+    export function nan(x: number): number { return Math.max(0, ...[x, 1]); }
+  `,
+      'mixed',
+    ),
+  ).toEqual({
+    verified: ['maximum', 'empty', 'zero', 'three', 'nan'],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('Math.max checks the total argument count including fixed arguments', async () => {
+  expect(
+    await check(`
+    /** @ensures result >= 0 */
+    export function unbounded(xs: readonly number[]): number { return Math.max(0, ...xs); }
+    /** @ensures result >= 0 */
+    export function tooMany(): number { return Math.max(0, 1, ...[1,2,3,4,5,6,7,8]); }
+    /** @ensures result === 8 */
+    export function boundary(): number { return Math.max(0, 1, ...[2,3,4,5,6,7,8]); }
+  `),
+  ).toEqual({
+    verified: ['boundary'],
+    messages: Array(2).fill(
+      'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
+    ),
   });
 });
 
