@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
-import { findCounterexample, verify } from '../packages/core/src/index.js';
+import { findCounterexample, verify, verifyWithReplay } from '../packages/core/src/index.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
 import { sharedContext } from './shared-context.js';
 import { recordSample } from '../packages/core/src/record-samples.js';
@@ -38,6 +38,13 @@ test('an order uses the same selected index for generation and solver confirmati
   ]);
   expect(await check(cart.replace('return items[0]', 'return items[selected]'))).toEqual([]);
   expect(await check(cart.replace('items.length <= 8', 'items.length <= 1'))).toEqual([]);
+});
+
+test('a generated cart replays on the actual export with its dependent index', async () => {
+  const path = join(dir, 'bill.ts');
+  writeFileSync(path, cart);
+  const { replays } = await verifyWithReplay([path]);
+  expect(replays).toMatchObject([{ status: 'confirmed', actual: '1' }]);
 });
 
 test('a record containing the array and the index can constrain price endpoints and length', async () => {
