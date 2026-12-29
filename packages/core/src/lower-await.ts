@@ -418,7 +418,7 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
     // Nothing declares `old` for a method.
     const isOld = (e: ts.Node) => ts.isCallExpression(e) && e.expression.getText() === 'old';
     if (isOld(node)) return;
-    if (ts.isPropertyAccessExpression(node) && waits(node.expression, 0, isOld))
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && waits(node.expression, 0, isOld))
       fail(node, 'Write old(...) around the whole path in the contract of an async method, as in old(this.a.b)');
     if (node.kind === ts.SyntaxKind.ThisKeyword)
       fail(
@@ -538,7 +538,12 @@ export function promiseAll(lowering: Lowering, node: ts.Expression): ts.Expressi
       `Promise.${name.text} is unsupported, because its result depends on which promise settles first or on a rejection. Await each value, or use Promise.all`,
     );
   if (lowering.methods)
-    fail(call, 'Promise.all is unsupported in a method of a class. Await each call in a statement of its own');
+    fail(
+      call,
+      ts.isMethodDeclaration(lowering.declaration)
+        ? 'Promise.all is unsupported in a method of a class. Await each call in a statement of its own'
+        : 'A call that changes an object can run before the next argument of Promise.all. Await each call separately',
+    );
   if (name.text !== 'all' || call.arguments.length !== 1 || ts.isOptionalChain(call) || call.typeArguments) return;
   if (outer === call && !returnsPromise(lowering.declaration, node))
     fail(
