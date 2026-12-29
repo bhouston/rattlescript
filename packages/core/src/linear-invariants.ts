@@ -261,6 +261,23 @@ function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferr
   return undefined;
 }
 
+/** Coefficients [a,b] for a small expression a*i+b over integer literals. */
+function affine(e: Expr, index: string, depth = 0): [bigint, bigint] | undefined {
+  if (e.kind === 'var' && e.name === index) return [1n, 0n];
+  if (e.kind === 'literal') {
+    if (typeof e.value === 'bigint') return [0n, e.value];
+    if (typeof e.value === 'number' && Number.isSafeInteger(e.value)) return [0n, BigInt(e.value)];
+  }
+  if (depth >= 2 || e.kind !== 'binary' || !['+', '-', '*'].includes(e.op)) return;
+  const x = affine(e.left, index, depth + 1);
+  const y = affine(e.right, index, depth + 1);
+  if (!x || !y) return;
+  const [a, b] = x;
+  const [c, d] = y;
+  if (e.op === '*') return a && c ? undefined : [a * d + b * c, b * d];
+  return e.op === '+' ? [a + c, b + d] : [a - c, b - d];
+}
+
 /**
  * Adds the linear relations between the counter and the other integers that step by a constant, as in
  * `s - s0 === 3 * (i - i0)`, where `s0` and `i0` are the values before the loop. `found` is the guard that
@@ -318,11 +335,10 @@ export function linear(
         relations.push(bin('===', times(by / shared, change), times(other / shared, moved)));
       } else relations.push(bin('===', times(other.minus ? -by : by, change), bin('*', ref(other.name), moved)));
     }
-    // The sum of the counter before each step is a triangular number.
-    // Double it to avoid division. For a sum after each step, use +by
-    // instead of -by. Houdini checks these even if a jump skips an update.
+    // The sum of a*i+b over a counter with a fixed step is the
+    // iteration count times the mean of the first and last addends.
+    // Double it to avoid division. Houdini checks the candidate on all paths.
     const first: Expr = loop.start ? ref(start) : { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
-    const indexAt = body.findIndex((s) => s.kind === 'assign' && s.name === loop.index);
     const writes = new Map<string, number>();
     for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
     for (const [name, count] of writes) {
@@ -334,23 +350,29 @@ export function linear(
       const update = body[at];
       if (count === 1 && update?.kind === 'assign' && (sort === 'bigint' || Number.isSafeInteger(Number(2n * by)))) {
         const e = update.expr;
-        if (
-          e.kind === 'binary' &&
-          (e.op === '+' || e.op === '-') &&
-          e.left.kind === 'var' &&
-          e.left.name === name &&
-          e.right.kind === 'var' &&
-          e.right.name === loop.index
-        ) {
-          const offset = at < indexAt ? -by : by;
-          const ends = bin('+', bin('+', first, ref(loop.index)), {
-            kind: 'literal',
-            value: sort === 'bigint' ? offset : Number(offset),
-            loc,
-          });
-          relations.push(bin('===', times((e.op === '+' ? 2n : -2n) * by, change), bin('*', moved, ends)));
-          entry.push({ name: of, of: name });
-          continue;
+        if (e.kind === 'binary' && (e.op === '+' || e.op === '-') && e.left.kind === 'var' && e.left.name === name) {
+          const pair = affine(e.right, loop.index);
+          // A counter can change before and after this addition. The
+          // first and last indices used are first+d and current+d-by.
+          const prefix = pair?.[0] && stepBounds(body.slice(0, at), loop.index);
+          if (pair && prefix && prefix[0] === prefix[1]) {
+            const [a, b] = pair;
+            const offset = a * (2n * prefix[0] - by) + 2n * b;
+            if (sort === 'number' && (!Number.isSafeInteger(Number(a)) || !Number.isSafeInteger(Number(offset))))
+              continue;
+            const sum = times(a, bin('+', first, ref(loop.index)));
+            const ends =
+              offset === 0n
+                ? sum
+                : bin('+', sum, {
+                    kind: 'literal',
+                    value: sort === 'bigint' ? offset : Number(offset),
+                    loc,
+                  });
+            relations.push(bin('===', times((e.op === '+' ? 2n : -2n) * by, change), bin('*', moved, ends)));
+            entry.push({ name: of, of: name });
+            continue;
+          }
         }
       }
       // Sum literal steps along the body. A conditional step can also
