@@ -430,16 +430,21 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+// A colon after a clause name, as in @ensures positive: result > 0, belongs to the label.
+const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
+  /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
+
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
   const warnings: (Diagnostic & { tag: string })[] = [];
-  if (!/@[A-Za-z0-9_-]*[A-Z]/.test(source.text)) return warnings;
+  if (!/@[A-Za-z0-9_-]*(?:[A-Z]|[ \t]*:)/.test(source.text)) return warnings;
   const seen = new Set<number>();
   function visit(node: ts.Node) {
     for (const tag of ts.getJSDocTags(node)) {
       const name = tag.tagName.text;
       const lower = name.toLowerCase();
-      if (lower === name) continue;
+      const colon = tagColon(source, tag);
+      if (lower === name && !colon) continue;
       const start = tag.getStart(source);
       if (seen.has(start)) continue;
       seen.add(start);
@@ -449,7 +454,11 @@ export function tagWarnings(source: ts.SourceFile) {
         line: line + 1,
         column: character + 1,
         tag: name,
-        message: `Use lowercase @${lower} instead of @${name}`,
+        message: colon
+          ? lower === name
+            ? `Remove the colon after @${name}`
+            : `Use lowercase @${lower} without a colon instead of @${name}:`
+          : `Use lowercase @${lower} instead of @${name}`,
       });
     }
     ts.forEachChild(node, visit);
@@ -471,7 +480,7 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
       const word = tag.tagName;
       if (!/^(?:requires|ensures)$/i.test(word.text)) continue;
       const name = word.text.toLowerCase();
-      const colon = /^[ \t]*:/.exec(source.text.slice(word.end, tag.end));
+      const colon = tagColon(source, tag);
       if (name === word.text && !colon) continue;
       chars ??= source.text.split('');
       for (let i = 0; i < name.length; i++) chars[word.end - name.length + i] = name[i]!;

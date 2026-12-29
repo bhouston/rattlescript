@@ -804,7 +804,7 @@ export interface Report {
     /** Number of functions and class members with a contract. */
     contracts: number;
   }[];
-  /** Non-lowercase JSDoc tags and, with `warnNumberTypes`, unrefined numbers. Warnings do not fail verification. */
+  /** JSDoc tag formatting and, with `warnNumberTypes`, unrefined numbers. Warnings do not fail verification. */
   warnings?: (Diagnostic & { tag?: string })[];
 }
 export interface ProofReport extends Report {

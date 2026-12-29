@@ -120,15 +120,15 @@ test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', as
   for (const tag of ['Ensures', 'ensures:', 'ENSURES :']) {
     const good = await check(source(tag, 'result > 0'));
     expect(good.verified).toEqual(['f']);
-    expect(good.warnings?.map((w) => w.tag)).toEqual(
-      tag === 'ensures:' ? ['Requires'] : ['Requires', tag.split(/[: ]/)[0]],
-    );
+    expect(good.warnings?.map((w) => w.tag)).toEqual(['Requires', tag.split(/[: ]/)[0]]);
     expect(good.warnings?.[0]).toMatchObject({
       line: 4,
       column: 4,
-      message: 'Use lowercase @requires instead of @Requires',
+      message: 'Use lowercase @requires without a colon instead of @Requires:',
     });
+    if (tag === 'ensures:') expect(good.warnings?.[1]?.message).toBe('Remove the colon after @ensures');
     const bad = await check(source(tag, 'result < 0'));
+    expect(bad.warnings?.length).toBe(2);
     expect(bad.verified).toEqual([]);
     expect(bad.diagnostics[0]).toMatchObject({
       line: 5,
@@ -137,4 +137,18 @@ test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', as
     });
   }
   expect((await check(source('Ensure:', 'result < 0'))).verified).toEqual([]);
+});
+
+test('keeps label colons, colons in expressions and JSDoc in strings out of formatting warnings', async () => {
+  const report = await verify([
+    fixture(
+      `/** @ensures positive: result === (x ? 1 : 0) */
+export function f(x: boolean): number { return x ? 1 : 0; }
+/** @ensures true */
+export function g(): string { return '/** @Ensures: false */'; }`,
+      '.ts',
+    ),
+  ]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.warnings).toBeUndefined();
 });
