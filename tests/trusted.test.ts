@@ -871,7 +871,12 @@ let n = 0;
     ['function g(x: number, y: number = (n = 1)): number { return x; }', 'run(x, g)', /./],
     ['class K { static g(): void { n = 1; } }', 'run(x, K.g)', /./],
     ['', 'run(x, Array.isArray)', /^cb of run can be a function, and this one could change/],
-    ['let g = (x: number): number => x;', 'run(x, g)', /./],
+    ['let g = (x: number): number => x;', 'run(x, g)'],
+    [
+      'let g = (x: number): number => x; function set(): void { g = (y) => (n = y); }',
+      'run(x, g)',
+      /let g is assigned again/,
+    ],
   ];
   for (const [code, call, problem] of cases) {
     const f = `

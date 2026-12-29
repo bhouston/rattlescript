@@ -23,7 +23,7 @@ import { wrapper } from './module-writes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
-import { contains, isModule, varProblem } from './var-scope.js';
+import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
 // an earlier constant or a global Math or Number member, so evaluation is
@@ -471,20 +471,25 @@ export function closed(
 
 export type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
 
-// Creating a named const arrow does not execute its body or default parameters.
+// Creating a named arrow does not execute its body or default parameters.
 // Even arrows outside the checked subset can therefore be skipped individually.
+// The name can be a `let`. Whoever relies on its value has to ask `letProblem`.
 export function inertArrowBinding(
   d: ts.Node,
 ): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  if (!ts.isVariableDeclaration(d) || !ts.isVariableDeclarationList(d.parent)) return false;
+  const kind = d.parent.flags & ts.NodeFlags.BlockScoped;
   return (
-    ts.isVariableDeclaration(d) &&
-    ts.isVariableDeclarationList(d.parent) &&
-    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+    (kind === ts.NodeFlags.Const || (kind === ts.NodeFlags.Let && !isNative(d.getSourceFile()))) &&
     ts.isIdentifier(d.name) &&
     !!d.initializer &&
     ts.isArrowFunction(d.initializer)
   );
 }
+
+/** Why the name of an arrow function could mean another value, if it is a top-level `let`. */
+export const unstableArrow = (d: ts.Node, checker?: ts.TypeChecker) =>
+  inertArrowBinding(d) && d.parent.flags & ts.NodeFlags.Let ? letProblem(d, checker) : undefined;
 
 /** Whether the arrow itself supplies the signature. Otherwise signature-types.ts reads the type of the constant. */
 export function arrowBinding(d: ts.Node): boolean {
@@ -496,8 +501,8 @@ export function arrowBinding(d: ts.Node): boolean {
   );
 }
 
-/** The arrow of `const f = (...) => ...` when it is the only declaration, so that a comment has one owner. */
-export function constArrow(node: ts.Statement) {
+/** The arrow of `const f = (...) => ...`, or with `let`, when it is the only declaration, so that a comment has one owner. */
+export function boundArrow(node: ts.Statement) {
   if (!ts.isVariableStatement(node) || node.declarationList.declarations.length !== 1) return;
   const d = node.declarationList.declarations[0]!;
   return inertArrowBinding(d) ? { name: d.name, fn: d.initializer } : undefined;

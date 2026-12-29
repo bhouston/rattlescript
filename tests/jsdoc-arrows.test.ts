@@ -110,7 +110,7 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
 
   const tags = '/** @param {bigint} a\n * @returns {bigint}\n * @ensures result === a\n */\n';
   test.each([
-    ['a reassignable binding', tags + 'export let f = (a) => a;', 'Expected a contract'],
+    ['a var', tags + 'export var f = (a) => a;', 'Expected a contract'],
     ['several bindings', tags + 'export const f = (a) => a, one = 1;', 'Expected a contract'],
     ['a function expression', tags + 'export const f = function (a) { return a; };', 'Expected a contract'],
     ['a generator', tags + 'export const f = function* (a) { return a; };', 'Expected a contract'],
@@ -133,6 +133,138 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
     expect(report.diagnostics.length).toBeGreaterThan(0);
   });
+});
+
+// `use` calls `f`, so it has to follow the same rule.
+const identity = '/** @param {bigint} a\n * @returns {bigint}\n * @ensures result === a */\n';
+const bound = `${identity}export let f = (a) => a;\n${identity}export function use(a) { return f(a); }\n`;
+
+describe.each<Options>([{ contractsOnly: true }, { isolated: true }])('a let arrow with options %j', (options) => {
+  test('is checked if nothing assigns to it', async () => {
+    const isBoolean = (right: string) =>
+      `/**\n * @param {unknown} x\n * @returns {boolean}\n * @ensures result === (${right})\n */\nexport let isBoolean = x => typeof x === 'boolean';\n`;
+    expect(await check(isBoolean('x === true || x === false'), options)).toMatchObject({
+      verified: ['isBoolean'],
+      diagnostics: [],
+    });
+    const source = isBoolean('x === true');
+    const wrong = await check(source, options);
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.diagnostics.map((d) => [d.message, at(source, d)])).toEqual([
+      ['Postcondition failed', 'result === (x === true)'],
+    ]);
+    expect(wrong.diagnostics[0]!.counterexample).toMatchObject({ x: 'false' });
+    for (const exported of ['export { f as g };', 'export default f;']) {
+      const listed = await check(bound.replace('export let', 'let') + exported, options);
+      expect(listed, exported).toMatchObject({ verified: ['f', 'use'], diagnostics: [] });
+    }
+  });
+
+  test('ignores assignments to other variables of the same name', async () => {
+    const others = `
+      export function parameter(f) { f = 1; return f; }
+      export function local() { let f = 1; { let f = 2; f++; } f += 1; return f; }
+      export function hoisted() { f = 1; { var f; } return f; }
+      export function loop(xs) { for (let f of xs) f = 2; for (const { f } of xs) xs.push(f); }
+      export function member(o) { o.f = 1; ({ f: o.g } = o); return { f: 1 }; }
+    `;
+    expect(await check(bound + others, options)).toMatchObject({ verified: ['f', 'use'], diagnostics: [] });
+  });
+
+  test.each([
+    'f = g;',
+    '(f) = g;',
+    'f ||= g;',
+    'f += g;',
+    'f++;',
+    '--f;',
+    '[f] = g;',
+    '[f = g] = [];',
+    '[...f] = g;',
+    '({ f } = g);',
+    '({ a: [f] } = g);',
+    '({ ...f } = g);',
+    'for (f of g);',
+    'for (f in g);',
+    'return () => { f = g; };',
+    'return class { static { f = g; } };',
+  ])('is rejected with its callers if another function runs %s', async (code) => {
+    const source = `${bound}export function replace(g) { ${code} }\n`;
+    const report = await check(source, options);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => at(source, d))).toEqual(['f = (a) => a;', 'f(a); }']);
+    expect(report.diagnostics[0]!.message).toMatch(
+      /^The top-level let f is assigned again at example\d+\.js:9, .* declare it with const$/,
+    );
+  });
+
+  test.each([
+    ['the file assigns to it', bound + 'f = (a) => a + 1n;', 'is assigned again at'],
+    [
+      'a trusted function assigns to it',
+      `${bound}/** @trusted\n * @returns {bigint}\n * @ensures result === 1n */\nexport function g() { f = (a) => a + 1n; return 1n; }`,
+      'is assigned again at',
+    ],
+    ['eval can assign to it', bound + "export function run() { eval('f = 1'); }", 'eval '],
+    ['another script can assign to it', bound.replaceAll('export ', ''), 'can run as a script'],
+  ])('is rejected if %s', async (_, source, message) => {
+    const report = await check(source, options);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toContain(message);
+  });
+});
+
+test('a let arrow of another TypeScript module', async () => {
+  const lib = join(dir, 'lib.ts');
+  writeFileSync(
+    lib,
+    `/** @ensures result === a */
+export let same: (a: bigint) => bigint = (a) => a;
+export let hook = (a: bigint): bigint => a, count = 1;
+/** @ensures result === a */
+export let changed = (a: bigint): bigint => a;
+export const set = (g: typeof hook): void => { hook = g; (changed as unknown) = g; };
+`,
+  );
+  const use = join(dir, 'use.ts');
+  const source = `import { changed, hook, same } from './lib.js';
+import * as all from './lib.js';
+/** @ensures result === a */
+export const good = (a: bigint): bigint => all.same(same(a));
+/** @ensures result === a */
+export const bad = (a: bigint): bigint => all.changed(a);
+/** @ensures result */
+export const type = (): boolean => typeof changed === 'function';
+/** @ensures result === a */
+export const hooked = (a: bigint): bigint => hook(a);
+`;
+  writeFileSync(use, source);
+  const report = await verify([use, lib], { contractsOnly: true });
+  expect(report.verified.toSorted()).toEqual(['good', 'same']);
+  const message = (name: string) => expect.stringContaining(`The top-level let ${name} is assigned again at lib.ts:6`);
+  expect(report.diagnostics.map((d) => [d.file === use ? at(source, d) : 'lib', d.message])).toEqual([
+    ['all.changed(a);', message('changed')],
+    ["changed === 'function';", message('changed')],
+    ['hook(a);', message('hook')],
+    ['lib', message('changed')],
+  ]);
+});
+
+test('an uncontracted let arrow that changes is not checked', async () => {
+  const source = `export let hook = (a: bigint): bigint => a;
+export function reset(): void { hook = (a) => a + 1n; }
+/** @ensures result === 1n */
+export const one = (): bigint => 1n;
+`;
+  const report = await check(source, {}, 'ts');
+  expect(report.verified).toEqual(['one']);
+  expect(report.diagnostics.map((d) => at(source, d))).toEqual(['hook = (a) => a + 1n; }']);
+});
+
+test('a .vts file needs a const', async () => {
+  const report = await check('export let f = (a: bigint): bigint => a;\n', {}, 'vts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toHaveLength(1);
 });
 
 test('rejects assignments to a checked arrow', async () => {

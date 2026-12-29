@@ -392,7 +392,11 @@ test.each<[string, Files, RegExp]>([
     /TS2303/,
   ],
   ['a constant', { 'a.ts': 'export const one = 2;' }, /TS2349/],
-  ['a mutable arrow', { 'a.ts': 'export let one = (): number => 1;' }, /variable that can change/],
+  [
+    'a mutable arrow',
+    { 'a.ts': 'export let one = (): number => 1;\nexport function set(): void { one = () => 3; }' },
+    /let one is assigned again/,
+  ],
   ['a generic arrow', { 'a.ts': 'export const one: <T>() => number = () => 1;' }, /has type parameters/],
   [
     'a file outside the check that is a declaration',
