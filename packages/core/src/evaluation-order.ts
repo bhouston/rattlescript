@@ -8,7 +8,8 @@ import { location } from './unsupported.js';
  * the lengths of two strings that exist are far below the limit that the engine assumes.
  */
 const informs = (e: Expr): boolean =>
-  ['call', 'external', 'increase', 'string', 'parts', 'join', 'joined'].includes(e.kind) || children(e).some(informs);
+  ['call', 'external', 'increase', 'string', 'parts', 'matchLengths', 'join', 'joined'].includes(e.kind) ||
+  children(e).some(informs);
 
 /** Whether an expression has no check and no call. It lists what is safe, so a new kind of expression is not. */
 const unchecked = (e: Expr): boolean =>

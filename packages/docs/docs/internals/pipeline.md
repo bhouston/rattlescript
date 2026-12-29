@@ -89,6 +89,8 @@ body:     if (x < low) return low
           return x
 ```
 
+For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result.
+
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
 
 **Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
@@ -107,6 +109,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
 
+**A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
+
 **Exceptions.** A `throw` ends the path without a result.
 
 - The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
@@ -121,6 +125,10 @@ The first query is the only one here that should be satisfiable. It rejects cont
 - `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.
 - An integer that may leave the safe range fails with an overflow. The function is then checked again with `float64` values, and its callers use that version.
 - If a proof fails and depends on the length of a string or array, it is tried again with the limit that JavaScript engines put on lengths.
+
+For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` checks the literal pattern and mapper and emits a `matchLengths` expression. The engine uses the same non-overlapping matches as a split. There is one fewer match than split parts. The first three matches have exact lengths from the regex decomposition. Later reads at the same index agree and give a positive length at most `s.length`. This approximation can leave a claim about later matches unproved.
+
+For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
 ## 5. Ask Z3
 

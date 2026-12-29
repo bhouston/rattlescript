@@ -180,7 +180,7 @@ function predicate(e: Expr): string | undefined {
       return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
     }
     case 'math': {
-      if (errorChecks.includes(e.method)) return;
+      if (e.spread || errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);
       if (args.includes(undefined)) return;
       if (isConversion(e.method)) return `globalThis.${e.method}(${args.join(', ')})`;

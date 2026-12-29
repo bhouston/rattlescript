@@ -257,7 +257,7 @@ export type Expr = { loc: Location } & (
   // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
   // of a constant initialized with one.
   // `Number` of a bigint and `BigInt` of a number are methods here too.
-  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
+  | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean; spread?: Expr }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr; contract?: CallbackContract }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
@@ -332,6 +332,8 @@ export type Expr = { loc: Location } & (
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
   | { kind: 'sorted'; name: string; descending: boolean }
+  // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
+  | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -384,6 +386,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.spread && { spread: f(e.spread) }) };
     case 'string':
     case 'sequence':
     case 'apply':
@@ -421,6 +424,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'lengthOf':
     case 'unary':
     case 'increase':
+    case 'matchLengths':
     case 'parts':
       return { ...e, operand: f(e.operand) };
     case 'test':

@@ -283,14 +283,15 @@ export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume):
 }
 
 /** The length of `s.split(regex)`. Only the first parts are counted one by one. */
-export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
+export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume, lengths?: Arith[]): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const count = ctx.Function.declare('#string.parts ' + literal, ctx.String.sort(), ctx.Int.sort());
   const partsOf = (z: Seq) => count.call(z) as Arith;
   assume(partsOf(s).le(s.length().add(1)));
   let rest = s;
   for (let k = 0; k < 3; k++) {
-    const { found, after } = firstMatch(ctx, rest, literal, assume);
+    const { found, before, after } = firstMatch(ctx, rest, literal, assume);
+    lengths?.push(rest.length().sub(before.length()).sub(after.length()));
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));
     rest = after;
