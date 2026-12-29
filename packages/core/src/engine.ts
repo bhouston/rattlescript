@@ -1253,6 +1253,8 @@ class Execution {
   /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
   private wholeTimes = false;
   private usesDates = false;
+  /** A bounded set of integer thresholds to try for truncated setter arguments. */
+  private readonly dateBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
@@ -1366,14 +1368,19 @@ class Execution {
       const n = ctx.Int.const('#cut' + this.fresh++);
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
-      const holds = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
-      // A date setter often only needs to know that truncation stays
-      // within the usual bounds for that component.
+      const equal = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
+      // Both signed zeros are the same integer component.
+      const holds = ctx.If(x.z.abs().lt(1), n.eq(0), equal);
+      // Truncation is monotone and fixes every integer threshold. A
+      // strict bound stays strict on the side away from zero. These
+      // facts hold for any threshold, even from an unrelated guard.
       this.relaxed.push([holds, ctx.Bool.const('#truncated' + n.id())]);
-      const bounds = [0, 1, 11, 23, 31, 59, 366, 999];
-      this.relaxFacts.push(
-        holds.implies(ctx.And(...bounds.flatMap((k) => [x.z.ge(k).implies(n.ge(k)), x.z.le(k).implies(n.le(k))]))),
-      );
+      const bounds = [...this.dateBounds].flatMap((k) => [
+        x.z.ge(k).implies(n.ge(k)),
+        x.z.le(k).implies(n.le(k)),
+        ...(k > 0 ? [x.z.lt(k).implies(n.lt(k))] : k < 0 ? [x.z.gt(k).implies(n.gt(k))] : []),
+      ]);
+      this.relaxFacts.push(holds.implies(ctx.And(...bounds)));
       return [n, x.z.abs().le(largest).implies(holds)];
     });
     return { finite: fp.classify('isFinite', x), small, z };
@@ -5026,6 +5033,10 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'binary' && this.dateBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
+        const k = integerLiteral(e.left) ?? integerLiteral(e.right);
+        if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);
+      }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
       if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')

@@ -364,9 +364,65 @@ function translate<T>(
     if (opaque.includes(op)) return new Map([[e.id(), 1n]]);
     throw new Uncertified();
   }
+  // Only use array indices from outside binders. The checker finds the
+  // same terms during replay. No instantiation comes from the proof file.
+  let indices: Expr[] | undefined;
+  function readIndices(): Expr[] {
+    if (indices) return indices;
+    const found = new Map<number, Expr>();
+    const seen = new Set<number>();
+    const pending: Expr[] = [...formulas];
+    while (pending.length && found.size < 4) {
+      spend();
+      const term = pending.pop()!;
+      if (!term.ctx.isApp(term) || seen.has(term.id())) continue;
+      seen.add(term.id());
+      if (term.decl().kind() === Op.Z3_OP_SELECT && term.numArgs() === 2 && term.ctx.isInt(term.arg(1))) {
+        const index = term.arg(1);
+        found.set(index.id(), index);
+      }
+      if (pending.length + term.numArgs() > budget) throw new Uncertified();
+      pending.push(...term.children());
+    }
+    indices = [...found.values()];
+    return indices;
+  }
+  // Only quantified array reads are in the supported fragment. Do not
+  // mistake a variable under another binder for this one.
+  function boundRead(body: Expr): boolean {
+    const pending = [body];
+    while (pending.length) {
+      spend();
+      const term = pending.pop()!;
+      if (!term.ctx.isApp(term)) continue;
+      if (term.decl().kind() === Op.Z3_OP_SELECT && term.numArgs() === 2 && term.ctx.isVar(term.arg(1))) return true;
+      if (pending.length + term.numArgs() > budget) throw new Uncertified();
+      pending.push(...term.children());
+    }
+    return false;
+  }
+  // Keep substituted terms alive while their AST IDs identify row keys.
+  const instances: Expr[] = [];
   function cases(e: Expr, neg = false, depth = 0): Cases {
     spend();
-    if (depth > 128 || !e.ctx.isApp(e)) throw new Uncertified();
+    if (depth > 128) throw new Uncertified();
+    if (e.ctx.isQuantifier(e)) {
+      // A positive universal implies every instance. Negation reverses
+      // that implication. Before the first read, try index zero so that
+      // even a contradictory prefix must pass the checks on the body.
+      if (neg || !e.is_forall() || e.num_vars() !== 1 || !e.ctx.isIntSort(e.var_sort(0))) throw new Uncertified();
+      let result: Cases = [[]];
+      const terms = readIndices();
+      if (!boundRead(e.body())) throw new Uncertified();
+      for (const index of terms.length ? terms : [e.ctx.Int.val(0)]) {
+        if (instances.length >= 32) throw new Uncertified();
+        const instance = e.ctx.substituteVars(e.body(), index);
+        instances.push(instance);
+        result = and(result, cases(instance, false, depth + 1));
+      }
+      return result;
+    }
+    if (!e.ctx.isApp(e)) throw new Uncertified();
     const op = e.decl().kind();
     if (op === Op.Z3_OP_TRUE || op === Op.Z3_OP_FALSE) return (op === Op.Z3_OP_TRUE) !== neg ? [[]] : [];
     if (op === Op.Z3_OP_NOT) return cases(e.arg(0), !neg, depth + 1);

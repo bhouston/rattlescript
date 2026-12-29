@@ -126,3 +126,34 @@ test('record the length-limited proof and recheck normal return feasibility on r
   add('requires xs.length === 4294967295;');
   expect((await verify(files, { requireCertificates: true })).verified).toEqual([]);
 });
+
+test('replay instantiates a quantified array bound at the read index', async () => {
+  const file = join(dir, 'read.vts');
+  const code = `export function pick(xs: readonly bigint[], i: int): bigint
+    requires 0 <= i && i < xs.length;
+    requires forall(0, xs.length, k => xs[k] >= 0n);
+    ensures result >= 0n;
+    { return xs[i]; }`;
+  writeFileSync(file, code);
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual(['pick']);
+  const { proof } = await generateLinearProof([file]);
+  expect((await replayLinearProof([file], JSON.parse(JSON.stringify(proof)))).verified).toEqual(['pick']);
+  writeFileSync(file, code.replace('xs[k] >= 0n', 'xs[k] >= -1n'));
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual([]);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});
+
+test('a string length certificate also needs a possible normal return', async () => {
+  const file = join(dir, 'duplicate.vts');
+  const code = `export function duplicate(s: string): int
+    ensures s.length < 2147483648;
+    { return (s + s).length; }`;
+  writeFileSync(file, code);
+  const { proof } = await generateLinearProof([file]);
+  expect(proof?.steps.every((s) => s.limited)).toBe(true);
+  expect((await replayLinearProof([file], proof)).verified).toEqual(['duplicate']);
+  writeFileSync(file, code.replace('ensures', 'requires s.length >= 2147483648; ensures'));
+  const report = await verify([file], { requireCertificates: true });
+  expect(report.diagnostics[0]?.message).toMatch(/^Every permitted input throws/);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});

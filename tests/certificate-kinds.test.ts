@@ -343,3 +343,22 @@ test('no generated formula with a model is certified', async () => {
   }
   expect(certified).toBeGreaterThan(10);
 }, 120_000);
+
+test('array instantiation preserves ranges, quantifier polarity and the identity of each index', async () => {
+  const ctx = await getContext();
+  const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Int.sort());
+  const [k, i, j] = ['k', 'i', 'j'].map((x) => ctx.Int.const(x));
+  const at = xs.select(k).ge(0);
+  const all = ctx.ForAll([k], k.ge(0).implies(at));
+  const contradiction = [i.lt(0), i.ge(0)];
+  expect(certifyUnsat([...contradiction, all])).toBe(true);
+  const rounded = ctx.ToInt(ctx.Real.const('unsupported')).eq(xs.select(k));
+  expect(certifyUnsat([...contradiction, ctx.ForAll([k], rounded)])).toBe(false);
+  expect(certifyUnsat([all, i.ge(0), j.ge(0), xs.select(i).add(xs.select(j)).lt(0)])).toBe(true);
+  expect(certifyUnsat([all, i.ge(0), xs.select(i).add(xs.select(j)).lt(0)])).toBe(false);
+  expect(certifyUnsat([all.not(), i.ge(0), xs.select(i).ge(0)])).toBe(false);
+  expect(certifyUnsat([ctx.Exists([k], at), xs.select(i).lt(0)])).toBe(false);
+  expect(certifyUnsat([ctx.ForAll([k, j], k.ge(j).implies(at)), xs.select(i).lt(0)])).toBe(false);
+  const b = ctx.Bool.const('b');
+  expect(certifyUnsat([ctx.ForAll([b], b), xs.select(i).lt(0)])).toBe(false);
+});
