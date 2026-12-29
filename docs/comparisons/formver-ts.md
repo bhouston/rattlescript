@@ -1,28 +1,19 @@
 # VerifyScript and formver-ts
 
-A TypeScript library can prove that every call it makes satisfies a precondition. A JavaScript consumer can still break that precondition on the first call after installation. [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb811d492ae2c7e37a9e2f55607047f097d) gives library authors a useful way to handle that gap. Its Bun plugin keeps checks at public entry points even in production. VerifyScript at `4abf229` leaves input validation to callers, which pays off when a program already validates data at ingestion.
+[formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md). Its `@pre` and `@post` tags correspond to VerifyScript’s `@requires` and `@ensures`.
 
-VerifyScript offers `build --checked-exports`, which writes a checked copy of a module. The source stays unchanged. A public call to another checked export incurs another validation, while private functions have no injected guards.
+## Protect a library export
 
-## One read, two policies
+The [lookup example](../../examples/lookup.js) requires `0 <= index && index < samples.length`. Static verification checks calls it can see. To enforce that condition for callers outside your project, build a [checked copy](../../packages/docs/docs/jsdoc.md#check-calls-at-run-time) from the repository root.
 
-VerifyScript’s [lookup](../../examples/lookup.js) and formver-ts’s [safeGet](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/examples/pass/safeGet.ts) both require an index from zero up to the array length, excluding the length itself. VerifyScript also specifies that the returned value equals the indexed sample. Consider two calls from plain JavaScript.
+```sh
+vsc build --checked-exports --outDir checked examples/lookup.js
+```
 
-- With `[10, 20]` and index `1`, both return `20`.
-- With the same array and index `2`, the original JavaScript `lookup` returns `undefined`. The formver-ts plugin’s instrumented `safeGet` throws a precondition error that identifies the offending clause. Running the standalone verifier alone leaves the source unchanged.
+Import `lookup` from `checked/lookup.js`. The call `lookup([10, 20], 1)` returns `20`. With index `2`, the checked export throws a `TypeError` before the read. The original JavaScript still returns `undefined`.
 
-The [production rules](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/docs/INJECT_NOTES.md) also allow the plugin to drop a private function’s precondition check when all its callers are verified. That distinction matters for a lookup inside a loop.
+The guard checks every array element on each call. For a loop over a large array, consider putting the whole loop in one checked export.
 
-The price depends on the signature. The [runtime](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/src/inject/runtime.ts) checks array shape and length for generic `safeGet<T>` without checking each element against `T`. Specializing the parameter to `readonly number[]` causes a scan of every element for safe integers. Reading each of _n_ samples through that public numeric function takes quadratic validation work. VerifyScript can keep the whole traversal linear under its [dense, stable array assumptions](../../packages/docs/docs/verification.md#what-is-checked). Either approach still needs a reason to trust that successive reads are stable, especially when JavaScript getters can execute arbitrary code.
+## Check the proof
 
-## What certification covers
-
-VerifyScript already credits formver-ts for [checked linear certificates](../../packages/docs/docs/api.md#require-checked-certificates). This optional mode independently checks arithmetic contradictions but trusts symbolic execution to generate the right queries. In formver-ts, [the kernel checks the translated function against its specification](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/README.md). That adds scrutiny to how individual proofs fit together. The source translation and runtime instrumentation remain trusted.
-
-Copying the integer guards wholesale would break valid VerifyScript programs. In [sample](../../examples/native/samples.vts), the index must be a safe integer while fractional array entries are legitimate and the result rounds to binary32. The [emitter](../../packages/core/src/emit.ts) erases these numeric distinctions from declarations. Any guard generator needs access to them before erasure.
-
-## Action items for VerifyScript
-
-1. **Done** · **Offer opt-in checked exports for native modules.** Start with scalar arguments and executable comparisons. Test that reversed bounds in [clamp](../../examples/native/clamp.vts) produce a source-located error, valid calls match the original and default output stays unchanged. [Checked builds](../../tests/guards.test.ts) cover reversed bounds, valid inputs and unchanged default output.
-2. **Done** · **Generate guards from verified numeric modes.** Extend coverage to ordinary dense arrays. Test that `sample` accepts fractional samples and rejects fractional indices. Fail a checked build with an explicit diagnostic for unsupported predicates. The [guard generator](../../packages/core/src/guards.ts) checks each numeric sort and rejects unsupported preconditions. Its descriptor checks reject holes and accessors.
-3. **Done** · **Make validation cost visible.** Identify exported parameters requiring full scans in build output. Add a fixture with one public array function calling a private helper in a loop. Count element reads to ensure validation scans the input only once per public call. The CLI identifies scanned parameters, and the API exposes `arrayScans`. The [loop fixture](../../tests/guards.test.ts) counts one descriptor check per element.
+The formver-ts kernel checks the translated function against its specification. VerifyScript’s [`--require-certificates`](../../packages/docs/docs/api.md#require-checked-certificates) independently checks supported linear arithmetic proofs. You still trust the translation from source to proof obligations.

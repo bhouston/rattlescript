@@ -42,63 +42,61 @@ const comparedTools = [
   ['RefScript', 'https://github.com/UCSD-PL/refscript'],
 ];
 
-// Each row is a capability, the issue that tracks what VerifyScript lacks, then one cell per tool in the order above.
-// The page does not show the issue. docs/comparisons/README.md has the evidence and links each issue. Update both
-// together.
+// Each row lists the feature followed by one answer per tool in comparedTools order.
 const comparison = [
   [
     'Fit with your project',
     [
-      ['JavaScript', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
-      ['TypeScript', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
-      ['JSDoc contracts', null, 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
-      ['JavaScript types via JSDoc', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['npm-only install', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Comment-only annotations', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
-      ['Library contracts', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
-      ['Trust by package or file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Export checks at runtime', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
-      ['Editor errors', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
+      ['JavaScript', 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
+      ['TypeScript', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['JSDoc contracts', 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
+      ['JavaScript types via JSDoc', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['npm-only install', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Comment-only annotations', 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Library contracts', 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Trust by package or file', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Export checks at runtime', 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
+      ['Editor errors', 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
     ],
   ],
   [
     'What a result tells you',
     [
-      ['Floating-point rounding', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['NaN and Infinity', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Contents of split() results', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
-      ['Loop termination', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
-      ['Failing inputs', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
-      ['Counterexample replay in JS', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
-      ['Regression test generation', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Clause coverage in CI', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Flags trivial implementations', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Proofs checked without the solver', 503, 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
+      ['Floating-point rounding', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['NaN and Infinity', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Contents of split() results', 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
+      ['Loop termination', 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
+      ['Failing inputs', 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
+      ['Counterexample replay in JS', 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
+      ['Regression test generation', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Clause coverage in CI', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Flags trivial implementations', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Proofs checked without the solver', 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
     ],
   ],
   [
     'Help with writing contracts',
     [
-      ['Infers loop invariants', 997, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Separate loop proof files', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Suggests pre- and postconditions', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Reads Zod and Effect 3 schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Handwritten lemmas', 993, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
+      ['Infers loop invariants', 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
+      ['Separate loop proof files', 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Suggests pre- and postconditions', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads Zod and Effect 3 schemas', 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Handwritten lemmas', 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
   ],
   [
     'Code it accepts',
     [
-      ['null and undefined', 1025, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
-      ['throw', null, 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
-      ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
-      ['Arrays of objects', 598, 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
-      ['Tagged union parameters', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
-      ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
-      ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
-      ['Writes to object parameters', null, 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
-      ['Classes', 811, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
-      ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
+      ['null and undefined', 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['throw', 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
+      ['try, catch and finally', 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
+      ['Arrays of objects', 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
+      ['Tagged union parameters', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['Generic functions', 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
+      ['Closures and function parameters', 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
+      ['Writes to object parameters', 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
+      ['Classes', 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
+      ['await', 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
   ],
 ];
@@ -289,7 +287,7 @@ export default function Home() {
                       <span>{group}</span>
                     </th>
                   </tr>
-                  {rows.map(([capability, , ...cells]) => (
+                  {rows.map(([capability, ...cells]) => (
                     <tr key={capability}>
                       <th scope="row">{capability}</th>
                       {cells.map((cell, i) => (
@@ -312,13 +310,11 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source. JavaScript number rules decide whether a proof holds when the code runs: Theorem 0.11.0 proves{' '}
-            <code>0.1 + 0.2 === 0.3</code>, and VerifyScript reports <code>0.30000000000000004</code>. esverify was last
-            updated in 2023 and RefScript in 2019.{' '}
+            and source.{' '}
             <a href="https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
-              See the evidence for each row
+              See how to use these features in VerifyScript
             </a>
-            , with what each partial answer leaves out.
+            .
           </p>
         </section>
       </main>
