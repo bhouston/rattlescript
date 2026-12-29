@@ -18,14 +18,14 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
     node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
   )
     return fail(jsx, jsxUnsupported);
-  let empty = false;
+  let empty = 0;
   const elements: (ts.JsxElement | ts.JsxSelfClosingElement)[] = [];
   const visit = (part: ts.Node) => {
     if (ts.isFunctionLike(part)) return;
     if (ts.isTryStatement(part)) fail(part, 'Catching a JSX factory exception is unsupported');
     if (ts.isReturnStatement(part)) {
       const value = part.expression && ungroup(part.expression);
-      if (value?.kind === ts.SyntaxKind.NullKeyword) empty = true;
+      if (value?.kind === ts.SyntaxKind.NullKeyword) empty++;
       else if (value && (ts.isJsxSelfClosingElement(value) || ts.isJsxElement(value))) elements.push(value);
       else fail(jsx, jsxUnsupported);
       return;
@@ -49,11 +49,11 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
   if (options.jsx === ts.JsxEmit.ReactJSXDev) return 'react/jsx-dev-runtime';
   const importsReact = (element: ts.Node) => {
     const binding = checker.resolveName('React', element, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false);
-    const [decl] = binding?.declarations ?? [];
+    const decl = binding?.declarations?.at(0);
     const clause = decl && (ts.isImportClause(decl) ? decl : ts.isNamespaceImport(decl) ? decl.parent : undefined);
     return (
       clause &&
-      !clause.isTypeOnly &&
+      clause.phaseModifier === undefined &&
       ts.isImportDeclaration(clause.parent) &&
       ts.isStringLiteral(clause.parent.moduleSpecifier) &&
       clause.parent.moduleSpecifier.text === 'react'
@@ -105,8 +105,13 @@ function jsxInputs(node: ts.JsxElement | ts.JsxSelfClosingElement) {
 }
 
 /** Evaluate each expression once, in source order, before the possibly throwing factory call. */
-export function returnedJsx(lowering: Lowering, value: ts.Expression, scope: Scope, name: string): Stmt[] | undefined {
-  const node = ungroup(value);
+export function returnedJsx(
+  lowering: Lowering,
+  expression: ts.Expression,
+  scope: Scope,
+  name: string,
+): Stmt[] | undefined {
+  const node = ungroup(expression);
   if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
   const inputs = jsxInputs(node);
   const values = inputs.map((input) => {
