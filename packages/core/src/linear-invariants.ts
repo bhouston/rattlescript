@@ -31,7 +31,7 @@ type Step = bigint | { name: string; minus: boolean };
 
 // The step of each integer whose only write in the body is one `v = v + c` or `v = v - c` outside any branch. This
 // only picks candidates: a write that this misses makes the engine drop them.
-function steps(body: Stmt[], scope: Scope): Map<string, Step> {
+function steps(body: Stmt[], scope: Scope, test: Expr): Map<string, Step> {
   const writes = new Map<string, number>();
   for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
   const out = new Map<string, Step>();
@@ -52,7 +52,27 @@ function steps(body: Stmt[], scope: Scope): Map<string, Step> {
     const step = BigInt(value as number | bigint);
     if (step !== 0n) out.set(s.name, expr.op === '+' ? step : -step);
   }
+  // Also try a counter written several times or in different arms.
+  // This estimate only suggests a guard and a termination measure.
+  for (const part of conjuncts(test)) {
+    if (part.kind !== 'binary') continue;
+    for (const side of [part.left, part.right]) {
+      if (side.kind !== 'var' || out.has(side.name) || !writes.has(side.name)) continue;
+      const sort = scope.get(side.name);
+      if (sort !== 'number' && sort !== 'bigint') continue;
+      const delta = fixedStep(body, side.name, sort);
+      if (delta) out.set(side.name, delta);
+    }
+  }
   return out;
+}
+
+/** A nonzero literal step with the same total across all analyzed paths. */
+export function fixedStep(body: Stmt[], name: string, sort: 'number' | 'bigint') {
+  const range = stepBounds(body, name);
+  if (!range || range[0] !== range[1] || range[0] === 0n) return;
+  if (sort === 'number' && !Number.isSafeInteger(Number(range[0]))) return;
+  return range[0];
 }
 
 /** Candidate range of literal steps. Walk backwards so continue discards the remaining steps. */
@@ -96,7 +116,7 @@ const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=':
 // A guard that compares a counter with a limit that the body leaves alone, for the forms that `inferGuard` does not
 // know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
 function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
   for (const part of conjuncts(test)) {
     if (part.kind !== 'binary' || !(part.op in mirrored)) continue;
@@ -180,7 +200,7 @@ function textOf(e: Expr): string | undefined {
 // `x < y` with two counters. After a pass, the test held for the values before their steps. That compares as the loop
 // does, so it is right for a limit that is NaN, infinite or a fraction.
 function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
   const counterOf = (e: Expr): Expr =>
     e.kind === 'convert'
@@ -253,7 +273,7 @@ export function linear(
   body: Stmt[],
   start: string,
 ): (Inferred & { relations: Expr[]; entry: Entry[] }) | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   // In `x < y`, the first test bounds a `y` that steps too.
   const both = found?.limit.kind === 'var' && step.has(found.limit.name) && previous(test, scope, body, start);
   const loop = both || (found ?? guard(test, scope, body, start) ?? previous(test, scope, body, start));

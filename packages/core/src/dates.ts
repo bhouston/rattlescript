@@ -2,6 +2,15 @@ import type { Arith, Bool } from 'z3-solver';
 
 // The arithmetic of time values as integers (ECMA-262 §21.4.1), where the solver can calculate with days and months.
 
+/** Only valid canonical forms that ECMA-262 interprets in UTC. In
+ * particular a date-time without an offset depends on the host zone. */
+export function utcLiteral(text: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}\.\d{3}Z)?$/.test(text)) return;
+  const iso = text.length === 10 ? text + 'T00:00:00.000Z' : text;
+  const date = new Date(iso);
+  if (Number.isFinite(+date) && date.toISOString() === iso) return +date;
+}
+
 /** The largest size of a time value. */
 export const maxTime = 8.64e15;
 export const inRange = (time: Arith) => time.ge(-maxTime).and(time.le(maxTime));

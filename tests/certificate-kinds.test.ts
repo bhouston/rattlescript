@@ -362,3 +362,28 @@ test('array instantiation preserves ranges, quantifier polarity and the identity
   const b = ctx.Bool.const('b');
   expect(certifyUnsat([ctx.ForAll([b], b), xs.select(i).lt(0)])).toBe(false);
 });
+
+test('floating certificates preserve unordered inputs, signed zeros and rounded squares', async () => {
+  const ctx = await getContext();
+  const sort = ctx.Float.sort64();
+  const x = ctx.Float.const('x', sort);
+  const y = ctx.Float.const('y', sort);
+  const zero = ctx.Float.zero(sort);
+  const minus = ctx.Float.zero(sort, true);
+  const square = x.mul(ctx.FloatRM.RNE(), x);
+  expect(certifyUnsat([x.le(y), y.lt(0), x.ge(0)])).toBe(true);
+  expect(certifyUnsat([x.le(y).not(), y.lt(0), x.ge(0)])).toBe(false);
+  expect(certifyUnsat([x.le(0), x.neg().lt(0)])).toBe(true);
+  expect(certifyUnsat([x.ge(0), x.abs().lt(x)])).toBe(true);
+  expect(certifyUnsat([x.abs().ge(x).not()])).toBe(false);
+  expect(certifyUnsat([x.isNaN(), x.gt(y)])).toBe(true);
+  expect(certifyUnsat([x.isNaN(), x.gt(y).not()])).toBe(false);
+  expect(certifyUnsat([x.isZero(), x.lt(0)])).toBe(true);
+  expect(certifyUnsat([zero.lt(minus)])).toBe(true);
+  expect(certifyUnsat([zero.eq(minus).not()])).toBe(false);
+  expect(certifyUnsat([square.lt(0)])).toBe(true);
+  expect(certifyUnsat([square.ge(0).not()])).toBe(false);
+  expect(certifyUnsat([x.isNaN().not(), square.ge(0).not()])).toBe(true);
+  expect(certifyUnsat([x.gt(0), square.gt(0).not()])).toBe(false);
+  expect(certifyUnsat([x.isNaN().not(), x.mul(ctx.FloatRM.RNE(), y).lt(0)])).toBe(false);
+});

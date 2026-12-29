@@ -59,6 +59,8 @@ export function roundUp(n) {
 
 This is the comparison that the loop makes, so it is exact for a limit that is NaN, infinite or a fraction. In a test with `&&`, each comparison of the counter gives such a guess, as in `i < n && i < 10`. The limit needs an upper bound, or a lower one for a counter that goes down. Without it, the loop may not end: from `2 ** 53`, `i++` does not change a `number`. The checker then reports `Unsafe integer arithmetic` at the step.
 
+A counter can advance in several literal steps, including different branches that make the same total change. For example, two increments in one iteration can overshoot an odd limit by one. A `continue` skips any later increments in that branch.
+
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
 
 ## Update the counter in the condition

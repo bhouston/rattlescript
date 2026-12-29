@@ -244,6 +244,13 @@ function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
 }
 
 type Multiply = (a: Row, b: Row) => Row;
+const floatComparisons = new Map([
+  [Op.Z3_OP_FPA_GE, Op.Z3_OP_GE],
+  [Op.Z3_OP_FPA_GT, Op.Z3_OP_GT],
+  [Op.Z3_OP_FPA_LE, Op.Z3_OP_LE],
+  [Op.Z3_OP_FPA_LT, Op.Z3_OP_LT],
+  [Op.Z3_OP_FPA_EQ, Op.Z3_OP_EQ],
+]);
 const comparisons = [Op.Z3_OP_GE, Op.Z3_OP_GT, Op.Z3_OP_LE, Op.Z3_OP_LT, Op.Z3_OP_EQ, Op.Z3_OP_DISTINCT];
 // An integer term that the checker does not read. It stands for one unknown integer wherever it occurs.
 const opaque = [Op.Z3_OP_UNINTERPRETED, Op.Z3_OP_SELECT, Op.Z3_OP_REM];
@@ -364,6 +371,33 @@ function translate<T>(
     if (opaque.includes(op)) return new Map([[e.id(), 1n]]);
     throw new Uncertified();
   }
+  // Each IEEE format has a finite total order once NaN is excluded
+  // and the zeros are identified. Assign symmetric integer ranks about
+  // zero, with infinities at the ends. NaN can have rank zero because
+  // each ordered comparison also requires both NaN flags to be false.
+  // Structural equality (Object.is) remains a separate opaque predicate.
+  function floating(e: Expr, depth: number): { rank: Row; nan: Row } {
+    spend();
+    if (depth > 128 || !e.ctx.isApp(e)) throw new Uncertified();
+    const op = e.decl().kind();
+    if (op === Op.Z3_OP_FPA_PLUS_ZERO || op === Op.Z3_OP_FPA_MINUS_ZERO) return { rank: new Map(), nan: new Map() };
+    if (op === Op.Z3_OP_FPA_NEG) {
+      const { rank, nan } = floating(e.arg(0), depth + 1);
+      return { rank: combine(new Map(), rank, 1n, -1n), nan };
+    }
+    const square = op === Op.Z3_OP_FPA_MUL && e.arg(1).eqIdentity(e.arg(2));
+    const absolute = op === Op.Z3_OP_FPA_ABS;
+    const input = square || absolute ? floating(e.arg(square ? 1 : 0), depth + 1) : undefined;
+    const key = named('rank:' + e.id(), (made) => {
+      if (!input) return [];
+      const rank: Row = new Map([[made, 1n]]);
+      return absolute ? [rank, combine(rank, input.rank), combine(rank, input.rank, 1n, -1n)] : [rank];
+    });
+    // abs and squaring preserve NaN. A square can underflow to zero
+    // or overflow to infinity, so it gets only a weak sign bound.
+    const nan = input?.nan ?? new Map([[named('nan:' + e.id(), () => []), 1n]]);
+    return { rank: new Map([[key, 1n]]), nan };
+  }
   // Only use array indices from outside binders. The checker finds the
   // same terms during replay. No instantiation comes from the proof file.
   let indices: Expr[] | undefined;
@@ -434,6 +468,17 @@ function translate<T>(
         result = conjunction ? and(result, part) : [...result, ...part];
       }
       return result;
+    }
+    if (op === Op.Z3_OP_FPA_IS_NAN)
+      return prune(compare(floating(e.arg(0), depth + 1).nan, new Map(), Op.Z3_OP_GT, neg));
+    const order = floatComparisons.get(op);
+    if (order !== undefined || op === Op.Z3_OP_FPA_IS_ZERO) {
+      const a = floating(e.arg(0), depth + 1);
+      const b = order === undefined ? { rank: new Map(), nan: new Map() } : floating(e.arg(1), depth + 1);
+      const left = prune(compare(a.nan, new Map(), Op.Z3_OP_LE, neg));
+      const right = prune(compare(b.nan, new Map(), Op.Z3_OP_LE, neg));
+      const test = prune(compare(a.rank, b.rank, order ?? Op.Z3_OP_EQ, neg));
+      return neg ? [...left, ...right, ...test] : and(and(left, right), test);
     }
     if (e.numArgs() === 2 && e.ctx.isInt(e.arg(0)) && comparisons.includes(op))
       return prune(compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg));
