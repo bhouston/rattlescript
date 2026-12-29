@@ -90,6 +90,8 @@ The [VerifyScript version](../generated-inputs.md) shows two ways to catch the b
 
 ## Smaller counterexamples
 
+Try `vsc replay bill.ts` on the [billing example](../generated-inputs.md#check-a-contract) if you trust the file. With index 1, the checker can reduce the prices from `[1, 500]` to `[1, 2]`. A single item would leave the index out of bounds, and two equal prices would hide the bug.
+
 Save this as `price.ts` and run `vsc replay price.ts` on this trusted file.
 
 ```ts
@@ -105,7 +107,7 @@ export function price(xs: Item[]): bigint {
 
 A single item priced at `11n` is enough to break `small`. Dropping the last item would violate the precondition. Returning `10n` would satisfy the clause. VerifyScript tries to simplify supported array witnesses during replay and keeps a reduction only when the same clause fails. The solver may already have found a small witness.
 
-In fast-check, shrinking follows the generator used to construct a value. This also works for properties written entirely in JavaScript without a contract.
+VerifyScript can shrink one dense array of up to eight scalars or flat records with required scalar fields. See [replay limits](../cli-guide.md#replay-a-counterexample). In fast-check, shrinking follows the generator used to construct a value. This also works for properties written entirely in JavaScript without a contract.
 
 ## Command sequences
 
@@ -144,7 +146,7 @@ Try adding `real.balance--` to `withdraw` and replaying the same trace. See [com
 
 Two searches start in order. If the newer response arrives first, the older one can overwrite it. Test both completion orders and replay the failing order after changing the handler to ignore stale results.
 
-Use a trusted test with a single batch of labeled promises. The trace names the order in which the wrapped promises delivered their results.
+Use a trusted test with a single batch of labeled promises. Register the whole batch before the first `await`. The trace names the order in which the wrapped promises delivered their results.
 
 ```js
 import { findPromiseCounterexample, replayPromises } from '@verifyscript/core';
