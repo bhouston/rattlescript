@@ -181,11 +181,7 @@ export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d);
   );
   const ctx = await sharedContext();
   const set = ctx.Solver.prototype.set;
-  const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (
-    this: Solver,
-    key: unknown,
-    value?: unknown,
-  ) {
+  vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (this: Solver, key: unknown, value?: unknown) {
     return Reflect.apply(set, this, [key, key === 'rlimit' ? 1 : value]);
   });
   try {
@@ -193,7 +189,9 @@ export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d);
     expect(report.verified).toEqual([]);
     expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Inconclusive solver result/)]);
   } finally {
-    spy.mockRestore();
+    // sharedContext also replaced contexts.create. Restore it so later
+    // resource counts do not inherit this test's terms or solver history.
+    vi.restoreAllMocks();
   }
 });
 
@@ -277,6 +275,9 @@ export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toD
   };
   expect(await run(-24)).toEqual({ verified: [], diagnostics: [failed, failed] });
 
+  writeFileSync(file, code(75).replace('hours: int', 'hours: number'));
+  expect((await verify([file])).diagnostics).toEqual([]);
+
   // Evidence and certificates are about the goal with all of its facts, whichever attempt proved it.
   writeFileSync(file, code(75));
   const { evidence } = await verifyWithEvidence([file], { queryResourceLimit: 300_000 });
@@ -350,4 +351,171 @@ test('the resource budget counts steps across the 32-bit boundary', () => {
       expect(resourceDelta(before, after)).toBe(used);
     }
   }
+});
+
+test('division by a finite constant preserves classifications and sign through truncation', async () => {
+  const file = join(directory, 'quotient.ts');
+  writeFileSync(
+    file,
+    `/** @ensures nan: Number.isNaN(result) === Number.isNaN(days)
+ * @ensures exact: implies(!Number.isNaN(days / 7), result === Math.trunc(days / 7))
+ * @ensures sign: implies(days >= 0, result >= 0) && implies(days <= 0, result <= 0)
+ * @ensures integer: implies(Number.isFinite(days), Number.isInteger(result)) */
+export function daysToWeeks(days: number): number {
+  const result = Math.trunc(days / 7);
+  return result === 0 ? 0 : result;
+}`,
+  );
+  const events: QueryTiming[] = [];
+  const report = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(events.every((e) => e.resources < 3_000_000)).toBe(true);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('dates use integer arithmetic for decades and differences between times', async () => {
+  const file = join(directory, 'times.ts');
+  writeFileSync(
+    file,
+    `/** @ensures invalid: Number.isNaN(result) === Number.isNaN(+d)
+ * @ensures lower: implies(!Number.isNaN(+d), result <= 275760 && result >= -275760) */
+export function getDecade(d: Date): number { return Math.floor(d.getFullYear()/10)*10; }
+/** @trusted
+ * @fresh
+ * @ensures valid: implies(!Number.isNaN(+result), Math.abs(+result - +d) <= 53 * 3600000) */
+export function start(d: Date): Date { return new Date(+d); }
+/** @ensures implies(result, Math.abs(+a - +b) <= 106 * 3600000) */
+export function same(a: Date, b: Date): boolean { return +start(a) === +start(b); }`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300_000 });
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('a model of a relaxed division is never itself a counterexample or proof', async () => {
+  const file = join(directory, 'exact-division.ts');
+  writeFileSync(
+    file,
+    `/** @requires x === 14
+ * @ensures result === 2 */
+export function correct(x:number):number { return x/7; }
+/** @requires x === 14
+ * @ensures result === 3 */
+export function wrong(x:number):number { return x/7; }
+/** @requires x === Number.MAX_VALUE
+ * @ensures Number.isFinite(result) */
+export function grows(x:number):number { return x/0.5; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['correct']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('guarded binary64 hue and power in isolated mode', async () => {
+  const file = join(directory, 'guarded.js');
+  const hue = `/** @param {number} p
+ * @param {number} q
+ * @param {number} t
+ * @returns {number}
+ * @ensures implies(t < 0 && t + 1 >= 2 / 3, Object.is(result, p))
+ */
+export function hue2rgb(p, q, t) {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}`;
+  const power = `export class Light {
+  constructor() { this.intensity=1; }
+  /** @param {number} power
+   * @ensures implies(power >= 0, 0 <= this.intensity && this.intensity <= power)
+   */
+  set power(power) { this.intensity = power / Math.PI; }
+}`;
+  const run = async (code: string, queryResourceLimit?: number) => {
+    writeFileSync(file, code);
+    const events: QueryTiming[] = [];
+    const report = await verify([file], {
+      isolated: true,
+      numericMode: 'float64',
+      queryResourceLimit,
+      onQuery: (e) => events.push(e),
+    });
+    return { ...report, steps: events.reduce((total, e) => total + e.resources, 0) };
+  };
+  // With z3-solver 5.5.0 these cost about 390k and 8k steps respectively.
+  for (const code of [hue, power]) {
+    const { verified, diagnostics, steps } = await run(code);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toHaveLength(1);
+    expect(steps).toBeLessThan(1_000_000);
+  }
+  for (const code of [power.replace('/ Math.PI', '* Math.PI'), hue.replace('if (t < 0) t += 1;', '')]) {
+    const { diagnostics } = await run(code, 250_000);
+    expect(diagnostics[0]?.message).toBe('Postcondition failed');
+    expect(diagnostics[0]?.counterexample).toBeDefined();
+  }
+});
+
+test('an isolated field of view and exponential interpolation use their input guards', async () => {
+  const file = join(directory, 'interpolation.js');
+  const fov = `class Lens {
+  /** @requires !Number.isNaN(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom)
+   * @ensures Object.is(result, (180 / Math.PI) * 2 * Math.atan(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom))
+   */
+  angle() {return (180 / Math.PI) * 2 * Math.atan(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom);}
+ }`;
+  const damp = `/** @param {number} x
+ * @param {number} y
+ * @param {number} lambda
+ * @param {number} dt
+ * @requires Number.isFinite(x) && x >= 0 && Number.isFinite(y) && y <= 0
+ * @requires Number.isFinite(lambda) && lambda >= 0 && Number.isFinite(dt) && dt >= 0
+ * @ensures !Number.isNaN(result)
+ */
+function damp(x,y,lambda,dt) { const t=1 - Math.exp(-lambda * dt); return (1-t) * x + t * y; }`;
+
+  const run = async (code: string) => {
+    writeFileSync(file, code);
+    const events: QueryTiming[] = [];
+    const report = await verify([file], {
+      isolated: true,
+      numericMode: 'float64',
+      queryResourceLimit: 300_000,
+      onQuery: (e) => events.push(e),
+    });
+    return { ...report, events };
+  };
+  for (const code of [fov, damp]) {
+    const { verified, diagnostics, events } = await run(code);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toHaveLength(1);
+    expect(events.reduce((sum, e) => sum + e.resources, 0)).toBeLessThan(100_000);
+    const wrong = await run(code.replace('@ensures ', '@ensures !'));
+    expect(wrong.verified).toEqual([]);
+  }
+});
+
+test('rounded square roots compare at both sides of a power of two', async () => {
+  const file = join(directory, 'root.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === (x >= 4) */
+export function guarded(x:number):boolean {return x >= 4 && Math.sqrt(x) > 1;}
+/** @requires x >= 0
+ * @ensures result === (x >= 1.0000000000000004) */
+export function strict(x:number):boolean {return Math.sqrt(x) > 1;}
+/** @requires x >= 0
+ * @ensures result === (x >= 4) */
+export function inclusive(x:number):boolean {return 2 <= Math.sqrt(x);}
+/** @requires x === 1.0000000000000002
+ * @ensures result */
+export function wrong(x:number):boolean {return 1 < Math.sqrt(x);}
+/** @requires x === 0.9999999999999999
+ * @ensures result */
+export function below(x:number):boolean {return Math.sqrt(x) >= 1;}`,
+  );
+  const report = await verify([file], { numericMode: 'float64', queryResourceLimit: 100_000 });
+  expect(report.verified).toEqual(['guarded', 'strict', 'inclusive']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });

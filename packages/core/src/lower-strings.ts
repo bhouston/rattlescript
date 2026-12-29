@@ -15,7 +15,16 @@ import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
-import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
+import {
+  countDelimiter,
+  coversSet,
+  exactMatch,
+  fixedText,
+  literalParts,
+  parseMatch,
+  parseRegex,
+  type Match,
+} from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
 import { numeric, toText, untested, type Typed } from './scalar.js';
@@ -241,15 +250,21 @@ function splitRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
   // The array has a value of its own, with all other reads.
   if (whole && part === undefined && (length || ts.isElementAccessExpression(access) || !changes.has(access.name.text)))
     return;
-  const { text: separator, regex } = separatorOf(lowering, split);
-  if (length && access === node && !ts.isOptionalChain(node))
+  const { text: separator, regex, match } = separatorOf(lowering, split);
+  if (length && access === node && !ts.isOptionalChain(node)) {
+    if (match && string.kind === 'literal' && typeof string.value === 'string') {
+      const value = literalParts(string.value, match);
+      if (value !== undefined) return integer(lowering, { kind: 'literal', loc, value });
+    }
+    const delimiter = match && countDelimiter(match);
     return integer(lowering, {
       kind: 'string',
       loc,
       method: separator ? 'split().length' : 'length',
-      args: separator ? [string, { kind: 'literal', loc, value: separator }] : [string],
-      ...(regex && { regex }),
+      args: separator ? [string, { kind: 'literal', loc, value: delimiter ?? separator }] : [string],
+      ...(regex && !delimiter && { regex }),
     });
+  }
   const found = partOf(lowering, node, split, string, part ?? fail(node, local ? namedForm : splitForm));
   // A call such as pop() has the type string | undefined.
   return access === node ? found : { sort: optional, expr: convert(found, optional, node) };
@@ -379,7 +394,12 @@ function stringType(type: ts.Type): boolean {
 // Allow only methods declared exclusively in the standard library.
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (callee.name.text !== 'toFixed' && (callee.name.text !== 'toString' || args.length)) return false;
+  if (
+    callee.name.text !== 'toFixed' &&
+    (callee.name.text !== 'toString' || args.length) &&
+    !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
+  )
+    return false;
   const found = checker.getSymbolAtLocation(callee.name)?.declarations;
   return !!found?.length && found.every(builtIn);
 }
@@ -483,8 +503,56 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
         : undefined;
   if (!access) return;
   const call = access === node ? undefined : (node as ts.CallExpression);
+  const made = unwrap(access.expression);
+  if (
+    ts.isNewExpression(made) &&
+    ts.isIdentifier(made.expression) &&
+    made.expression.text === 'RegExp' &&
+    builtIn(checker.getSymbolAtLocation(made.expression)?.valueDeclaration) &&
+    call &&
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === 'test' &&
+    !call.questionDotToken &&
+    !access.questionDotToken &&
+    !call.typeArguments &&
+    call.arguments.length === 1
+  ) {
+    const args = made.arguments ?? [];
+    const pattern = written(lowering, args[0]);
+    const flags = args.length < 2 ? '' : written(lowering, args[1]);
+    if (pattern === undefined || flags === undefined || args.length > 2 || made.typeArguments)
+      return fail(made, 'Use a constant string pattern and constant flags with new RegExp');
+    // This fresh receiver has lastIndex zero. A sticky match must start there,
+    // even when the pattern has more than one alternative.
+    let source: string;
+    try {
+      source = new RegExp(pattern, flags).source;
+    } catch {
+      return fail(made, 'Invalid constant regular expression or flags');
+    }
+    const sticky = flags.includes('y');
+    if (sticky && flags.includes('m')) return fail(made, 'Sticky multiline patterns are unsupported');
+    const literal = '/' + (sticky ? '^(?:' + source + ')' : source) + '/' + flags.replace(/[gy]/g, '');
+    const regex = parsed(literal, made);
+    return {
+      sort: 'boolean',
+      expr: {
+        kind: 'string',
+        loc,
+        method: 'test',
+        regex,
+        args: [lowering.expected(call.arguments[0]!, scope, mode, 'string')],
+      },
+    };
+  }
   const tested = regexOf(access.expression, checker, lowering.constants);
   if (tested) {
+    // A literal already escapes line breaks and delimiter slashes outside
+    // character classes. Preserve its spelling without compiling a pattern.
+    if (!call && ts.isPropertyAccessExpression(access) && access.name.text === 'source') {
+      const value = tested.text.slice(1, tested.text.lastIndexOf('/'));
+      return { sort: 'string', expr: { kind: 'literal', loc, value } };
+    }
     if (
       !call ||
       !ts.isPropertyAccessExpression(access) ||

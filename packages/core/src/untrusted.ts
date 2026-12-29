@@ -665,6 +665,93 @@ function localValue(node: ts.Expression, locals: Set<string>): boolean {
   );
 }
 
+// A direct getter by identity or a reset to a literal needs no assumptions about the incoming
+// values of fields. The class checker still has to prove the contract and validate field access.
+function independentStores(cls: ts.ClassDeclaration, errors: readonly { start: number; code: number }[]): boolean {
+  if (ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'invariant')) return false;
+  const own = (value: ts.Expression) =>
+    ts.isPropertyAccessExpression(value) &&
+    value.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isIdentifier(value.name)
+      ? value.name.text
+      : undefined;
+  const affected = new Set<string>();
+  for (const { start, code } of errors) {
+    const member = cls.members.find((m) => m.getStart() <= start && start < m.end);
+    if (
+      code !== 2322 ||
+      !member ||
+      hasContractTag(member) ||
+      !(ts.isConstructorDeclaration(member) || ts.isMethodDeclaration(member))
+    )
+      return false;
+    const statement = member.body?.statements.find((s) => s.getStart() <= start && start < s.end);
+    const store = statement && ts.isExpressionStatement(statement) && statement.expression;
+    if (
+      !store ||
+      !ts.isBinaryExpression(store) ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      start !== store.left.getStart() ||
+      !(ts.isIdentifier(store.right) || store.right.kind === ts.SyntaxKind.NullKeyword)
+    )
+      return false;
+    const key = own(store.left);
+    if (!key) return false;
+    affected.add(key);
+  }
+  const checked = cls.members.filter(hasContractTag);
+  return (
+    !!checked.length &&
+    checked.every((member) => {
+      if (
+        !(ts.isGetAccessorDeclaration(member) || ts.isMethodDeclaration(member)) ||
+        member.parameters.length ||
+        member.body?.statements.length !== 1 ||
+        hasContractTag(member.body) ||
+        ts.getDecorators(member)?.length ||
+        ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static
+      )
+        return false;
+      const tags = ts.getJSDocTags(member).filter((tag) => tag.tagName.text === 'ensures');
+      if (
+        tags.length !== 1 ||
+        typeof tags[0]!.comment !== 'string' ||
+        ts.getJSDocTags(member).some((tag) => tag.tagName.text === 'requires')
+      )
+        return false;
+      const claim = tags[0]!.comment.trim().replace(/^[\w$]+:\s*/, '');
+      const statement = member.body.statements[0]!;
+      const read = ts.isReturnStatement(statement) && statement.expression;
+      const write = ts.isExpressionStatement(statement) && statement.expression;
+      const assignment =
+        write &&
+        ts.isBinaryExpression(write) &&
+        write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isNumericLiteral(write.right) &&
+        write;
+      const key = read ? own(read) : assignment && own(assignment.left);
+      if (
+        !key ||
+        affected.has(key) ||
+        !cls.members.some(
+          (m) =>
+            ts.isPropertyDeclaration(m) &&
+            ts.isIdentifier(m.name) &&
+            m.name.text === key &&
+            !ts.getDecorators(m)?.length &&
+            !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) &&
+            !!m.type &&
+            ['number', 'float64'].includes(m.type.getText()),
+        )
+      )
+        return false;
+      return read
+        ? claim === 'Object.is(result, this.' + key + ')'
+        : !!assignment && claim === 'this.' + key + ' === ' + assignment.right.getText();
+    })
+  );
+}
+
 // In a standalone class an unread field without an initializer or a method
 // returning a wrong local value cannot affect another method. Keep the error on
 // the public type for callers, including callers reached through other files.
@@ -681,6 +768,7 @@ function independentMembers(cls: ts.ClassDeclaration): boolean {
     return false;
   const errors = acceptedErrors.get(source)?.filter(({ start }) => cls.getStart() <= start && start < cls.end);
   if (!errors?.length) return false;
+  if (independentStores(cls, errors)) return true;
   const excluded = new Set<ts.ClassElement>();
   const names = new Set<string>();
   for (const { start, code } of errors) {

@@ -678,6 +678,7 @@ class Execution {
   private readonly integerTests = new Set<number>();
   private readonly checkedIntegers = new Set<number>();
   private hasExpensiveMath = false;
+  private usesExp = false;
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
   /** The content of each local Map or Set that a function got, in some order. */
@@ -689,7 +690,11 @@ class Execution {
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
-  /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
+  /** Sums with a constant in the body and products that follow them. */
+  private readonly shifted = new Set<number>();
+  private readonly shiftedProducts = new Map<number, FP>();
+  /** Facts that hold for the original terms before substituting free constants in a relaxation. */
+  private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -1247,6 +1252,7 @@ class Execution {
 
   /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
   private wholeTimes = false;
+  private usesDates = false;
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
@@ -1309,6 +1315,11 @@ class Execution {
     const valid = x.valid.and(y.valid);
     const zero = (t: fp.Whole) => t.minusZero ?? this.ctx.Bool.val(false);
     const rounded = (t: fp.Whole) => t.limit > Number.MAX_SAFE_INTEGER;
+    if (op === '*' && !rounded(x) && !rounded(y)) {
+      const factor = fp.constant(b.z);
+      if (factor !== undefined && factor > 0 && Number.isSafeInteger(x.limit * factor))
+        return { valid, z: x.z.mul(factor), limit: x.limit * factor, minusZero: x.minusZero };
+    }
     if (op === '+' || op === '-') {
       if (rounded(x) || rounded(y)) return;
       // -0 - 0 and -0 + -0 are -0, and every other sum or difference of these is 0 or not zero.
@@ -1356,6 +1367,13 @@ class Execution {
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
       const holds = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
+      // A date setter often only needs to know that truncation stays
+      // within the usual bounds for that component.
+      this.relaxed.push([holds, ctx.Bool.const('#truncated' + n.id())]);
+      const bounds = [0, 1, 11, 23, 31, 59, 366, 999];
+      this.relaxFacts.push(
+        holds.implies(ctx.And(...bounds.flatMap((k) => [x.z.ge(k).implies(n.ge(k)), x.z.le(k).implies(n.le(k))]))),
+      );
       return [n, x.z.abs().le(largest).implies(holds)];
     });
     return { finite: fp.classify('isFinite', x), small, z };
@@ -2222,6 +2240,8 @@ class Execution {
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
+        if (e.valuesOf)
+          return freshArray(this.ctx, 'unknown[]', 'values' + this.fresh++, this.array(e.valuesOf, env)!.length);
         for (const check of e.checks) this.expr(check, env, path);
         // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
         const name = 'keys' + this.fresh++;
@@ -2747,6 +2767,12 @@ class Execution {
 
   private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
     if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+      // For negative inputs too, the low k bits are the Euclidean residue modulo 2^k.
+      if (e.op === '&') {
+        const mask = e.right.value;
+        if (mask < 0n || (mask & (mask + 1n)) !== 0n) throw new Unsupported(e.loc, 'Expected a low-bit mask');
+        return { sort: 'bigint', z: a.z.mod(mask + 1n) };
+      }
       const power = 2n ** e.right.value;
       // Division by a positive number rounds down in SMT, as the shift does.
       if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };
@@ -3133,6 +3159,10 @@ class Execution {
             const comparison = compareIntegers(e.op, (leftPart ?? a.sum!).z, (rightPart ?? b.sum!).z);
             if (comparison) return bool(comparison);
           }
+          // A reflexive strict comparison tests only for NaN. This keeps
+          // the operands of a quotient visible to a matching input guard.
+          if (a.nanCondition && (e.op === '===' || e.op === '!==') && a.z.eqIdentity(b.z))
+            return bool(e.op === '===' ? a.nanCondition.not() : a.nanCondition);
           // Promotion is exact for safe integers. Keep quantified Object.is
           // checks in integer arithmetic instead of bit-blasting both casts.
           // A widened safe integer (for example a string length), a scaled one
@@ -3184,6 +3214,8 @@ class Execution {
             if (upper.atLeastMinusOneOrNaN && lower.z.eqIdentity(one.neg()))
               return bool(fp.classify('isNaN', upper).not());
           }
+          const root = fp.rootLowerBound(e.op, a.z, b.z);
+          if (root) return bool(root);
           const rounded = fp.sharedEquality(e.op, a, b) ?? fp.compare(e.op, a.z, b.z);
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
@@ -3229,6 +3261,56 @@ class Execution {
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
             if (scaled) return { ...scaled, ...quotient };
+          }
+          if (result && this.usesExp && !this.quantifierDepth) {
+            const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
+            if (facts) {
+              this.relaxed.push([result.z, this.ctx.Float.const('#blend' + result.z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(...facts);
+            }
+          }
+          if (result && e.op === '*' && this.shifted.size && !this.quantifierDepth)
+            this.shiftedProducts.set(result.z.id(), result.z);
+          if (
+            result &&
+            e.op === '+' &&
+            !this.quantifierDepth &&
+            Number.isFinite(floatingLiteral(e.right)) &&
+            this.ctx.isConst(a.z)
+          ) {
+            // The guard and an assignment can use the same rounded sum.
+            // Monotonicity bounds it against the representable addend, even
+            // when an input so close to zero leaves that addend unchanged.
+            const z = result.z;
+            if (!this.inClause) this.shifted.add(z.id());
+            else if (this.shifted.delete(z.id())) {
+              this.relaxed.push([z, this.ctx.Float.const('#shift' + z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(a.z.le(0).implies(z.le(b.z)), a.z.ge(0).implies(z.ge(b.z)));
+              // A guard can exclude the branches that use these products.
+              // Their values need not be known to show those paths impossible.
+              for (const [id, product] of this.shiftedProducts)
+                this.relaxed.push([product, this.ctx.Float.const('#product' + id, this.ctx.Float.sort64())]);
+              this.shiftedProducts.clear();
+            }
+          }
+          if (result && e.op === '/' && !a.integer && !this.quantifierDepth && floatingLiteral(e.left) === undefined) {
+            const divisor = floatingLiteral(e.right);
+            if (divisor !== undefined && Number.isFinite(divisor) && divisor >= 1) {
+              // See integerQuotient. Date fields are safe integers or NaN.
+              if (a.whole && Number.isSafeInteger(divisor) && a.whole.limit <= Number.MAX_SAFE_INTEGER)
+                return { ...result, floor: { ...a.whole, z: a.whole.z.div(divisor) } };
+              const x = a.z;
+              const q = result.z;
+              // Rounding preserves weak sign even on underflow. The representable
+              // dividend itself bounds the magnitude of the rounded quotient.
+              this.relaxed.push([q, this.ctx.Float.const('#quotient' + q.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(
+                q.isNaN().eq(x.isNaN()),
+                x.ge(0).implies(q.ge(0)),
+                x.le(0).implies(q.le(0)),
+                x.isNaN().or(q.abs().le(x.abs())),
+              );
+            }
           }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
@@ -3528,6 +3610,7 @@ class Execution {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
           };
+          if (e.method === 'floor' && terms[0].floor) result.whole = terms[0].floor;
           if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
           return result;
         }
@@ -4596,7 +4679,15 @@ class Execution {
     for (const object of passed) path = this.maintain(object, env, path, loc, 'call');
     // Nothing is proved about an expanded function on its own, so each call must run its body.
     if (fn.expanded && previous)
-      throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
+      throw new Unsupported(
+        loc,
+        'Recursion through ' +
+          declaredName(fn.name) +
+          ' is unsupported' +
+          (fn.name.endsWith(' (body)')
+            ? '. Use a loop, or compute the new value in a helper that takes only the field value'
+            : ''),
+      );
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
     const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.
@@ -4802,6 +4893,9 @@ class Execution {
         formula: path,
         expectSat: true,
         optional: true,
+        // Finding a valid date can require a costly integer-to-float conversion.
+        // This optional diagnostic is separate from mandatory feasibility.
+        brief: this.usesDates,
       });
     for (const post of fn.ensures) {
       const common = postScope(post.result, result);
@@ -4972,7 +5066,11 @@ class Execution {
     this.imagined = !!(fn.lemma || fn.spec);
     let remainder = false;
     dependencies(fn, (e) => {
+      if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
+        this.wholeTimes = true;
       if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
         remainder = true;
     });
@@ -5120,6 +5218,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      relaxFacts: this.relaxFacts,
       limits,
       eager: this.eager && limits.length > 0,
       universals,
@@ -5581,7 +5680,7 @@ async function solveAlone(
         return other?.map(([, version]) => version);
       };
       const first = new Map<Fn, ProofDiagnostic>();
-      const limitable = !certify && !members.some((fn) => fn.lemma || fn.spec);
+      const limitable = !members.some((fn) => fn.lemma || fn.spec);
       const each = async (widened: Proof['widened']): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
@@ -5621,10 +5720,12 @@ async function solveAlone(
       const names = members.map((fn) => fn.name);
       const needs = members.some((fn) => [...calls.get(fn)!.keys()].some((name) => limited.has(name)));
       const check = async (widened: Proof['widened'] = new Map()) => {
-        limits = needs ? new Set([...limited, ...names]) : undefined;
+        const start = tape?.recording.steps.length ?? 0;
+        limits = needs || (limitable && tape?.nextLimited) ? new Set([...limited, ...names]) : undefined;
+        if (tape) tape.limited = !!limits;
         readsLength = false;
         const answer = await each(widened);
-        if (needs || !answer || !readsLength || !limitable) return answer;
+        if (tape?.replay || needs || !answer || !readsLength || !limitable) return answer;
         const guesses = () => {
           const all: Expr[] = [];
           for (const fn of members) forEachLoop(fn.body, (loop) => all.push(...(loop.candidates ?? [])));
@@ -5642,6 +5743,11 @@ async function solveAlone(
         };
         const known = new Set([...limited, ...names]);
         const { size } = widened;
+        // Discard the failed attempt. Replay reconstructs only the successful proof.
+        if (tape) {
+          tape.recording.steps.length = start;
+          tape.limited = true;
+        }
         const second = await again(known);
         // The float64 form alone can be enough. Then an assertion can still call the function.
         if (!second && widened.size > size) {

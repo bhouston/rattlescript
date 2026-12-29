@@ -308,7 +308,6 @@ test.each([
   ['s.search(/\\ba/) === 0', 'Unsupported regular expression /\\ba/: word boundaries'],
   ['(/a/g).test(s)', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
   ['/a/.exec(s) === null', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
-  ['/a/.source === s', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): boolean { return ${expr}; }`);
   expect(result.messages).toEqual([message]);
@@ -374,6 +373,7 @@ test.each([
   ['another method in parentheses', 'const re = (/\\s/);', '(re).test = () => true;'],
   ['a cast', 'const re = /\\s/;', '(/** @type {any} */ (re)).test = () => true;'],
   ['lastIndex', 'const re = /\\s/;', '(re).lastIndex = 5;'],
+  ['source assignment', 'const re = /a/;', "re.source = 'x';"],
   [
     'search of another object',
     'const re = /\\s/;',
@@ -396,4 +396,47 @@ test('another script could change the regular expression of a script', async () 
   const script = named('const re = /\\s/;').replace('export function', 'function');
   expect(await verified(script)).toEqual([]);
   expect(await verified(script + 'export {};')).toEqual(['f']);
+});
+
+test.each(['/a/gi', String.raw`/a\/b[/]\d+/y`, '/(?:)/'])(
+  'reads source and typeof for %s without changing lastIndex',
+  async (pattern) => {
+    const re = new Function('return ' + pattern)() as RegExp;
+    const code = (post: string) => `const re = (${pattern}) as RegExp;
+ /** @ensures ${post} */
+ export function f(): string { return typeof re === 'object' ? re.source : 'wrong'; }
+ /** @ensures result === 'object' */
+ export function tag(): string { return typeof ${pattern}; }
+ /** @ensures result === ${JSON.stringify(re.source)} */
+ export function literal(): string { return (${pattern}).source; }`;
+    expect((await check(code('result === ' + JSON.stringify(re.source)))).messages).toEqual([]);
+    expect((await check(code("result === 'wrong'"))).messages).toEqual(['Postcondition failed']);
+  },
+);
+
+test('fresh RegExp tests start at zero and respect sticky matching', async () => {
+  const r = await check(`const R = '^[0-9]+$';
+ const flags = 'g';
+ /** @ensures result === /^[0-9]+$/.test(s) */
+ export function dig(s: string): boolean { return new RegExp(R, flags).test(s); }
+ /** @ensures !result */
+ export function sticky(): boolean { return new RegExp('a|b', 'y').test('xb'); }
+ /** @ensures result */
+ export function wrong(): boolean { return new RegExp('a', 'y').test('xa'); }`);
+  expect(r.messages).toEqual(['Postcondition failed']);
+  expect(r.verified.toSorted()).toEqual(['dig', 'sticky']);
+});
+
+test('a constant RegExp assembled from earlier literals remains subject to mutation checks', async () => {
+  const code = (extra: string, flags = '') =>
+    "const part = '[0-9]';\nconst re = new RegExp(`^${part}+$`, '" +
+    flags +
+    "');\n" +
+    extra +
+    `
+ /** @ensures result === /^[0-9]+$/.test(s) */
+ export function digits(s: string): boolean { return re.test(s); }`;
+  expect((await check(code(''))).verified).toEqual(['digits']);
+  expect((await check(code('export { re };'))).verified).toEqual([]);
+  expect((await check(code('', 'g'))).verified).toEqual([]);
 });

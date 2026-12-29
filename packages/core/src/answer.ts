@@ -250,6 +250,7 @@ export interface Problem {
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
+  relaxFacts: Bool[];
   limits: Limit[];
   /** Whether to use the limits before the solver, for a loop that no written invariant helps with. */
   eager: boolean;
@@ -510,14 +511,22 @@ export class Answering {
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
         // The limits of loops are the same kind of term, but a model gives values that can be tried.
         const relax = async (limits: Limit[]): Promise<Answer> => {
-          const all = this.ctx.And(...solver.assertions(), q.formula, ...limits.map(({ facts }) => facts));
+          // The numeric branch of a Date argument can be expensive even if
+          // this goal only uses its time. Only drop premises for an unsat check.
+          let premises = [...solver.assertions()];
+          if (problem.relaxFacts.length && !limits.length) {
+            const named = unknownFloats(q.formula);
+            premises = premises.filter((fact) => unknownFloats(fact).every((z) => named.some((x) => x.eqIdentity(z))));
+          }
+          const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
           const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
           const unit = new this.ctx.Solver();
           try {
-            limitSolver(unit, resourceLimits.unit, timeoutMs);
+            const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
+            limitSolver(unit, steps, timeoutMs);
             unit.add(relaxed as Bool);
-            const outcome = await attempt('boolean', resourceLimits.unit, () => unit.check(), unit);
+            const outcome = await attempt('boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
             if (!model) return 'unknown';
@@ -569,6 +578,7 @@ export class Answering {
         const alike = q.expectSat && !tape ? await this.alike(problem) : undefined;
         const units =
           q.short ||
+          problem.hasExpensiveMath ||
           mistake ||
           problem.hasGuardedIntegers ||
           fn.params.some((p) => p.sort === 'float32') ||
@@ -743,6 +753,17 @@ export class Answering {
           for (const chosen of [absent, ...allButOne, mixed])
             if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
               status = 'sat';
+          // A unit input cannot enter a branch guarded by a strict
+          // fraction, and equal inputs can hide a difference. Try distinct
+          // signed powers of two, keeping the original argument equalities.
+          if (status === 'unknown' && args.length > 1) {
+            const dyadic = args.flatMap((arg, i): [Z3Expr, Z3Expr][] =>
+              arg.sort === 'float64' && this.ctx.isConst(arg.z)
+                ? [[arg.z, this.ctx.Float.val(-((-0.5) ** i), this.ctx.Float.sort64())]]
+                : [],
+            );
+            if (dyadic.length > 1 && (await search(withValues(dyadic), fresh)) === 'sat') status = 'sat';
+          }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());

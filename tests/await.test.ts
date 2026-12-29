@@ -949,19 +949,9 @@ test.each([
     'Other code can change o during this await',
   ],
   [
-    'a write to a field',
-    '/** @ensures result */ (o: P): Promise<boolean> { o.x = await load(1n); return true; }',
-    'An async function can only read the objects that it gets',
-  ],
-  [
-    'a write to a field with ??=',
-    '/** @ensures result */ (o: { x: bigint | null }): Promise<boolean> { o.x ??= await load(1n); return true; }',
-    'An async function can only read the objects that it gets',
-  ],
-  [
-    'a call that writes to a field',
-    'function set(o: P): void { o.x = 1n; }\n/** @ensures result */ (o: P): Promise<boolean> { set(o); await null; return true; }',
-    'An async function can only read the objects that it gets',
+    'a compound write across an await',
+    '/** @ensures result */ (o: P): Promise<boolean> { o.x += await load(1n); return true; }',
+    'Give the awaited value a name',
   ],
   [
     'a push to an array of the caller',
@@ -971,7 +961,7 @@ test.each([
   [
     'an array of the function in an object of the caller',
     '/** @ensures result */ (o: { r: bigint[] }): Promise<boolean> { const r = [1n]; o.r = r; await null; return r.length === 1; }',
-    'An async function can only read the objects that it gets',
+    'Record fields must be',
   ],
   [
     'an array that a function inside reads',
@@ -1928,4 +1918,85 @@ export function f(c: Request): boolean { return accepts(c); }`;
       )
     ).verified,
   ).not.toContain('f');
+});
+
+test('a shared field is fresh after waiting, including through an alias', async () => {
+  const source = `
+type Account = { balance: bigint };
+function save(a: Account): void { a.balance = 1n; }
+/** @ensures result */
+export async function right(a: Account, p: Promise<bigint>): Promise<boolean> {
+  save(a);
+  const amount = await p;
+  const before = a.balance;
+  a.balance += amount;
+  return a.balance === before + amount;
+}
+/** @ensures result */
+export async function wrong(a: Account, p: Promise<bigint>): Promise<boolean> {
+  const b = a;
+  b.balance = 1n;
+  const amount = await p;
+  a.balance += amount;
+  return a.balance === 1n + amount;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['save', 'right']);
+  const { right, wrong } = run(source, 'right', 'wrong');
+  for (const fn of [right, wrong]) {
+    const account = { balance: 0n };
+    const pending = fn(account, Promise.resolve(2n));
+    expect(account.balance).toBe(1n);
+    account.balance = 8n;
+    expect(await pending).toBe(fn === right);
+    expect(account.balance).toBe(10n);
+  }
+});
+
+test('awaited assignment writes after the wait, and an awaited caller forgets that write', async () => {
+  const source = `
+type A = { x: bigint };
+/** @ensures result === x */
+async function load(x: bigint): Promise<bigint> { return x; }
+/** @ensures result === old(a.x) */
+export async function reset(a: A): Promise<bigint> {
+  const before = a.x;
+  a.x = await load(1n);
+  return before + a.x - 1n;
+}
+/** @ensures result */
+export async function wrong(a: A): Promise<boolean> {
+  await reset(a);
+  return a.x === 1n;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['load', 'reset']);
+  const account = { x: 3n };
+  const pending = run(source, 'wrong').wrong(account);
+  await Promise.resolve();
+  account.x = 4n;
+  expect(await pending).toBe(false);
+});
+
+test.each([
+  ['await Promise.all([set(a), set(a)]);', 'Await each call separately'],
+  ['set(a);', 'Read its value with await'],
+  ['a.x = 1n; await null;', 'Other code can change a before the caller'],
+])('checks shared writes in %s', async (body, message) => {
+  const source = `
+type A = { x: bigint };
+/** @ensures true */
+async function set(a: A): Promise<void> { a.x = 1n; }
+/** @ensures ${body.startsWith('a.x') ? 'a.x === 1n' : 'true'} */
+export async function caller(a: A): Promise<void> { ${body} }`;
+  expect((await check(source)).messages.join('\n')).toContain(message);
+});
+
+test('async writes cannot rely on a narrow number type after waiting', async () => {
+  const source = `import type {uint8} from '@verifyscript/core';
+/** @ensures result <= 255 */
+export async function read(a: { x: uint8 }): Promise<number> { a.x = 0; await null; return a.x; }`;
+  expect((await check(source)).messages.join('\n')).toContain('Other code can store any number');
 });

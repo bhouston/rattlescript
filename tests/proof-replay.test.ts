@@ -98,3 +98,31 @@ test('replay validates branch and row dimensions before accepting a witness', as
     expect(await replace(change)).toContain('Stale proof step');
   }
 });
+
+test('record the length-limited proof and recheck normal return feasibility on replay', async () => {
+  const file = join(dir, 'add.vts');
+  const files = [file];
+  const add = (requires = '') =>
+    writeFileSync(
+      file,
+      `export function add(xs: readonly int[], x: int): int
+    ${requires}
+    ensures result <= 4294967295;
+    {const ys = [...xs, x]; return ys.length;}`,
+    );
+  add();
+  expect((await verify(files, { requireCertificates: true })).diagnostics).toEqual([]);
+  const { proof, diagnostics } = await generateLinearProof(files);
+  expect(diagnostics).toEqual([]);
+  expect(proof!.steps.every((s) => s.limited)).toBe(true);
+  const categories: string[] = [];
+  expect((await replayLinearProof(files, proof, { onQuery: (q) => categories.push(q.category) })).diagnostics).toEqual(
+    [],
+  );
+  expect(categories).toEqual(['feasibility']);
+  expect((await replayLinearProof(files, { ...proof, steps: proof!.steps.slice(0, -1) })).verified).toEqual([]);
+  delete proof!.steps[0].limited;
+  expect((await replayLinearProof(files, proof)).verified).toEqual([]);
+  add('requires xs.length === 4294967295;');
+  expect((await verify(files, { requireCertificates: true })).verified).toEqual([]);
+});

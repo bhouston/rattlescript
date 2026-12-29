@@ -32,7 +32,7 @@ import {
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { declaredType, stringFields } from './string-tokens.js';
+import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
@@ -833,7 +833,7 @@ export class Methods {
     );
     if (!method) return;
     const shadows = (n: ts.Node): boolean =>
-      (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
+      (ts.isVariableDeclaration(n) && boundNames(n.name).some((name) => name.text === id.text)) ||
       !!ts.forEachChild(n, shadows);
     if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
     // importedScript resolves native paths. TypeScript uses forward slashes on Windows.
@@ -1041,6 +1041,27 @@ export class Methods {
     return m;
   }
 
+  /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
+   * An implicit derived constructor forwards all the arguments. It can also
+   * install fields, so skip it only when it has no instance fields of its own.
+   */
+  forwardedConstructor(type: ClassRef): ClassRef {
+    const declared = this.resolve(type, true);
+    if (declared.members.some(ts.isConstructorDeclaration)) return type;
+    for (const cls of this.chain(declared)) {
+      if (cls.members.some(ts.isConstructorDeclaration)) {
+        if (!cls.name) break;
+        const base = { file: cls.getSourceFile(), name: cls.name.text };
+        // Apply the same override visibility and invariant checks as when passing a subclass to a base method.
+        if (this.derives(type, base)) return base;
+        break;
+      }
+      if (cls.members.some((m) => (ts.isPropertyDeclaration(m) || ts.isAccessor(m)) && !isStaticMember(m))) break;
+    }
+    // Leave other forms to creator(), which gives a diagnostic for each.
+    return type;
+  }
+
   // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
   // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
   creator(type: ClassRef, inherited: boolean) {
@@ -1074,8 +1095,29 @@ export class Methods {
     const { text } = value.expression;
     const type = { file: value.getSourceFile(), name: text };
     // A parameter can hide the class.
-    if (value.arguments?.length || method.parameters.some(({ name }) => name.getText() === text)) return;
-    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+    if (method.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => {
+      if (this.invariants(type).length || !this.storesOnly(type)) return;
+      if (value.arguments?.length) {
+        const ctor = this.creator(type, false);
+        // The standalone method has no caller to check the arguments for effects or narrower types.
+        for (const [i, arg] of value.arguments.entries()) {
+          const param = ctor.parameters[i];
+          if (!param || ts.getJSDocType(param)?.kind !== syntax.NumberKeyword) return;
+          if (
+            !ts.isNumericLiteral(arg) &&
+            !(
+              ts.isBinaryExpression(arg) &&
+              arg.operatorToken.kind === syntax.SlashToken &&
+              ts.isNumericLiteral(arg.left) &&
+              ts.isNumericLiteral(arg.right)
+            )
+          )
+            return;
+        }
+      }
+      return type;
+    });
   }
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
@@ -2684,7 +2726,7 @@ export class Methods {
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        const type = declaredType(s);
+        const type = constructorFieldType(m, s);
         if (type) return type;
       }
     }
@@ -2831,6 +2873,7 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
   if (!value) return false;
   const numeric = (q: ts.ParameterDeclaration) =>
     ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
+  if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword && ts.isStringLiteral(value)) return true;
   if (!numeric(p))
     return (
       ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&

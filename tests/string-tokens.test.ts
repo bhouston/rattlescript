@@ -148,7 +148,7 @@ test.each(['string | number', "'xyz' | number", "('xyz' | null)", "'xyz' | strin
     }`);
     expect(report.verified).toEqual(['Helper.hide']);
     expect(report.diagnostics.map((d) => d.message)).toEqual([
-      expect.stringMatching(type.includes('null') ? /this\.color/ : /Only plain string.*color/),
+      expect.stringMatching(type.includes('null') ? /Postcondition failed/ : /Only plain string.*color/),
     ]);
   },
 );
@@ -354,13 +354,20 @@ test('a declared union result must hold', async () => {
   });
 });
 
-test.each(["('low'|null)", "?('low'|'high')", "('low'|number)", "('low'|string)"])(
-  'rejects a mixed union parameter %s',
+test.each(["('low'|null)", "?('low'|'high')"])(
+  'a nullable string literal union parameter %s admits null',
   async (type) => {
-    const result = await method('/** @param {' + type + '} value\n * @ensures true */\nbad(value) { return this; }');
-    expect(result).toHaveProperty('message');
+    const checkUnion = (claim: string) =>
+      method('/** @param {' + type + '} value\n * @ensures ' + claim + ' */\nbad(value) { return value === null; }');
+    expect(await checkUnion('result === (value === null)')).toEqual(['Node.bad']);
+    expect(await checkUnion('!result')).toMatchObject({ message: 'Postcondition failed' });
   },
 );
+
+test.each(["('low'|number)", "('low'|string)"])('rejects a mixed union parameter %s', async (type) => {
+  const result = await method('/** @param {' + type + '} value\n * @ensures true */\nbad(value) { return this; }');
+  expect(result).toHaveProperty('message');
+});
 
 test('a call must pass one of the literals of the parameter', async () => {
   const call = (value: string) =>
@@ -446,4 +453,39 @@ test('read-only scalar fields of unrelated classes can have the same name', asyn
   expect(wrong.diagnostics[0]?.message).toBe('Postcondition failed');
   const write = await check(source.replace('return this.points', 'this.points = true; return this.points'));
   expect(write.diagnostics[0]?.message).toContain('Conflicting declared types');
+});
+
+test('getters return update tokens and a nullable build stage', async () => {
+  const source = `const Update = { NONE: 'none' };
+class Node {
+  constructor() {
+    /** @type {string} */
+    this.updateType = Update.NONE;
+    /** @type {string} */
+    this.updateBeforeType = Update.NONE;
+  }
+  /** @param {NodeFrame} [frame]
+   * @return {string}
+   * @ensures result === this.updateType */
+  getUpdateType(/* frame */) { return this.updateType; }
+  /** @return {string}
+   * @ensures result === this.updateBeforeType */
+  getUpdateBeforeType() { return this.updateBeforeType; }
+}
+class NodeBuilder {
+  constructor() {
+    /** @type {?('setup'|'analyze'|'generate')} */
+    this.buildStage = null;
+  }
+  /** @return {?('setup'|'analyze'|'generate')}
+   * @ensures result === this.buildStage */
+  getBuildStage() { return this.buildStage; }
+}`;
+  expect(await check(source)).toEqual({
+    verified: ['Node.getUpdateType', 'Node.getUpdateBeforeType', 'NodeBuilder.getBuildStage'],
+    diagnostics: [],
+  });
+  const wrong = await check(source.replaceAll('result === this.', 'result !== this.'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));
 });

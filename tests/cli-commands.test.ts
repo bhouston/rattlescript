@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -440,4 +441,54 @@ export function scan(n: bigint): bigint {
       },
     ],
   });
+});
+
+test('generates executable Node tests for trusted contracts and filters forbidden inputs', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'time.ts');
+  const suite = join(dir.path, 'contracts.mjs');
+  const out = join(dir.path, 'guarded');
+  writeFileSync(
+    file,
+    `/** @trusted
+ * @requires x >= 0 && Number.isFinite(x)
+ * @ensures Object.is(result, x) */
+function clipped(x:number):number {return new Date(x).getTime();}
+export {clipped as time};
+/** @trusted
+ * @requires s.length > 0
+ * @ensures result > 0 */
+export function size(s:string):number { return s.length; }
+/** @trusted
+ * @ensures !Number.isNaN(result) */
+export default function stamp(d: Date): number { return d.getTime(); }
+/** @trusted
+ * @ensures !Number.isNaN(result) */
+export function nan(x: number): number { return x; }
+/** @trusted
+ * @requires x > 0 && x < 1
+ * @ensures result === x */
+export function fraction(x: number): number { return Math.floor(x); }
+/** @trusted
+ * @requires x === 83
+ * @ensures result === 0 */
+export function sparse(x: number): number { return x; }`,
+  );
+  const run = () => cli.run(['build', file, '--outDir', out, '--checked-exports', '--gen-tests', suite]);
+  const result = await run();
+  expect(result).toSucceed();
+  const executed = spawnSync(process.execPath, ['--test', '--test-reporter=tap', suite], { encoding: 'utf8' });
+  expect(executed.status).toBe(1);
+  expect(executed.stdout).toContain('clipped postcondition failed');
+  expect(executed.stdout).toContain('stamp postcondition failed');
+  expect(executed.stdout).toContain('fraction postcondition failed');
+  expect(executed.stdout).toContain('nan postcondition failed');
+  expect(executed.stdout).toContain('No sample satisfies the entry checks');
+  expect(executed.stdout).toContain('time.time with [ -0 ]');
+  expect(executed.stdout).toMatch(/ok \d+ - time.size/);
+  expect(executed.stdout).not.toContain('precondition failed');
+  writeFileSync(suite, 'edited');
+  expect((await run()).exitCode).not.toBe(0);
+  expect(readFileSync(suite, 'utf8')).toBe('edited');
 });

@@ -4,6 +4,7 @@ import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { regexOf } from './module-scope.js';
 import { opaque, type Typed } from './scalar.js';
 import { tags } from './terms.js';
 import { fail, location } from './unsupported.js';
@@ -140,6 +141,11 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     if (!asks(question)) return;
     if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
+    if (ts.isTypeOfExpression(question) && regexOf(value, checker, lowering.constants))
+      return {
+        sort: 'boolean',
+        expr: { kind: 'literal', loc, value: (answer.text === 'object') === (node.operatorToken.getText()[0] === '=') },
+      };
     if (platformGlobal(value, checker) && value.text !== 'NaN' && value.text !== 'Infinity') {
       if (answer.text !== 'undefined')
         fail(node, `The only test of a global is whether it exists, as in typeof ${value.text} === 'undefined'`);
@@ -157,6 +163,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       expr: node.operatorToken.getText()[0] === '!' ? { kind: 'unary', op: '!', operand: expr, loc } : expr,
     };
   }
+  if (ts.isTypeOfExpression(node) && regexOf(node.expression, checker, lowering.constants))
+    return { sort: 'string', expr: { kind: 'literal', loc, value: 'object' } };
   if (ts.isTypeOfExpression(node) || kept(node)) fail(node, typeofHint);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
     if (!platformGlobal(node.right, checker))

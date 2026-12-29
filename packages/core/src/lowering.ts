@@ -510,7 +510,12 @@ export class Lowering {
     const visit = (node: ts.Node): void => {
       if (
         ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        [
+          ts.SyntaxKind.EqualsToken,
+          ts.SyntaxKind.QuestionQuestionEqualsToken,
+          ts.SyntaxKind.BarBarEqualsToken,
+          ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+        ].includes(node.operatorToken.kind) &&
         ts.isIdentifier(node.left) &&
         this.checker.getSymbolAtLocation(node.left) === local
       )

@@ -1,7 +1,7 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
 import type { StringMethod } from './ir.js';
-import { coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
+import { countDelimiter, coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
 import {
   cased,
   encodedComponent,
@@ -11,11 +11,12 @@ import {
   matchIndex,
   padding,
   partCount,
+  partsTerm,
   replaced,
   replacedMatches,
   trimmed,
 } from './string-functions.js';
-import { slicePosition } from './terms.js';
+import { slicePosition, stringLiteral } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
@@ -235,13 +236,26 @@ export function stringOperation(
       const separator = text(1);
       const index = Number((int(2) as IntNum).value());
       if (regex && index < 0) return str(lastPart(ctx, s, regex, define));
+      // Connect the count to just the matches this read needs, even beyond the first two.
+      const matches: Bool[] = [];
+      const requireMatch = (found: Bool) => {
+        obligation('split has no part at this index (the result is undefined)', found.not());
+        matches.push(found);
+      };
       if (regex) {
         let rest = s;
         for (let k = index; k > 0; k--) {
           const { found, after } = firstMatch(ctx, rest, regex, define);
-          obligation('split has no part at this index (the result is undefined)', found.not());
+          requireMatch(found);
           rest = after;
         }
+        const delimiter = countDelimiter(parseMatch(regex));
+        if (index && delimiter)
+          lemma(
+            partsTerm(ctx, s, stringLiteral(ctx, delimiter))
+              .gt(index)
+              .eq(ctx.And(...matches)),
+          );
         return str(firstMatch(ctx, rest, regex, define).before);
       }
       if (index < 0) {
@@ -256,9 +270,15 @@ export function stringOperation(
       let start: Arith = ctx.Int.val(0);
       for (let k = index; k > 0; k--) {
         const at = s.indexOf(separator, start);
-        obligation('split has no part at this index (the result is undefined)', at.lt(0));
+        requireMatch(at.ge(0));
         start = at.add(separator.length());
       }
+      if (index > 2)
+        lemma(
+          partsTerm(ctx, s, separator)
+            .gt(index)
+            .eq(ctx.And(...matches)),
+        );
       const end = s.indexOf(separator, start);
       const part = s.extract(start, ctx.If(end.lt(0), n, end).sub(start));
       lemma(part.contains(separator).not());

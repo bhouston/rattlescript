@@ -264,6 +264,28 @@ export function exactMatch(literal: string): Match | undefined {
   }
 }
 
+/** Every match consumes exactly one occurrence of this delimiter. The optional lead is already
+ * disjoint from the pivot by construction. Optional suffixes must leave the next delimiter alone. */
+export function countDelimiter({ start, end, pivot, tail }: Match): string | undefined {
+  const unit = pivot[0]!;
+  if (start || end || pivot.length !== 1 || unit.size !== 1 || tail.some((run) => meet(unit, run.units))) return;
+  return String.fromCharCode(unit.ranges[0]!.min);
+}
+
+/** Count matches of one repeated character set in a literal, without executing a user pattern. */
+export function literalParts(text: string, { runs, start, end }: Match): number | undefined {
+  const run = runs[0]!;
+  if (start || end || runs.length !== 1 || run.min !== 1) return;
+  let parts = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (!run.units.has(text.charCodeAt(i))) continue;
+    parts++;
+    const limit = Math.min(text.length, i + run.max);
+    while (i + 1 < limit && run.units.has(text.charCodeAt(i + 1))) i++;
+  }
+  return parts;
+}
+
 /** The text of a pattern that matches only one string. */
 export function fixedText({ start, end, runs }: Match): string | undefined {
   const codes = runs.map(({ units: set, min, max }) => {

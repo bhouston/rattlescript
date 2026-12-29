@@ -130,7 +130,7 @@ TypeScript says which members there are and which types they have. So a field th
 
 An interface that shares its name with a class is rejected as a whole, also in a mapped type. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. It can also pass a function declared at the top level of this module, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 
 The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
@@ -218,7 +218,7 @@ export function shown(rows: readonly Item[]): number {
 
 ### Change a record
 
-A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+A top-level function can assign to the fields of an object parameter. A top-level arrow can too, as in `const clear = (a: Account): void => { a["value"] = 0n; };`. Write the types on the arrow and use a block for the body. Move a nested function or function expression that writes to a top-level declaration. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
 
 ```ts
 type Account = { value: bigint };
@@ -241,18 +241,18 @@ export function bump(a: Account): void {
 
 Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
 
-A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+A caller sees what the function does, also through a namespace import as in `accounts.bump(a)`. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
 
 These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
 
 - The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.vts` file. `old` works only in `@ensures`.
 - A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
 - A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
-- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- Write `a.x = v`, `a["x"] = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. Replace destructuring assignments and `Object.assign` with individual writes. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
 - The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
 - An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](../classes.md).
-- The functions cannot call themselves or each other in a cycle.
-- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- The functions cannot call themselves or each other in a cycle. Use a loop or move the recursion to a function that computes a new value.
+- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone. If the loop is in a callee that only gets `a`, move the calculation into a helper that takes and returns the field value, and assign the result to `a.value`.
 - `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
 
 As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
@@ -293,6 +293,17 @@ export function none(): bigint {
 - An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. VerifyScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
 - An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. This includes [tagged unions](#pass-a-tagged-union). A record that is changed, a parameter of a package function and a field of such a parameter cannot be missing.
+
+### Read the length of an array-like value
+
+A top-level function can read `length` on a parameter typed `ArrayLike<T>`. Its length is a number and can be negative, fractional or `NaN`. The type does not guarantee elements at any index. For indexed reads, use a readonly array parameter.
+
+```ts
+/** @ensures Object.is(result, xs.length) */
+export function size(xs: ArrayLike<number>): number {
+  return xs.length;
+}
+```
 
 ### Read a key of an index signature
 
@@ -345,7 +356,17 @@ export function size<T extends object>(o: T): number {
 - The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
+- To visit values directly, use `for (const v of Object.values(o))` or `for (const [k, v] of Object.entries(o))`. The key is a string. The value is unknown, even if every field in the type is a number. Check it before using it. A read with a calculated key such as `o[k]` is still rejected.
+- The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
+
+```ts
+/** @ensures result >= 0 */
+export function positive(o: Record<string, number>): number {
+  for (const [key, value] of Object.entries(o))
+    if (key.length > 0 && typeof value === 'number' && value > 0) return value;
+  return 0;
+}
+```
 
 ### Pass a tagged union
 

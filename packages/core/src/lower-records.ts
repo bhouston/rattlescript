@@ -1096,8 +1096,24 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   if (ts.isParenthesizedExpression(value)) return effects(lowering, value.expression, scope, mode);
   if (ts.isObjectLiteralExpression(value))
     return dataFields(value).flatMap(([, inner]) => effects(lowering, inner, scope, mode));
-  if (ts.isArrayLiteralExpression(value))
+  if (ts.isArrayLiteralExpression(value)) {
+    // Copying one ordinary array preserves its length. Other iterables can run user code.
+    const [first] = value.elements;
+    if (value.elements.length === 1 && ts.isSpreadElement(first!)) {
+      const array = first.expression;
+      if (ts.isIdentifier(array) && isArray(scope.get(lowering.irName(array))))
+        return effects(lowering, array, scope, mode);
+    }
     return value.elements.flatMap((inner) => effects(lowering, inner, scope, mode));
+  }
+  if (
+    ts.isNewExpression(value) &&
+    !value.arguments?.length &&
+    ts.isIdentifier(value.expression) &&
+    (value.expression.text === 'Map' || value.expression.text === 'Set') &&
+    platformGlobal(value.expression, lowering.checker)
+  )
+    return [];
   // Nothing can call the function, because no checked function reads the field.
   if (ts.isArrowFunction(value)) return [];
   if (isStored(value, lowering.checker)) {
@@ -1109,6 +1125,9 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   const binding = ts.isIdentifier(value) && valueSymbol(value, lowering.checker);
   if (binding && lowering.ghosts.has(binding) && !lowering.proofContext(mode))
     fail(value, 'Ghost values cannot affect executable code');
+  // A local function declaration is already initialized. Imports could still be in a cycle.
+  const fn = binding && binding.valueDeclaration;
+  if (fn && ts.isFunctionDeclaration(fn) && fn.body && fn.parent === value.getSourceFile()) return [];
   const path = recordPath(lowering, value, scope, mode);
   // The index can fail, and so can a read of a field where the array has no such element.
   if (path?.index && typeof path.sort !== 'string')
@@ -1118,17 +1137,17 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
-/** Whether an expression is `Object.keys(o)`. It refuses the values and entries, which can have any type. */
+/** Whether the call makes an array of keys. A for-of loop can also bind the corresponding unknown values. */
 export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   const { expression: object, name } = node.expression;
   if (!['keys', 'values', 'entries'].includes(name.text) || !ts.isIdentifier(object) || object.text !== 'Object')
     return false;
   if (!platformGlobal(object, checker)) return false;
-  if (name.text !== 'keys')
+  if (name.text !== 'keys' && !(ts.isForOfStatement(node.parent) && node.parent.expression === node))
     fail(
       node,
-      `Object.${name.text} is unsupported, because an object can have more fields than its type lists, with values of any type. Use Object.keys, and read the fields by name`,
+      `Object.${name.text} is unsupported here. Iterate over it directly with for...of, and check the type of each value`,
     );
   return true;
 }
@@ -1146,13 +1165,25 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
   // Every value but null and undefined has an array of keys.
-  if (isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return keys([]);
+  if (
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'keys' &&
+    isGeneric(sort) &&
+    ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))
+  )
+    return keys([]);
   const path = object && recordPath(lowering, object, scope, mode);
   if (!path || path.array || typeof path.sort === 'string')
     return fail(
       node,
       'Object.keys needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported',
     );
+  if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text !== 'keys') {
+    const type = lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(object));
+    for (const arm of type.isUnion() ? type.types : [type])
+      if (arm.getProperties().some((field) => !plain(field)))
+        fail(object, 'Enumerating values can run a getter. Use Object.keys and read plain fields by name');
+  }
   return keys(path.index ? [existing(path, loc)] : reached(lowering, path, loc));
 }
 
