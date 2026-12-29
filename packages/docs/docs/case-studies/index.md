@@ -48,7 +48,7 @@ The 35 studies below cover **2,201 verified functions and methods**, and each on
 
 ## Reproduce the results
 
-The [study runner](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) pins the source revisions and commands for 33 projects. The [Study coverage run](https://github.com/bhouston/verifyscript/actions/runs/52604109627) provides a JSON artifact for each project.
+The [study runner](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) pins the source revisions and commands for 33 projects. The [Study coverage run](https://github.com/bhouston/verifyscript/actions/runs/52608270666) provides a JSON artifact for each project.
 
 - For the 15 forks on `verifyscript-contracts`, `fork.json` records the checks on the branch. The runner counts function bodies in the listed production paths, including arrows, callbacks and methods. Some forks extract helpers from larger functions. Their reports explain what changed.
 - For the other 18 projects, compare `baseline.json` and `expanded.json` to see the effect of the additional contracts.
