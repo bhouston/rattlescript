@@ -38,15 +38,6 @@
   color: var(--ifm-color-primary);
   font-style: normal;
 }
-@supports (background-clip: text) {
-  @media screen and (forced-colors: none) {
-    .hero em {
-      background: var(--verify-gradient);
-      background-clip: text;
-      color: transparent;
-    }
-  }
-}
 .lead {
   font-size: 1.2rem;
 }

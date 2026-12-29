@@ -5,7 +5,7 @@ sidebar_label: Hono
 
 # Verifying Hono with VerifyScript
 
-[Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **34 of 567 functions and methods** and found no bugs.
+[Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **37 of 567 functions and methods**.
 
 ## Bugs found
 
@@ -26,15 +26,16 @@ The renderer preserves strings. A boolean, `null` or `undefined` contributes no 
 
 [Two IP address helpers](https://github.com/bhouston/hono/pull/1/files) also have contracts. The classifier returns `IPv6` exactly when the string contains a colon and returns `undefined` for empty input. This checks how Hono chooses an address family. It does not establish that the string is a valid address. The conversion from an IPv4-mapped IPv6 address keeps exactly the low 32 bits. Making the upper bound exclusive in a local contract gave a counterexample at `4294967295n`.
 
-## How it was integrated
+## Request parsing
 
-[The study branch](https://github.com/bhouston/hono/tree/rattlescript-contracts) adds contracts and numeric types without changing the implementation. The check uses `tsconfig.build.json` and reports 35 verified functions and zero diagnostics. The count of 34 excludes `getMediaType`, a helper without a contract.
+- `parseQuality` returns a value between 0 and 1. An absent or empty quality parameter gives 1. The literal string `'NaN'` gives 0.
+- When `parseCidrPrefix` returns, the prefix contains one to three decimal digits. If the parsed value and the maximum are both numbers other than `NaN`, the value is at most the maximum. The proof does not establish the exact number represented by the digits.
+- `getMediaType` returns an empty string for a missing or empty header. It preserves the two bare form types `multipart/form-data` and `application/x-www-form-urlencoded`.
 
-## Run it yourself
+## How to reproduce the check
 
-From the root of the study branch:
+The [Hono study fork](https://github.com/bhouston/hono/tree/rattlescript-contracts) adds contracts and numeric types. The [additional Hono contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono) cover request parsing. Neither changes the implementation. Follow the [study instructions](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to check the combined project with `tsconfig.build.json`. The run verifies 37 functions with zero diagnostics. It flags 13 calls where unchecked code must meet a precondition.
 
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
+## Limits to further coverage
+
+`splitPath` removes a leading empty segment with `shift()`, an unsupported mutation of a local array ([#1416](https://github.com/bhouston/verifyscript/issues/1416)). The static site generator's `normalizePath` uses a capture group in a regular expression replacement. Its `isDynamicRoute` calls `some` directly on a split result, which the checker needs in a named local.

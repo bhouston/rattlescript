@@ -5,7 +5,7 @@ sidebar_label: HDRify
 
 # Verifying HDRify with VerifyScript
 
-[HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **33 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
+[HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **46 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
 
 ## Bugs found
 
@@ -30,7 +30,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#297](https://github.com/bhouston/hdrify/pull/297/files), [#301](https://github.com/bhouston/hdrify/pull/301)) cover PIZ sample widths, EXR block counts, Radiance run-length markers and three JPEG XL helpers. For example, reflecting a coordinate just outside an image maps `-1` to `0` and the width to the last column. The permutation context must reach 7 starting at 64, and lowering the cap to 6 fails for input 64.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hdrify) check the central values of the sinc, Lanczos and triangle kernels, the support of the latter two, pixel limits, rectangle bounds and the endpoints of byte quantization.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -39,4 +43,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The contracts cover individual encoding steps. A complete image round trip also depends on channel order, row alignment and compression.
+The contracts cover individual encoding steps. A complete image round trip also depends on channel order, row alignment and compression. The variable-length integer writer uses a loop that must emit at least one byte ([#1418](https://github.com/bhouston/verifyscript/issues/1418)).

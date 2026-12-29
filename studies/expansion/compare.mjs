@@ -1,0 +1,55 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const [name, directory] = process.argv.slice(2);
+const here = import.meta.dirname;
+const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
+if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
+const { manager, args, added } = projects[name];
+const cli = resolve(here, '../../packages/cli/dist/cli.js');
+const cwd = resolve(directory);
+
+function run(command, params) {
+  const child = spawnSync(command, params, { cwd, stdio: 'inherit' });
+  if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
+}
+
+if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+else if (manager.startsWith('yarn@'))
+  run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
+else run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
+
+mkdirSync('study-results', { recursive: true });
+function verify(label) {
+  const result = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 50 * 1024 * 1024,
+  });
+  if (result.stderr) console.error(result.stderr);
+  if (result.status !== 0 && result.status !== 1) throw result.error ?? new Error('Check failed for ' + label);
+  writeFileSync('study-results/' + label + '.json', result.stdout);
+  const report = JSON.parse(result.stdout);
+  console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
+  for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
+  return report;
+}
+
+const baseline = verify('baseline');
+run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, 'expanded.patch')]);
+const report = verify('expanded');
+// Names can repeat in different modules. Preserve their multiplicity.
+const remaining = [...report.verified];
+for (const proof of [...baseline.verified, ...added]) {
+  const index = remaining.indexOf(proof);
+  if (index === -1) throw new Error('Missing proof for ' + proof);
+  remaining.splice(index, 1);
+}
+for (const diagnostic of report.diagnostics) {
+  const known =
+    name === 'pixijs' &&
+    diagnostic.message === 'Rectangle.containsRect may be replaced by code in init.ts' &&
+    baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
+  if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
+}

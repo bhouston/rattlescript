@@ -1,0 +1,15 @@
+diff --git a/src/util/ChartUtils.ts b/src/util/ChartUtils.ts
+index 41cca58..abffd45 100644
+--- a/src/util/ChartUtils.ts
++++ b/src/util/ChartUtils.ts
+@@ -631,6 +631,10 @@ const getDomainOfSingle = (data: ReadonlyArray<ReadonlyArray<unknown>>): number[
+   return [min, max];
+ };
+ 
++/**
++ * @ensures Object.is(result[0], domain[0] === Infinity ? 0 : domain[0])
++ * @ensures Object.is(result[1], domain[1] === -Infinity ? 0 : domain[1])
++ */
+ const makeDomainFinite = (domain: NumberDomain): NumberDomain => {
+   return [domain[0] === Infinity ? 0 : domain[0], domain[1] === -Infinity ? 0 : domain[1]];
+ };

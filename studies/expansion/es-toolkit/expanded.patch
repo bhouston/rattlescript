@@ -1,0 +1,90 @@
+diff --git a/src/compat/util/gt.ts b/src/compat/util/gt.ts
+index 1166d8a..0cca48a 100644
+--- a/src/compat/util/gt.ts
++++ b/src/compat/util/gt.ts
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
+  * gt(3, 3); // false
+  * gt(1, 3); // false
+  */
++/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
++ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value > other))
++ * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value > other))
++ * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
++ */
+ export function gt(value: any, other: any): boolean {
+   if (typeof value === 'string' && typeof other === 'string') {
+     return value > other;
+diff --git a/src/compat/util/gte.ts b/src/compat/util/gte.ts
+index af71c8e..5571da3 100644
+--- a/src/compat/util/gte.ts
++++ b/src/compat/util/gte.ts
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
+  * gte(3, 3); // => true
+  * gte(1, 3); // => false
+  */
++/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
++ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value >= other))
++ * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value >= other))
++ * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
++ */
+ export function gte(value: any, other: any): boolean {
+   if (typeof value === 'string' && typeof other === 'string') {
+     return value >= other;
+diff --git a/src/compat/util/lt.ts b/src/compat/util/lt.ts
+index f42cbb5..a6bbca7 100644
+--- a/src/compat/util/lt.ts
++++ b/src/compat/util/lt.ts
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
+  * lt(3, 3); // false
+  * lt(3, 1); // false
+  */
++/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
++ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value < other))
++ * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value < other))
++ * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
++ */
+ export function lt(value: any, other: any): boolean {
+   if (typeof value === 'string' && typeof other === 'string') {
+     return value < other;
+diff --git a/src/compat/util/lte.ts b/src/compat/util/lte.ts
+index faa9905..a8926a3 100644
+--- a/src/compat/util/lte.ts
++++ b/src/compat/util/lte.ts
+@@ -12,6 +12,13 @@ import { toNumber } from './toNumber.ts';
+  * lte(3, 3); // => true
+  * lte(3, 1); // => false
+  */
++/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @requires other === null || (typeof other !== 'object' && typeof other !== 'function')
++ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === (value <= other))
++ * @ensures implies(typeof value === 'string' && typeof other === 'string', result === (value <= other))
++ * @ensures implies(typeof value === 'symbol' || typeof other === 'symbol', !result)
++ */
+ export function lte(value: any, other: any): boolean {
+   if (typeof value === 'string' && typeof other === 'string') {
+     return value <= other;
+diff --git a/src/compat/util/toNumber.ts b/src/compat/util/toNumber.ts
+index 205795d..997bee1 100644
+--- a/src/compat/util/toNumber.ts
++++ b/src/compat/util/toNumber.ts
+@@ -16,6 +16,13 @@ import { isSymbol } from '../predicate/isSymbol.ts';
+  * toNumber(Symbol.iterator); // => NaN
+  * toNumber(NaN); // => NaN
+  */
++/**
++ * @requires value === null || (typeof value !== 'object' && typeof value !== 'function')
++ * @ensures implies(typeof value === 'number', Object.is(result, value))
++ * @ensures implies(typeof value === 'symbol' || value === undefined, Number.isNaN(result))
++ * @ensures implies(value === null || value === false, result === 0)
++ * @ensures implies(value === true, result === 1)
++ */
+ export function toNumber(value: any): number {
+   if (isSymbol(value)) {
+     return NaN;

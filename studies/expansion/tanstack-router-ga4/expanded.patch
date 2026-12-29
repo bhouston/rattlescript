@@ -1,0 +1,9 @@
+--- a/packages/tanstack-router-ga4/src/lib/pageView.ts
++++ b/packages/tanstack-router-ga4/src/lib/pageView.ts
+@@ -17,4 +17,6 @@
+  * @ensures !/^[A-Za-z0-9_-]+$/.test(measurementId) || result === loader + '?id=' + measurementId
+  * @ensures result.length >= (loader + '?id=').length + measurementId.length
++ * @ensures result.length > measurementId.length
++ * @ensures measurementId !== '' || result === loader + '?id='
+  */
+ export function loaderUrl(measurementId: string): string {

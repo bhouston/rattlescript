@@ -1,0 +1,38 @@
+diff --git a/head.js b/head.js
+index bc7ccbd..944e900 100644
+--- a/head.js
++++ b/head.js
+@@ -17,10 +17,11 @@
+  * // => undefined
+  */
+ /**
+- * VerifyScript contract, checked for arrays of numbers.
++ * VerifyScript contract, checked for arrays of any element type.
+  *
+- * @param {readonly number[]} array
+- * @returns {number | undefined}
++ * @template T
++ * @param {readonly T[]} array
++ * @returns {T | undefined}
+  * @ensures empty: array.length !== 0 || result === undefined
+  * @ensures first: array.length === 0 || Object.is(result, array[0])
+  */
+diff --git a/last.js b/last.js
+index cf6d1ed..5b5bce7 100644
+--- a/last.js
++++ b/last.js
+@@ -13,10 +13,11 @@
+  * // => 3
+  */
+ /**
+- * VerifyScript contract, checked for arrays of numbers.
++ * VerifyScript contract, checked for arrays of any element type.
+  *
+- * @param {readonly number[]} array
+- * @returns {number | undefined}
++ * @template T
++ * @param {readonly T[]} array
++ * @returns {T | undefined}
+  * @ensures empty: array.length !== 0 || result === undefined
+  * @ensures last: array.length === 0 || Object.is(result, array[array.length - 1])
+  */
