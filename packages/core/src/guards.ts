@@ -28,6 +28,7 @@ import {
 import { isPair, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
+import { isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -386,6 +387,27 @@ function exportedFunctions(source: ts.SourceFile) {
     });
 }
 
+// A callback unused by the contract has no IR input. Only sample a plain
+// call signature returning Date, with no required properties on the function.
+function dateFactory(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const given = checker.getTypeAtLocation(param);
+  const nil = nilOf(given);
+  const type = checker.getNonNullableType(given);
+  const signatures = type.getCallSignatures();
+  const [signature] = signatures;
+  if (
+    signatures.length !== 1 ||
+    nil.null ||
+    signature!.typeParameters ||
+    type.isUnion() ||
+    type.getProperties().length ||
+    type.getConstructSignatures().length ||
+    !isDate(checker.getReturnTypeOfSignature(signature!))
+  )
+    return;
+  return { optional: nil.undefined };
+}
+
 // Insert guards only in the JavaScript output. Leave the proof AST and
 // declaration emitter untouched, and preserve names and default exports.
 export function guardExports(
@@ -393,11 +415,12 @@ export function guardExports(
   functions: Fn[],
   parsed: Pick<Parsed, 'original'>,
   postconditions = false,
+  original?: { source: ts.SourceFile; checker: ts.TypeChecker },
 ) {
   const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const diagnostics: Diagnostic[] = [];
   const scans: string[] = [];
-  const trustedTests: { name: string; guard: string; samples: string[][] }[] = [];
+  const trustedTests: { name: string; guard: string; samples: string[][]; fresh?: true }[] = [];
   let output = '';
   let cursor = 0;
   const insert = (at: number, text: string) => {
@@ -452,6 +475,18 @@ export function guardExports(
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.
     const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
+    const factories = new Map<string, { optional: boolean }>();
+    if (original && postconditions && fn.trusted && fn.fresh && inputs.some((input) => !known.has(input))) {
+      const declaration = exportedFunctions(original.source).find((f) => f.name === name);
+      for (const param of declaration?.parameters ?? []) {
+        const input = param.name.getText();
+        if (known.has(input) || param.initializer || param.dotDotDotToken) continue;
+        const factory = dateFactory(param, original.checker);
+        if (!factory) continue;
+        factories.set(input, factory);
+        known.add(input);
+      }
+    }
     if (
       fn.params.some(
         (p) =>
@@ -489,6 +524,10 @@ export function guardExports(
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
     const checks = [
+      ...[...factories].map(
+        ([input, { optional }]) =>
+          `if (${optional ? input + ' !== undefined && ' : ''}typeof ${input} !== "function") ${argument(input)}`,
+      ),
       ...values.flatMap((p) => {
         const set = sets.includes(p.name);
         const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
@@ -513,10 +552,18 @@ export function guardExports(
     if (postconditions && fn.trusted) {
       trustedTests.push({
         name: exported,
+        ...(fn.fresh && { fresh: true as const }),
         guard: `(${inputs.join(', ')}) => {
     ${checks.join('\n    ')}
   }`,
         samples: inputs.map((input) => {
+          const factory = factories.get(input);
+          if (factory)
+            return [
+              '() => new Date(0)',
+              'value => value instanceof Date ? value : new Date(0)',
+              ...(factory.optional ? ['undefined'] : []),
+            ];
           const p = values.find((v) => v.name === input)!;
           const candidates = samples(p.sort, 'array' in p);
           if (maps.includes(input))
@@ -540,6 +587,7 @@ export function guardExports(
     }
     // An array is not copied, and neither are the records in it.
     const atEntry = (input: string) => {
+      if (factories.has(input)) return input;
       const value = values.find((p) => p.name === input)!;
       if ('array' in value) return input;
       return entry(input, value.sort, 'nil' in value ? value.nil : undefined);
