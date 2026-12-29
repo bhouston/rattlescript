@@ -109,6 +109,48 @@ test.each([
   expect((await check(f(body, `result === ${value - 1}`, requires))).messages).toContain('Postcondition failed');
 });
 
+// The array is [0, 0, 0], so the result is what the closure reads.
+test.each([
+  ['an arrow function', 'const g = () => i; return xs[i++] + g();', 1],
+  ['an arrow function before a prefix update', 'const g = () => i; return g() + xs[++i];', 0],
+  ['an arrow function in an array', 'const g = () => i; const p = [xs[i++], g()]; return p[1];', 1],
+  ['an arrow function before it in an array', 'const g = () => i; const p = [g(), xs[++i]]; return p[0];', 0],
+  ['an arrow function with statements', 'const g = () => { const t = i; return t; }; return xs[i++] + g();', 1],
+  ['an arrow function that another one calls', 'const g = () => i; const h = () => g(); return xs[i++] + h();', 1],
+  ['a stored value', 'const g = () => i; const r = [7, 7]; r[i++] = g(); return r[0];', 1],
+  ['a function expression', 'const g = function () { return i; }; return xs[i++] + g();', 1],
+  ['a function declaration', 'function g() { return i; } return xs[i++] + g();', 1],
+  ['a function declared later', 'return xs[i++] + g(); function g() { return i; }', 1],
+  ['a method of an object', 'const o = { g() { return i; } }; return xs[i++] + o.g();', 1],
+  ['a getter of an object', 'const o = { get g() { return i; } }; return xs[i++] + o.g;', 1],
+])('refuses an update of a variable that is read in %s', async (_, body, value) => {
+  const code = (ensures: string) => f(body, ensures, 'xs.length === 3 && forall(0, 3, (k) => xs[k] === 0)');
+  const { f: run } = await import(`data:text/javascript,${encodeURIComponent(code('true'))}`);
+  expect(run([0, 0, 0])).toBe(value);
+  for (const ensures of ['result === 0', 'result === 1'])
+    expect(await check(code(ensures))).toEqual({
+      verified: [],
+      messages: expect.stringMatching(/Unsupported \+\+ as a value|Expected a named data field/),
+    });
+});
+
+test('a closure that does not use the variable does not matter', async () => {
+  for (const g of ['() => j', '() => { const i = 2; return i; }', '() => ((i) => i + 2)(1)']) {
+    const code = (order: string) =>
+      f(`const g = ${g}; const a = xs[i++] + g(); return i;`, `result ${order} 1`, 'xs.length === 3');
+    expect(await check(code('==='))).toEqual({ verified: ['f'], messages: '' });
+    expect((await check(code('!=='))).messages).toContain('Postcondition failed');
+  }
+  // A callback of a contract does not run.
+  const invariant = '@invariant forall(0, count, (k) => result[k] > 0)';
+  expect(positives('', 'true')).toContain(invariant);
+  const code = positives('result[count++] = value;', 'forall(0, result.length, (k) => result[k] > 0)').replace(
+    invariant,
+    '@invariant forall(0, result.length, (k) => k < count && result[k] > 0)',
+  );
+  expect(await check(code)).toEqual({ verified: ['positives'], messages: '' });
+});
+
 test('finds an index out of bounds', async () => {
   expect((await check(f('return xs[i++];', 'true', 'xs.length >= 0'))).messages).toBe('Array index out of bounds');
   expect((await check(f('return xs[--i];', 'true'))).messages).toBe('Array index out of bounds');

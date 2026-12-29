@@ -8,6 +8,7 @@ import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
 import { isArray, isCollection, type Stmt } from './ir.js';
 import { location } from './unsupported.js';
+import { isCaptured } from './var-scope.js';
 
 type Update = (ts.PrefixUnaryExpression | ts.PostfixUnaryExpression) & { operand: ts.Identifier };
 
@@ -58,9 +59,9 @@ function always(node: ts.Node, statement: ts.Statement): boolean {
 
 /**
  * The `++` and `--` in the indexes of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so
- * that nothing else in the statement can tell when the update runs.
+ * that nothing else in the statement can tell when the update runs. A function that reads it could be called there.
  */
-function indexUpdates(node: ts.Statement): Update[] {
+function indexUpdates(node: ts.Statement, checker: ts.TypeChecker): Update[] {
   const assignment = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression);
   if (!assignment && !ts.isVariableStatement(node) && !ts.isReturnStatement(node)) return [];
   const found: Update[] = [];
@@ -74,12 +75,14 @@ function indexUpdates(node: ts.Statement): Update[] {
   visit(node);
   // After an exception, a handler could read the variable.
   if (!found.length || proofOnly(node) || ts.findAncestor(node, ts.isTryStatement)) return [];
-  return found.filter((update) => names.get(update.operand.text) === 1 && always(update, node));
+  return found.filter(
+    (update) => names.get(update.operand.text) === 1 && always(update, node) && !isCaptured(update.operand, checker),
+  );
 }
 
 /** Lower a statement with the updates in its indexes: `++i` runs before the statement, and `i++` after it. */
 export function withUpdates(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
-  const updates = indexUpdates(node);
+  const updates = indexUpdates(node, lowering.checker);
   if (!updates.length) return lower();
   const step = (update: Update) => assign(lowering, update, update, scope)!;
   const before = updates.filter(ts.isPrefixUnaryExpression).flatMap(step);
