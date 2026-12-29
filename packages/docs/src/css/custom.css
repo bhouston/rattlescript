@@ -4,7 +4,6 @@
   --verify-paper: #f9faff;
   --verify-violet: #7042c4;
   --verify-blue: #285ac8;
-  --verify-gradient: linear-gradient(115deg, var(--verify-violet), var(--verify-blue));
   --ifm-color-primary: #5648bd;
   --ifm-color-primary-dark: #493bac;
   --ifm-color-primary-darker: #4436a1;
@@ -55,7 +54,7 @@ html[data-theme='dark'] {
 }
 
 .button.button--primary:not(.button--outline) {
-  background: var(--verify-gradient);
+  background: var(--ifm-color-primary);
   border-color: transparent;
   color: var(--ifm-background-color);
 }
