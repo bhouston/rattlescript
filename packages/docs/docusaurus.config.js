@@ -60,6 +60,7 @@ module.exports = {
       {
         docs: { sidebarPath: './sidebars.js' },
         blog: false,
+        googleTagManager: { containerId: 'GTM-MQLWGCQX' },
         sitemap: { ignorePatterns: ['/docs/case-studies/ci{,/}', '/docs/case-studies/open-source{,/}'] },
         theme: { customCss: './src/css/custom.css' },
       },

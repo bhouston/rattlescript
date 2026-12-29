@@ -24,7 +24,7 @@ We found no bugs.
 
 The renderer preserves strings. A boolean, `null` or `undefined` contributes no text, so `false` never shows up as the word “false”.
 
-[Two IP address helpers](https://github.com/bhouston/hono/pull/1/files) also have contracts. The classifier returns `IPv6` exactly when the string contains a colon and returns `undefined` for empty input. The conversion from an IPv4-mapped IPv6 address keeps exactly the low 32 bits. Making the upper bound exclusive in a local contract gave a counterexample at `4294967295n`.
+[Two IP address helpers](https://github.com/bhouston/hono/pull/1/files) also have contracts. The classifier returns `IPv6` exactly when the string contains a colon and returns `undefined` for empty input. This checks how Hono chooses an address family. It does not establish that the string is a valid address. The conversion from an IPv4-mapped IPv6 address keeps exactly the low 32 bits. Making the upper bound exclusive in a local contract gave a counterexample at `4294967295n`.
 
 ## How it was integrated
 
@@ -38,7 +38,3 @@ From the root of the study branch:
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-## Limits to further coverage
-
-The classifier contract describes how Hono chooses an address family. It does not establish that the string is a valid address.

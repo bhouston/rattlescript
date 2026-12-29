@@ -84,4 +84,4 @@ npm run verify
 
 ## Limits to further coverage
 
-The check rejects `Rectangle.containsRect`, which the optional `math-extras` module replaces. See [the breakdown of overridden methods and imports](https://github.com/bhouston/verifyscript/issues/813).
+The optional `math-extras` module can [replace `Rectangle.containsRect` at runtime](https://github.com/bhouston/verifyscript/issues/813). A proof about the original body would say nothing about the replacement. See [changes to methods at runtime](../unsupported.md#changing-built-ins-prototypes-and-methods-at-run-time).

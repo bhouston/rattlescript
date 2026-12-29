@@ -283,7 +283,7 @@ It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.
 
 What the check does not cover:
 
-- The other 3,024 eligible declarations, including most of the code outside math.
+- The other 3,011 eligible declarations, including most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 
@@ -292,9 +292,7 @@ What a proof means here:
 - **The contracts were written for this project, not inferred by VerifyScript.** Upstream Three.js has none of them.
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
 - **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
-- **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
-- **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
+- **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no [accuracy bound](https://github.com/bhouston/verifyscript/issues/1399).
+- **The object model is simplified.** A getter can have its own contract. To [expand a getter inside another proof](https://github.com/bhouston/verifyscript/issues/1398), VerifyScript expects a single return expression over fields with no calls. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
 To try shared objects at runtime on your own code, `vsc explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
-
-See [floating-point solver limits](https://github.com/bhouston/verifyscript/issues/235) and [the Three.js findings](https://github.com/bhouston/verifyscript/issues/871).

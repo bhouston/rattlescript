@@ -40,7 +40,7 @@ When both positions are safe integers in range, `readU16LE` must use the byte at
  */
 ```
 
-Swapping the two bytes in the implementation makes the general postcondition inconclusive. Restricting the same check to offset 0 and the two input bytes `[1, 0]` produces a counterexample: the reader returns 1 and the swapped version returns 256.
+Swapping the two bytes violates the postcondition. With offset 0 and input `[1, 0]`, the original reader returned 1 and the mutation returned 256.
 
 ## How it was integrated
 
