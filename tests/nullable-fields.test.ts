@@ -580,7 +580,13 @@ test.each([
     'A nullable field is not a number',
   ],
   ['a number', '?number', 'true', 'return 1;', 'Expected null, undefined or a field'],
-  ['a contract that uses the number', 'number | undefined', 'result > 1', 'return this.rows;', unknownResult],
+  [
+    'a contract that uses the number',
+    'number | undefined',
+    'result > 1',
+    'return this.rows;',
+    'Compare it with null or undefined first',
+  ],
   [
     'a contract that reads an unknown object',
     '?Texture',
@@ -589,13 +595,7 @@ test.each([
     unknownResult,
   ],
   ['a test for truth', '?Texture', '!result', 'return this.map;', unknownResult],
-  [
-    'the kind of a result',
-    'number | undefined',
-    'result === 2n',
-    'return this.rows;',
-    'only tracks whether result is null or undefined',
-  ],
+  ['the kind of a result', 'number | undefined', 'result === 2n', 'return this.rows;', 'Expected float64, got bigint'],
   ['a caller that uses an unknown object', 'boolean', 'result', 'return this.texture() === null;', unknownResult],
 ])('rejects %s', async (_, type, claim, body, message) => {
   const method = results(`${contract(type, claim)}\nrun(f) { ${body} }`);
@@ -607,7 +607,7 @@ test('a call can ignore a result of an unknown type', async () => {
   expect(await check(method)).toEqual({ verified: ['Holder.run'], diagnostics: [] });
 });
 
-test.each(['?int', '?string', '?AudioNode', 'TypedArray', 'AudioNode'])(
+test.each(['?AudioNode', 'TypedArray', 'AudioNode'])(
   'explains the limitation comparing the value of a %s field',
   async (type) => {
     const message = await failure(`class Output {
@@ -624,3 +624,79 @@ test.each(['?int', '?string', '?AudioNode', 'TypedArray', 'AudioNode'])(
     );
   },
 );
+
+const output = (type: string, condition: string, setter = false) => `class Output {
+  constructor() {
+    /** @type {${type}} */
+    this.mode = null;
+  }
+  /** ${setter ? '@param {' + type + '} mode' : '@return {' + type + '}'}
+   * @ensures ${condition} */
+  ${setter ? 'setMode(mode) { this.mode = mode; }' : 'getMode() { return this.mode; }'}
+}`;
+
+test.each(['?int', '?string', "?('x'|'y')", '?float64'])('tracks the value in a %s getter and setter', async (type) => {
+  const equal = (name: string) => (type === '?float64' ? `Object.is(${name}, this.mode)` : `${name} === this.mode`);
+  expect(await check(output(type, equal('result')))).toEqual({ verified: ['Output.getMode'], diagnostics: [] });
+  expect(await check(output(type, equal('mode'), true))).toEqual({ verified: ['Output.setMode'], diagnostics: [] });
+  expect(await failure(output(type, 'this.mode !== result'))).toBeDefined();
+});
+
+test('a nullable float can be NaN', async () => {
+  expect(await failure(output('?float64', 'result === this.mode'))).toContain('Postcondition');
+});
+
+test('the getter must return the same present value', async () => {
+  const source = output('?int', 'result === this.mode')
+    .replace('this.mode = null;', 'this.mode = null;\n/** @type {?int} */\nthis.other = null;')
+    .replace('return this.mode;', 'return this.other;')
+    .replace('@ensures', '@requires this.mode !== null && this.other !== null\n * @ensures');
+  expect(await failure(source)).toBe('Postcondition failed');
+});
+
+test('a setter preserves both null and undefined', async () => {
+  const source = output('string | null | undefined', 'this.mode === mode', true);
+  expect(await check(source)).toEqual({ verified: ['Output.setMode'], diagnostics: [] });
+  expect(await failure(source.replace('= mode;', '= null;'))).toBe('Postcondition failed');
+});
+
+const identity = (type: string, alias = '', claim = 'result === this.mode') => `${alias}
+class Output {
+  /** @param {${type}} mode */
+  constructor(mode) {
+    /** @type {${type}} */
+    this.mode = mode;
+  }
+  /** @return {${type}}
+   * @ensures ${claim} */
+  getMode() { return this.mode; }
+}`;
+
+test.each([
+  ['AudioNode', '/// <reference lib="dom" />'],
+  ['?AudioNode', '/// <reference lib="dom" />'],
+  ['TypedArray', '/** @typedef {Float32Array | Uint8Array} TypedArray */'],
+  ['?TypedArray', '/** @typedef {Float32Array | Uint8Array} TypedArray */'],
+])('object identity for a resolved %s', async (type, alias) => {
+  expect(await check(identity(type, alias))).toEqual({ verified: ['Output.getMode'], diagnostics: [] });
+  expect(await failure(identity(type, alias, 'result !== this.mode'))).toBe('Postcondition failed');
+});
+
+test.each(['number', 'number | Uint8Array', 'any', 'unknown', 'Uint8Array | undefined', 'Uint8Array | null'])(
+  'does not assume object identity for a shadowed platform type containing %s',
+  async (type) => {
+    const source = identity('AudioNode', `/** @typedef {${type}} AudioNode */`);
+    expect((await check(source)).verified).toEqual([]);
+  },
+);
+
+test('an imported union of typed arrays can be compared by identity', async () => {
+  writeFileSync(join(dir, 'arrays.js'), '/** @typedef {Uint8Array | Float32Array} TypedArray */\nexport {};');
+  const alias = "/** @import { TypedArray } from './arrays.js' */";
+  expect(await check(identity('TypedArray', alias))).toEqual({ verified: ['Output.getMode'], diagnostics: [] });
+});
+
+test('an empty interface such as WebGLBuffer admits numbers in TypeScript', async () => {
+  const source = identity('WebGLBuffer', '/// <reference lib="dom" />');
+  expect(await failure(source)).toContain('cannot establish that WebGLBuffer is an object type');
+});

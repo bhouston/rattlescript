@@ -218,14 +218,20 @@ describe('elements that can be null', () => {
     ['xs: M', 'P | null | undefined', 'return xs.find((x) => x === null);', 'result === undefined || result === null'],
     ['xs: readonly P[]', 'number', 'return len(xs);', 'result === xs.length'],
   ]);
-  const compared = 'Elements that can be null or undefined cannot be compared with each other';
+  holds([
+    ['xs: M', 'boolean', 'return xs.length === 0 || xs[0] === xs[0];', 'result'],
+    ['xs: M', 'boolean', 'return xs.length === 0 || xs.includes(xs[0]);', 'result'],
+    ['xs: M', 'boolean', 'return xs.length === 0 || xs.indexOf(xs[0]) === 0;', 'result'],
+    ['xs: M', 'boolean', 'return xs[0] === xs[1];', 'xs[0] !== null || result === (xs[1] === null)'],
+    ['xs: M', 'boolean', 'return xs[0] == xs[1];', 'xs[0] !== null || result === (xs[1] == null)'],
+  ]);
   refuses([
     ['xs: M', 'bigint', 'let n = 0n; for (const x of xs) n += x!.id; return n;', 'true', 'xs[] can be null'],
     ['xs: M', 'boolean', 'return xs.some((x) => x!.id === 3n);', 'true', 'xs[] can be null'],
     ['xs: M', 'boolean', 'return xs.every((x) => x !== null);', 'result', wrong],
     ['xs: M', 'bigint', 'return first(xs as P[]);', 'true', ''],
     // The same object can be in an array twice.
-    ['xs: M', 'boolean', 'return xs.length > 1 && xs[0] === xs[1];', 'true', compared],
+    ['xs: M', 'boolean', 'return xs.length > 1 && xs[0] === xs[1];', 'result', wrong],
     [
       'xs: (W | null)[]',
       'bigint',
@@ -254,7 +260,30 @@ describe('elements that can be null', () => {
   });
 });
 
+test('Node distinguishes a missing element from null and keeps the other missing value in a filter', () => {
+  const xs = [null, undefined, { id: 1n }];
+  expect(xs[0] === xs[1]).toBe(false);
+  expect(xs.includes(xs[0])).toBe(true);
+  expect(xs.indexOf(xs[1])).toBe(1);
+  expect(xs.filter((x) => x !== undefined).every((x) => x !== null)).toBe(false);
+});
+
 describe('a filter that removes null', () => {
+  const both = 'xs: readonly (bigint | null | undefined)[]';
+  holds([
+    [both, '(bigint | undefined)[]', 'return xs.filter(x => x !== null);', 'result.every(x => x !== null)'],
+    [both, '(bigint | null)[]', 'return xs.filter(x => x !== undefined);', 'result.every(x => x !== undefined)'],
+  ]);
+  refuses([
+    [
+      both,
+      '(bigint | null)[]',
+      'return xs.filter((x): x is bigint | null => x === undefined);',
+      'true',
+      'where this filter keeps it',
+    ],
+    [both, '(bigint | null)[]', 'return xs.filter(x => x !== undefined);', 'result.every(x => x !== null)', wrong],
+  ]);
   const N = 'xs: readonly (bigint | null)[]';
   const keeps = 'An element can be null where this filter keeps it';
   holds([
@@ -312,4 +341,48 @@ export function list(k: bigint): readonly bigint[] | null { return h(k); }`);
   expect(m.kept([null, { id: 2n }, null])).toEqual([{ id: 2n }]);
   expect(() => m.kept([undefined])).toThrow('invalid argument xs');
   expect(() => m.kept([1])).toThrow('invalid argument xs');
+});
+
+describe('calls and choices of optional records', () => {
+  const helpers = `interface Row {readonly id: bigint}
+  /** @ensures result === (p == null ? -1n : p.id) */
+  function label(p: Row | null | undefined): bigint { return p == null ? -1n : p.id; }
+  /** @ensures k > 0n ? result?.id === k : result === null */
+  function find(k: bigint): Row | null {return k > 0n ? {id:k} : null;}
+  /** @requires k <= 0n
+   * @ensures result === null */
+  function fallback(k: bigint): Row | null {return null;}`;
+  test.each([
+    ['f(k: bigint): bigint {return label(find(k));}', 'result === (k > 0n ? k : -1n)', 'result === k', 'f(0n) === 0n'],
+    [
+      'f(k: bigint): Row {return find(k) ?? fallback(k) ?? {id:1n};}',
+      'result.id > 0n',
+      'result.id === k',
+      'f(0n).id === 0n',
+    ],
+    [
+      'f(c:boolean, p?: Row): bigint {const r = c ? p : undefined; return r?.id ?? -1n; }',
+      'result === (c && p ? p.id : -1n)',
+      'result === -1n',
+      'f(true,{id:3n}) === -1n',
+    ],
+    [
+      'f(xs: readonly Row[]): bigint {const e=xs.find(x=>x.id>0n) ?? xs[0]; return e ? e.id : 0n; }',
+      'xs.length > 0 || result === 0n',
+      'result > 0n',
+      'f([{id:-1n}]) > 0n',
+    ],
+    [
+      'f(c:boolean,p?:Row): Row|undefined {let b:Row|undefined; if(c)b=p; try{return b;}finally{b=undefined;}}',
+      'result?.id === (c ? p?.id : undefined)',
+      'result === undefined',
+      'f(true,{id:3n}) === undefined',
+    ],
+  ])('%s', async (body, correct, wrong, example) => {
+    const source = (post: string) => `${helpers}\n/** @ensures ${post} */\nexport function ${body}`;
+    expect((await verify([save(source(correct))])).diagnostics).toEqual([]);
+    expect((await verify([save(source(wrong))])).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+    const { f } = await load(source(correct));
+    expect(new Function('f', 'return ' + example)(f)).toBe(false);
+  });
 });

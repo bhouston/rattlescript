@@ -21,7 +21,7 @@ export function smtSort(ctx: Context, sort: Sort) {
   // oxlint-disable-next-line unicorn/no-array-sort
   if (sort === 'boolean') return ctx.Bool.sort();
   // oxlint-disable-next-line unicorn/no-array-sort
-  if (sort === 'string') return ctx.String.sort();
+  if (sort === 'string' || (isNullable(sort) && sortParts(sort).base === 'string')) return ctx.String.sort();
   if (sort === 'float64' || sort === 'float32') return ctx.Float.sort64();
   // oxlint-disable-next-line unicorn/no-array-sort
   return ctx.Int.sort();
@@ -60,7 +60,31 @@ export function freshCollection(
 
 // SameValueZero: -0 and +0 are one key. SMT floating point has a single NaN,
 // so every NaN is one key too. Safe-integer zero carries its sign separately.
-export function keyOf(ctx: Context, value: Term) {
+export function keyOf(ctx: Context, value: AnyTerm) {
+  if (value.sort === 'unknown') throw new Error('Expected a known collection key');
+  if (value.sort === 'nullable') {
+    // Reserve two distinct tags. Prefixing every string and doubling every
+    // integer leaves the tags outside the image, even for unbounded bigints.
+    const key = value.value!;
+    if (key.sort === 'string')
+      return ctx.If(
+        value.null,
+        ctx.String.val('n'),
+        ctx.If(value.undefined, ctx.String.val('u'), ctx.String.val('s').concat(key.z)),
+      );
+    // NaN has no unique IEEE encoding. Give it one key and normalize both zeros.
+    const code =
+      key.sort === 'boolean'
+        ? ctx.If(key.z, 1, 0)
+        : key.sort === 'float64'
+          ? ctx.If(
+              key.z.isNaN(),
+              ctx.Int.val(-1),
+              ctx.If(key.z.isZero(), ctx.Int.val(0), ctx.BV2Int(key.z.toIEEEBV(), false)),
+            )
+          : (key.z as Arith);
+    return ctx.If(value.null, ctx.Int.val(1), ctx.If(value.undefined, ctx.Int.val(3), code.mul(2)));
+  }
   if (value.sort === 'generic') return ctx.If(isValue(value, '-0'), ctx.Int.val(special[0]), value.z);
   if (value.sort !== 'float64') return value.z;
   return ctx.If(value.z.isZero(), ctx.Float.val(0, ctx.Float.sort64()), value.z);
@@ -105,13 +129,25 @@ export const positionOf = (ctx: Context, name: string, key: Arith) =>
   ctx.Function.declare('position' + name, key.sort, ctx.Int.sort()).call(key) as Arith;
 
 /** Whether a value is not -0, which a Set stores as 0. `key` is its normalized key. */
-const plain = (value: Term, key: Arith) =>
-  value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
+const plain = (value: AnyTerm, key: Arith): Bool => {
+  if (value.sort === 'unknown') throw new Error('Expected a known collection key');
+  if (value.sort === 'nullable') {
+    const item = value.value!;
+    const sign =
+      item.sort === 'number'
+        ? minusZero(item)
+        : item.sort === 'float64'
+          ? item.z.isNegative().and(item.z.isZero())
+          : key.ctx.Bool.val(false);
+    return value.null.or(value.undefined).or(sign.not());
+  }
+  return value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
+};
 
 /** The values of a Set and the keys of a Map differ from each other, so each one has one position. None is -0. */
 export function distinct(ctx: Context, array: ArrayValue, name: string): Bool {
   const i = ctx.Int.const('at' + name);
-  const value = array.read(i) as Term;
+  const value = array.read(i);
   const key = keyOf(ctx, value) as Arith;
   const position = positionOf(ctx, name, key);
   return ctx.ForAll(
@@ -130,9 +166,9 @@ export function ordered(ctx: Context, set: Coll, array: ArrayValue, name: string
   const k = ctx.Const('key' + name, domain);
   const position = ctx.Array.const('positions' + name, domain, ctx.Int.sort()).select(k as Arith) as Arith;
   const inside = (index: Arith) => index.ge(0).and(index.lt(set.z));
-  const key = (index: Arith) => keyOf(ctx, array.read(index) as Term) as Arith;
+  const key = (index: Arith) => keyOf(ctx, array.read(index)) as Arith;
   return ctx
-    .ForAll([i], inside(i).implies(has(set, key(i)).and(plain(array.read(i) as Term, key(i)))))
+    .ForAll([i], inside(i).implies(has(set, key(i)).and(plain(array.read(i), key(i)))))
     .and(ctx.ForAll([k], has(set, k).implies(inside(position).and(key(position).eq(k as Arith)))));
 }
 
