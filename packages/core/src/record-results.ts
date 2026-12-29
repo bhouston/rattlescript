@@ -104,8 +104,8 @@ import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
-import { parsed } from './zod-parses.js';
-import { isParse, schemaElement, unnamedParse } from './zod-schemas.js';
+import { parsed } from './schema-parses.js';
+import { isParse, schemaElement, unnamedParse } from './schemas.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 

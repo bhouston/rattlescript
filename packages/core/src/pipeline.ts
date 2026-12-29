@@ -35,7 +35,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { dependencies, mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
-import { schemaNames } from './zod-schemas.js';
+import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';

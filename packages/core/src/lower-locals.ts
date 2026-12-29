@@ -41,7 +41,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, truth, type 
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
-import { parsedLocal } from './zod-parses.js';
+import { parsedLocal } from './schema-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
 // storage with another name, so an initializer check alone would be insufficient.

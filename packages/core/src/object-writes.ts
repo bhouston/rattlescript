@@ -35,7 +35,7 @@ import {
   waitsToStore,
 } from './lower-await.js';
 import { builtIn } from './extensions.js';
-import { schemaPart } from './zod-schemas.js';
+import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
 import { handedOver } from './read-keys.js';

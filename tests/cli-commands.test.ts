@@ -120,6 +120,7 @@ test('lists the numbers without a numeric type, which do not change the exit cod
 
 test('usage and command errors return status 2', async () => {
   for (const [args, pattern] of [
+    [['check', refund, '--schema-plugins', 'unknown'], /schemaPlugins/],
     [['check', '--nope'], /Usage/],
     [['check', refund, '--approved-contracts', 'es,,dom'], /comma-separated/],
     [['check', refund, '--lib', 'es2022,mod'], /Argument for '--lib' option must be/],

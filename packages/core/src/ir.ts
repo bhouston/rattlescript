@@ -628,7 +628,7 @@ export type Shape = {
   optional?: true;
   /** A collection field uses the same inputs as a collection parameter. */
   collection?: 'Map' | 'Set';
-  /** An array of these. Only the type of a schema gives a field that is one. See `zod-schemas.ts`. */
+  /** An array of these. Only the type of a schema gives a field that is one. See `schemas.ts`. */
   array?: true;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
   nil?: Nullable;

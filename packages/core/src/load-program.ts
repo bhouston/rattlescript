@@ -1,3 +1,4 @@
+import { configureSchemas, schemaDeclarationException } from './schema-providers.js';
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import { registerClasses, registerMissing, registerWrong } from './class-fields.js';
@@ -562,6 +563,7 @@ function inspectProgram(
     [...files, ...ambient],
     walked ? overloads : new Set(),
     walked?.early ?? new Map(),
+    schemaDeclarationException,
     indexed,
   );
   const fields = new Set(walked?.early.values());
@@ -680,6 +682,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
       });
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
+  configureSchemas(checker, config.schemaPlugins);
   registerClasses(program);
   const globals = [...(classes?.globals ?? []), ...packs.globals];
   if (!config.projected)

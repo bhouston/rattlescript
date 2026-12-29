@@ -348,6 +348,19 @@ Everything else is an error, and the message shows the code:
 
 Nothing is known of what the literal returns, so the contract of the trusted function cannot rely on its result type. TypeScript accepts `(x: any) => x` where it wants a function that returns a `number`.
 
+## Selecting schema plugins
+
+VerifyScript enables the bundled Zod and Effect readers by default. Limit them with `--schema-plugins` on the CLI or `schemaPlugins` in the Node API and TypeScript editor plugin.
+
+| Enabled readers | CLI                           | API or editor setting              |
+| --------------- | ----------------------------- | ---------------------------------- |
+| Both            | `--schema-plugins zod,effect` | `schemaPlugins: ['zod', 'effect']` |
+| Zod only        | `--schema-plugins zod`        | `schemaPlugins: ['zod']`           |
+| Effect only     | `--schema-plugins effect`     | `schemaPlugins: ['effect']`        |
+| Neither         | `--schema-plugins none`       | `schemaPlugins: []`                |
+
+A proof that depends on a disabled schema receives a diagnostic. Enabling a reader lets VerifyScript interpret schema types. If you restrict trust with `--approved-contracts`, you must also approve the package to rely on runtime parsing or decoding.
+
 ## Zod schemas
 
 VerifyScript reads the rules of a [Zod](https://zod.dev) schema from its source, so the rules need no second copy in a contract.
