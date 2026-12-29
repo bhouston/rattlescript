@@ -28,7 +28,15 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The [helper contracts](https://github.com/bhouston/jest-gpu/pull/83/files) cover three functions. The [canvas getter contracts](https://github.com/bhouston/jest-gpu/pull/88/files) require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. When we changed the width getter to return the height, VerifyScript found a canvas with width 1 and height 0.
 
+## Additional study guarantees
+
+The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/jest-gpu) establish the exact padding for each row and the largest width whose aligned stride fits an unsigned 32-bit `bytesPerRow` field, **1,073,741,760 pixels**. This is a limit of the field. A device can impose a smaller texture limit.
+
+They also prove that `canvasUsage` leaves the requested flags unchanged exactly when both copy-source and render-attachment access are present. `readbackOrder` returns `undefined` for every format outside the four linear and sRGB variants of RGBA8 and BGRA8.
+
 ## Run it yourself
+
+From the project’s repository root, run the contract checks used in its CI. The VerifyScript study applies the additional contracts in a separate run.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -37,4 +45,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The three helper contracts do not prove cleanup on exceptional exits.
+The DOM and WebGPU declarations disagree about the type of `maxStorageBuffersInVertexStage`. Adding a contract that relates the rectangle returned by [`getBoundingClientRect()`](https://github.com/bhouston/verifyscript/issues/1417) to the canvas dimensions exposes that conflict and prevents verification of both dimension getters. The regression test covers cleanup when unmapping throws.

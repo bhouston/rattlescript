@@ -20,7 +20,7 @@ sidebar_label: humanize-units
  */
 ```
 
-**The error.** An invalid threshold could change the sign of a distance or silently turn it into zero. Run this example after `pnpm build` with the [affected code](https://github.com/bhouston/humanize-units/tree/86de3ba13c0d2b1f77beada7ed0b97b765a2d1f0).
+**The error.** An invalid threshold could change the sign of a distance or silently turn it into zero. This example illustrates the failure in the [unit formatter](https://github.com/bhouston/humanize-units/tree/main).
 
 ```js
 import { humanizeUnit } from './dist/index.js';
@@ -45,7 +45,7 @@ The formatter divided by the selected threshold. A negative divisor reversed the
 
 **The contract.** A unit conversion should preserve the quantity before rounding. A kilometre contains 1,000 metres, so a square kilometre contains 1,000,000 square metres and a cubic kilometre contains 1,000,000,000 cubic metres.
 
-**The error.** The [square and cubic helpers](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61dba0284963d3872554a35487530/src/helpers.ts) reused the linear SI table. The selector correctly picked `k` at 1,000, and the formatter divided by 1,000 and appended `m^2` or `m^3`.
+**The error.** The [square and cubic helpers](https://github.com/bhouston/humanize-units/blob/main/src/helpers.ts) reused the linear SI table. The selector correctly picked `k` at 1,000, and the formatter divided by 1,000 and appended `m^2` or `m^3`.
 
 ```js
 import { humanizeArea, humanizeVolume } from './dist/index.js';
@@ -87,7 +87,11 @@ The `scaleValue` contract checks that a zero threshold leaves the value unchange
 
 We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/humanize-units) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -96,4 +100,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback.
+The proof covers selection and scaling on normal returns. The helper factory, the table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback. The formatter reads a shared defaults object through optional parameters ([#1414](https://github.com/bhouston/verifyscript/issues/1414)).

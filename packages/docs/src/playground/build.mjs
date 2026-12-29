@@ -27,6 +27,7 @@ for (const pack of ['es', 'dom', 'node'])
     if (file.endsWith('.d.ts'))
       files[`/core/contracts/${pack}/${file}`] = readFileSync(join(core, 'contracts', pack, file), 'utf8');
 files['/core/dist/annotations.d.ts'] = readFileSync(join(core, 'dist/annotations.d.ts'), 'utf8');
+files['/core/dist/verified-runtime.d.ts'] = readFileSync(join(core, 'dist/verified-runtime.d.ts'), 'utf8');
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });

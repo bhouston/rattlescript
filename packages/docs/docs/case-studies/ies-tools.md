@@ -5,7 +5,7 @@ sidebar_label: ies-tools
 
 # Verifying ies-tools with VerifyScript
 
-[ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **15 of 102 functions** and found that a logarithmic chart could loop forever.
+[ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **21 of 102 functions** and found that a logarithmic chart could loop forever.
 
 ## Bugs found
 
@@ -33,7 +33,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#204](https://github.com/bhouston/ies-tools/pull/204/files), [#208](https://github.com/bhouston/ies-tools/pull/208)) include checks of radians, linear interpolation, the tolerance for classifying luminous dimensions, ratios and rounded percentages. For example, `ratio` must return `null` when the denominator is zero, and changing `whole > 0` to `whole >= 0` fails that postcondition.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/ies-tools) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -42,4 +46,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The conversion and validation contracts leave the termination of the tick loop open.
+The conversion and validation contracts leave the termination of the tick loop open. Chart labels depend on exponential and precision formatting ([#1419](https://github.com/bhouston/verifyscript/issues/1419)).

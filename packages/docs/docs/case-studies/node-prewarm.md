@@ -11,7 +11,7 @@ sidebar_label: node-prewarm
 
 ### A pending connection can outlast the listen timeout
 
-**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/4048696aeccc069b8f39cae6e78b9256063112cb/src/prewarm.ts#L282-L300) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
+**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
 
 With a 100 ms listen timeout, a silent socket and a fake clock, the socket was still open and the child had received no signal after 1,000 ms. A refusal at 95 ms also let the full 25 ms retry delay run past the deadline.
 
@@ -44,7 +44,16 @@ When we changed the helper to return the full timeout, VerifyScript gave a count
 
 We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
 
+## Additional study guarantees
+
+The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/node-prewarm) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
+
+- For byte counts with magnitude below 1,024, the formatter uses the sign, the absolute value formatted with `toFixed(0)` and the suffix ` B`. The loop invariant uses `Object.is` to distinguish positive and negative zero.
+- For durations of at least one second that round to less than a minute, the formatter uses one decimal place below ten seconds and zero decimal places otherwise, followed by `s`.
+
 ## Run it yourself
+
+From the project’s repository root, run the contract checks used in its CI. The VerifyScript study applies the additional contracts in a separate run.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -53,4 +62,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The formatting contracts check units and suffixes. VerifyScript checks the precision passed to `toFixed` and knows the string is nonempty. The [digits](../strings.md#convert-integers-to-strings) are exact for constants and remain unspecified for symbolic inputs.
+The proofs check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for [symbolic inputs](https://github.com/bhouston/verifyscript/issues/1410) remain unspecified. Checking the probe and cache scan also requires contracts for `net.createConnection` and `fs.existsSync`.

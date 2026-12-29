@@ -5,7 +5,7 @@ sidebar_label: zstdify
 
 # Verifying zstdify with VerifyScript
 
-[zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **9 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
+[zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **11 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
 
 ## Bugs found
 
@@ -48,7 +48,11 @@ We wrote the contracts in JSDoc and installed `verifyscript` as a development de
 
 The contracts ([#16](https://github.com/bhouston/zstdify/pull/16/files), [#19](https://github.com/bhouston/zstdify/pull/19), [#20](https://github.com/bhouston/zstdify/pull/20)) also require that conversion from Huffman weights to bit counts preserves the number of symbols and that the strategy selector chooses the fast path for level 3. Changing the cutoff from `level <= 3` to `level < 3` returns `lazy` at level 3 and fails the contract.
 
+The [study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/zstdify) check that `readU32LE` reconstructs an unsigned integer from four available bytes. For table sizes 32, 64, 128, 256 and 512, the FSE step is odd and smaller than the table.
+
 ## Run it yourself
+
+Use the [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) to reproduce the full study. The upstream checks run as follows.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -57,4 +61,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The `readU16LE` proof assumes that both bytes are present. It leaves the behavior on truncated input and the 32-bit and 64-bit readers unchecked.
+The 16-bit and 32-bit readers require complete input. Truncated buffers and the 64-bit reader remain unchecked.
