@@ -99,6 +99,7 @@ module.exports = {
       items: [
         'comparisons/dafny',
         'comparisons/esverify',
+        'comparisons/fast-check',
         'comparisons/formver-ts',
         'comparisons/javert',
         'comparisons/lemmascript',
