@@ -1811,17 +1811,21 @@ function lowerWith(
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
 
-    /** What a call can rely on if it can run an override: only the fields in `@writes` change. */
-    function anyOverride(): Stmt[] {
+    /** For an override or a trusted method, only the fields in `@writes` change. */
+    function contractEffects(): Stmt[] {
       const unsupported = (what: string) =>
-        fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
+        fail(
+          method,
+          `${what} in the contract of ${labelOf(method)}${trusted ? ' with @trusted' : ', which a subclass overrides'}`,
+        );
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
       if (arrayResult || missing) unsupported('This result type is unsupported');
       const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
       for (const path of lists.reads ?? []) {
-        if (trusted) named(path, 'reads');
+        // A read permission can name an opaque native field. No value is loaded for it.
+        if (trusted && !path.startsWith('this.')) fail(method, 'Expected a receiver field in @reads');
         const [root, ...keys] = path.split('.');
         accesses.push({ root: [root, ...keys.slice(0, -1)].join('.'), key: keys.at(-1)!, kind: 'read' });
       }
@@ -3509,7 +3513,9 @@ function lowerWith(
         initializers: (lowering: Lowering) =>
           hasBase(declaration.parent as ts.ClassDeclaration) ? [] : initializers(lowering),
       }),
-      ...((part ?? trusted) && { instead: () => (part && 'runs' in part ? runOverride(part.runs) : anyOverride()) }),
+      ...((part ?? trusted) && {
+        instead: () => (part && 'runs' in part ? runOverride(part.runs) : contractEffects()),
+      }),
     };
     if (part && ts.getJSDocTags(method).some(notificationTag))
       fail(method, `The contract of ${labelOf(method)}, which a subclass overrides, cannot name a notification`);

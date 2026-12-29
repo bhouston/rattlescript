@@ -1643,3 +1643,21 @@ test('trusted instance method calls check requirements, invariants and satisfiab
     expect(report.problems.join(' ')).toContain(message);
   }
 });
+
+test('a trusted method can list an opaque native field without exposing its implementation', async () => {
+  const code = `export class Store {
+    native = { count: () => 1 };
+    /** @trusted
+     * @reads this.native
+     * @writes none
+     * @ensures result >= 0 */
+    size(): number { return this.native.count(); }
+    /** @reads this.native
+     * @ensures result >= 0 */
+    read(): number { return this.size(); }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Store.read'], trusted: ['Store.size'], problems: [] });
+  const denied = await check(code.replace('/** @reads this.native', '/** @reads none'));
+  expect(denied.verified).toEqual([]);
+  expect(denied.problems.join(' ')).toContain('Undeclared read of this.native');
+});
