@@ -10,7 +10,7 @@ import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
 import { isPattern, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { isGlobal } from './scopes.js';
+import { isGlobal, isVoidZero } from './scopes.js';
 import { location } from './unsupported.js';
 
 // A constructor can read a field before it sets it. The field is undefined then, although its type does not say so, and
@@ -287,7 +287,7 @@ function always(node: ts.Node, within: ts.Node): boolean {
 
 const isNil = (given: ts.Expression) => {
   const node = unwrap(given);
-  return node.kind === ts.SyntaxKind.NullKeyword || node.getText() === 'undefined';
+  return node.kind === ts.SyntaxKind.NullKeyword || node.getText() === 'undefined' || isVoidZero(node);
 };
 
 /** The function or class element around a node that has its own `this`. */
@@ -1528,7 +1528,11 @@ function walk(
         for (const side of [node.left, node.right]) assume(side, holds, self);
       const right = unwrap(node.right);
       const nil =
-        right.kind === ts.SyntaxKind.NullKeyword ? ts.SyntaxKind.NullKeyword : ts.isIdentifier(right) && right.text;
+        right.kind === ts.SyntaxKind.NullKeyword
+          ? ts.SyntaxKind.NullKeyword
+          : isVoidZero(right)
+            ? 'undefined'
+            : ts.isIdentifier(right) && right.text;
       const strict = kind === EqualsEqualsEqualsToken || kind === ExclamationEqualsEqualsToken;
       // A comparison constrains only its operand. In `(a && x) !== undefined`, x need not even run.
       const left = unwrap(node.left);

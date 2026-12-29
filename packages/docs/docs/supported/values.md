@@ -48,7 +48,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 }
 ```
 
-- **Tests.** Compare with `===`, `!==`, `==` or `!=`, or use `??`. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
+- **Tests.** Compare with `===`, `!==`, `==` or `!=`, or use `??`. `void 0` means `undefined`, and `void` before anything but a number is unsupported. After a comparison, an early return, a ternary, `&&` or `||`, use the value like any other scalar, in code and in contracts.
 - **Optional chaining.** `s?.length`, `s?.trim().length` and other reads of a string that can be missing give `undefined` without one. `?.` also reads a [record that can be missing](../vts/records.md#pass-a-record-that-can-be-missing).
 - **Optional parameters.** A caller can omit the argument, and a default also replaces the argument `undefined`. A function whose result type includes `undefined` can end without a `return`.
 - **Locals.** Give a local that starts as `null` a type, as in `let best: int | null = null`. A local [without an initial value](statements.md#locals-without-an-initial-value) is `undefined` at first.
