@@ -1,7 +1,7 @@
+import { captureInputs, replayArrays, replayWitnesses } from './replay-arrays.js';
 import { numericSample } from './numeric-samples.js';
 import { sampleSeed } from './generated-inputs.js';
 import { recordSample } from './record-samples.js';
-import { replayArrays } from './replay-arrays.js';
 import {
   Z3_decl_kind as Op,
   type Arith,
@@ -903,11 +903,12 @@ export class Answering {
           // A method can have other names with a number, such as `this.elements.1`.
           const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
           const written = (name: string) => (pairs ? withIndexes(name) : name);
-          const inSource = ({ cells, counterexample, ...rest }: ReturnType<typeof describe>) => {
+          const inSource = ({ cells, witness, counterexample, ...rest }: ReturnType<typeof describe>) => {
             const model = Object.fromEntries(
               Object.entries(counterexample).map(([name, value]) => [written(name), value]),
             );
             if (cells.size) replayArrays.set(model, cells);
+            if (witness) replayWitnesses.set(model, witness);
             // Only synthetic alias flags can mean two object parameters are identical.
             // A real field may also have a name such as alias.a.b.
             if (
@@ -1105,7 +1106,11 @@ export class Answering {
                 !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
-            return { cells: complete, counterexample, ...(abstract ? { abstract: true } : {}) };
+            const witness =
+              this.options.captureReplay && problem.inputs.size
+                ? captureInputs(this.ctx, model, problem, CELLS)
+                : undefined;
+            return { cells: complete, witness, counterexample, ...(abstract ? { abstract: true } : {}) };
           };
           let shown: ReturnType<typeof describe>;
           try {

@@ -923,6 +923,7 @@ async function checkProgram(
   },
 ): Promise<Checked> {
   const { pass, tests, clauses } = collectors;
+  if (collectors.replay && !config.projected) config.captureReplay = true;
   if (clauses) {
     config.clauseGoals = new Map();
     if (!classes) for (const path of paths) clauses.read(path);
