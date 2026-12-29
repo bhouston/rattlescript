@@ -33,7 +33,7 @@ try {
 
   // Axis-aligned segments only. A same-sign half-sum avoids overflow.
   // Prove the two exact test families independently of Three.js.
-  const record = join(dir, 'segment.rts');
+  const record = join(dir, 'segment.vts');
   writeFileSync(
     record,
     `export function segment(a:number,b:number):{readonly center:number; readonly radius:number}

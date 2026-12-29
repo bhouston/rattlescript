@@ -74,9 +74,9 @@ module.exports = {
         },
         {
           type: 'category',
-          label: '.rts modules',
-          link: { type: 'doc', id: 'rts' },
-          items: ['rts/publishing', 'rts/records', 'rts/collections', 'rts/loops', 'rts/proofs', 'rts/callbacks'],
+          label: '.vts modules',
+          link: { type: 'doc', id: 'vts' },
+          items: ['vts/publishing', 'vts/records', 'vts/collections', 'vts/loops', 'vts/proofs', 'vts/callbacks'],
         },
       ],
     },

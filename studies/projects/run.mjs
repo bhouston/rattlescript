@@ -106,7 +106,7 @@ function check(path, original, text, name) {
   const statement = target(file, name);
   const line = (position) => file.getLineAndCharacterOfPosition(position).line + 1;
   const [first, last] = [line(statement.getStart(file, true)), line(statement.end)];
-  const config = original === undefined ? join(dirname(tsconfig), 'tsconfig.rts-excerpt.json') : tsconfig;
+  const config = original === undefined ? join(dirname(tsconfig), 'tsconfig.vts-excerpt.json') : tsconfig;
   const started = performance.now();
   let run;
   try {
@@ -161,7 +161,7 @@ export function rtsControl(x: number): number {
 function measure({ file, name, contract, wrong }) {
   const path = join(checkout, study.source, file);
   const original = readFileSync(path, 'utf8');
-  const beside = path.slice(0, -extname(path).length) + `.rts-excerpt${extname(path)}`;
+  const beside = path.slice(0, -extname(path).length) + `.vts-excerpt${extname(path)}`;
   const result = { file, name, inPlace: check(path, original, annotate(path, original, name, contract), name) };
   result.control = check(path, original, original + control, 'rtsControl');
   const alone = annotate(beside, excerpt(path, original, name), name, contract);

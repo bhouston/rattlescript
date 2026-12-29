@@ -12,7 +12,7 @@ const dir = mkdtempSync(join(os.tmpdir(), 'verifyscript-node-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(code: string) {
-  const path = join(dir, 'node.rts');
+  const path = join(dir, 'node.vts');
   writeFileSync(path, code);
   return path;
 }

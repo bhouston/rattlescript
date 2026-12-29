@@ -236,9 +236,9 @@ export default function Home() {
             <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
           </p>
           <p>
-            For new code, a <code>.rts</code> module makes the contract part of the function signature.{' '}
-            <code>verifyscript build checkout.rts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code>{' '}
-            file. <Link to="/docs/rts">Write a VerifyScript module</Link>
+            For new code, a <code>.vts</code> module makes the contract part of the function signature.{' '}
+            <code>verifyscript build checkout.vts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code>{' '}
+            file. <Link to="/docs/vts">Write a VerifyScript module</Link>
           </p>
         </section>
 

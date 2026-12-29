@@ -9,13 +9,13 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-es-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function check(code: string) {
-  const path = join(dir, 'sample' + ++id + '.rts');
+  const path = join(dir, 'sample' + ++id + '.vts');
   writeFileSync(path, code);
   return verify([path], { numericMode: 'safe-integer' });
 }
 
 test('emits a working PCM sample reader with both byte orders', async () => {
-  const { outputs, diagnostics } = await compile(['examples/platform/es.rts']);
+  const { outputs, diagnostics } = await compile(['examples/platform/es.vts']);
   expect(diagnostics).toEqual([]);
   const { limitedSample } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   const view = new DataView(new Uint8Array([0, 1, 255]).buffer);

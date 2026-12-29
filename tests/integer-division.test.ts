@@ -8,7 +8,7 @@ const directory = mkdtempSync(join(tmpdir(), 'verifyscript-division-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function check(source: string, numericMode: 'mixed' | 'safe-integer' = 'safe-integer') {
-  const file = join(directory, 'case' + ++id + '.rts');
+  const file = join(directory, 'case' + ++id + '.vts');
   writeFileSync(file, source);
   return verify([file], { numericMode });
 }

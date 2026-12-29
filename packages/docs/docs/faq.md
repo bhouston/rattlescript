@@ -27,7 +27,7 @@ It does not mean the function is correct. If the contract leaves something out, 
 - VerifyScript's translation of your code into logic
 - the Z3 solver
 - any library contracts the proof uses
-- the JavaScript emitter, if you build `.rts` files
+- the JavaScript emitter, if you build `.vts` files
 - the JavaScript engine
 - callers outside the checked code, who must respect the types and `@requires`. In a project check without `--all`, that includes functions without a contract
 - code that could [change built-ins or methods at run time](verification.md#changes-to-built-ins-prototypes-and-methods) without naming them
@@ -65,7 +65,7 @@ Floating point, products of several variables and complex string conditions can 
 JSDoc contracts are comments. They need no imports, add no runtime cost, and `verifyscript check` never rewrites your source. There are two other cases:
 
 - Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@verifyscript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) for the invariants of loops and of `reduce`, and for assertions.
-- `verifyscript build` compiles `.rts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](rts/publishing.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
+- `verifyscript build` compiles `.vts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](vts/publishing.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
 
 As a development dependency it is not small. A fresh install took about 70 MB, mostly Z3 and TypeScript.
 

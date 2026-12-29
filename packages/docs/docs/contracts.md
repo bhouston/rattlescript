@@ -241,7 +241,7 @@ export function width(input: unknown): number {
 }
 ```
 
-The expression can contain what an [array callback](rts/collections.md#check-array-callbacks) in a checked function can: the fields, constants of the module, comparisons, arithmetic and methods such as `every`. The parameter can be a pattern, as in `({ min, max }) => min <= max`. Each other function is an error, because it could change the object after the rules of its fields were checked. So are other options than a message and a path, such as `when`, which can skip the function.
+The expression can contain what an [array callback](vts/collections.md#check-array-callbacks) in a checked function can: the fields, constants of the module, comparisons, arithmetic and methods such as `every`. The parameter can be a pattern, as in `({ min, max }) => min <= max`. Each other function is an error, because it could change the object after the rules of its fields were checked. So are other options than a message and a path, such as `when`, which can skip the function.
 
 ### What is rejected
 
@@ -352,7 +352,7 @@ To give the users of your package contracts, put them in its type declarations. 
 
 A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
 
-- `verifyscript build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
+- `verifyscript build` writes the contracts of a `.vts` module into its `.d.ts` file. See [`.vts` modules](vts.md).
 - `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
@@ -430,7 +430,7 @@ The function has to be a top-level function declaration with a body, or a `const
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported/values.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported/dates.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported/dates.md).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](rts/records.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](vts/records.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. So is a write to an object of a module that a caller can have too, as in `items[0].id = 9` with `const items: Item[] = []`. The function can change a constant that no other code can get, such as a cache: `cache.set(key, value)` is accepted with `const cache = new Map()` if the file does not export it, pass it on or return it. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
@@ -518,17 +518,17 @@ Like type declarations in DefinitelyTyped, [contract packs](https://github.com/b
 The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line. These commands use two of the examples linked below:
 
 ```sh
-verifyscript check --lib es2022,dom --types node webgpu.rts buffer.rts
-verifyscript build --lib es2022,dom --types node --outDir build webgpu.rts buffer.rts
+verifyscript check --lib es2022,dom --types node webgpu.vts buffer.vts
+verifyscript build --lib es2022,dom --types node --outDir build webgpu.vts buffer.vts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
 | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| [es](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, Date getters, typed arrays, ArrayBuffer and DataView                      | [Clamp a color adjustment](https://github.com/bhouston/verifyscript/blob/main/examples/platform/pixel.rts) |
-| [dom](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/dom/index.d.ts)   | Elements, events, forms, layout, media, canvas, files, network, audio, WebGL and WebGPU | [Size a GPU binding](https://github.com/bhouston/verifyscript/blob/main/examples/platform/webgpu.rts)      |
-| [node](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer reads, file stats, stream and socket counters, process, OS and heap measurements | [Read a 24-bit value](https://github.com/bhouston/verifyscript/blob/main/examples/platform/buffer.rts)     |
+| [es](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, Date getters, typed arrays, ArrayBuffer and DataView                      | [Clamp a color adjustment](https://github.com/bhouston/verifyscript/blob/main/examples/platform/pixel.vts) |
+| [dom](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/dom/index.d.ts)   | Elements, events, forms, layout, media, canvas, files, network, audio, WebGL and WebGPU | [Size a GPU binding](https://github.com/bhouston/verifyscript/blob/main/examples/platform/webgpu.vts)      |
+| [node](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer reads, file stats, stream and socket counters, process, OS and heap measurements | [Read a 24-bit value](https://github.com/bhouston/verifyscript/blob/main/examples/platform/buffer.vts)     |
 
-[Method contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/verifyscript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
+[Method contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/verifyscript/blob/main/examples/platform/draw.vts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
 For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `verifyscript check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
 
@@ -565,7 +565,7 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-verifyscript check --assumptions --types node buffer.rts
+verifyscript check --assumptions --types node buffer.vts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@verifyscript/core` for the same data in memory.

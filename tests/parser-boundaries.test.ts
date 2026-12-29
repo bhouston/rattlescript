@@ -23,7 +23,7 @@ test.each([
   ['function f(): void requires true; assert true; {}', 'Misplaced contract clause'],
   ['function f(): void requires true;', 'Expected a block following the contract'],
 ])('rejects invalid native syntax %s', (text, message) => {
-  expect(parse('f.rts', text)).toMatchObject({ file: 'f.rts', line: 1, message });
+  expect(parse('f.vts', text)).toMatchObject({ file: 'f.vts', line: 1, message });
 });
 
 test('does not rewrite a partial implication during parser recovery', () => {

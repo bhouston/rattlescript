@@ -57,7 +57,7 @@ async function outcomes(name: string, source: string) {
 
 test('a value that can be null is usable after a comparison with null', async () => {
   const found = await outcomes(
-    'good.rts',
+    'good.vts',
     `
 export function test(t: Tree): int ensures t.parent === null || result === t.parent.kind; { return t.parent === null ? 0 : t.parent.kind; }
 export function alias(t: Tree): int ensures result >= 0; { const p = t.parent; if (p === null) return 0; const q = p.parent; if (q === null) return p.kind; return q.kind; }
@@ -104,13 +104,13 @@ test('a value that can be null is rejected without a test', async () => {
     ['(t: Tree): int { return t.parent ? 1 : 0; }', whole + '. Compare this one with null'],
     ['(t: Tree): boolean { const p = t.root; return p === t.root; }', whole],
   ];
-  const found = await outcomes('bad.rts', cases.map(([code], i) => `function f${i}${code}`).join('\n'));
+  const found = await outcomes('bad.vts', cases.map(([code], i) => `function f${i}${code}`).join('\n'));
   expect(Object.values(found)).toEqual(cases.map(([, message]) => message));
 });
 
 test('an argument can be omitted only if it is optional, and its clauses say so', async () => {
   const found = await outcomes(
-    'optional.rts',
+    'optional.vts',
     `
 export function without(t: Tree): int ensures result === t.kind; { return t.take(t.kind); }
 export function given(t: Tree): int ensures result <= t.kind; { t.poke(); t.poke(3); return t.take(t.kind, 2); }
@@ -129,13 +129,13 @@ export function least(t: Tree): int ensures result >= 4; { return t.careless(4);
     least: '',
   });
   // The clause itself is wrong, so the error is in the pack.
-  const careless = fixture('careless.rts', 'function f(t: Tree): int { return t.careless(); }');
+  const careless = fixture('careless.vts', 'function f(t: Tree): int { return t.careless(); }');
   expect(await verify([pack, careless])).toMatchObject({
     verified: [],
     diagnostics: [{ file: pack, message: 'least can be undefined' }],
   });
   for (const code of ['t.take()', 't.take(1, 1, 1)', 't.take(1, undefined)']) {
-    const file = fixture('arity.rts', `function f(t: Tree): int { return ${code}; }`);
+    const file = fixture('arity.vts', `function f(t: Tree): int { return ${code}; }`);
     const { verified, diagnostics } = await verify([pack, file]);
     expect(verified).toEqual([]);
     expect(diagnostics.length, code).toBeGreaterThan(0);
@@ -144,7 +144,7 @@ export function least(t: Tree): int ensures result >= 4; { return t.careless(4);
 
 test('the emitted code reads the real values', async () => {
   const file = fixture(
-    'run.rts',
+    'run.vts',
     `export function depth(t: Tree): int
       ensures 0 <= result && result <= 2;
     { const p = t.parent; if (p === null) return 0; const q = p.parent; return q === null ? 1 : 2; }

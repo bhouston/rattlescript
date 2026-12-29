@@ -262,16 +262,16 @@ test.each(['.d.ts', '.d.mts', '.d.cts'])('reads contracts from a %s file', async
 test('build writes the extension that TypeScript writes', async () => {
   const dir = write({
     'package.json': '{"type":"module"}',
-    'one.rts': 'export function one(): bigint ensures result === 1n; { return 1n; }',
+    'one.vts': 'export function one(): bigint ensures result === 1n; { return 1n; }',
     'two.ts': 'export const two = 2;',
   });
   const names: string[] = [];
   const options = { outDir: dir, declaration: true, module: ts.ModuleKind.NodeNext, types: [] };
   ts.createProgram([join(dir, 'two.ts')], options).emit(undefined, (name) => names.push(basename(name)));
   expect(names.toSorted()).toEqual(['two.d.ts', 'two.js']);
-  expect((await compile([join(dir, 'one.rts')])).outputs).toMatchObject([{ name: 'one' }]);
+  expect((await compile([join(dir, 'one.vts')])).outputs).toMatchObject([{ name: 'one' }]);
   for (const name of ['a.ts', 'a.mts', 'a.cts', 'a.mjs'])
-    await expect(compile([join(dir, name)])).rejects.toThrow('Build expects .rts source files');
+    await expect(compile([join(dir, name)])).rejects.toThrow('Build expects .vts source files');
 });
 
 test('generated tests import .mts files', async () => {

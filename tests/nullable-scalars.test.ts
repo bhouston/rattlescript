@@ -240,7 +240,7 @@ test('checked exports accept what the type admits', async () => {
   requires y == null || y > 0;
   ensures result === null || result === x;
 { return x; }`,
-    '.rts',
+    '.vts',
   );
   const { outputs, diagnostics } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -261,7 +261,7 @@ test('compiled contracts keep the refinement of an optional parameter', async ()
     `type Positive = bigint where positive;
 spec function positive(x: bigint): boolean { return x > 0n; }
 export function f(x?: Positive): bigint ensures result > 0n; { return x ?? 1n; }`,
-    '.rts',
+    '.vts',
   );
   const { outputs, diagnostics } = await compile([file], {});
   expect(diagnostics).toEqual([]);
@@ -275,7 +275,7 @@ const half = `spec function half(x: float64 | null, y: float64): boolean { retur
 spec function chain(x: int | null | undefined): boolean { return x === undefined || half(x, 0.25); }
 spec function next(x: int): boolean { return x !== 7; }
 `;
-const compiled = (code: string) => compile([fixture(half + 'export function f' + code, '.rts')], {});
+const compiled = (code: string) => compile([fixture(half + 'export function f' + code, '.vts')], {});
 const conversion = 'A conversion to float64|null has no JSDoc form';
 const named = 'An argument that can be null or undefined has a JSDoc form only as a name';
 test.each([
@@ -541,7 +541,7 @@ export function f(x, s) { return s === undefined ? x : 1; }`,
 test('review tries missing values', async () => {
   const file = fixture(
     'function f(x: int | null): int | null ensures result === null || result === x; { return x; }',
-    '.rts',
+    '.vts',
   );
   const { review } = await reviewContracts([file]);
   expect(review.map(({ replacement, status }) => [replacement, status])).toEqual([

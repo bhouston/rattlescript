@@ -21,7 +21,7 @@ export async function expectProofPair(pair: Pair, check: typeof verify = verify)
   expect(source.split(marker)).toHaveLength(2);
   expect(source).toContain(marker + property);
   const line = source.slice(0, source.indexOf(marker)).split('\n').length;
-  const dir = mkdtempSync(join(tmpdir(), 'rts-pair-'));
+  const dir = mkdtempSync(join(tmpdir(), 'vts-pair-'));
   try {
     const file = join(dir, 'subject.ts');
     for (const [path, body] of Object.entries(files)) writeFileSync(join(dir, path), body);

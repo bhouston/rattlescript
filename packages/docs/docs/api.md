@@ -49,12 +49,12 @@ const report = await verify(files, { compilerOptions, otherFiles: skipped });
 
 ## Build in memory
 
-`compile` checks `.rts` modules and returns the JavaScript and the declarations in memory. If a check fails, `outputs` is empty.
+`compile` checks `.vts` modules and returns the JavaScript and the declarations in memory. If a check fails, `outputs` is empty.
 
 ```ts
 import { compile } from '@verifyscript/core';
 
-const { outputs, diagnostics } = await compile(['pixel.rts']);
+const { outputs, diagnostics } = await compile(['pixel.vts']);
 ```
 
 ## Check which guarantees were proved
@@ -107,7 +107,7 @@ For editors and watch processes, keep one session per project. Pass the full set
 import { createVerificationSession } from '@verifyscript/core';
 
 const session = createVerificationSession();
-const files = ['scan.rts'];
+const files = ['scan.vts'];
 await session.verify(files);
 const report = await session.verify(files);
 console.log(report.checked, report.reused); // 0 1 for an unchanged scan
@@ -120,8 +120,8 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 ### Inspect proof evidence and restrict trusted contracts
 
 ```sh
-verifyscript check --evidence --require-certificates clamp.rts
-verifyscript build --types node --approved-contracts es,node buffer.rts
+verifyscript check --evidence --require-certificates clamp.vts
+verifyscript build --types node --approved-contracts es,node buffer.vts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@verifyscript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
@@ -137,7 +137,7 @@ By default all [packs that `lib` and `types` select](contracts.md) are allowed, 
 ```ts
 import { generateLinearProof, replayLinearProof } from '@verifyscript/core';
 
-const files = ['clamp.rts'];
+const files = ['clamp.vts'];
 const { proof, diagnostics } = await generateLinearProof(files);
 if (!proof) throw new Error(JSON.stringify(diagnostics));
 const saved = JSON.stringify(proof);
@@ -151,7 +151,7 @@ Use the same resolved file paths, source order and numeric settings. Changing ev
 ### Require checked certificates
 
 ```ts
-const report = await verify(['clamp.rts'], { requireCertificates: true });
+const report = await verify(['clamp.vts'], { requireCertificates: true });
 ```
 
 Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), VerifyScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of integer comparisons into cases and writes each case as a list of inequalities between polynomials with integer coefficients. Bounded Fourier–Motzkin elimination then looks for a certificate of one of two kinds. A separate checker uses exact `bigint` arithmetic to confirm it. This option checks certificates in memory.

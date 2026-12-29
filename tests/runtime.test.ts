@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 
 async function load(name: string, pack: keyof typeof platforms) {
-  const report = await compile([`examples/platform/${name}.rts`], { compilerOptions: platforms[pack] });
+  const report = await compile([`examples/platform/${name}.vts`], { compilerOptions: platforms[pack] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(1);
   const source = report.outputs[0].javascript;

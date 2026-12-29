@@ -6,7 +6,7 @@ const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
 const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...args], { encoding: 'utf8' });
 
 test('CLI reports every input file in structured output', () => {
-  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
+  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.vts');
   expect(JSON.parse(output)).toMatchObject({
     verified: ['refund', 'discount'],
     diagnostics: [],

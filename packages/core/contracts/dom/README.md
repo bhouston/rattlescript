@@ -39,7 +39,7 @@ The bounds follow the Web IDL types.
 - An interface repeats the element layout, event and playback members that it inherits.
 - An interface with floating fields needs the default numeric mode. `--safe-integer` accepts the interfaces whose fields are all integers.
 
-The [textarea example](../../../../examples/platform/textarea.rts) counts the characters a user can still type. Without the check for -1, the count could be negative.
+The [textarea example](../../../../examples/platform/textarea.vts) counts the characters a user can still type. Without the check for -1, the count could be negative.
 
 ## Methods
 

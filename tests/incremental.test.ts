@@ -48,7 +48,7 @@ test('a body edit invalidates transitive callers but leaves unrelated functions 
 
 const writeContract = (op: string) =>
   write(
-    'weak.rts',
+    'weak.vts',
     `
     function next(): bigint ensures result ${op} 1n; { return 1n; }
     function caller(): bigint ensures result === 1n; { return next(); }`,
@@ -78,7 +78,7 @@ test('a changed pack at the same path invalidates its clients', async () => {
     );
   const check = edits(
     write(
-      'read.rts',
+      'read.vts',
       `
     function read(d: Device): number ensures result === 1; { return d.read(); }`,
     ),
@@ -91,7 +91,7 @@ test('a changed pack at the same path invalidates its clients', async () => {
 });
 
 test('numeric mode switches force new obligations and sessions are independent', async () => {
-  const file = write('round.rts', 'function self(x: number): number ensures result === x; { return x; }');
+  const file = write('round.vts', 'function self(x: number): number ensures result === x; { return x; }');
   const check = edits(file);
   const integers = { numericMode: 'safe-integer' } as const;
   await check(1, 0, integers);
@@ -109,13 +109,13 @@ test('invalidates an induction group and transitive callers as a unit', async ()
  function b(n:bigint):boolean requires n>=0n; decreases n; ensures result; {return n===0n?true:c(n-1n);}
  function c(n:bigint):boolean requires n>=0n; decreases n; ensures result; {return n===0n?true:a(n-1n);}
  `;
-  const check = edits(write('mutual.rts', source));
+  const check = edits(write('mutual.vts', source));
   expect((await check(6, 0)).diagnostics).toEqual([]);
   await check(0, 6);
-  write('mutual.rts', source.replace('a(n-1n)', 'a(n+(-1n))'));
+  write('mutual.vts', source.replace('a(n-1n)', 'a(n+(-1n))'));
   expect((await check(5, 1)).diagnostics).toEqual([]);
-  write('mutual.rts', source.replace('a(n-1n)', 'a(n)'));
+  write('mutual.vts', source.replace('a(n-1n)', 'a(n)'));
   expect((await check(3, 1)).verified).toEqual(['unrelated']);
-  write('mutual.rts', source);
+  write('mutual.vts', source);
   expect((await check(5, 1)).diagnostics).toEqual([]);
 });

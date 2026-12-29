@@ -8,5 +8,5 @@ export const platforms = { es: {}, dom, node };
 
 /** The errors that a declaration file reports when it is part of a check. */
 export async function packErrors(path: string) {
-  return (await verify(['examples/native/clamp.rts', path])).diagnostics.map((d) => d.message).join('\n');
+  return (await verify(['examples/native/clamp.vts', path])).diagnostics.map((d) => d.message).join('\n');
 }

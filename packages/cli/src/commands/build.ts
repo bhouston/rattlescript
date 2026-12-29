@@ -6,11 +6,11 @@ import { compile } from '@verifyscript/core';
 
 export const command = defineCommand({
   command: 'build [files..]',
-  describe: 'Check .rts modules, then write JavaScript and TypeScript declarations if every check passes',
+  describe: 'Check .vts modules, then write JavaScript and TypeScript declarations if every check passes',
   builder: (parser) =>
     sourceOptions(
       parser,
-      '.rts files, or also .ts and .js files with --checked-exports. Without files, build the .rts files of the nearest tsconfig.json',
+      '.vts files, or also .ts and .js files with --checked-exports. Without files, build the .vts files of the nearest tsconfig.json',
     ).options({
       'checked-exports': { type: 'boolean', describe: 'Generate runtime checks for exported functions' },
       outDir: { type: 'string', requiresArg: true, default: 'build', describe: 'Write .js and .d.ts files here' },
@@ -19,7 +19,7 @@ export const command = defineCommand({
     const { outDir, checkedExports } = args;
     if (!outDir || outDir.startsWith('--')) throw new Error('Expected an output directory');
     const { options, summaries } = verificationOptions(args);
-    const project = projectOf(args, '.rts');
+    const project = projectOf(args, '.vts');
     const { files, compilerOptions, skipped } = project;
     const report = await compile(files, { ...options, compilerOptions, otherFiles: skipped, checkedExports });
     if (report.outputs.length) {

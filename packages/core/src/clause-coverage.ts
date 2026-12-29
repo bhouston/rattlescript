@@ -53,7 +53,7 @@ function contains(start: Location, end: Location, point: Location) {
 
 // Capture the original syntax independently of the declarations and goals the verifier successfully lowers.
 function inventory(file: string, input: string): Entry[] {
-  const parsed = file.endsWith('.rts') ? parse(file, input) : undefined;
+  const parsed = file.endsWith('.vts') ? parse(file, input) : undefined;
   if (parsed && 'message' in parsed) return [];
   const native = parsed;
   const source = ts.createSourceFile(native ? file + '.ts' : file, native?.text ?? input, ts.ScriptTarget.Latest, true);

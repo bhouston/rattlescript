@@ -54,7 +54,7 @@ export function bad(x: number): number {
 }`,
   );
   const { tests, diagnostics, generation } = await verifyWithTests(
-    [files.source, other, 'examples/failing/broken.rts'],
+    [files.source, other, 'examples/failing/broken.vts'],
     files.output,
   );
   expect(diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Postcondition failed'));

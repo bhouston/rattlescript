@@ -11,7 +11,7 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-graphics-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
-  const file = join(dir, 'graphics.rts');
+  const file = join(dir, 'graphics.vts');
   writeFileSync(file, source);
   return verify([file], { numericMode: 'mixed', compilerOptions: dom });
 }

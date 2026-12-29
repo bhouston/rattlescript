@@ -1,6 +1,6 @@
 # Example gallery
 
-Install the `verifyscript` command with `npm install -g verifyscript`. Then save any example below and run its command on the file. The Node example `platform/buffer.rts` also needs `npm install --save-dev @types/node` and the flag `--types node`.
+Install the `verifyscript` command with `npm install -g verifyscript`. Then save any example below and run its command on the file. The Node example `platform/buffer.vts` also needs `npm install --save-dev @types/node` and the flag `--types node`.
 
 Every command verifies and exits with 0, except those under [See it find a bug](#see-it-find-a-bug), which fail on purpose and exit with 1.
 
@@ -15,8 +15,8 @@ The solver may print different inputs on your machine. Each one breaks the contr
 | [failing/clamp.ts](failing/clamp.ts)           | One branch returns `x` where it should return `high`.                                         | `verifyscript check clamp.ts`      |
 | [failing/caller.ts](failing/caller.ts)         | A caller breaks the precondition of the function it calls. Require `balance >= 1n` to fix it. | `verifyscript check caller.ts`     |
 | [failing/overflow.ts](failing/overflow.ts)     | Adding one to the largest safe integer. Require `count < 9007199254740991` to fix it.         | `verifyscript check overflow.ts`   |
-| [failing/broken.rts](failing/broken.rts)       | An absolute value that is wrong for one input, `-1n`.                                         | `verifyscript check broken.rts`    |
-| [failing/rounding.rts](failing/rounding.rts)   | `0.1 + 0.2` is not `0.3`.                                                                     | `verifyscript check rounding.rts`  |
+| [failing/broken.vts](failing/broken.vts)       | An absolute value that is wrong for one input, `-1n`.                                         | `verifyscript check broken.vts`    |
+| [failing/rounding.vts](failing/rounding.vts)   | `0.1 + 0.2` is not `0.3`.                                                                     | `verifyscript check rounding.vts`  |
 
 ## Check ordinary JavaScript and TypeScript
 
@@ -55,18 +55,18 @@ The solver may print different inputs on your machine. Each one breaks the contr
 
 ## VerifyScript modules
 
-`check` verifies a `.rts` module. `build` also writes JavaScript and a `.d.ts` file to `build/`.
+`check` verifies a `.vts` module. `build` also writes JavaScript and a `.d.ts` file to `build/`.
 
 | Example                                      | What it shows                                                           | Command                                  |
 | -------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------- |
-| [native/discount.rts](native/discount.rts)   | The coupon example with clauses in the syntax.                          | `verifyscript build discount.rts`        |
-| [native/arrays.rts](native/arrays.rts)       | `every`, `findIndex`, `map`, `filter` and `reduce`.                     | `verifyscript check arrays.rts`          |
-| [native/build.rts](native/build.rts)         | Building an array whose contents are specified.                         | `verifyscript check build.rts`           |
-| [native/inventory.rts](native/inventory.rts) | `Map` parameters and a local `Set`.                                     | `verifyscript check inventory.rts`       |
-| [native/halves.rts](native/halves.rts)       | Named guarantees on a record result.                                    | `verifyscript check halves.rts`          |
-| [native/first.rts](native/first.rts)         | A first-match search that also describes the elements before the match. | `verifyscript check first.rts`           |
-| [native/monotone.rts](native/monotone.rts)   | A lemma proved by induction and erased from the output.                 | `verifyscript check monotone.rts`        |
-| [float64/](float64)                          | Infinity, NaN and signed zero.                                          | `verifyscript check --float64 clamp.rts` |
+| [native/discount.vts](native/discount.vts)   | The coupon example with clauses in the syntax.                          | `verifyscript build discount.vts`        |
+| [native/arrays.vts](native/arrays.vts)       | `every`, `findIndex`, `map`, `filter` and `reduce`.                     | `verifyscript check arrays.vts`          |
+| [native/build.vts](native/build.vts)         | Building an array whose contents are specified.                         | `verifyscript check build.vts`           |
+| [native/inventory.vts](native/inventory.vts) | `Map` parameters and a local `Set`.                                     | `verifyscript check inventory.vts`       |
+| [native/halves.vts](native/halves.vts)       | Named guarantees on a record result.                                    | `verifyscript check halves.vts`          |
+| [native/first.vts](native/first.vts)         | A first-match search that also describes the elements before the match. | `verifyscript check first.vts`           |
+| [native/monotone.vts](native/monotone.vts)   | A lemma proved by induction and erased from the output.                 | `verifyscript check monotone.vts`        |
+| [float64/](float64)                          | Infinity, NaN and signed zero.                                          | `verifyscript check --float64 clamp.vts` |
 
 The other files in [native/](native) cover records, callbacks, refinements and strides.
 
@@ -77,6 +77,6 @@ The other files in [native/](native) cover records, callbacks, refinements and s
 | [classes/counter.ts](classes/counter.ts)               | A class invariant that every method must keep.                              | `verifyscript check counter.ts`                  |
 | [isolated/queue.js](isolated/queue.js)                 | A bounded queue class, checked in isolated mode.                            | `verifyscript check --isolated queue.js`         |
 | [isolated/strided-write.js](isolated/strided-write.js) | A write into one row of an interleaved buffer.                              | `verifyscript check --isolated strided-write.js` |
-| [platform/](platform)                                  | Node buffers, canvas, WebGL and WebGPU, using trusted models of those APIs. | `verifyscript check --lib es2022,dom canvas.rts` |
+| [platform/](platform)                                  | Node buffers, canvas, WebGL and WebGPU, using trusted models of those APIs. | `verifyscript check --lib es2022,dom canvas.vts` |
 
 For the reasoning behind the checkout bugs, and a larger codebase, read the [case studies](../packages/docs/docs/case-studies/index.md).

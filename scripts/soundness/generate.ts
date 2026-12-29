@@ -18,7 +18,7 @@ export interface Input {
 }
 export interface Program {
   seed: number;
-  extension: 'js' | 'ts' | 'rts';
+  extension: 'js' | 'ts' | 'vts';
   options: Options;
   /**
    * Module code before and after the checked function. `«...»` holds clauses.
@@ -81,14 +81,14 @@ export function generate(seed: number): Program {
   let guarded = 0;
   let nested = 0;
 
-  const extension = pick(['js', 'ts', 'rts'] as const);
+  const extension = pick(['js', 'ts', 'vts'] as const);
   const isolated = extension === 'js' && chance(0.4);
   const options: Options = { queryResourceLimit: 500_000 };
   if (isolated) options.isolated = true;
   const mode = pick([undefined, undefined, 'mixed', 'float64', 'safe-integer'] as const);
   if (mode) options.numericMode = mode;
   if (!isolated && chance(0.1)) options.inlineCalls = true;
-  if (chance(0.25) && extension !== 'rts') return method();
+  if (chance(0.25) && extension !== 'vts') return method();
 
   const exact = mode === 'safe-integer';
   const integer = exact ? 'number' : 'int';
@@ -434,9 +434,9 @@ export function generate(seed: number): Program {
 
   /** A declared type, at times one the value may not satisfy. */
   function narrow(kind: Kind) {
-    if (kind === 'int' && extension !== 'rts' && chance(0.06)) return pick(['uint8', 'NonNegativeInteger']);
+    if (kind === 'int' && extension !== 'vts' && chance(0.06)) return pick(['uint8', 'NonNegativeInteger']);
     if (kind === 'num' && !exact && chance(0.08))
-      return pick(extension === 'rts' ? ['float32', 'int'] : ['float32', 'FiniteNumber', 'int']);
+      return pick(extension === 'vts' ? ['float32', 'int'] : ['float32', 'FiniteNumber', 'int']);
     return types[kind];
   }
   function declare(kind: Kind, init: string, id = name(init), keyword = pick(['const', 'let'])): string {
@@ -812,7 +812,7 @@ export function generate(seed: number): Program {
             `new Set([${some(['NaN', '0.5', '-0', '1 / 0']).concat('2').join(', ')}])`,
           ));
     // Code that changes a table, so that a proof that reads it is wrong.
-    if (extension !== 'rts' && contents() < 0.15)
+    if (extension !== 'vts' && contents() < 0.15)
       spoiled = [
         'T_SET.add(7);',
         'T_MAP.set(1, 77);',
@@ -862,7 +862,7 @@ export function generate(seed: number): Program {
       ) + '\n';
     helpers.push({ name: 'down', optional: false, single: true });
   }
-  if (extension === 'rts' && chance(0.08)) {
+  if (extension === 'vts' && chance(0.08)) {
     growing = true;
     prelude += `function step(a: bigint): bigint { return a ${chance(0.5) ? '-' : '+'} 1n; }\n`;
     prelude +=
@@ -894,7 +894,7 @@ export function generate(seed: number): Program {
         params,
         'T',
         [],
-        ensures || extension === 'rts' ? [ensures || 'true'] : [],
+        ensures || extension === 'vts' ? [ensures || 'true'] : [],
         body!,
         extension,
       ) + '\n';
@@ -987,7 +987,7 @@ export function generate(seed: number): Program {
           [['rows', all], ...params],
           result,
           [],
-          ensures || extension === 'rts' ? [ensures || 'true'] : [],
+          ensures || extension === 'vts' ? [ensures || 'true'] : [],
           body!,
           extension,
         ) + '\n';
@@ -1057,7 +1057,7 @@ export function generate(seed: number): Program {
         const base = { ...same(value), range: `-1000 <= ${id} && ${id} <= 1000` };
         // A default must meet its own type. Some of these do not.
         if (!chance(0.2)) return base;
-        const type = extension === 'rts' ? integer : pick([integer, 'uint8', 'NonNegativeInteger']);
+        const type = extension === 'vts' ? integer : pick([integer, 'uint8', 'NonNegativeInteger']);
         return { ...base, type, initial: pick([value, value, '300']), pinned: false, range: 'true' };
       }
       case 'num': {
@@ -1154,7 +1154,7 @@ export function generate(seed: number): Program {
     epilogue: (chance(0.04) ? pick(replacements) + '\n' : '') + spoiled,
     inputs,
     result:
-      extension !== 'rts' && chance(0.1) && (early || result === 'int')
+      extension !== 'vts' && chance(0.1) && (early || result === 'int')
         ? pick(['uint8', 'NonNegativeInteger'])
         : early
           ? integer
@@ -1185,7 +1185,7 @@ export function generate(seed: number): Program {
     );
     if (constant) same.unshift('const LIMIT = 77;');
     const link =
-      extension === 'rts'
+      extension === 'vts'
         ? 'export spec function decoy(): boolean { return true; }'
         : declaration('decoy', [], 'boolean', [], [], 'return true;', extension, 'export function ');
     return [...same, link].join('\n').replaceAll(/[«»]/g, '') + '\n';
@@ -1384,7 +1384,7 @@ export function declaration(
   const list = params
     .map(([n, t, d]) => n + (extension === 'js' ? '' : `: ${t}`) + (d === undefined ? '' : ` = ${d}`))
     .join(', ');
-  if (extension === 'rts')
+  if (extension === 'vts')
     return `${prefix}${name}(${list}): ${result}\n«${requires.map((r) => ` requires ${r};\n`).join('')}${ensures.map((r) => ` ensures ${r};\n`).join('')}${decreases ? ` decreases ${decreases};\n` : ''}»{\n${body}\n}`;
   const tags = [...requires.map((r) => '@requires ' + r), ...ensures.map((r) => '@ensures ' + r)];
   if (decreases) tags.push('@decreases ' + decreases);

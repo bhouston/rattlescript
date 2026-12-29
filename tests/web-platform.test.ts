@@ -10,13 +10,13 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-web-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string, pack: keyof typeof platforms) {
-  const file = join(dir, 'test.rts');
+  const file = join(dir, 'test.vts');
   writeFileSync(file, source);
   return verify([file], { numericMode: 'safe-integer', compilerOptions: platforms[pack] });
 }
 
 async function load(example: string, pack: keyof typeof platforms) {
-  const report = await compile([`examples/platform/${example}.rts`], { compilerOptions: platforms[pack] });
+  const report = await compile([`examples/platform/${example}.vts`], { compilerOptions: platforms[pack] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(1);
   return import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript));

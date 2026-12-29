@@ -1,6 +1,6 @@
 # Where VerifyScript can improve
 
-A search that always reports “no match” can pass a weak contract. Try `pnpm verifyscript check --review examples/native/scan.rts examples/native/first.rts` to see which guarantees rule out that implementation. Run `pnpm verifyscript check --assumptions examples/lookup.js` to see what callers must supply.
+A search that always reports “no match” can pass a weak contract. Try `pnpm verifyscript check --review examples/native/scan.vts examples/native/first.vts` to see which guarantees rule out that implementation. Run `pnpm verifyscript check --assumptions examples/lookup.js` to see what callers must supply.
 
 ## How the JavaScript and TypeScript tools compare
 
@@ -31,7 +31,7 @@ The JavaScript and TypeScript rows refer to source files the verifier reads dire
 - **Trusted contracts.** [`--approved-contracts`](../../packages/docs/docs/contracts.md#limit-what-is-trusted) lets a project name the packages or files whose contracts it trusts. Verification fails if a proof uses an unapproved external contract.
 - **Installation.** LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
 
-[Generic calls](../../packages/docs/docs/supported/generics.md#objects-for-a-type-parameter) can now pass record parameters with required scalar fields. A private receiver can also use a [contract on a TypeScript callback alias](../../packages/docs/docs/rts/callbacks.md#define-your-own-callback-contract-in-typescript) to reason about every step that meets it. This covers unary bigint arithmetic callbacks.
+[Generic calls](../../packages/docs/docs/supported/generics.md#objects-for-a-type-parameter) can now pass record parameters with required scalar fields. A private receiver can also use a [contract on a TypeScript callback alias](../../packages/docs/docs/vts/callbacks.md#define-your-own-callback-contract-in-typescript) to reason about every step that meets it. This covers unary bigint arithmetic callbacks.
 
 ### Where another tool does more
 
@@ -47,7 +47,7 @@ Each row is a “Partial” in the VerifyScript column of the home page table. T
 | Async functions that change an object                                                        | await                             | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/verifyscript/issues/894), [#1017](https://github.com/bhouston/verifyscript/issues/1017) |
 | Loop invariants for steps that are not constant                                              | Infers loop invariants            | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/verifyscript/issues/997)                                                                |
 | Conditions on a whole array in a schema, such as that all ids differ                         | Reads Zod and Effect 3 schemas    | Theorem                                                              | [#910](https://github.com/bhouston/verifyscript/issues/910)                                                                |
-| Lemmas about specification functions outside `.rts` files, and lemmas in methods             | Handwritten lemmas                | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/verifyscript/issues/993)                                                                |
+| Lemmas about specification functions outside `.vts` files, and lemmas in methods             | Handwritten lemmas                | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/verifyscript/issues/993)                                                                |
 | Proofs checked by a small kernel                                                             | Proofs checked without the solver | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/verifyscript/issues/503)                                                                |
 
 ## Implementation progress
@@ -89,7 +89,7 @@ Each study links to primary sources, works through an example and ends with test
 
 ## How could `ensures` read more naturally?
 
-Consider the lower endpoint of [clamp](../../examples/native/clamp.rts). When the input falls below the lower bound, the result must equal that bound. Here are three ways to state the same rule for integers, assuming a named result in Dafny.
+Consider the lower endpoint of [clamp](../../examples/native/clamp.vts). When the input falls below the lower bound, the result must equal that bound. Here are three ways to state the same rule for integers, assuming a named result in Dafny.
 
 ```text
 VerifyScript OR       ensures x >= low || result === low;
@@ -103,7 +103,7 @@ The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier c
 
 ## What would a deeper check catch?
 
-In [findNonzero](../../examples/native/scan.rts), returning the array length always satisfies the range and conditional element checks. For `[0n, 3n, 5n]`, results 1, 2 and 3 all pass. [firstNonzero](../../examples/native/first.rts) additionally promises that every earlier element is zero. Only 1 passes. The contract review checks this replacement. The author decides whether the weaker promise was deliberate.
+In [findNonzero](../../examples/native/scan.vts), returning the array length always satisfies the range and conditional element checks. For `[0n, 3n, 5n]`, results 1, 2 and 3 all pass. [firstNonzero](../../examples/native/first.vts) additionally promises that every earlier element is zero. Only 1 passes. The contract review checks this replacement. The author decides whether the weaker promise was deliberate.
 
 A separate risk arises when the caller violates the model. A sparse array can pass a bounds check and still return `undefined`. The [lookup example](../../examples/lookup.js) needs a dense array. The assumption report shows this requirement. Native builds can opt into validation with `--checked-exports`.
 
@@ -143,5 +143,5 @@ On the pinned Three.js fork (`ff0605d`), four new sessions in one Node 26.3.0 pr
 2. **Done** · **Make conditional guarantees easier to read.** Prototype proof-only `implies` in JSDoc. Test a guarded array read on empty input and a floating-point comparison with `NaN`. The [implication tests](../../tests/implies.test.ts) exercise both edge cases.
 3. **Done** · **Automate routine annotations.** Suggest both a counter bound and a decreasing measure for a unit-step scan. Verify each suggestion independently. With a step of two, suppress the inclusive upper bound if the counter can overshoot. [Inference](../../tests/inferred-loops.test.ts) proves both clauses for simple scans. An invalid candidate is suppressed and the checker requests an explicit clause.
 4. **Done** · **Make failures reproducible.** Generate tests that preserve object identity. Reproduce the in-place swap failure from TheoremTS’s comparison and explain skipped cases. The [replay tests](../../tests/regression.test.ts) run the in-place swap before and after its repair.
-5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Imported lemmas](../../tests/proof-imports.test.ts) let multiple modules share a proof. [IncreasingBigInt](../../examples/native/callbacks.rts) supports the strict-growth case for named arithmetic callbacks.
+5. **Done** · **Expand proof reuse.** Begin with erased lemmas, then introduce contracts for pure callbacks. Reject an identity callback where strict growth is required and verify that lemma calls leave emitted JavaScript unchanged. [Imported lemmas](../../tests/proof-imports.test.ts) let multiple modules share a proof. [IncreasingBigInt](../../examples/native/callbacks.vts) supports the strict-growth case for named arithmetic callbacks.
 6. **Done** · **Reduce edit latency.** Measure unchanged checks and one-function edits in a persistent process. Compare diagnostics with clean runs after changing a callee contract, a library declaration or numeric mode. Require matching results before enabling reuse. The [session tests](../../tests/incremental.test.ts) compare reuse with clean verification. The measurements above cover one actual edit.

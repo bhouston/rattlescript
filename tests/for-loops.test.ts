@@ -359,7 +359,7 @@ export function positives(xs: readonly bigint[]): bigint
   }
   return c;
 }`,
-    'rts',
+    'vts',
   );
   const result = await compile([path], { numericMode: 'safe-integer' });
   expect(result.diagnostics).toEqual([]);
@@ -386,7 +386,7 @@ export function positives(xs: readonly bigint[]): bigint
   }
   return c;
 }`,
-        'rts',
+        'vts',
       ),
     ],
     { numericMode: 'safe-integer' },

@@ -133,7 +133,7 @@ export interface Options {
 /**
  * Check source files without executing them or reading project build settings.
  *
- * @param paths - One or more JavaScript, TypeScript or .rts paths, relative to the working directory or absolute.
+ * @param paths - One or more JavaScript, TypeScript or .vts paths, relative to the working directory or absolute.
  * @param config - Numeric policy, contract packs and verification scope.
  * @returns Verified names and diagnostics. Inspect `diagnostics` even when the promise resolves.
  * @throws Error for invalid configuration, including an empty file list.
@@ -421,7 +421,7 @@ export interface CompileOptions extends Options {
 /** Result of compiling all requested modules together. */
 export interface CompileReport extends Report {
   /**
-   * One output per requested module, one per .rts module whose types it imports, and one per .ts or .js module that it
+   * One output per requested module, one per .vts module whose types it imports, and one per .ts or .js module that it
    * imports. An empty array on failure.
    */
   outputs: Output[];
@@ -442,7 +442,7 @@ function distinct(outputs: { name: string; source: string }[]) {
 /**
  * Verify modules and compile them in memory.
  *
- * @param paths - One or more .rts files with distinct output basenames. With `checkedExports`, also .ts and .js files.
+ * @param paths - One or more .vts files with distinct output basenames. With `checkedExports`, also .ts and .js files.
  * @param config - Verification settings and optional runtime argument checks.
  * @returns The verification report and compiled outputs. Any diagnostic leaves the output list empty.
  * @throws Error for invalid configuration, other inputs or colliding output names.
@@ -450,7 +450,7 @@ function distinct(outputs: { name: string; source: string }[]) {
  * ```ts
  * import { compile } from '@verifyscript/core';
  *
- * const report = await compile(['examples/native/discount.rts'], { checkedExports: true });
+ * const report = await compile(['examples/native/discount.vts'], { checkedExports: true });
  * for (const output of report.outputs) {
  *   console.log(output.name, output.javascript, output.declarations);
  * }
@@ -458,10 +458,10 @@ function distinct(outputs: { name: string; source: string }[]) {
  */
 export async function compile(paths: string[], config: CompileOptions = {}): Promise<CompileReport> {
   const sources = paths.filter((file) => !declarationFile.test(file));
-  const native = sources.filter((file) => file.endsWith('.rts'));
+  const native = sources.filter((file) => file.endsWith('.vts'));
   if (native.length < sources.length && !config.checkedExports)
-    throw new Error('Build expects .rts source files. Other files need checked exports');
-  distinct(native.map((source) => ({ name: basename(source, '.rts'), source })));
+    throw new Error('Build expects .vts source files. Other files need checked exports');
+  distinct(native.map((source) => ({ name: basename(source, '.vts'), source })));
   const report = await analyze(paths, true, config);
   distinct(report.outputs);
   return report;

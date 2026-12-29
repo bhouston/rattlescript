@@ -143,15 +143,15 @@ test('writes guarded modules and declarations only after verification', async ()
   await dir.create();
   const out = join(dir.path, 'out');
   const run = (...args: string[]) => cli.run(['build', '--outDir', out, ...args]);
-  expect((await run('examples/failing/broken.rts')).exitCode).toBe(1);
+  expect((await run('examples/failing/broken.vts')).exitCode).toBe(1);
   expect(existsSync(out)).toBe(false);
-  const result = await run('examples/native/samples.rts', '--checked-exports');
+  const result = await run('examples/native/samples.vts', '--checked-exports');
   expect(result).toSucceed();
   expect(result).toHaveStdout(/Checked export scans sample.values/);
   expect(result.stdout).toContain(`Wrote ${join(out, 'samples.js')} and ${join(out, 'samples.d.ts')}`);
   expect(readFileSync(join(out, 'samples.js'), 'utf8')).toContain('TypeError');
   expect(readFileSync(join(out, 'samples.d.ts'), 'utf8')).toContain('sample');
-  expect(await run('examples/native/clamp.rts')).toSucceed();
+  expect(await run('examples/native/clamp.vts')).toSucceed();
 });
 
 test('writes nothing if two sources have the same output', async () => {
@@ -165,11 +165,11 @@ test('writes nothing if two sources have the same output', async () => {
   const out = join(dir.path, 'out');
   const run = (...files: string[]) => cli.run(['build', '--outDir', out, ...files]);
   const one = 'export function one(): int ensures result === 1; { return 1; }';
-  const type = save('a/point.rts', 'export type Point = { readonly x: int };');
-  const same = save('b/point.rts', one);
+  const type = save('a/point.vts', 'export type Point = { readonly x: int };');
+  const same = save('b/point.vts', one);
   const use = save(
-    'use.rts',
-    `import type { Point } from './a/point.rts';
+    'use.vts',
+    `import type { Point } from './a/point.vts';
 export function x(p: Point): int ensures result === p.x; { return p.x; }`,
   );
   // The second build reaches one of the files only through an import.
@@ -273,7 +273,7 @@ test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests onl
 
 test('forwards mixed and floating point arithmetic options', async () => {
   for (const mode of ['--mixed', '--float64']) {
-    const result = await cli.run(['check', 'examples/failing/rounding.rts', mode, '--json']);
+    const result = await cli.run(['check', 'examples/failing/rounding.vts', mode, '--json']);
     expect(result.json()).toMatchObject({
       diagnostics: [{ message: 'Postcondition failed', counterexample: { $result: '0.30000000000000004' } }],
     });
@@ -303,7 +303,7 @@ test('the executable reports a command discovery failure before parsing argument
 test('reports the effective default for number on each function without a guarantee', async () => {
   await using dir = scratchDirectory();
   await dir.create();
-  const file = join(dir.path, 'defaults.rts');
+  const file = join(dir.path, 'defaults.vts');
   writeFileSync(
     file,
     `/** @numeric int */
@@ -381,7 +381,7 @@ test('names the current directory in a diagnostic', async () => {
 test('strict builds reject uncovered private helpers before emission', async () => {
   await using dir = scratchDirectory();
   await dir.create();
-  const file = join(dir.path, 'native.rts');
+  const file = join(dir.path, 'native.vts');
   const out = join(dir.path, 'out');
   const run = () => cli.run(['build', file, '--outDir', out, '--require-postconditions']);
   writeFileSync(file, 'function helper(): bigint {return 1n;}');

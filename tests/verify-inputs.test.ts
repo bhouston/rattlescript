@@ -28,9 +28,9 @@ test('rejects invalid options before attempting to read sources', async () => {
 });
 
 test('rejects non-native builds and case-insensitive output collisions', async () => {
-  await expect(compile(['input.js'])).rejects.toThrow('Build expects .rts source files');
-  await expect(compile(['a/Input.rts', 'b/input.rts'])).rejects.toThrow(
-    'Duplicate output file names: a/Input.rts and b/input.rts both compile to input.js',
+  await expect(compile(['input.js'])).rejects.toThrow('Build expects .vts source files');
+  await expect(compile(['a/Input.vts', 'b/input.vts'])).rejects.toThrow(
+    'Duplicate output file names: a/Input.vts and b/input.vts both compile to input.js',
   );
 });
 
@@ -101,7 +101,7 @@ test('skips contract review on synthetic isolated method results', async () => {
 });
 
 test('replays a modular certificate that depends on a callee guarantee', async () => {
-  const path = join(dir, 'modular.rts');
+  const path = join(dir, 'modular.vts');
   writeFileSync(
     path,
     `function identity(x:int):int ensures result === x; { return x; }
@@ -113,7 +113,7 @@ test('replays a modular certificate that depends on a callee guarantee', async (
 });
 
 test('native compilation leaves a colliding virtual source untouched', async () => {
-  const path = join(dir, 'identity.rts');
+  const path = join(dir, 'identity.vts');
   writeFileSync(path, 'export function identity(x: bigint): bigint ensures result === x; {return x;}');
   writeFileSync(path + '.ts', 'export const existing = 1;');
   await expect(compile([path])).rejects.toThrow('Reserved compiler path already exists: ' + path + '.ts');

@@ -254,13 +254,13 @@ test('an alias has the numeric type of its elements in each numeric mode', async
 
 test('native modules can declare, import and build an alias', async () => {
   const source = (post: string) => ({
-    'a.rts': `import type { Row } from './b.rts';
+    'a.vts': `import type { Row } from './b.vts';
 export type Items = readonly { readonly a: bigint }[];
 export function f(xs: Row): bigint
   ensures ${post};
 { return xs.length > 0 ? xs[0] : 0n; }
 export function g(xs: Items): bigint { return 0n; }`,
-    'b.rts': 'export type Row = readonly bigint[];',
+    'b.vts': 'export type Row = readonly bigint[];',
   });
   const { diagnostics, outputs } = await compile([save(source('xs.length > 0 || result === 0n'))]);
   expect(diagnostics).toEqual([]);
@@ -269,7 +269,7 @@ export function g(xs: Items): bigint { return 0n; }`,
   expect(declarations).toContain('f(xs: Row): bigint');
   expect((await check(source('result === 0n'))).messages).toEqual(['Postcondition failed']);
   const tuple = 'type Pair = readonly [bigint, bigint];\nexport function f(x: bigint): bigint { return x; }';
-  expect((await check({ 'a.rts': tuple })).messages).toEqual([
+  expect((await check({ 'a.vts': tuple })).messages).toEqual([
     expect.stringContaining('a type that is neither a record nor an alias of an array, bigint'),
   ]);
 });

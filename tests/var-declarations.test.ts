@@ -443,7 +443,7 @@ test.each<[string, string | Record<string, string>, string]>([
   ],
   [
     'of a native module',
-    { 'a.rts': 'var MAX = 5;\nexport function f(a: int): int\n  ensures(result === a);\n{ return a; }' },
+    { 'a.vts': 'var MAX = 5;\nexport function f(a: int): int\n  ensures(result === a);\n{ return a; }' },
     'Only top-level const',
   ],
 ])('rejects a top-level var %s', async (_, files, message) => {

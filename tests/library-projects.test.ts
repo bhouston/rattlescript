@@ -360,7 +360,7 @@ test('contracts that `verifyscript build` wrote are read in a project', async ()
   const dir = project({
     'lib/package.json': manifest({ version: '2.0.0', type: 'module', exports: { '.': './build/pick.js' } }),
     'lib/tsconfig.json': config({}, { include: ['*'] }),
-    'lib/pick.rts': 'export function pick(): bigint ensures result <= 5n; { return 5n; }\n',
+    'lib/pick.vts': 'export function pick(): bigint ensures result <= 5n; { return 5n; }\n',
     'app/package.json': '{"name":"shop","type":"module"}',
     'app/tsconfig.json': config({ module: 'nodenext', moduleResolution: 'nodenext' }),
     'app/main.ts': main(),

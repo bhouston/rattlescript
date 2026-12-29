@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { suggestAnnotations } from '../packages/core/src/suggest-annotations.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rts-suggest-annotations-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vts-suggest-annotations-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function save(source: string, ext = '.ts') {

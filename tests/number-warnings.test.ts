@@ -175,14 +175,14 @@ export class D { x = 0; get(n: number): number { return n; } }`;
   expect(await warnings({ 'a.js': script })).toEqual(['3:10 x has the type number', '4:16 y has the type number']);
 });
 
-test('gives positions in a .rts file, and leaves out its clauses', async () => {
+test('gives positions in a .vts file, and leaves out its clauses', async () => {
   const code = (type: string) => `export function f(x: ${type}, n: int): boolean
   requires forall(0, n, (i) => i >= 0);
   ensures result || !result;
 { let t: ${type} = 0; t = x; return t > 0; }`;
-  expect(await warnings({ 'a.rts': code('number') })).toEqual([
+  expect(await warnings({ 'a.vts': code('number') })).toEqual([
     '1:19 x has the type number',
     '4:7 t has the type number',
   ]);
-  expect(await warnings({ 'a.rts': code('float64') })).toEqual([]);
+  expect(await warnings({ 'a.vts': code('float64') })).toEqual([]);
 });

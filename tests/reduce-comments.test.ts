@@ -359,12 +359,12 @@ test('a component is not checked, so a callback comment in it is an error', asyn
   expect(problems[0]).toContain('2:32 ' + place);
 });
 
-test('a .rts file rejects a callback comment', async () => {
+test('a .vts file rejects a callback comment', async () => {
   const { problems } = await check(
     'function f(xs: readonly bigint[]): bigint\n  ensures result >= 0n;\n{\n  return xs.reduce(/** @invariant sum >= 0n */ (sum, c) => sum + c, 0n);\n}',
-    'rts',
+    'vts',
   );
-  expect(problems[0]).toContain('JSDoc contract tags are not checked in .rts files');
+  expect(problems[0]).toContain('JSDoc contract tags are not checked in .vts files');
 });
 
 test('a clause keeps the outer meaning of a name that a local of the callback hides', async () => {

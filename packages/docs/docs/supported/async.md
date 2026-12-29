@@ -99,4 +99,4 @@ A module variable declared with `let` is rejected in every checked function.
 
 [Async methods of a class](../classes/rules.md#async-methods) can change the object.
 
-These are not checked: async functions inside a function, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files, and overloads of an async function. [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
+These are not checked: async functions inside a function, async generators, `for await`, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function. [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.

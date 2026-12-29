@@ -14,7 +14,7 @@ Calls, parameters, overloads, arrow functions, function parameters and functions
 | `async` and `await`              | Partial     | [Async functions](async.md) that hold numbers, bigints, booleans and strings, take promises of them, and read objects and arrays.                                                                                                                |
 | Generators                       | Unsupported | Checked functions return one value.                                                                                                                                                                                                              |
 | Arrow functions                  | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). It can be [`async`](async.md). Also [inside a function](#functions-inside-functions). |
-| Destructured parameters          | Partial     | [Object patterns](../rts/records.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                                                |
+| Destructured parameters          | Partial     | [Object patterns](../vts/records.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                                                |
 | Overload signatures              | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                                                             |
 | Rest parameters                  | Partial     | [Arrays of scalars](#rest-parameters) in top-level functions, as in `...xs: number[]`.                                                                                                                                                           |
 | Function parameters              | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#pass-a-function).                                                                                         |
@@ -93,7 +93,7 @@ export function pick(a: bigint, b: bigint): bigint {
 - **Elements** are `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so. A call proves the type of each argument, as for any other parameter.
 - **A call** evaluates the arguments from left to right, and can pass none. Parameters before the rest parameter can have defaults.
 - **In a `.js` file**, declare the type as an array: `@param {number[]} xs`.
-- **Unsupported:** a spread argument in the call, as in `first(...ys)`, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](../rts/records.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
+- **Unsupported:** a spread argument in the call, as in `first(...ys)`, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](../vts/records.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
 
 ## Overloads
 
@@ -118,7 +118,7 @@ export function atMost(value: bigint, a: bigint, b?: bigint): bigint {
 - The checker does not test an overload itself. Code outside the check that calls the function sees its types without a proof.
 - A type such as `uint8` or `int` in an overload must also be in the implementation. An implementation with a contract about `result` must declare its result type.
 - For a [type parameter](generics.md), a literal as the argument gives the result a literal type. Write `f<number>(5)`.
-- The same rules apply to `@overload` in JSDoc comments. `.rts` files cannot declare overloads.
+- The same rules apply to `@overload` in JSDoc comments. `.vts` files cannot declare overloads.
 
 ## Arrow functions with a type on the constant
 
@@ -136,7 +136,7 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 - A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
 - Callers see the result type of the constant, even if the function returns less, and know the rest from the contract. If the result is `void`, the function cannot return a value.
 - The function can have fewer parameters than its type. A checked call then passes only the ones that it has, and the types of the others have no effect.
-- In JavaScript, `/** @type {F} */` before the constant does the same, except for a type with `@template` and for one from `@callback`. A contract on the type itself is an error, also in another file. `satisfies`, `let` and `.rts` files are not supported here.
+- In JavaScript, `/** @type {F} */` before the constant does the same, except for a type with `@template` and for one from `@callback`. A contract on the type itself is an error, also in another file. `satisfies`, `let` and `.vts` files are not supported here.
 
 ## Function parameters
 
@@ -161,12 +161,12 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 
 With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
 
-For a unary bigint callback you can also [put a contract on a TypeScript type alias](../rts/callbacks.md#define-your-own-callback-contract-in-typescript). For example, a private function that applies a step twice can prove a total increase of at least four if each step adds at least two.
+For a unary bigint callback you can also [put a contract on a TypeScript type alias](../vts/callbacks.md#define-your-own-callback-contract-in-typescript). For example, a private function that applies a step twice can prove a total increase of at least four if each step adds at least two.
 
 - **Arguments and results** can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
 - **Literal types** such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
 - **A requirement on the function** is a `@requires` that calls it, as in `@requires g(x) > x` or `@requires forall(0, n, (i) => g(i) >= 0)`. A caller has to prove it for the function that it passes.
-- **Unsupported:** optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.rts` files.
+- **Unsupported:** optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 - **Passing it on.** A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](../contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
 
 ## Pass a function
@@ -232,7 +232,7 @@ export function clamp(n: bigint): bigint {
 ```
 
 - **Forms:** `const f = (k) => e`, `const f = (k) => { ... }`, `const f = function (k) { ... }`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written. An arrow function in a method can read `this`, if its body is one expression.
-- **Array methods** take the name of a `const` with an arrow function where they take an [inline arrow callback](../rts/collections.md#check-array-callbacks), as in `xs.filter(isBig)`.
+- **Array methods** take the name of a `const` with an arrow function where they take an [inline arrow callback](../vts/collections.md#check-array-callbacks), as in `xs.filter(isBig)`.
 - **A call needs every argument.** Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
 - **A body that is one expression** (or one `return` of one) reads an array, a `Map` or a `Set` of the function around it by its name. It cannot assign.
 - **A body with statements** reads only the numbers, bigints, booleans and strings of the function around it. It can assign to its own parameters and locals, but not to a variable of the function around it: return the new value and assign it at the call. Declare the types of its parameters, as for a checked function: a parameter of type `number` holds any number, and `int` keeps it whole. It returns a number, a bigint, a boolean, a string or nothing. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback. A comment with `@assert`, `@lemma name(a)`, or `@invariant` and `@decreases` before a loop [means in it what it means in a checked function](../jsdoc.md#loop-invariants-and-assertions). It is checked at each call of the function, with the arguments of that call. In a function that nothing calls it is an error, because nothing would check it.

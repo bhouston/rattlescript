@@ -4,8 +4,8 @@ Three `verifyscript` commands read your code without running it. The others run 
 
 | Command                                                                 | What it does                                                               | Runs your code |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
-| [`verifyscript check`](cli/verifyscript-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
-| [`verifyscript build`](cli/verifyscript-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`verifyscript check`](cli/verifyscript-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
+| [`verifyscript build`](cli/verifyscript-build.md)                       | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
 | [`verifyscript replay`](cli/verifyscript-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
 | [`verifyscript suggest`](cli/verifyscript-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`verifyscript explore-aliases`](cli/verifyscript-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
@@ -25,7 +25,7 @@ verifyscript check search.js
 
 [search.js](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) is a binary search from the repository that you can download.
 
-- With files, `check` checks those files. They can be JavaScript, TypeScript and `.rts` files together.
+- With files, `check` checks those files. They can be JavaScript, TypeScript and `.vts` files together.
 - Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
@@ -36,19 +36,19 @@ To add a loop invariant without editing a TypeScript function, use `verifyscript
 
 ### build
 
-Checks `.rts` modules and writes a `.js` and a `.d.ts` file for each one.
+Checks `.vts` modules and writes a `.js` and a `.d.ts` file for each one.
 
 ```sh
-verifyscript build samples.rts
+verifyscript build samples.vts
 ```
 
-[samples.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.rts) is in the repository too.
+[samples.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) is in the repository too.
 
 - The files go to `build/` by default. Use `--outDir` for another folder.
-- Without files, `build` takes the `.rts` files of the nearest `tsconfig.json`.
+- Without files, `build` takes the `.vts` files of the nearest `tsconfig.json`.
 - **If any check fails, `build` writes nothing for that run.** Files from an earlier build stay on disk, so a `build/` folder can hold output that is older than the source. Look at the exit code before you use the output.
 
-See [VerifyScript modules](rts.md).
+See [VerifyScript modules](vts.md).
 
 ### suggest
 

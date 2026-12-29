@@ -87,7 +87,7 @@ npm run verify -- discount.js
 - [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy. Give your agent the [VerifyScript skill (SKILL.md)](https://github.com/bhouston/verifyscript/blob/main/skills/verifyscript/SKILL.md) to use that workflow in your project.
 - [Common functions](common-functions.md) has complete examples to copy.
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
-- [VerifyScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
+- [VerifyScript modules](vts.md) (`.vts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
 ## Before you rely on a result
 

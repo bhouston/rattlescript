@@ -30,7 +30,7 @@ test('a generic step consumes Three.js update ranges, including a zero count', a
   `;
   const dir = mkdtempSync(join(tmpdir(), 'verifyscript-three-step-'));
   try {
-    const file = join(dir, 'ranges.rts');
+    const file = join(dir, 'ranges.vts');
     writeFileSync(file, source);
     const result = await compile([file], { checkedExports: true });
     expect(result.diagnostics).toEqual([]);

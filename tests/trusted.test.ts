@@ -573,8 +573,8 @@ test('the tag needs a contract, a result type and a function that supports it', 
   ];
   for (const [code, problem] of cases) expect((await check(code)).problems).toContain(problem);
   const native = '/** @trusted */\nfunction one(): number\n  ensures result === 1;\n{ return 1; }\n';
-  expect((await check({ 'a.rts': native })).problems).toEqual([
-    '1 @trusted is unsupported in .rts files. Move the function to a .ts or .js file',
+  expect((await check({ 'a.vts': native })).problems).toEqual([
+    '1 @trusted is unsupported in .vts files. Move the function to a .ts or .js file',
   ]);
 });
 

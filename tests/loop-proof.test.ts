@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { createLoopProof, verifyWithLoopProof } from '../packages/core/src/loop-proof.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rts-loop-proof-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vts-loop-proof-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let next = 0;
 const advance = `import type { int } from '@verifyscript/core';

@@ -7,9 +7,9 @@ import { compile, createVerificationSession, verify } from '../packages/core/src
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const halves = readFileSync('examples/native/halves.rts', 'utf8');
+const halves = readFileSync('examples/native/halves.vts', 'utf8');
 function save(source: string) {
-  const path = join(dir, 'case.rts');
+  const path = join(dir, 'case.vts');
   writeFileSync(path, source);
   return path;
 }
@@ -132,13 +132,13 @@ test('binary64 record projections agree with Three.js Box2.getSize', async () =>
 
 test('a generic callback helper can summarize its record with an imported predicate', async () => {
   writeFileSync(
-    join(dir, 'growth.rts'),
+    join(dir, 'growth.vts'),
     `export spec function grew(before:bigint,after:bigint):boolean {
     return after > before;
   }`,
   );
   const file = save(`
-    import { grew } from './growth.rts';
+    import { grew } from './growth.vts';
     function apply<T>(step:GrowingStep<T>, n:bigint, ctx:T):{readonly next:bigint}
       ensures grew(n,result.next);
     { return {next: step(n,ctx)}; }

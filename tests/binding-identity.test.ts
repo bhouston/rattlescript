@@ -188,7 +188,7 @@ function h(x: Byte): bigint { return x; }
 export function k(): bigint { return h(300n); }
 export function good(): Byte { return 255n; }
 `;
-    const report = await check(spec + declarations + uses, 'rts');
+    const report = await check(spec + declarations + uses, 'vts');
     expect(report.verified.filter((name) => name !== 'Byte')).toEqual(['isByte', 'h', 'good']);
     expect(messages(report)).toEqual([
       'Return type invariant failed: Byte',
@@ -199,7 +199,7 @@ export function good(): Byte { return 255n; }
 
   test('keeps a refinement named like its own predicate', async () => {
     const own = spec.replace('isByte', 'Byte') + alias.replace('isByte', 'Byte');
-    const report = await check(own + 'export function f(): Byte { return 300n; }\n', 'rts');
+    const report = await check(own + 'export function f(): Byte { return 300n; }\n', 'vts');
     expect(report.verified).toEqual(['Byte']);
     expect(messages(report)).toEqual(['Return type invariant failed: Byte']);
   });
@@ -221,7 +221,7 @@ export function good(): Byte { return 255n; }
   });
 
   test('is not used for the type in generated comments', async () => {
-    const path = join(dir, 'shared.rts');
+    const path = join(dir, 'shared.vts');
     writeFileSync(path, spec + constant + alias + 'export function f(x: Byte): Byte { return x; }\n');
     const { outputs } = await compile([path]);
     expect(outputs[0]!.javascript).toContain('@param {bigint} x');

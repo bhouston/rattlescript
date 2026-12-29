@@ -600,7 +600,7 @@ test('a proof cannot rely on a try or on a call without a result', async () => {
     function checked(n: int): int ensures n > 0; { mustBePositive(n); return n; }
     function broken(n: int): void ensures n > 1; { if (n <= 0) throw new Error('n'); }`,
     {},
-    'rts',
+    'vts',
   );
   expect(report.verified).toEqual(['mustBePositive', 'checked']);
   expect(report.messages.toSorted()).toEqual([

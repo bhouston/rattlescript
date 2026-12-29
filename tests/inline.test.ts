@@ -7,7 +7,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-inline-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const file = join(dir, 'inline.rts');
+const file = join(dir, 'inline.vts');
 const options = { inlineCalls: true };
 const helper = `
   function next(n: bigint): bigint

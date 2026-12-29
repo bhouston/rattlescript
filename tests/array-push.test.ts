@@ -8,13 +8,13 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-push-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
-function write(source: string, extension = 'rts') {
+function write(source: string, extension = 'vts') {
   const file = join(dir, `push${count++}.${extension}`);
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
-const messages = async (source: string, extension = 'rts') =>
+const check = (source: string, extension = 'vts') => verify([write(source, extension)]);
+const messages = async (source: string, extension = 'vts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
@@ -36,7 +36,7 @@ export function f(n: int): readonly int[]
 
 test('verifies the range and clampAll examples and runs them in Node', async () => {
   expect(await verify(['examples/positives.js'])).toEqual({ verified: ['positives'], diagnostics: [] });
-  const report = await compile(['examples/native/build.rts']);
+  const report = await compile(['examples/native/build.vts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['clampAll', 'range']);
   const { range, clampAll } = await execute(report.outputs[0]!.javascript);

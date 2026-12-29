@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const example = 'examples/native/growing-step.rts';
+const example = 'examples/native/growing-step.vts';
 const source = readFileSync(example, 'utf8');
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-step-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-function save(code: string, name = 'step.rts') {
+function save(code: string, name = 'step.vts') {
   const path = join(dir, name);
   writeFileSync(path, code);
   return path;

@@ -33,7 +33,7 @@ function inputs(roots: string[]) {
       const target = resolve(dirname(path), specifier!.replace(/[?#].*$/s, ''));
       visit(target);
       const base = target.replace(/\.(?:[cm]?js|jsx)$/, '');
-      if (!base.endsWith('.rts'))
+      if (!base.endsWith('.vts'))
         for (const name of [base, base + '/index']) for (const extension of extensions) visit(name + extension);
     }
   }

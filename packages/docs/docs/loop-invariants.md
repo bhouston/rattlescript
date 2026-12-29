@@ -27,7 +27,7 @@ export function countPositive(amounts) {
 }
 ```
 
-VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](rts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
+VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
 
 ## Write an invariant and a measure
 
@@ -57,7 +57,7 @@ export function countTo(n) {
 - **`@invariant`** must hold before the loop and after every iteration. Use as many `@invariant` tags as you need.
 - **`@decreases`** gives the measure: an integer that stays at or above zero and shrinks in every iteration. Use at most one.
 - Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body.
-- Leave one out if the checker can [infer it](rts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
+- Leave one out if the checker can [infer it](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
 - The comment starts with `/**` and stands on its own line before the loop. An expression can have several lines.
 
 ## Say what the loop has done so far
@@ -112,7 +112,7 @@ export function positives(xs) {
 }
 ```
 
-Here `xs.filter((x) => x > 0)` would verify without an invariant. See [Build an array with push](rts/collections.md#build-an-array-with-push) for the rules.
+Here `xs.filter((x) => x > 0)` would verify without an invariant. See [Build an array with push](vts/collections.md#build-an-array-with-push) for the rules.
 
 ## Give reduce an invariant
 
@@ -135,7 +135,7 @@ export function total(cents) {
 }
 ```
 
-Without the invariant, `notNegative` cannot be proved. See [Fold an array with reduce](rts/collections.md#fold-an-array-with-reduce) for what it must say.
+Without the invariant, `notNegative` cannot be proved. See [Fold an array with reduce](vts/collections.md#fold-an-array-with-reduce) for what it must say.
 
 ## Keep loop annotations in a separate file
 
@@ -169,11 +169,11 @@ The Node API provides `createLoopProof(sourcePath, proofPath)` to return a templ
 | Question                                                | Where                                                                                         |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Where can the comment stand, and which ones are errors? | [Loop invariants and assertions](jsdoc.md#loop-invariants-and-assertions)                     |
-| Which loops need no annotations?                        | [Infer bounds and progress](rts/loops.md#infer-bounds-and-progress-for-an-integer-scan)       |
-| What does `while (++i < n)` mean for an invariant?      | [Update the counter in the condition](rts/loops.md#update-the-counter-in-the-condition)       |
-| What must hold at `break` and `continue`?               | [Leave or skip an iteration](rts/loops.md#leave-or-skip-an-iteration-with-break-and-continue) |
-| How do I loop over a `Map` or `Set`?                    | [Visit a local Map or Set](rts/collections.md#visit-a-local-map-or-set)                       |
+| Which loops need no annotations?                        | [Infer bounds and progress](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan)       |
+| What does `while (++i < n)` mean for an invariant?      | [Update the counter in the condition](vts/loops.md#update-the-counter-in-the-condition)       |
+| What must hold at `break` and `continue`?               | [Leave or skip an iteration](vts/loops.md#leave-or-skip-an-iteration-with-break-and-continue) |
+| How do I loop over a `Map` or `Set`?                    | [Visit a local Map or Set](vts/collections.md#visit-a-local-map-or-set)                       |
 | How do I write a loop in a class method?                | [Class methods](classes.md)                                                                   |
-| How do I write the clauses in a `.rts` module?          | [Loop proofs](rts/loops.md)                                                                   |
+| How do I write the clauses in a `.vts` module?          | [Loop proofs](vts/loops.md)                                                                   |
 
 Labeled loops and `do` loops are unsupported.

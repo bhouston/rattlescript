@@ -5,11 +5,11 @@ sidebar_label: Generic callbacks
 
 # Generic callbacks
 
-A function in a [`.rts` module](../rts.md) can take a callback and be proved once for every callback that keeps a stated promise. For inline callbacks of array methods such as `map` and `every`, see [Check array callbacks](collections.md#check-array-callbacks).
+A function in a [`.vts` module](../vts.md) can take a callback and be proved once for every callback that keeps a stated promise. For inline callbacks of array methods such as `map` and `every`, see [Check array callbacks](collections.md#check-array-callbacks).
 
 ## Verify a callback once for all valid implementations
 
-In [callbacks.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/callbacks.rts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
+In [callbacks.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/callbacks.vts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
 
 ```text
 function twice(step: IncreasingBigInt, n: bigint): bigint
@@ -63,7 +63,7 @@ Use a local, unary `bigint` to `bigint` alias with at least one `@ensures`. Clau
 
 ## Pass a read-only context to a generic callback
 
-[GrowingStep<T>](https://github.com/bhouston/verifyscript/blob/main/examples/native/growing-step.rts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
+[GrowingStep<T>](https://github.com/bhouston/verifyscript/blob/main/examples/native/growing-step.vts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
 
 ```text
 function twiceWith<T>(step: GrowingStep<T>, n: bigint, context: T): bigint

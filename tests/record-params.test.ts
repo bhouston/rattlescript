@@ -7,16 +7,16 @@ import { compile, verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-record-params-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-function save(source: string, ext = 'rts') {
+function save(source: string, ext = 'vts') {
   const path = join(dir, `case${count++}.${ext}`);
   writeFileSync(path, source);
   return path;
 }
 const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
-const points = readFileSync('examples/native/points.rts', 'utf8').replaceAll('\r\n', '\n');
+const points = readFileSync('examples/native/points.vts', 'utf8').replaceAll('\r\n', '\n');
 
 test('record parameters, nested records and record arguments verify', async () => {
-  const report = await verify(['examples/native/points.rts']);
+  const report = await verify(['examples/native/points.vts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['small', 'width', 'dot', 'lengthSquared', 'span']);
 });

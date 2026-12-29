@@ -66,7 +66,7 @@ Check these in order.
 1. **The plugin is in the `tsconfig.json` that includes the file.** For a `.js` file, `allowJs` must be on.
 2. **The TypeScript server has restarted.** Run **TypeScript: Restart TS Server** after each change of the setup.
 3. **The editor runs `tsserver` and can find the plugin.** In VS Code, set `js/ts.tsserver.pluginPaths` or use the workspace version of TypeScript 5 or 6, as in [Set it up](#set-it-up). The language server of TypeScript 7 loads no plugins.
-4. **The file has a contract.** A file without contracts is not checked, and `.rts` files are not shown.
+4. **The file has a contract.** A file without contracts is not checked, and `.vts` files are not shown.
 5. **The command agrees.** Run `verifyscript check abs.ts`. If it reports the failure and the editor does not, read the log of the TypeScript server. In VS Code, run **TypeScript: Open TS Server log**. Messages from the check are there.
 6. **The plugin has not stopped.** If the process of the check fails three times in a row, the plugin stops until you restart the TypeScript server.
 
@@ -102,7 +102,7 @@ Set `lib` and `types` in `compilerOptions`.
 
 ## Limits
 
-- `.rts` files are not shown. Use `verifyscript check --watch` for them.
+- `.vts` files are not shown. Use `verifyscript check --watch` for them.
 - The check runs in a process of its own for each open project, and never runs your code. The process can use 1 GB of memory. The editor stays responsive during a slow proof, and the next edit cancels it.
 - A check of one file stops after five minutes. Run `verifyscript check` for such a file.
 - If the process fails three times in a row, the plugin stops until you restart the TypeScript server.

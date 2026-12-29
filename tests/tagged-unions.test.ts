@@ -390,7 +390,7 @@ test('a counterexample leaves out the fields that the object does not have', asy
   expect(report.diagnostics[0]!.counterexample).toEqual({ 's.kind': '"none"', $result: '0' });
 });
 
-test('JSDoc types, isolated functions and .rts files', async () => {
+test('JSDoc types, isolated functions and .vts files', async () => {
   const js = fixture(
     `/** @typedef {{ kind: 'square', side: bigint } | { kind: 'none' }} Shape */
 /**
@@ -402,15 +402,15 @@ export function area(s) { return s.kind === 'square' ? s.side * s.side : 0n; }`,
     'js',
   );
   expect(await verify([js])).toEqual({ verified: ['area'], diagnostics: [] });
-  const rts = fixture(
+  const vts = fixture(
     `type Shape = { readonly kind: 'square'; readonly side: int } | { readonly kind: 'none' };
 spec function side(s: Shape): int { return s.kind === 'square' ? s.side : 0; }
 function f(s: Shape): int
   ensures result === side(s);
 { return s.kind === 'none' ? 0 : s.side; }`,
-    'rts',
+    'vts',
   );
-  expect(await verify([rts])).toEqual({ verified: ['side', 'f'], diagnostics: [] });
+  expect(await verify([vts])).toEqual({ verified: ['side', 'f'], diagnostics: [] });
 });
 
 // A field whose only value is null or undefined in some members, as in a common type of a result.

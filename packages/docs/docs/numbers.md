@@ -130,7 +130,7 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Save it as `samples.rts` and run `verifyscript build samples.rts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+Save it as `samples.vts` and run `verifyscript build samples.vts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) sums binary64 values using an integer loop counter and termination measure.
 
 | Declaration | What VerifyScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -307,7 +307,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 
 Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
 
-Save the next example as `clamp-unit.rts` and run `verifyscript check clamp-unit.rts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+Save the next example as `clamp-unit.vts` and run `verifyscript check clamp-unit.vts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.

@@ -177,14 +177,14 @@ test('an isolated check leaves out functions with a hidden error', async () => {
   expect(plain).toEqual({ verified: ['one'], problems: [] });
 });
 
-test('a .rts function with a hidden error', async () => {
+test('a .vts function with a hidden error', async () => {
   const text = `// @ts-ignore
 spec isSmall(x: number): boolean { return x < 10; }
 type Small = number where isSmall;
 export function f(x: Small): number ensures result < 10; { return x; }
 export function g(x: bigint): bigint ensures result === x; { return x; }
 `;
-  const { verified } = await check({ 'a.rts': text });
+  const { verified } = await check({ 'a.vts': text });
   expect(verified).not.toContain('f');
 });
 

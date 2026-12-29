@@ -319,7 +319,7 @@ export function libraryImports(
   /** Whether an import of names that all have `type` still loads the module, as `verbatimModuleSyntax` says. */
   verbatim = false,
 ) {
-  const owners = files.map((file) => owner(file.replace(/\.rts\.ts$/, '.rts')));
+  const owners = files.map((file) => owner(file.replace(/\.vts\.ts$/, '.vts')));
   const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
 
   /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */

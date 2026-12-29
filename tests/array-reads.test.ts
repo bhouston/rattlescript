@@ -113,7 +113,7 @@ export function both(xs: number[]): number { return size(xs, ["a"]); }`,
   expect(typed.verified).toEqual(['size']);
   const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-reads-native-'));
   try {
-    const file = join(dir, 'size.rts');
+    const file = join(dir, 'size.vts');
     writeFileSync(file, 'export function size(xs: number[]): int ensures result === xs.length; { return xs.length; }');
     const native = await compile([file], { checkedExports: true });
     expect(native.diagnostics).toEqual([]);

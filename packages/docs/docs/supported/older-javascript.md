@@ -22,7 +22,7 @@ xs.every((x) => x !== undefined); // true
 
 Every proof about an array would have to say which elements exist. VerifyScript assumes instead that they all do, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined).
 
-Write a value for every element, such as `[1, 0, 3]`. The `Array` constructor is rejected in every form, also as `Array(3)` and `new Array(1, 2)`. Write `[1, 2]`, or start with `[]` and [`push`](../rts/collections.md#build-an-array-with-push) the elements.
+Write a value for every element, such as `[1, 0, 3]`. The `Array` constructor is rejected in every form, also as `Array(3)` and `new Array(1, 2)`. Write `[1, 2]`, or start with `[]` and [`push`](../vts/collections.md#build-an-array-with-push) the elements.
 
 ## `==` and `!=` between different types
 
@@ -137,7 +137,7 @@ A class can have methods of its own with these names.
 
 A type says which fields an object must have, but the object can have more of them. So nobody knows how often the loop runs. In an array, it visits the indexes as strings.
 
-Name the fields that the code needs, as in `p.x + p.y`. To visit the names of the object's own fields, use [`Object.keys`](../rts/records.md#visit-the-keys-of-an-object):
+Name the fields that the code needs, as in `p.x + p.y`. To visit the names of the object's own fields, use [`Object.keys`](../vts/records.md#visit-the-keys-of-an-object):
 
 ```ts
 /** @ensures result.length > 1 */
@@ -161,7 +161,7 @@ export function allPositive(xs: readonly number[]): boolean {
 
 `delete p.x` removes a field, so an object no longer has the fields that its type lists. In an array, it makes a [hole](#arrays-with-holes).
 
-Make a new object without the field. If keys come and go, use a [`Map`](../rts/collections.md#use-map-and-set), which has a `delete` method:
+Make a new object without the field. If keys come and go, use a [`Map`](../vts/collections.md#use-map-and-set), which has a `delete` method:
 
 ```ts
 /** @ensures !result */
@@ -179,7 +179,7 @@ export function forget(key: string): boolean {
 
 Then the class of an object no longer tells which methods it has and which contracts they keep. `Object.create(Counter.prototype)` also makes a `Counter` without its constructor, so nothing gave its fields a value. Use `class`, `extends` and `new`.
 
-`Object.create(null)` is often used for an object without inherited names. Use a [`Map`](../rts/collections.md#use-map-and-set) for that.
+`Object.create(null)` is often used for an object without inherited names. Use a [`Map`](../vts/collections.md#use-map-and-set) for that.
 
 ## Labels and the comma operator
 

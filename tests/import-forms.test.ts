@@ -602,19 +602,19 @@ test.each([
   expect(await run('uintRange', range, { isolated: true })).toContain('Contracts cannot call uintRange');
 });
 
-test('.rts files import by name', async () => {
+test('.vts files import by name', async () => {
   const main = (statement: string) => `${statement}\nfunction f(): bigint { return 1n; }`;
   for (const statement of ["import * as m from 'acme';", "import m from 'acme';"])
-    expect((await check({ 'main.rts': main(statement), ...acme })).messages.join()).toContain(
+    expect((await check({ 'main.vts': main(statement), ...acme })).messages.join()).toContain(
       'Only named value imports',
     );
   for (const statement of ["export * from 'acme';", 'export { f };', 'export default f;'])
-    expect((await check({ 'main.rts': main(statement), ...acme })).messages.join()).toMatch(/Unsupported|Expected/);
+    expect((await check({ 'main.vts': main(statement), ...acme })).messages.join()).toMatch(/Unsupported|Expected/);
 });
 
-test('.rts files import only proof functions from each other', async () => {
-  const main = "import { g } from './g.rts';\nfunction f(): bigint { return 1n; }";
-  const run = async (g: string) => (await check({ 'main.rts': main, 'g.rts': g })).messages.join();
+test('.vts files import only proof functions from each other', async () => {
+  const main = "import { g } from './g.vts';\nfunction f(): bigint { return 1n; }";
+  const run = async (g: string) => (await check({ 'main.vts': main, 'g.vts': g })).messages.join();
   expect(await run('export spec function g(): bigint { return 1n; }')).toBe('');
   expect(await run('export function g(): bigint { return 1n; }')).toContain('Native imports require');
 });

@@ -216,7 +216,7 @@ test('checked exports convert integers at runtime', async () => {
   return \`#\${n}\`;
 }
 `,
-    'rts',
+    'vts',
   );
   const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);

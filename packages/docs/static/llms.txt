@@ -1,6 +1,6 @@
 # VerifyScript
 
-> An experimental static contract verifier for a subset of JavaScript and TypeScript. Contracts are JSDoc tags such as @requires and @ensures on ordinary functions. The Z3 solver runs locally and reports an input that breaks a contract. There is also a language, .rts, that compiles to JavaScript.
+> An experimental static contract verifier for a subset of JavaScript and TypeScript. Contracts are JSDoc tags such as @requires and @ensures on ordinary functions. The Z3 solver runs locally and reports an input that breaks a contract. There is also a language, .vts, that compiles to JavaScript.
 
 Install with `npm install -g verifyscript`. Check an existing JavaScript file with `verifyscript check --isolated file.js`, adding `--json` for machine-readable output. Exit codes are 0 for verified, 1 for a failed check and 2 for a usage error. "Verified" means the stated contract holds within the tool's model. VerifyScript is independent of Anthropic's Rattle, which inspired it, and has no verified backend.
 
@@ -20,7 +20,7 @@ Install with `npm install -g verifyscript`. Check an existing JavaScript file wi
 ## Guides
 
 - [JSDoc contracts](https://verifyscript.org/docs/jsdoc): Tags, arrays, loops and helpers
-- [.rts modules](https://verifyscript.org/docs/rts): The language and its proof features
+- [.vts modules](https://verifyscript.org/docs/vts): The language and its proof features
 - [Numbers](https://verifyscript.org/docs/numbers): int, float64, float32 and bigint
 - [Strings](https://verifyscript.org/docs/strings): Supported string operations and regular expressions
 - [Classes](https://verifyscript.org/docs/classes): Methods, fields and isolated mode

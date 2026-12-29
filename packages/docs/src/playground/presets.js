@@ -56,8 +56,8 @@ export function increment(count: int): int {
 `,
   },
   {
-    name: 'Absolute value in .rts (counterexample)',
-    language: 'rts',
+    name: 'Absolute value in .vts (counterexample)',
+    language: 'vts',
     expect: { message: 'Postcondition failed', counterexample: { x: '-1', $result: '-1' } },
     source: `// An off-by-one threshold leaves -1n unchanged.
 export function abs(x: bigint): bigint

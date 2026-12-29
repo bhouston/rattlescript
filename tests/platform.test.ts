@@ -15,7 +15,7 @@ function fixture(name: string, code: string) {
 }
 
 test('proves both platform examples with explicit packs', async () => {
-  const report = await verify(['examples/platform/canvas.rts', 'examples/platform/buffer.rts'], {
+  const report = await verify(['examples/platform/canvas.vts', 'examples/platform/buffer.vts'], {
     compilerOptions: platform,
   });
   expect(report.diagnostics).toEqual([]);
@@ -23,14 +23,14 @@ test('proves both platform examples with explicit packs', async () => {
 }, 30_000);
 
 test('does not silently load the Node pack', async () => {
-  const report = await verify(['examples/platform/buffer.rts']);
+  const report = await verify(['examples/platform/buffer.vts']);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
 
 test('rejects a read one byte beyond the last valid offset', async () => {
   const source = fixture(
-    'past-end.rts',
+    'past-end.vts',
     `
     export function pastEnd(bytes: Buffer): number {
       return bytes.readUInt8(bytes.length);
@@ -49,7 +49,7 @@ test.each([
   ['readUInt32LE', 4, 4294967295],
 ] as const)('checks the last legal %s read and its result range', async (method, width, max) => {
   const source = fixture(
-    'boundary.rts',
+    'boundary.vts',
     `
     export function last(bytes: Buffer): int
       requires bytes.length >= ${width};
@@ -63,7 +63,7 @@ test.each([
 
 test('requires enough bytes for the entire read', async () => {
   const source = fixture(
-    'short.rts',
+    'short.vts',
     `
     export function truncated(bytes: Buffer): number
       requires bytes.length === 3;
@@ -85,7 +85,7 @@ test('accepts an explicit local declaration file and uses both endpoints', async
     }`,
   );
   const source = fixture(
-    'sensor.rts',
+    'sensor.vts',
     `
     export function deficit(sensor: Sensor): int
       ensures 0 <= result && result <= 100;
@@ -108,7 +108,7 @@ test.each([
 });
 
 test('verifies pixel clamping with a typed array and Math functions', async () => {
-  expect(await verify(['examples/platform/pixel.rts'])).toEqual({
+  expect(await verify(['examples/platform/pixel.vts'])).toEqual({
     verified: ['adjustChannel'],
     diagnostics: [],
   });
@@ -116,7 +116,7 @@ test('verifies pixel clamping with a typed array and Math functions', async () =
 
 test('uses exact integer semantics for Math in contracts', async () => {
   const source = fixture(
-    'math.rts',
+    'math.vts',
     `
     export function magnitude(x: number): number
       ensures result === Math.max(-x, x);
@@ -131,7 +131,7 @@ test('uses exact integer semantics for Math in contracts', async () => {
 
 test('never applies global Math semantics to a shadowing parameter', async () => {
   const source = fixture(
-    'shadow.rts',
+    'shadow.vts',
     `
     export function shadow(Math: Math, x: number): number {
       return Math.abs(x);
@@ -142,7 +142,7 @@ test('never applies global Math semantics to a shadowing parameter', async () =>
 
 test('checks typed array indices and signed element ranges', async () => {
   const source = fixture(
-    'samples.rts',
+    'samples.vts',
     `
     export function signed(samples: Int16Array): int
       requires samples.length > 0;

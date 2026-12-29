@@ -44,7 +44,7 @@ export class C {
 export function f(x: bigint): bigint { return positive(x); }`,
     ['f'],
     {},
-    'rts',
+    'vts',
   );
   expect(call.failures[0]!.problem).toContain('without its precondition');
   const skipped = await check('/** @param {Unknown} x */\nexport function f(x) { return 1; }', ['f']);

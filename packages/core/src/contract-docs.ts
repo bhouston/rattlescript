@@ -79,7 +79,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (child.kind === ts.SyntaxKind.NumberKeyword && safeInteger) return 'int';
       if (ts.isTypeLiteralNode(child)) return record(child.members);
       if (!ts.isTypeReferenceNode(child) || !ts.isIdentifier(child.typeName)) return literal(child);
-      // The definition replaces the name, also if it is in another .rts file.
+      // The definition replaces the name, also if it is in another .vts file.
       const type = resolveSymbol(child.typeName, checker)?.declarations?.find(
         (d) => (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d)) && isNative(d.getSourceFile()),
       );

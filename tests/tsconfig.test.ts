@@ -453,7 +453,8 @@ test('finds the files with contracts in a project', () => {
     'base.json': config({ allowJs: true }),
     'tsconfig.json': '// comment\n{ "extends": "./base.json", "include": ["src"] }',
     'src/a.ts': id1,
-    'src/b.rts': 'function one(): bigint { return 1n; }',
+    'src/legacy.rts': 'function legacy(): bigint { return 0n; }',
+    'src/b.vts': 'function one(): bigint { return 1n; }',
     'src/c.js': '/** @ensures result === 1 */\nexport function c() { return 1; }',
     'src/d.ts': core + 'export const x: int = 1;',
     'src/e.ts': 'export class E {\n  /** @ensures result === 1 */\n  m(): number { return 1; }\n}',
@@ -463,10 +464,10 @@ test('finds the files with contracts in a project', () => {
   });
   const names = (files: string[]) => files.map((file) => file.slice(dir.length + 1).replaceAll('\\', '/')).toSorted();
   const project = loadProject([], { project: join(dir, 'tsconfig.json') });
-  expect(names(project.files)).toEqual(['src/a.ts', 'src/b.rts', 'src/c.js', 'src/d.ts', 'src/e.ts', 'src/types.d.ts']);
+  expect(names(project.files)).toEqual(['src/a.ts', 'src/b.vts', 'src/c.js', 'src/d.ts', 'src/e.ts', 'src/types.d.ts']);
   expect(names(project.skipped)).toEqual(['src/plain.ts']);
   expect(names(project.configFiles)).toEqual(['base.json', 'tsconfig.json']);
-  expect(names(loadProject([], { project: dir, only: '.rts' }).files)).toEqual(['src/b.rts', 'src/types.d.ts']);
+  expect(names(loadProject([], { project: dir, only: '.vts' }).files)).toEqual(['src/b.vts', 'src/types.d.ts']);
   // Named files take the options and declarations of the nearest configuration.
   const named = loadProject([join(dir, 'other.ts')]);
   expect(names(named.files)).toEqual(['other.ts', 'src/types.d.ts']);
@@ -495,7 +496,7 @@ test.each([
   });
   using _cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
   expect(() => loadProject()).toThrow(message);
-  expect(() => loadProject()).toThrow('verifyscript check --project ' + join('packages', 'core'));
+  expect(() => loadProject()).toThrow('vsc check --project ' + join('packages', 'core'));
   expect(loadProject([], { project: join(dir, 'packages/core') }).files).toEqual([
     join(dir, 'packages/core/src/index.ts'),
   ]);

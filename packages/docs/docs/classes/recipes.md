@@ -39,7 +39,7 @@ Isolated methods can reference named constants from relative JavaScript imports 
 
 ## Name numeric limits in contracts
 
-Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. VerifyScript reserves these names in native `.rts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. A file whose contracts use a limit cannot declare or import a value with one of these names, such as a class called `Int32`, and neither can a global declaration file. Literal bounds still work.
+Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. VerifyScript reserves these names in native `.vts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. A file whose contracts use a limit cannot declare or import a value with one of these names, such as a class called `Int32`, and neither can a global declaration file. Literal bounds still work.
 
 | Names                                                 | Meaning of `MIN_VALUE` and `MAX_VALUE`                              |
 | ----------------------------------------------------- | ------------------------------------------------------------------- |

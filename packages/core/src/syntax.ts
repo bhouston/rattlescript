@@ -338,9 +338,9 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const path = ts.isStringLiteral(specifier) ? specifier.text : '';
     // A package has contracts in its declarations. See library-imports.ts.
     if (/^[^./]/.test(path) && path !== '@verifyscript/core') continue;
-    if (!/^\.\.?\/.+\.rts$/.test(path)) {
+    if (!/^\.\.?\/.+\.vts$/.test(path)) {
       const at = specifier.getStart(generated);
-      return error(origin(at)?.start ?? at, 'Expected an import from a package or a relative .rts file');
+      return error(origin(at)?.start ?? at, 'Expected an import from a package or a relative .vts file');
     }
     imports.push(path);
   }
@@ -363,7 +363,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const at = inline.getStart(generated);
     return error(
       origin(at)?.start ?? at,
-      "Import the type at the top of the file, as in import type { T } from './file.rts'",
+      "Import the type at the top of the file, as in import type { T } from './file.vts'",
     );
   }
   const parsed: Parsed = {

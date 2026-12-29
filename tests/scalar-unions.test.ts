@@ -430,16 +430,16 @@ function f(x: string | number): string | number
   ensures result !== 'b';
 { return x; }
 function g(): string | number { return f('a'); }`;
-  const good = await check(source("typeof x === 'number' && "), 'rts');
+  const good = await check(source("typeof x === 'number' && "), 'vts');
   expect(good).toEqual({ verified: ['small', 'one', 'f', 'g'], messages: [] });
-  expect((await check(source(''), 'rts')).messages[0]).toBe('x can be something other than number');
+  expect((await check(source(''), 'vts')).messages[0]).toBe('x can be something other than number');
 });
 
 test('a refinement in a union is not lost', async () => {
   const refined = fixture(
     `export spec function above(x: number): boolean { return x > 0; }
 export type Positive = number where above;`,
-    'rts',
+    'vts',
   );
   const name = refined.split('/').at(-1);
   const { diagnostics } = await verify([
@@ -447,7 +447,7 @@ export type Positive = number where above;`,
       `import type { Positive } from './${name}';
 export function f(x: Positive | string): number { return 0; }
 export function g(x: { readonly p: Positive | string }): boolean { return x.p === 'a'; }`,
-      'rts',
+      'vts',
     ),
   ]);
   expect(diagnostics.map((d) => d.message)).toEqual(

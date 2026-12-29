@@ -167,7 +167,7 @@ export class Counter {
 }
 ` + average,
   );
-  const native = save('fn id(x: int): int { return x; }\n', '.rts');
+  const native = save('fn id(x: int): int { return x; }\n', '.vts');
   const { suggestions, unsupported } = await suggestContracts([file, native]);
   expect(suggestions).toMatchObject([{ name: 'average', requires: 'count !== 0n' }]);
   expect(unsupported).toMatchObject([

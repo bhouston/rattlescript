@@ -369,20 +369,20 @@ function checkTypes(
     });
     diagnostics.push(...ambiguous);
     if (native.has(file)) {
-      const rts = file.slice(0, -3);
-      const text = ts.sys.readFile(rts) ?? '';
+      const vts = file.slice(0, -3);
+      const text = ts.sys.readFile(vts) ?? '';
       const tag = /@(?:requires|ensures|decreases|invariant|assert|trusted)\b/;
       const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
       if (ignored) {
         const before = text.slice(0, ignored.index + ignored[0].search(tag));
         const trusted = ignored[0].match(tag)![0] === '@trusted';
         diagnostics.push({
-          file: rts,
+          file: vts,
           line: before.split('\n').length,
           column: before.length - before.lastIndexOf('\n'),
           message: trusted
-            ? '@trusted is unsupported in .rts files. Move the function to a .ts or .js file'
-            : 'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
+            ? '@trusted is unsupported in .vts files. Move the function to a .ts or .js file'
+            : 'JSDoc contract tags are not checked in .vts files. Write requires, ensures and decreases clauses before the body',
         });
       }
       for (const dropped of ignoredTags(source)) {
@@ -1282,7 +1282,7 @@ function emitOutputs(
     let output: Output;
     try {
       const { imported, ...text } = emit(source, checker, { parsed, policy });
-      output = { source: path.slice(0, -3), name: basename(path, '.rts.ts'), ...text };
+      output = { source: path.slice(0, -3), name: basename(path, '.vts.ts'), ...text };
       for (const file of imported) requested.add(file + '.ts');
     } catch (e) {
       if (!(e instanceof Inexpressible)) throw e;

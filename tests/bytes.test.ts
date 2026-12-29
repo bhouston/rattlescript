@@ -10,7 +10,7 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-bytes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(code: string, pack: keyof typeof platforms) {
-  const path = join(dir, 'read.rts');
+  const path = join(dir, 'read.vts');
   writeFileSync(path, code);
   return verify([path], { numericMode: 'safe-integer', compilerOptions: platforms[pack] });
 }

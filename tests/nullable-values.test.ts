@@ -496,7 +496,7 @@ export function several(x: int): int
   last = x;
   return last;
 }`;
-  const { outputs, diagnostics } = await compile([fixture(source, '.rts')], {});
+  const { outputs, diagnostics } = await compile([fixture(source, '.vts')], {});
   expect(diagnostics).toEqual([]);
   const { javascript: code } = outputs[0]!;
   await verifies(code, {}, '.js');
@@ -755,7 +755,7 @@ export function nothing(p: { a: int | void }, xs: readonly (int | void)[]): read
   ensures result.length === 2 && result[0] === p.a;
 { return [p.a, undefined]; }`;
 test('checked exports accept what the type admits', async () => {
-  const { outputs, diagnostics } = await compile([fixture(native, '.rts')], { checkedExports: true });
+  const { outputs, diagnostics } = await compile([fixture(native, '.vts')], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const { field, element } = await load(outputs[0]!.javascript);
   expect(field({ a: null })).toBe(null);
@@ -779,7 +779,7 @@ test('checked exports accept what the type admits', async () => {
 });
 
 test('built JavaScript and declarations keep the contract', async () => {
-  const { outputs, diagnostics } = await compile([fixture(native + '\n' + map, '.rts')], {});
+  const { outputs, diagnostics } = await compile([fixture(native + '\n' + map, '.vts')], {});
   expect(diagnostics).toEqual([]);
   const { javascript: code, declarations } = outputs[0]!;
   await verifies(code, {}, '.js');
@@ -808,13 +808,13 @@ test.each([
 ])('has no JSDoc form for %s in %s', async (params, clause) => {
   const code = `spec function half(x: float64 | null | undefined, y: float64): boolean { return x == null || x !== y; }
 export function f(${params}): int requires ${clause}; { return 0; }`;
-  expect((await compile([fixture(code, '.rts')], {})).diagnostics).toMatchObject([
+  expect((await compile([fixture(code, '.vts')], {})).diagnostics).toMatchObject([
     { message: 'An argument that can be null or undefined has a JSDoc form only as a name' },
   ]);
 });
 
 test('a package with built declarations keeps the types of its fields', async () => {
-  const { outputs } = await compile([fixture(native, '.rts')], {});
+  const { outputs } = await compile([fixture(native, '.vts')], {});
   const folder = join(dir, 'built');
   mkdirSync(join(folder, 'node_modules/acme'), { recursive: true });
   writeFileSync(join(folder, 'package.json'), '{"name":"shop","type":"module"}');

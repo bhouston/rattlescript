@@ -1367,11 +1367,11 @@ test.each([
   expect(report.messages.join('\n')).toContain(message);
 });
 
-test('an async function in a .rts file is unsupported', async () => {
-  const report = await check('export async function f(x: bigint): Promise<bigint> { return x; }', 'rts');
+test('an async function in a .vts file is unsupported', async () => {
+  const report = await check('export async function f(x: bigint): Promise<bigint> { return x; }', 'vts');
   expect(report.verified).toEqual([]);
   expect(report.messages).toEqual([
-    'Unsupported top-level statement: an async function in a .rts file. Declare it in a .ts or .js file',
+    'Unsupported top-level statement: an async function in a .vts file. Declare it in a .ts or .js file',
   ]);
 });
 

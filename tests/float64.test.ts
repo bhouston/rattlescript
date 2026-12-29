@@ -9,7 +9,7 @@ const options = { numericMode: 'float64' } as const;
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-float-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function fixture(source: string, extension = 'rts') {
+function fixture(source: string, extension = 'vts') {
   const file = join(directory, 'example' + ++id + '.' + extension);
   writeFileSync(file, source);
   return file;
@@ -19,7 +19,7 @@ async function check(source: string) {
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
-  const result = await compile(['examples/float64/clamp.rts'], options);
+  const result = await compile(['examples/float64/clamp.vts'], options);
   expect(result.diagnostics).toEqual([]);
   const { clampUnit } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(result.outputs[0].javascript)
@@ -45,7 +45,7 @@ test('checks ordinary TypeScript and JSDoc with the same binary64 model', async 
 });
 
 test('finds a real rounding error, blocking code generation', async () => {
-  const report = await compile(['examples/failing/rounding.rts'], options);
+  const report = await compile(['examples/failing/rounding.vts'], options);
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0]).toMatchObject({
     message: 'Postcondition failed',
@@ -177,7 +177,7 @@ test('explicit safe-integer and float64 modes differ on NaN and fractional liter
   expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics).toEqual([]);
   expect((await verify([path], options)).diagnostics[0].counterexample?.x).toBe('NaN');
   expect(
-    (await verify(['examples/failing/rounding.rts'], { numericMode: 'safe-integer' })).diagnostics[0].message,
+    (await verify(['examples/failing/rounding.vts'], { numericMode: 'safe-integer' })).diagnostics[0].message,
   ).toMatch(/safe integer/);
 });
 

@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-dom-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
-  const file = join(dir, 'input.rts');
+  const file = join(dir, 'input.vts');
   writeFileSync(file, source);
   return verify([file], { compilerOptions: dom });
 }
@@ -514,14 +514,14 @@ test('string fields and methods', async () => {
 });
 
 test('unused string fields stay out of a proof, so it can still have a certificate', async () => {
-  const file = join(dir, 'certificate.rts');
+  const file = join(dir, 'certificate.vts');
   writeFileSync(file, 'function wide(c: HTMLCanvasElement): int ensures result >= 0; { return c.width; }');
   const options = { compilerOptions: dom, numericMode: 'safe-integer', requireCertificates: true } as const;
   expect(await verify([file], options)).toEqual({ verified: ['wide'], diagnostics: [] });
 });
 
 test('the textarea example runs on structural inputs', async () => {
-  const report = await compile(['examples/platform/textarea.rts'], { compilerOptions: dom });
+  const report = await compile(['examples/platform/textarea.vts'], { compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
   const { charactersLeft } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0]!.javascript)
@@ -575,7 +575,7 @@ test('nested objects have independent inputs, and a const can name one', async (
 });
 
 test('reads through a const that names a nested object run unchanged', async () => {
-  const file = join(dir, 'nested.rts');
+  const file = join(dir, 'nested.vts');
   writeFileSync(
     file,
     `export function host(w: Window): string
@@ -621,7 +621,7 @@ test('names of nested objects follow TypeScript scoping', async () => {
 });
 
 test('one parameter name has a type of its own in each file', async () => {
-  const [first, second] = ['first.rts', 'second.rts'].map((name) => join(dir, name)) as [string, string];
+  const [first, second] = ['first.vts', 'second.vts'].map((name) => join(dir, name)) as [string, string];
   const source = (type: string, path: string) =>
     `export function size(x: ${type}): int ensures result === x.${path}.length; { const y = x.${path}; return y.length; }
      function wrong(x: ${type}): int ensures result > 0; { return x.${path}.length; }`;

@@ -63,13 +63,13 @@ VerifyScript is an **experimental** static verifier for a subset of JavaScript a
 ```sh
 verifyscript check                          # check the functions with contracts in the project of the nearest tsconfig.json
 verifyscript check --all                    # check the other functions too
-verifyscript check file.js                  # check a JavaScript, TypeScript or .rts file
+verifyscript check file.js                  # check a JavaScript, TypeScript or .vts file
 verifyscript check --isolated file.js       # check only the annotated functions in an existing .js file
 verifyscript check --watch file.js          # check again whenever a file changes
 verifyscript check --format github file.js  # also annotate failures in GitHub Actions
 verifyscript check --json file.js           # print the report as JSON
 verifyscript check --warn-number-types      # also list the numbers without a type such as int or float64
-verifyscript build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
+verifyscript build file.vts                 # verify a .vts module, then write JavaScript and .d.ts files with its contracts to build/
 verifyscript build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
 
@@ -77,7 +77,7 @@ With a `tsconfig.json`, `verifyscript` uses your `paths`, `lib`, `types` and oth
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.
 
-Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript. The [`.rts` guide](https://verifyscript.org/docs/rts) covers modules that compile to JavaScript.
+Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript. The [`.vts` guide](https://verifyscript.org/docs/vts) covers modules that compile to JavaScript.
 
 Calls to a package are checked against the JSDoc contracts in its type declarations. `verifyscript build` writes these contracts for your own modules. See [library contracts](https://verifyscript.org/docs/contracts).
 

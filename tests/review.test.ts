@@ -15,11 +15,11 @@ function fixture(name: string, code: string) {
 }
 
 test('only the weaker search contract permits an unconditional sentinel', async () => {
-  const paths = ['examples/native/scan.rts', 'examples/native/first.rts'];
+  const paths = ['examples/native/scan.vts', 'examples/native/first.vts'];
   const { review, ...report } = await reviewContracts(paths);
   expect(report).toEqual(await verify(paths));
   expect(review.filter((item) => item.replacement === 'items.length')).toMatchObject([
-    { name: 'findNonzero', file: expect.stringMatching(/scan\.rts$/), status: 'allowed', abstract: true },
+    { name: 'findNonzero', file: expect.stringMatching(/scan\.vts$/), status: 'allowed', abstract: true },
     { name: 'firstNonzero', status: 'rejected' },
   ]);
   expect(review).toHaveLength(6);
@@ -27,7 +27,7 @@ test('only the weaker search contract permits an unconditional sentinel', async 
 
 test('reports differing inputs, equivalent results and independent rejected candidates', async () => {
   const file = fixture(
-    'cases.rts',
+    'cases.vts',
     `
     function twice(x: bigint): bigint requires x >= 0n; ensures result >= x; { return x + x; }
     function same(x: boolean): boolean ensures result === x; { return x; }
@@ -93,7 +93,7 @@ test('an inconclusive proof or equivalence check is never a surviving alternativ
 
 test('CLI separates advisory output from diagnostics and rejects incompatible modes', () => {
   const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
-  const args = ['check', '--review', 'examples/native/scan.rts'];
+  const args = ['check', '--review', 'examples/native/scan.vts'];
   const run = (...flags: string[]) => execFileSync(process.execPath, [...cli, ...args, ...flags], { encoding: 'utf8' });
   expect(run()).toContain('findNonzero: return items.length — allowed');
   expect(JSON.parse(run('--json')).review).toHaveLength(3);

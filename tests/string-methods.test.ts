@@ -134,7 +134,7 @@ export function h(xs: readonly string[]): boolean { return xs.every((x) => x.spl
 });
 
 test('guards a precondition with each method', async () => {
-  const file = join(dir, 'guard.rts');
+  const file = join(dir, 'guard.vts');
   writeFileSync(
     file,
     `export function key(s: string): string

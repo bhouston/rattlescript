@@ -98,7 +98,7 @@ test('a default replaces the argument undefined', async () => {
 });
 
 test('checked exports apply defaults before the argument guards', async () => {
-  const file = join(dir, 'defaults.rts');
+  const file = join(dir, 'defaults.vts');
   writeFileSync(
     file,
     'const B = 3;\nexport function f(a: number, b: number = B): number\n  requires b > 0 && b < 10 && a >= 0 && a < 10;\n{ return a + b; }\n',
@@ -329,7 +329,7 @@ test('a block-scoped local can shadow an outer local, which stays unchanged', as
 });
 
 test('defaults on proof-only functions are rejected', async () => {
-  const spec = join(dir, 'spec.rts');
+  const spec = join(dir, 'spec.vts');
   writeFileSync(spec, 'spec function valid(x: number, y: number = 1): boolean { return x >= y; }\n');
   expect((await verify([spec], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
     'Defaults are supported only on parameters of first-order executable functions',

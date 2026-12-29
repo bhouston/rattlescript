@@ -47,7 +47,7 @@ try {
     'sample.js',
   ]);
   copyFileSync('examples/discount.js', join(cwd, 'discount.js'));
-  copyFileSync('examples/platform/buffer.rts', join(cwd, 'buffer.rts'));
+  copyFileSync('examples/platform/buffer.vts', join(cwd, 'buffer.vts'));
   run(process.execPath, [
     '--input-type=module',
     '-e',
@@ -56,7 +56,7 @@ try {
     import { verify, compile } from '@verifyscript/core';
     const report = await verify(['discount.js']);
     assert.deepEqual(report.verified, ['discount']);
-    const result = await compile(['buffer.rts'], { compilerOptions: { types: ['node'] } });
+    const result = await compile(['buffer.vts'], { compilerOptions: { types: ['node'] } });
     assert.deepEqual(result.diagnostics, []);
     assert.equal(result.outputs.length, 1);
   `,

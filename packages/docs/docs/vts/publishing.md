@@ -5,7 +5,7 @@ sidebar_label: Publish a module
 
 # Publish a VerifyScript module
 
-`verifyscript build` turns a [`.rts` module](../rts.md) into JavaScript and a `.d.ts` file. This page says what the output contains, how types travel between modules and how to check callers at run time.
+`verifyscript build` turns a [`.vts` module](../vts.md) into JavaScript and a `.d.ts` file. This page says what the output contains, how types travel between modules and how to check callers at run time.
 
 ## Publish the contracts of a module
 
@@ -25,10 +25,10 @@ A module can call functions of a package too. Import them by name, as in `import
 
 ## Share types between native modules
 
-A module can import a record type, an interface or an alias from another `.rts` file.
+A module can import a record type, an interface or an alias from another `.vts` file.
 
 ```ts
-import type { Point } from './point.rts';
+import type { Point } from './point.vts';
 
 export function next(p: Point): int
   requires p.x < 9;
@@ -44,10 +44,10 @@ A type cannot come from a `.ts` file. To give an imported type to the users of a
 
 ## Validate callers of a native module
 
-Use `verifyscript build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
+Use `verifyscript build --checked-exports clamp.vts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
 
 Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](records.md#pass-a-record) must have the fields that a checked function can read as own data properties. Readonly array guards inspect every index for an own data property of the expected type, and the fields of an element that is a record. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 
-Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions of `.rts` modules stay static.
+Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions of `.vts` modules stay static.
 
 The option also adds checks to [TypeScript and JavaScript files](../jsdoc.md#check-calls-at-run-time).

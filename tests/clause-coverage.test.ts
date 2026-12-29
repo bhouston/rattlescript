@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { ClauseInventory } from '../packages/core/src/clause-coverage.js';
 import { verifyWithClauseCoverage, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rts-clauses-'));
+const dir = mkdtempSync(join(tmpdir(), 'vts-clauses-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(name: string, code: string) {
   const file = join(dir, name);
@@ -80,7 +80,7 @@ test('preserves unsupported expressions, trusted sources, and inconclusive nativ
     '/**\n * @trusted\n * @ensures result === x\n */\nexport function g(x: number): number { return x; }',
   );
   const limit = fixture(
-    'cubes.rts',
+    'cubes.vts',
     `export function cubes(a: bigint, b: bigint, c: bigint): boolean
     requires a > 0n && b > 0n && c > 0n;
     ensures impossible: !result;

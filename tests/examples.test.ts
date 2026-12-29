@@ -58,7 +58,7 @@ test('finds reproducible counterexamples for all three buggy programs', async ()
 test('the compiled and JSDoc discounts agree with expected prices on both sides of the cutoff', async () => {
   const js = 'examples/discount.js';
   expect(await verify([js])).toEqual({ verified: ['discount'], diagnostics: [] });
-  const { outputs, diagnostics } = await compile(['examples/native/discount.rts']);
+  const { outputs, diagnostics } = await compile(['examples/native/discount.vts']);
   expect(diagnostics).toEqual([]);
   const native = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   const original = await import('../' + js);
@@ -82,14 +82,14 @@ test('example guarantees reject incorrect results that still satisfy their range
       writeFileSync(path, source.replace(before, after));
       files.push(path);
     }
-    for (const file of ['examples/discount.js', 'examples/native/discount.rts']) {
+    for (const file of ['examples/discount.js', 'examples/native/discount.vts']) {
       // Leave the original price when the coupon covers it, then isolate each side of the boundary.
       mutate(file, '? 0n', '? price');
       mutate(file, '? 0n', '? (coupon === price ? price : 0n)');
       mutate(file, '? 0n', '? (coupon > price ? price : 0n)');
       mutate(file, ': price - coupon', ': 0n');
     }
-    mutate('examples/native/clamp.rts', 'return x;', 'return low;');
+    mutate('examples/native/clamp.vts', 'return x;', 'return low;');
     mutate('examples/lookup.js', 'return samples[index];', 'return samples[0];');
 
     const { verified, diagnostics } = await verify(files);

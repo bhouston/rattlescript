@@ -7,14 +7,14 @@ import { compile, verify, verifyWithEvidence } from '../packages/core/src/verify
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-inferred-loops-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function fixture(source: string, name = 'scan.rts') {
+function fixture(source: string, name = 'scan.vts') {
   const file = join(dir, name);
   writeFileSync(file, source);
   return file;
 }
 
 test('inferred bounds and progress leave the emitted search unchanged', async () => {
-  const path = 'examples/native/scan.rts';
+  const path = 'examples/native/scan.vts';
   const source = readFileSync(path, 'utf8');
   const explicit = await compile([path]);
   expect(explicit.diagnostics).toEqual([]);

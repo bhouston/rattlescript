@@ -459,7 +459,7 @@ export function quantifierEdits({ source }: ClauseSyntax, prefix: string) {
 // Both rewrites refer to the original expression. Numeric limits replace
 // property accesses while implications replace only delimiters and the callee.
 export function contractEdits(input: string | ClauseSyntax, base = 0, declaresImplies = false) {
-  // Native .rts clauses are already in the program. Parse a fragment only if it needs edits.
+  // Native .vts clauses are already in the program. Parse a fragment only if it needs edits.
   if (typeof input === 'string' && !input.includes('_VALUE') && (declaresImplies || !input.includes('implies')))
     return [];
   const clause = typeof input === 'string' ? clauseSyntax(input) : input;

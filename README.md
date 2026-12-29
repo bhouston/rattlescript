@@ -112,9 +112,9 @@ In a monorepo, point `--project` at the package that contains your code. For exa
 verifyscript check --project packages/core
 ```
 
-## Or write a `.rts` module
+## Or write a `.vts` module
 
-VerifyScript modules put the clauses in the syntax. `verifyscript build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
+VerifyScript modules put the clauses in the syntax. `verifyscript build checkout.vts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
 
 ```ts
 export function amountDue(
@@ -131,7 +131,7 @@ export function amountDue(
 }
 ```
 
-VerifyScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/rts/publishing.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
+VerifyScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/vts/publishing.md#validate-callers-of-a-native-module). See the [`.vts` guide](packages/docs/docs/vts.md).
 
 ## What it can check today
 
@@ -145,7 +145,7 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
 
-You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.rts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
+You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.vts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 
 ## Relationship to Rattle
 
@@ -155,7 +155,7 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 
 | Package                                                         | Use it to                                                | Guide                                                |
 | --------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
-| [`verifyscript`](packages/cli)                                  | Check files and build `.rts` modules in a terminal or CI | [CLI reference](https://verifyscript.org/docs/cli)   |
+| [`verifyscript`](packages/cli)                                  | Check files and build `.vts` modules in a terminal or CI | [CLI reference](https://verifyscript.org/docs/cli)   |
 | [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                 | [API guide](https://verifyscript.org/docs/api)       |
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                         | [Editor setup](https://verifyscript.org/docs/editor) |
 

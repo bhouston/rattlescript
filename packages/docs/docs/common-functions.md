@@ -33,7 +33,7 @@ export function total(cents) {
 }
 ```
 
-Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](rts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
+Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
 
 ### With `reduce`
 

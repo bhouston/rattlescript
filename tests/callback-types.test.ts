@@ -203,11 +203,11 @@ describe('types that the check cannot use', () => {
     await expectResult(f(params, 'boolean', `xs.every(${callback})`) + '\n' + types, message);
   });
 
-  test('rejects a refinement of .rts', async () => {
+  test('rejects a refinement of .vts', async () => {
     const code = (type: string) =>
       `spec function isByte(n: number): boolean { return n >= 0 && n <= 255; }\ntype Byte = number where isByte;\nexport function f(xs: readonly number[]): boolean { return xs.every((x: ${type}) => x > 1); }`;
-    await expectResult(code('number'), undefined, 'rts');
-    await expectResult(code('Byte'), /^Use a refinement directly on a parameter, return or local$/, 'rts');
+    await expectResult(code('number'), undefined, 'vts');
+    await expectResult(code('Byte'), /^Use a refinement directly on a parameter, return or local$/, 'vts');
   });
 });
 

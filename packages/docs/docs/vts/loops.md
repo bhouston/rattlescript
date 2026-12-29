@@ -5,7 +5,7 @@ sidebar_label: Loop proofs
 
 # Loop proofs
 
-In a [`.rts` module](../rts.md), write `invariant` and `decreases` clauses between the `)` of a loop and its body. An invariant is a fact that holds before the loop and after every iteration. The measure after `decreases` is an integer that stays at or above zero and shrinks in every iteration. [Specify an algorithm](proofs.md#specify-an-algorithm) and [Build an array with push](collections.md#build-an-array-with-push) have complete examples. Many loops need neither clause, as the first sections show.
+In a [`.vts` module](../vts.md), write `invariant` and `decreases` clauses between the `)` of a loop and its body. An invariant is a fact that holds before the loop and after every iteration. The measure after `decreases` is an integer that stays at or above zero and shrinks in every iteration. [Specify an algorithm](proofs.md#specify-an-algorithm) and [Build an array with push](collections.md#build-an-array-with-push) have complete examples. Many loops need neither clause, as the first sections show.
 
 In JavaScript and TypeScript, write the same clauses as comments. See [Loop invariants](../loop-invariants.md).
 

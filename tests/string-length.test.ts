@@ -222,14 +222,14 @@ describe('a string that is too long', () => {
       export function known(s: string): int { assert id(s) === s; return 1; }
       export function summary(s: string): int ensures s.length <= ${short}; { assert id(s.repeat(100)).length >= 0; return 1; }
       export function inlined(s: string): int ensures s.length <= ${short}; { assert same(s.repeat(100)).length >= 0; return 1; }`;
-    const { verified, messages } = await check(code, 'rts');
+    const { verified, messages } = await check(code, 'vts');
     expect(verified).toEqual(['id', 'same', 'known']);
     expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
     const made = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
       export function result(s: string): int ensures s.length <= ${short}; { assert dup(s).length >= 0; return 1; }
       export function equal(s: string): int ensures s.length <= ${short}; { const n = s.length; assert dup(s).length === 100 * n; return 1; }
       export function runs(s: string): int ensures s.length <= ${short}; { const t = dup(s); return t.length >= 0 ? 1 : 0; }`;
-    expect((await check(made, 'rts')).verified).toEqual(['dup', 'runs']);
+    expect((await check(made, 'vts')).verified).toEqual(['dup', 'runs']);
     // `size` holds only because it throws for a longer text.
     const limited = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
       function size(s: string): int ensures s.length <= ${short}; { return s.repeat(100).length; }
@@ -238,7 +238,7 @@ describe('a string that is too long', () => {
       export function b(s: string): int { assert size(s) >= 0; return 1; }
       export function c(s: string): int { assert calls(s) >= 0; return 1; }
       export function e(s: string): int { const n = size(s); assert n === n; return 1; }`;
-    const report = await check(limited, 'rts');
+    const report = await check(limited, 'vts');
     expect(report.verified).toEqual(['dup', 'size', 'calls', 'a', 'e']);
     const refused = (name: string) =>
       `Only code that runs can call ${name}, which throws if a string or an array gets too long. An assertion can use a const with the result`;
@@ -252,7 +252,7 @@ describe('a string that is too long', () => {
       {}
       lemma function known(s: string): void ensures s.length <= 9007199254740991; {}
       lemma function twice(s: string): void ensures s.length <= 4503599627370495; { known(s + s); }`;
-    expect(await check(lemmas, 'rts', quick)).toMatchObject({
+    expect(await check(lemmas, 'vts', quick)).toMatchObject({
       verified: ['known'],
       messages: ['Postcondition failed', 'Postcondition failed'],
     });
@@ -266,11 +266,11 @@ describe('a string that is too long', () => {
     ]) {
       const claim = (ensures: string) => `${functions}
         export function f(n: int): int requires n >= 0; ensures ${ensures}; { ${body} return 1; }`;
-      expect((await check(claim('n <= 4503599627370495'), 'rts', quick)).verified).toEqual(['dup', 'size']);
+      expect((await check(claim('n <= 4503599627370495'), 'vts', quick)).verified).toEqual(['dup', 'size']);
     }
     const right = `${functions}
       export function f(s: string): int { assert dup(s).length === 2 * size(s); return 1; }`;
-    expect((await check(right, 'rts')).verified).toEqual(['dup', 'size', 'f']);
+    expect((await check(right, 'vts')).verified).toEqual(['dup', 'size', 'f']);
   });
   test('says nothing where an assertion calls a function that throws for it', async () => {
     // Each function is right, because it does not return for larger arguments.
@@ -292,7 +292,7 @@ describe('a string that is too long', () => {
         `${code}
         export function erased(${params}): int ${requires} { assert f(${args}) >= 0; return 1; }
         export function runs(${params}): int ${requires} { const m = f(${args}); assert m >= 0; return 1; }`,
-        'rts',
+        'vts',
       );
       expect(verified).toEqual(['f', 'runs']);
       expect(messages).toEqual([expect.stringMatching(/^Only code that runs can call f, which throws/)]);
@@ -436,7 +436,7 @@ export function f(s: string): number
 export function asserts(s: string): number
   ${requires}
 { const m = 1; assert f(s) >= 0; return m; }`;
-    const run = async (code: string) => (await check(code, 'rts')).verified;
+    const run = async (code: string) => (await check(code, 'vts')).verified;
     expect(await run(float(''))).toEqual(['size', 'f', 'asserts']);
     expect(await run(float('', 'requires s.length < 10;'))).toEqual(['size', 'f', 'asserts']);
     expect(await run(float(' && s.length < 4294967296'))).toEqual(['size', 'f']);
@@ -459,7 +459,7 @@ export function asserts(s: string): number
     }
   });
   test('is found again in a session together with a number that leaves the integers', async () => {
-    const path = join(root, 'both.rts');
+    const path = join(root, 'both.vts');
     const code = (claim: string, body: string) => `function both(s: string): number
   ensures s.length < 4294967296;
   ensures result === 9007199254740992;
@@ -594,12 +594,12 @@ export function caller(s: string): number
         { i = i + 1; }
         return i;
       }`,
-      'rts',
+      'vts',
     );
     expect(verified).toEqual(['long', 'fits']);
     expect(messages).toEqual(Array.from({ length: 8 }, () => 'Postcondition failed'));
     const more = `lemma function limit(s: string): void ensures s.length <= ${max}; { }
       export function cased(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).toUpperCase().length >= 0; return 1; }`;
-    expect((await check(more, 'rts', quick)).verified).toEqual([]);
+    expect((await check(more, 'vts', quick)).verified).toEqual([]);
   }, 120_000);
 });

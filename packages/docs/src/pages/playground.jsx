@@ -6,7 +6,7 @@ import { watch } from '../playground/watch.js';
 import { presets } from '../playground/presets.js';
 import styles from './playground.module.css';
 
-const languages = ['js', 'ts', 'rts'];
+const languages = ['js', 'ts', 'vts'];
 const reloadKey = 'verifyscript-playground-reload';
 
 // Solver threads need a cross-origin isolated page. The service worker supplies

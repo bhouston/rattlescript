@@ -8,7 +8,7 @@ import { compile, createVerificationSession, verify } from '../packages/core/src
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function save(name: string, source: string) {
-  const path = join(dir, name + '.rts');
+  const path = join(dir, name + '.vts');
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, source);
   return path;
@@ -28,7 +28,7 @@ test('an imported specification and prefix lemma are verified once and erased ac
   const caller = (name: string) =>
     save(
       name,
-      `import {extend, zeroPrefix} from './prefix.rts';
+      `import {extend, zeroPrefix} from './prefix.vts';
     export function ${name}(a: readonly bigint[], i:int):int
     requires 0 <= i && i < a.length;
     requires zeroPrefix(a,i) && a[i] === 0n;
@@ -57,7 +57,7 @@ test('weakened and false imported guarantees invalidate the dependent proof', as
     );
   const client = save(
     'client',
-    `import {positive} from './growth.rts';
+    `import {positive} from './growth.vts';
   function use(x:bigint):void { positive(x*x); assert x*x>=0n; }`,
   );
   const session = createVerificationSession();
@@ -78,12 +78,12 @@ test('a weakened imported specification invalidates a transitive client', async 
   edit('>');
   save(
     'bridge',
-    `import {allowed} from './condition.rts';
+    `import {allowed} from './condition.vts';
   export spec function positiveInput(n:bigint):boolean {return allowed(n);}`,
   );
   const path = save(
     'transitive',
-    `import {positiveInput} from './bridge.rts';
+    `import {positiveInput} from './bridge.vts';
   export function use(n:bigint):bigint requires positiveInput(n); ensures result > 0n; {return n;}`,
   );
   const session = createVerificationSession();
@@ -99,18 +99,18 @@ test('a weakened imported specification invalidates a transitive client', async 
 });
 
 test('proof imports cannot be circular', async () => {
-  const path = save('one', `import {two} from './two.rts'; export lemma function one():void ensures true; {two();}`);
-  save('two', `import {one} from './one.rts'; export lemma function two():void ensures true; {one();}`);
+  const path = save('one', `import {two} from './two.vts'; export lemma function one():void ensures true; {two();}`);
+  save('two', `import {one} from './one.vts'; export lemma function two():void ensures true; {one();}`);
   const r = await compile([path]);
   expect(r.outputs).toEqual([]);
   expect(r.diagnostics[0].message).toContain('Circular proof import');
 });
 
 test.each([
-  "import {run} from './lib.rts';",
-  "import {p} from './lib.rts'; function leak():boolean{return p();}",
+  "import {run} from './lib.vts';",
+  "import {p} from './lib.vts'; function leak():boolean{return p();}",
   "import {p} from './lib.js';",
-  "import {p} from './missing.rts';",
+  "import {p} from './missing.vts';",
 ])('rejects unsupported imports or use in executable code %s', async (source) => {
   save('lib', 'export function run():bigint{return 1n;} export spec function p():boolean{return true;}');
   const r = await verify([save('unsupported', source)]);
@@ -138,17 +138,17 @@ function consumer(outputs: { name: string; javascript: string; declarations: str
   return { built, main, messages: messages[0] };
 }
 
-const point = `import type { Unit } from './deep/unit.rts';
+const point = `import type { Unit } from './deep/unit.vts';
 export type Point = { readonly x: int; readonly unit: Unit };
 export spec function low(x: int): boolean { return x < 9; }
 export function origin(): int ensures result === 0; { return 0; }`;
 const unit = "export type Unit = 'm' | 'ft';";
 
 test.each([
-  ['a type import', "import type { Point } from '../types/point.rts';", 'Point'],
-  ['an inline type import', "import { type Point } from '../types/point.rts';", 'Point'],
-  ['a renamed import', "import type { Point as P } from '../types/point.rts';", 'P'],
-  ['an import with a specification', "import { low, type Point as P } from '../types/point.rts';", 'P'],
+  ['a type import', "import type { Point } from '../types/point.vts';", 'Point'],
+  ['an inline type import', "import { type Point } from '../types/point.vts';", 'Point'],
+  ['a renamed import', "import type { Point as P } from '../types/point.vts';", 'P'],
+  ['an import with a specification', "import { low, type Point as P } from '../types/point.vts';", 'P'],
 ])('builds %s from another folder', async (_, statement, type) => {
   save('types/deep/unit', unit);
   const types = save('types/point', point);
@@ -171,7 +171,7 @@ export function size(line: Line): int ensures result === line.size; { return lin
   expect(javascript).not.toMatch(/import|low/);
   expect(declarations).toContain(` } from './point.js';`);
   expect(declarations).toContain("@param {{ readonly x: int; readonly unit: 'm' | 'ft' }} p");
-  expect(declarations).not.toMatch(/low|\.rts/);
+  expect(declarations).not.toMatch(/low|\.vts/);
 
   const call = (value: string) => `import { next, type Line } from 'built/use.js';
 import { origin, type Point } from 'built/point.js';
@@ -201,7 +201,7 @@ test('the contract of an imported refined type stays in the output', async () =>
   save('nat', 'spec function isNat(x: bigint): boolean { return x >= 0n; }\nexport type Nat = bigint where isNat;');
   const use = save(
     'root',
-    `import type { Nat } from './nat.rts';
+    `import type { Nat } from './nat.vts';
 export function same(x: Nat): bigint ensures result >= 0n; { return x; }`,
   );
   const { outputs, diagnostics } = await compile([use]);
@@ -217,21 +217,21 @@ test('a type that a build cannot write is reported where it is', async () => {
   save('list', '// A list.\nexport interface List { readonly v: int; readonly next: List | null }');
   const use = save(
     'head',
-    `import type { List } from './list.rts';
+    `import type { List } from './list.vts';
 export function head(l: List): int ensures result === l.v; { return l.v; }`,
   );
   expect(await compile([use])).toMatchObject({
     outputs: [],
-    diagnostics: [{ file: join(dir, 'list.rts'), line: 2, message: 'A recursive type has no JSDoc form' }],
+    diagnostics: [{ file: join(dir, 'list.vts'), line: 2, message: 'A recursive type has no JSDoc form' }],
   });
 });
 
 test.each([
-  ["import type { Point } from './point.ts';", 'Expected an import from a package or a relative .rts file'],
-  ["import type { Point } from './point';", 'Expected an import from a package or a relative .rts file'],
-  ["import type * as m from './types/point.rts';", 'Only named value imports are supported'],
-  ["import { type Point, origin } from './types/point.rts';", 'Native imports require a specification or lemma'],
-  ["export type { Point } from './types/point.rts';", 'Unsupported top-level statement: ExportDeclaration'],
+  ["import type { Point } from './point.ts';", 'Expected an import from a package or a relative .vts file'],
+  ["import type { Point } from './point';", 'Expected an import from a package or a relative .vts file'],
+  ["import type * as m from './types/point.vts';", 'Only named value imports are supported'],
+  ["import { type Point, origin } from './types/point.vts';", 'Native imports require a specification or lemma'],
+  ["export type { Point } from './types/point.vts';", 'Unsupported top-level statement: ExportDeclaration'],
 ])('reports %s at its place', async (statement, message) => {
   save('types/deep/unit', unit);
   save('types/point', point);

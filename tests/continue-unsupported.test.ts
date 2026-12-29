@@ -272,7 +272,7 @@ test('reports classes and statements without a contract, and checks the function
 
 test('build emits nothing while any function is unsupported', async () => {
   const file = write(
-    'mixed.rts',
+    'mixed.vts',
     `export function one(): bigint
 {
   return 1n;

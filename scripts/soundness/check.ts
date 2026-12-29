@@ -172,7 +172,7 @@ export function render({ program, outcome }: Decided, id: number, claims: ('righ
   const under = (term: string) => (guard ? `!(${guard}) || ${term}` : term);
   const contracts = { right: terms.map(under), wrong: [outcome.broken ? 'true' : under(`!(${terms.join(' && ')})`)] };
   let { body } = program;
-  if (extension === 'rts')
+  if (extension === 'vts')
     body = body
       .replaceAll(/=> \{ invariant\((.*)\);\n/g, '=> { invariant $1;\n')
       .replaceAll(
@@ -199,7 +199,7 @@ export function render({ program, outcome }: Decided, id: number, claims: ('righ
       ? checked.join('\n\n')
       : `export class Probe ${program.base ? 'extends Base ' : ''}{\n${members}\n${checked.join('\n\n')}\n}`;
   // JavaScript imports of a TypeScript file name its output.
-  const link = program.decoy ? `import { decoy } from './decoy.${extension === 'rts' ? 'rts' : 'js'}';\n` : '';
+  const link = program.decoy ? `import { decoy } from './decoy.${extension === 'vts' ? 'vts' : 'js'}';\n` : '';
   return `${link}${program.prelude}${text}\n${program.epilogue}\n`.replaceAll(/\/\*!.*?\*\/|[«»]/g, '');
 }
 

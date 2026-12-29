@@ -7,7 +7,7 @@ verifyscript check                      # check the project of the nearest tscon
 verifyscript check --project packages/a # check another project, by file or folder
 verifyscript check --all                # also check the functions without a contract
 verifyscript check src/price.ts         # check one file with the options of its project
-verifyscript build                      # compile the .rts files of the project
+verifyscript build                      # compile the .vts files of the project
 ```
 
 Comments, `extends` and error messages work as in TypeScript.
@@ -29,7 +29,7 @@ The rest of this section gives the exact rules.
 
 ### What a project check covers
 
-**Without files,** `verifyscript check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
+**Without files,** `verifyscript check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.vts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
 In these files, VerifyScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
 
@@ -57,7 +57,7 @@ With default project checking, VerifyScript also warns when these files name a f
 
 A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
 
-A parameter or result with a [numeric type](numbers.md) of `@verifyscript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
+A parameter or result with a [numeric type](numbers.md) of `@verifyscript/core`, such as `uint8`, counts as a contract. Every declaration of a `.vts` file is checked.
 
 An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
 
@@ -75,7 +75,7 @@ VerifyScript does not find every such change, and can then report a contract as 
 
 Files that import each other are checked together. Names follow the scoping rules of TypeScript, so each file can have its own `clamp`, constants and types, and a call means the function that TypeScript resolves it to. When a function name appears more than once in a run, reports add the end of the path, as in `clamp (volume.ts)`. Two functions with the same name in one file are reported as `Duplicate function`.
 
-`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `verifyscript build` takes only the `.rts` files.
+`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `verifyscript build` takes only the `.vts` files.
 
 ### Name files, or work without a tsconfig.json
 

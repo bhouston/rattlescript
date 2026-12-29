@@ -236,7 +236,7 @@ export function below(xs: readonly int[], ys: readonly int[]): readonly int[] { 
 });
 
 test('guards a precondition that searches an array', async () => {
-  const file = join(dir, 'guard.rts');
+  const file = join(dir, 'guard.vts');
   writeFileSync(
     file,
     `export function at(xs: readonly number[], x: number): number
@@ -348,7 +348,7 @@ m(xs) { return xs.find((x) => x > 1) === undefined; } }`;
 });
 
 test('compiled contracts and guards call find', async () => {
-  const file = join(dir, 'find.rts');
+  const file = join(dir, 'find.vts');
   writeFileSync(
     file,
     `export function f(xs: readonly number[]): number | undefined

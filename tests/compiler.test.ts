@@ -7,16 +7,16 @@ import { compile } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-compile-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 async function build(text: string) {
-  const file = join(dir, 'test.rts');
+  const file = join(dir, 'test.vts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('emits executable modules with contracts only in comments and no dependencies', async () => {
   const report = await compile([
-    'examples/native/clamp.rts',
-    'examples/native/scan.rts',
-    'examples/native/triangular.rts',
+    'examples/native/clamp.vts',
+    'examples/native/scan.vts',
+    'examples/native/triangular.vts',
   ]);
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(3);
@@ -39,7 +39,7 @@ test('emits executable modules with contracts only in comments and no dependenci
 });
 
 test('failed proof blocks all emission', async () => {
-  const result = await compile(['examples/native/clamp.rts', 'examples/failing/broken.rts']);
+  const result = await compile(['examples/native/clamp.vts', 'examples/failing/broken.vts']);
   expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
   expect(result.outputs).toEqual([]);
 });

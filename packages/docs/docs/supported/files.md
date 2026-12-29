@@ -20,7 +20,7 @@ A file can hold code that VerifyScript does not read. The functions beside it ar
 | A [component](#jsx), a function expression, a class expression, a class without methods and accessors, or a function with a [parameter of type `never`](statements.md#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                                                                                                     |
 | An unsupported function, a class with methods, a namespace, or a statement that runs, such as `register(run)`                                                                                             | Reported at the code, so the command fails                                                                                                                                                                                                 |
 
-A contract on such code is always an error. To let checked functions call an unsupported function, [mark it with `@trusted`](../contracts.md#trust-a-function-of-your-own). VerifyScript then assumes its contract and lists it as trusted. In a `.rts` file, every declaration has to be supported.
+A contract on such code is always an error. To let checked functions call an unsupported function, [mark it with `@trusted`](../contracts.md#trust-a-function-of-your-own). VerifyScript then assumes its contract and lists it as trusted. In a `.vts` file, every declaration has to be supported.
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, [CommonJS](older-javascript.md#commonjs), [`eval`](older-javascript.md#eval-and-function) and [`with`](older-javascript.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
@@ -67,11 +67,11 @@ export default function unit(x: number): number {
 - `export default` needs a name. Expressions and functions without a name are unsupported.
 - `import './setup.js'`, which has no name, is unsupported.
 - Import from `@verifyscript/core` by name, in the file that uses it.
-- [`.rts` files](../rts.md) use named imports, and `export` before a declaration.
+- [`.vts` files](../vts.md) use named imports, and `export` before a declaration.
 
 Other module systems are not modelled. In a `.cjs` file, `require`, `module` and `exports` are errors in both modes. In a `.cts` file, `import x = require(...)` and `export =` are errors.
 
-`verifyscript build` compiles only `.rts` files, unless you ask for [runtime checks](../jsdoc.md#check-calls-at-run-time). Use `tsc` to compile TypeScript.
+`verifyscript build` compiles only `.vts` files, unless you ask for [runtime checks](../jsdoc.md#check-calls-at-run-time). Use `tsc` to compile TypeScript.
 
 ## JSX
 

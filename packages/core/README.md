@@ -62,9 +62,9 @@ export function amountDue(price, coupon, credit) {
 
 ## What is in the package
 
-- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.rts` files.
+- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.vts` files.
 - `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
-- `compile(files)` verifies `.rts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
+- `compile(files)` verifies `.vts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
 - Contracts in the type declarations of [packages you import](https://verifyscript.org/docs/contracts) are read automatically.
 - `createVerificationSession()` reuses proofs between edits, for editors and watch processes.
 - `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.

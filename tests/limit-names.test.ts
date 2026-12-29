@@ -26,7 +26,7 @@ const js = `${tags}export function f() ${body}\n`;
 const method = `export class C {\n${tags}m() ${body}\n}\n`;
 const ts = `/** @ensures result === Int32.MAX_VALUE */\nexport function f(): number ${body}\n`;
 const tsMethod = `export class C {\n/** @ensures result === Int32.MAX_VALUE */\nm(): number ${body}\n}\n`;
-const rts = `export function f(): number ensures result === Int32.MAX_VALUE; ${body}\n`;
+const vts = `export function f(): number ensures result === Int32.MAX_VALUE; ${body}\n`;
 
 async function rejects(files: string[], isolated = false, name = 'Int32') {
   const report = await verify(files, { isolated });
@@ -39,7 +39,7 @@ test('the limits need no declaration', async () => {
     for (const isolated of [false, true])
       expect((await verify([fixture(source)], { isolated })).diagnostics).toEqual([]);
   for (const source of [ts, tsMethod]) expect((await verify([fixture(source, '.ts')])).diagnostics).toEqual([]);
-  expect((await verify([fixture(rts, '.rts')])).diagnostics).toEqual([]);
+  expect((await verify([fixture(vts, '.vts')])).diagnostics).toEqual([]);
 });
 
 test.each([
@@ -85,11 +85,11 @@ test.each([
   'spec function Int32(): boolean { return true; }',
   'class Int32 {}',
   'enum Int32 { MAX_VALUE = 5 }',
-  "import { Int32 } from './lib.rts';",
+  "import { Int32 } from './lib.vts';",
   'const Int32 = 5;',
 ])('rejects %s in a native file', async (own) => {
-  writeFileSync(join(dir, 'lib.rts'), 'export spec function Int32(): boolean { return true; }');
-  const file = fixture(rts + own, '.rts');
+  writeFileSync(join(dir, 'lib.vts'), 'export spec function Int32(): boolean { return true; }');
+  const file = fixture(vts + own, '.vts');
   await rejects([file]);
   // The position is that of the source before its clauses are rewritten.
   const [diagnostic] = (await verify([file])).diagnostics;
@@ -111,7 +111,7 @@ test('rejects a global value from a declaration file', async () => {
     const globals = fixture(own, '.d.ts');
     await rejects([fixture(js), globals]);
     await rejects([fixture(js), globals], true);
-    await rejects([fixture(rts, '.rts'), globals]);
+    await rejects([fixture(vts, '.vts'), globals]);
     await rejects([fixture(`/// <reference path="${globals}" />\n${ts}`, '.ts')]);
   }
   // An export of a module and a type are not values in scope.

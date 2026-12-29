@@ -137,7 +137,7 @@ async function readScript({ built, name }: Awaited<ReturnType<typeof build>>, op
 }
 
 async function native(source: string, options: CompileOptions = {}) {
-  const file = join(root, 'm' + count++ + '.rts');
+  const file = join(root, 'm' + count++ + '.vts');
   writeFileSync(file, source);
   return build(file, options);
 }
@@ -210,8 +210,8 @@ describe('every native example', () => {
     stride: [7n],
     triangular: [55n],
   };
-  test.each(readdirSync('examples/native').map((f) => f.replace('.rts', '')))('%s', async (example) => {
-    const output = await build(join('examples/native', example + '.rts'));
+  test.each(readdirSync('examples/native').map((f) => f.replace('.vts', '')))('%s', async (example) => {
+    const output = await build(join('examples/native', example + '.vts'));
     for (const [name, contract] of Object.entries(await readBack(output)))
       expect([name, contract]).toEqual([name, output.source[name]]);
     const { report, read } = await readScript(output);
@@ -369,7 +369,7 @@ export function f(r: R): number\n  requires r.n < 9;\n  ensures result === r.n +
   });
 
   test('a clause without a JSDoc form stops the build', async () => {
-    const file = join(root, 'convert.rts');
+    const file = join(root, 'convert.vts');
     const source = (type: string) =>
       f('  requires small(x);', `x: ${type}): ${type}`, 'x', 'spec function small(y: int): boolean { return y < 9; }');
     writeFileSync(file, source('int'));
@@ -441,7 +441,7 @@ export `);
   });
 
   test('joins several comments and keeps a type parameter that is documented', async () => {
-    const step = readFileSync('examples/native/growing-step.rts', 'utf8');
+    const step = readFileSync('examples/native/growing-step.vts', 'utf8');
     const { javascript } = await native(
       step.replace(
         'function twiceWith',
@@ -465,7 +465,7 @@ export `);
       join(dir, 'node_modules/acme/i.d.ts'),
       'export interface P { readonly a: bigint }\n/** @ensures result > p.a */\nexport declare function next(p: P): bigint;',
     );
-    const file = join(dir, 'm.rts');
+    const file = join(dir, 'm.vts');
     const text = (op: string) => `import { next } from 'acme';\nimport type { P } from 'acme';
 export function f(p: P): bigint\n  ensures result ${op} p.a;\n{ return next(p); }
 export function g(a: bigint): bigint\n  ensures result > a;
@@ -488,7 +488,7 @@ export function g(a: bigint): bigint\n  ensures result > a;
   });
 
   test('a literal type can hold the end of a comment or a tag', async () => {
-    const file = join(root, 'literal-type.rts');
+    const file = join(root, 'literal-type.vts');
     const text = (claim: string) =>
       `export function f(k: '*/' | '@trusted'): string\n  ensures ${claim};\n{ return k; }\n`;
     writeFileSync(file, text('result === k'));

@@ -421,7 +421,7 @@ test('a method cannot update a field or text in a condition', async () => {
 });
 
 test('the emitted module keeps the loop', async () => {
-  const file = join(dir, 'emit.rts');
+  const file = join(dir, 'emit.vts');
   writeFileSync(
     file,
     'export function f(n: int): int requires 0 <= n && n < 100; ensures result === n; { let i = -1; while (++i < n) invariant 0 <= i && i <= n; decreases n - i; {} return i; }',

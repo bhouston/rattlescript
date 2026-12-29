@@ -375,7 +375,7 @@ test('only executable functions can destructure', async () => {
     save(
       `spec function pos({ a }: { a: int }): boolean { return a > 0; }
 export function f(a: int): int { return a; }`,
-      'rts',
+      'vts',
     ),
     save(
       'class K {\n/** @param {{ a: number }} p\n * @returns {number}\n * @ensures true */\nm({ a }) { return a; }\n}',
@@ -399,7 +399,7 @@ export function six(): int
 {
   return add({ b: 3 });
 }`;
-  const file = save(source, 'rts');
+  const file = save(source, 'vts');
   const result = await compile([file]);
   expect(result.diagnostics).toEqual([]);
   const { javascript } = result.outputs[0]!;
@@ -413,9 +413,9 @@ export function six(): int
 
 test('a recursive type can be compiled unless a contract comment has to spell it', async () => {
   const tree = 'interface Tree { v: int; next: Tree }\n';
-  const good = await compile([save(tree + 'export function f(v: int): int { return v; }', 'rts')]);
+  const good = await compile([save(tree + 'export function f(v: int): int { return v; }', 'vts')]);
   expect(good.diagnostics).toEqual([]);
-  const bad = await compile([save(tree + 'export function f(t: Tree): int { return t.v; }', 'rts')]);
+  const bad = await compile([save(tree + 'export function f(t: Tree): int { return t.v; }', 'vts')]);
   expect(messages(bad)).toEqual(['A recursive type has no JSDoc form']);
 });
 
@@ -774,7 +774,7 @@ test.each(['g', '[g]', '{ g }'])('a ghost value cannot be the value %s of an unr
 export function f(n: bigint): bigint
   ensures result === n;
 { ghost const g = n; return total({ total: n, tags: ${value} }); }`;
-  const report = await verify([save(source, 'rts')]);
+  const report = await verify([save(source, 'vts')]);
   expect(report.verified).toEqual(['total']);
   expect(messages(report)).toEqual(['Ghost values cannot affect executable code']);
 });

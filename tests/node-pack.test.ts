@@ -23,7 +23,7 @@ const dir = mkdtempSync(join(os.tmpdir(), 'verifyscript-node-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(code: string) {
-  const path = join(dir, 'pack.rts');
+  const path = join(dir, 'pack.vts');
   writeFileSync(path, code);
   return path;
 }
@@ -389,12 +389,12 @@ test('a type that the module declares keeps its own meaning', async () => {
 });
 
 test('all bundled packs load together', async () => {
-  const report = await verify(['examples/platform/progress.rts'], { compilerOptions: platform });
+  const report = await verify(['examples/platform/progress.vts'], { compilerOptions: platform });
   expect(report).toEqual({ verified: ['filledColumns'], diagnostics: [] });
 });
 
 test('the progress example fills the bar from real stream and terminal values', async () => {
-  const report = await compile(['examples/platform/progress.rts'], pack);
+  const report = await compile(['examples/platform/progress.vts'], pack);
   const { filledColumns } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript)
   );

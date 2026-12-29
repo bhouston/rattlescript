@@ -5,11 +5,11 @@ sidebar_label: Records
 
 # Records in VerifyScript modules
 
-A function can return a record, take one as a parameter and change its fields. The examples are [`.rts` modules](../rts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
+A function can return a record, take one as a parameter and change its fields. The examples are [`.vts` modules](../vts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
 
 ## Verify a record result
 
-In [halves.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
+In [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
 
 ```ts
 export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
@@ -36,7 +36,7 @@ Bind a call directly to an inferred `const` and read fields by name. The verifie
 
 ## Pass a record
 
-A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/points.rts), a box holds two points and a label.
+A parameter can be a record with fixed keys. In [points.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/points.vts), a box holds two points and a label.
 
 ```ts
 interface Point {
@@ -245,7 +245,7 @@ A caller sees what the function does. After `bump(a)`, the caller knows what the
 
 These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
 
-- The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.rts` file. `old` works only in `@ensures`.
+- The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.vts` file. `old` works only in `@ensures`.
 - A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
 - A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
 - Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
@@ -389,7 +389,7 @@ export function nine(): number {
 
 ### Destructure a parameter
 
-A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
+A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.vts` files.
 
 ```ts
 /** @ensures result === (left + right) * scale */

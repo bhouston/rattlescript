@@ -8,13 +8,13 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-map-set-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
-function write(source: string, extension = 'rts') {
+function write(source: string, extension = 'vts') {
   const file = join(dir, `collection${count++}.${extension}`);
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
-const messages = async (source: string, extension = 'rts') =>
+const check = (source: string, extension = 'vts') => verify([write(source, extension)]);
+const messages = async (source: string, extension = 'vts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
@@ -23,7 +23,7 @@ const same = (a: number, b: number) => a === b || (a !== a && b !== b);
 
 test('verifies the Map and Set examples and agrees with real collections in Node', async () => {
   expect(await verify(['examples/stock.js'])).toEqual({ verified: ['stockOrZero'], diagnostics: [] });
-  const report = await compile(['examples/native/inventory.rts']);
+  const report = await compile(['examples/native/inventory.vts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['distinct', 'stock', 'stockOrZero']);
   const { distinct, stock, stockOrZero } = await execute(report.outputs[0]!.javascript);

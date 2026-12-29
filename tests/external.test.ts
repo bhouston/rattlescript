@@ -39,7 +39,7 @@ const pack = fixture(
 
 test('binds receiver fields and arguments at each call under its branch guard', async () => {
   const file = fixture(
-    'meter.rts',
+    'meter.vts',
     `
     function measure(m: Meter, end: number, enabled: boolean): number
       ensures 0 <= result && result <= m.limit;
@@ -59,7 +59,7 @@ test('binds receiver fields and arguments at each call under its branch guard', 
 
 test('checks each precondition and keeps distinct external results independent', async () => {
   const file = fixture(
-    'unsafe.rts',
+    'unsafe.vts',
     `
     function reversed(m: Meter): number { return m.span(1, 0); }
     function tooLong(m: Meter): number { return m.span(0, m.limit + 1); }
@@ -100,7 +100,7 @@ test.each([
 });
 
 test('preserves verified void calls in emitted JavaScript', async () => {
-  const report = await compile(['examples/platform/draw.rts'], { compilerOptions: dom });
+  const report = await compile(['examples/platform/draw.vts'], { compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
   const { drawTriangle } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript)
@@ -121,7 +121,7 @@ test('preserves verified void calls in emitted JavaScript', async () => {
 
 test('checks graphics argument bounds and enum membership at the call site', async () => {
   const file = fixture(
-    'graphics.rts',
+    'graphics.vts',
     `
     function invalidMode(gl: WebGLRenderingContext): number {
       gl.drawArrays(gl.FLOAT, 0, 3);
@@ -148,7 +148,7 @@ test('checks graphics argument bounds and enum membership at the call site', asy
 
 test('uses a variable-width Buffer read contract and a typed array search guarantee', async () => {
   const file = fixture(
-    'bytes.rts',
+    'bytes.vts',
     `
     function lastThree(b: Buffer): number
       requires b.length >= 3;
@@ -174,7 +174,7 @@ test('uses a variable-width Buffer read contract and a typed array search guaran
 
 test('checks float64 static methods without assuming integer results or accepting NaN', async () => {
   const file = fixture(
-    'root.rts',
+    'root.vts',
     `
     function root(x: number): number
       requires x >= 0;
@@ -187,13 +187,13 @@ test('checks float64 static methods without assuming integer results or acceptin
   const report = await verify([file], { numericMode: 'float64' });
   expect(report.verified).toEqual(['root']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2).fill('Precondition failed calling Math.sqrt'));
-  const integer = fixture('integer.rts', 'function bad(): number { return Math.sqrt(2); }');
+  const integer = fixture('integer.vts', 'function bad(): number { return Math.sqrt(2); }');
   expect((await verify([integer], { numericMode: 'safe-integer' })).diagnostics[0]?.message).toMatch(/float64/);
 });
 
 test('void entry points can establish argument bounds with preconditions and guards', async () => {
   const file = fixture(
-    'dispatch.rts',
+    'dispatch.vts',
     `
     export function dispatch(pass: GPUComputePassEncoder, x: number): void
       requires x <= 65535;
@@ -238,7 +238,7 @@ test('checks definedness and never assumes a guarantee before proving its precon
   `,
   );
   const file = fixture(
-    'guard.rts',
+    'guard.vts',
     `
     function bad(g: Guard): bigint { return g.positive(0n); }
     function overflow(g: Guard): void { g.increment(9007199254740991); }
@@ -253,7 +253,7 @@ test('checks definedness and never assumes a guarantee before proving its precon
 
 test('rejects external calls in proof-only expressions', async () => {
   const file = fixture(
-    'proof.rts',
+    'proof.vts',
     `
     function invalid(m: Meter): number
       requires m.sample() > 0;
@@ -267,7 +267,7 @@ test('rejects external calls in proof-only expressions', async () => {
 
 test('mixed functions retain integer method bounds and floating-point static results', async () => {
   const file = fixture(
-    'mixed.rts',
+    'mixed.vts',
     `
     function rootOfValue(b: Buffer, i: int): float64
       requires 0 <= i && i <= b.length - 2;
@@ -321,7 +321,7 @@ test('string parameters, results and clauses constrain calls', async () => {
 }`,
   );
   const file = fixture(
-    'names.rts',
+    'names.vts',
     `
     function good(n: Names): boolean
       requires n.prefix.length >= 1;
