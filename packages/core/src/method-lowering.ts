@@ -75,7 +75,7 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { fieldArrays, leaves, maybeOf, members } from './records.js';
+import { fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -561,6 +561,22 @@ function lowerWith(
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
     if (!node) return;
+    const inline =
+      param &&
+      ts.isMethodDeclaration(method) &&
+      !isAsync(method) &&
+      ts.isTypeLiteralNode(node) &&
+      !defaultOf(method, param) &&
+      !canBeOmitted(param) &&
+      jsdocFields(node, 'float64');
+    if (inline && inline.every((field) => field.sort === 'float64')) {
+      const record = new Set(inline.map((field) => field.name));
+      // Use the ordinary object heap so the argument can alias the receiver.
+      for (const key of record) methods.checkRecordField(key);
+      const type: ClassRef = { file: node.getSourceFile(), name: '<record>', record };
+      const declared: Declared = { sort: 'object', type };
+      return { declared, supported: true, problem: undefined };
+    }
     if (param && !param.initializer && defaultOf(method, param)) {
       // The body replaces null and undefined.
       const given = present(node);
@@ -1113,18 +1129,24 @@ function lowerWith(
       records.length && !constructs && !returnsVoid && !arrayResult && !(instance && realClass(instance, file))
         ? recordResult(declaration, checker.getReturnTypeOfSignature(signature), checker, policy)
         : undefined;
-    const typed = constructs || elements ? undefined : annotated(method);
+    const fields =
+      !constructs && !waits && !expanded && !part && !elements && ts.isMethodDeclaration(method)
+        ? jsdocFields(returned, policy.defaultSort)
+        : undefined;
+    const typed = constructs || elements || fields ? undefined : annotated(method);
     const missing =
-      constructs || elements || typed?.supported || typed?.declared ? undefined : nullableDomain(returnType(method));
+      constructs || fields || elements || typed?.supported || typed?.declared
+        ? undefined
+        : nullableDomain(returnType(method));
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : elements
+      : elements || fields
         ? undefined
         : missing
           ? { sort: 'bigint', missing }
           : implied ||
             (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
-    const unsupported = !((result ?? elements ?? returnsVoid) || typed?.supported);
+    const unsupported = !((result ?? elements ?? fields ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
@@ -1150,6 +1172,8 @@ function lowerWith(
       }
       const given = annotated(method, param);
       const declared = given?.declared;
+      if (declared?.type?.record && (expanded || part))
+        fail(param, 'Inline record parameters require a standalone method');
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
       const optional = !fallback && optionalScalar(param);
@@ -1216,11 +1240,12 @@ function lowerWith(
       sort:
         arrayResult || elements
           ? 'number'
-          : returnsVoid
+          : returnsVoid || fields
             ? 'boolean'
             : returned && !missing && result?.sort !== 'object'
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
+      ...(fields && { fields }),
       ...(arrayResult && { arrayResult }),
       ...(Object.keys(promises).length > 0 && { functions: promises }),
       ...(records.length > stored.length && { records: records.slice(0, records.length - stored.length) }),

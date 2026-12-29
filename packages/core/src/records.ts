@@ -145,6 +145,41 @@ function fieldType(
   };
 }
 
+/** Required scalar data properties of an inline JSDoc type.
+ * A fresh literal cannot share mutable storage with its inputs. */
+export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field[] | undefined {
+  if (!type || !ts.isTypeLiteralNode(type) || !type.members.length) return;
+  const fields: Field[] = [];
+  const names = new Set<string>();
+  for (const prop of type.members) {
+    if (
+      !ts.isPropertySignature(prop) ||
+      !ts.isIdentifier(prop.name) ||
+      !prop.type ||
+      prop.questionToken ||
+      prop.modifiers?.length ||
+      prop.name.text === '__proto__' ||
+      prop.name.text !== prop.name.getText() ||
+      names.has(prop.name.text)
+    )
+      return;
+    names.add(prop.name.text);
+    const sort =
+      prop.type.kind === ts.SyntaxKind.NumberKeyword
+        ? numeric
+        : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+          ? 'boolean'
+          : prop.type.kind === ts.SyntaxKind.StringKeyword
+            ? 'string'
+            : prop.type.kind === ts.SyntaxKind.BigIntKeyword
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    fields.push({ name: prop.name.text, sort });
+  }
+  return fields;
+}
+
 // Inline records have no aliases, index signatures, getters or inherited fields.
 // A two-arm union uses a literal ok flag. Only the success arm carries data.
 export function recordFields(
@@ -257,6 +292,7 @@ export function recordValues(
   fields: Field[],
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
+  ordered = false,
 ): Expr[] {
   let node = givenNode;
   // A concise arrow must put its literal in parentheses.
@@ -271,6 +307,10 @@ export function recordValues(
       !fields.some((f) => f.name === p.name.getText())
     )
       return fail(p, 'Expected unique declared record fields');
+    // The engine evaluates fields in signature order. A later initializer
+    // can change an earlier field through a method call.
+    if (ordered && fields[props.size]?.name !== p.name.text)
+      return fail(p, 'Return the fields in the order of the JSDoc declaration');
     props.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
   }
   const tag = props.get('ok');
