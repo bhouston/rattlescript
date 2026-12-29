@@ -62,7 +62,7 @@ export function indexByKey<T extends { readonly key: string }>(items: readonly T
 
 - **Fields.** The field is a property of type `number`, `int`, `float64`, `bigint`, `boolean`, `string` or the type parameter itself, in an object type or an interface. It does not have to be `readonly`.
 - **Optional fields.** A scalar field may be optional. For `T extends { readonly id?: string }`, use `x.id ?? ''` in both code and contracts. A missing field and an explicit `undefined` give the same value.
-- **Patterns.** `const { id = '' } = x` reads the fields that it names, also with another name as in `{ id: key }`. A default is a literal and replaces only `undefined`, so an empty string stays.
+- **Patterns.** `const { id = '' } = x` reads the fields that it names, also with another name as in `{ id: key }`. A default is a literal or another constant and replaces only `undefined`, so an empty string stays.
 - **Reads.** Read it by name, as in `x.key` or `items[i].key`, in code and in contracts. The receiver must not be `null` or `undefined` there.
 - **What a proof knows.** It knows the type of the field, and that the same value has the same field. Two objects with equal fields are still two values, and a field of type `number` can be `NaN`.
 - **Callers.** A caller passes a value of a type parameter of its own, or [an object](#objects-for-a-type-parameter). Declare the field with the same type in both constraints: a proof does not connect an `int` field with a `number` field of the same name.

@@ -26,6 +26,7 @@ import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
   createdLocal,
@@ -99,7 +100,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
-    const fields = !ghost && genericPattern(lowering, d, scope);
+    const fields = !ghost && (genericPattern(lowering, d, scope) ?? defaultsPattern(lowering, d, scope));
     if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
     if (all && !ts.isIdentifier(d.name)) return startedTogether(lowering, all, scope, d);
