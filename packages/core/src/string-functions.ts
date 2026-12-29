@@ -203,6 +203,7 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
 
 /** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it and the match is empty. */
 export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
+  // Build the match text only when read. Extra terms change solver search even for a split that discards them.
   const { start, end, runs, lead, pivot, tail, uniquePrefix } = parseMatch(literal);
   const none = ctx.String.val('');
   const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
@@ -213,7 +214,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
   if (start && end) {
     const found = matching(s, runsRegex(runs));
-    return { found, before: ctx.If(found, none, s), match: ctx.If(found, s, none), after: none };
+    return {
+      found,
+      before: ctx.If(found, none, s),
+      get match() {
+        return ctx.If(found, s, none);
+      },
+      after: none,
+    };
   }
   if (uniquePrefix) {
     const pattern = runsRegex(runs);
@@ -222,7 +230,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const after = part('after');
     assume(s.eq(match.concat(after)));
     assume(ctx.If(found, matching(match, pattern), after.eq(none)));
-    return { found, before: ctx.If(found, none, s), match: ctx.If(found, match, none), after };
+    return {
+      found,
+      before: ctx.If(found, none, s),
+      get match() {
+        return ctx.If(found, match, none);
+      },
+      after,
+    };
   }
   const before = part('before');
   if (end) {
@@ -261,7 +276,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const next = join([...rest.slice(k + 1), after]);
     assume(found.implies(full(rest[k]!, run).or(matching(next, one(run.units), anything).not())));
   }
-  return { found, before, match: join([...(first ? [first] : []), middle, ...rest]), after };
+  return {
+    found,
+    before,
+    get match() {
+      return join([...(first ? [first] : []), middle, ...rest]);
+    },
+    after,
+  };
 }
 
 /** The index of the first match for a pattern of which only the matching strings are known. */
@@ -294,6 +316,8 @@ export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume
     lengths?.push(rest.length().sub(before.length()).sub(after.length()));
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));
+    // Every remaining match consumes at least one unit. Bound the suffix as well as the full input.
+    if (lengths) assume(partsOf(after).le(after.length().add(1)));
     rest = after;
   }
   return partsOf(s);

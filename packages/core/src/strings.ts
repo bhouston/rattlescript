@@ -139,8 +139,8 @@ export function stringOperation(
     const check = (piece: Seq) => (first ? needle.prefixOf(piece) : needle.suffixOf(piece));
     const all = check(s);
     let piece = s;
-    const empty = ctx.String.val('');
     while (ctx.isApp(piece) && piece.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
+      const empty = ctx.String.val('');
       const parts = (piece.children() as Seq[]).filter((part) => part.id() !== empty.id());
       if (!parts.length) return all;
       piece = parts.at(first ? 0 : -1)!;
