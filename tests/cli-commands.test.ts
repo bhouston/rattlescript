@@ -10,7 +10,6 @@ import { printReport } from '../packages/cli/src/cli-shared.js';
 import { command as check } from '../packages/cli/src/commands/check.js';
 import { command as build } from '../packages/cli/src/commands/build.js';
 import { command as aliases } from '../packages/cli/src/commands/explore-aliases.js';
-import { command as numerics } from '../packages/cli/src/commands/explore-numerics.js';
 import { command as suggest } from '../packages/cli/src/commands/suggest.js';
 
 extendMatchers();
@@ -24,7 +23,7 @@ const cli = commandLine({
     const error = vi.spyOn(console, 'error').mockImplementation((...args) => io.stderr.write(format(...args) + '\n'));
     try {
       process.exitCode = 0;
-      await runCli(command.slice(1), async () => [check, build, aliases, numerics, suggest] as Commands);
+      await runCli(command.slice(1), async () => [check, build, aliases, suggest] as Commands);
       return Number(process.exitCode);
     } finally {
       log.mockRestore();
@@ -254,7 +253,8 @@ test('writes an OpenCLI document for the registered commands', async () => {
   expect(JSON.parse(readFileSync(file, 'utf8')).commands).toHaveProperty('vsc check');
 });
 
-test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests only on failure', async (name) => {
+test('explore-aliases writes portable tests only on failure', async () => {
+  const name = 'explore-aliases';
   await using dir = scratchDirectory();
   await dir.create();
   const file = join(dir.path, 'fixture.mjs');
@@ -266,7 +266,6 @@ test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests onl
  export const snapshot=()=>null;
  export const invoke=()=>null;
  export const check=(_,roots)=>roots.a!==roots.b;
- export const properties=[{name:"nonzero",accepts:()=>true,holds:x=>x!==0}];
  `,
   );
   const run = (...args: string[]) => cli.run([name, file, ...args]);
@@ -276,10 +275,7 @@ test.each(['explore-aliases', 'explore-numerics'])('%s writes portable tests onl
   expect(readFileSync(path, 'utf8')).toContain('./fixture.mjs');
   expect(await run('--gen-tests', path)).toHaveStderr(/EEXIST/);
   const pass = join(dir.path, 'passing.mjs');
-  writeFileSync(
-    pass,
-    'export const create=()=>({}), snapshot=()=>null, invoke=()=>null, check=()=>true, properties=[];',
-  );
+  writeFileSync(pass, 'export const create=()=>({}), snapshot=()=>null, invoke=()=>null, check=()=>true;');
   const empty = join(dir.path, 'empty.mjs');
   expect(await cli.run([name, pass, '--gen-tests', empty])).toSucceed();
   expect(existsSync(empty)).toBe(false);
