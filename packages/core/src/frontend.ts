@@ -173,7 +173,7 @@ import {
   sameElement,
   unnamed,
 } from './record-results.js';
-import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
+import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
@@ -546,7 +546,8 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   return (
     ts.isTypeOfExpression(parent) ||
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
-    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node)
+    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
+      parent.expression === node)
   );
 }
 
@@ -1305,6 +1306,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const own = methods?.statement(lowering, node, scope);
   if (own) return own;
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
+  if (ts.isDoStatement(node)) return doLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
   if (ts.isLabeledStatement(node))
@@ -1622,8 +1624,9 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
     // Only an integer has a remainder, and only one can count the passes of a loop.
-    const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
-    const at = ts.isWhileStatement(e.node) ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
+    const tested = ts.isWhileStatement(e.node) || ts.isDoStatement(e.node);
+    const loop = tested || ts.isForStatement(e.node);
+    const at = tested ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
     const found = [...names.keys()].filter(
       (d) =>
         !whole.has(d) &&

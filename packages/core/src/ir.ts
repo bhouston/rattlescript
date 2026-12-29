@@ -534,7 +534,8 @@ export type Stmt = {
       /** The candidates about an array that the loop fills, which get fewer solver steps. */
       filled?: Set<Expr>;
     }
-  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // `loops` marks the test at the end of a `do` loop.
+  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[]; loops?: true }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
   | { kind: 'throw'; values: Expr[] }
   // The caught value is unknown. A rethrow is a `throw` without values.

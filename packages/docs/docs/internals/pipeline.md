@@ -120,6 +120,9 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
+- `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
+- A pass that another one follows must preserve the invariants and decrease the measure. Under `while (true)` the measure must be at or above zero there. Any other loop checks that at the start of each pass.
+
 **Repeated attempts.** `solveAlone` can check one function more than once:
 
 - `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.

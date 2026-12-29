@@ -10,7 +10,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | Feature                             | Status      | Notes                                                                                                                                                                                                                               |
 | ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                                                                                                                             |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
+| `for`, `for...of`, `while`, `do`    | Partial     | Simple loops work as written. Others need an [invariant](../jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                                      |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                                        |
 | `++` and `--` as values             | Partial     | [At the start of a `while` condition](../vts/loops.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](../vts/loops.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
 | `x = v` as a value                  | Partial     | [Where the statement always runs it](#assignments-as-values), as in `Number.isFinite(x = +x)`.                                                                                                                                      |
@@ -29,7 +29,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 
 ## Values as conditions
 
-A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`, in `if`, `while`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks.
+A string, number, bigint or boolean works as a condition, also where it can be `null` or `undefined`, in `if`, `while`, `do`, `for`, `? :`, `!`, `&&`, `||` and the result of `every`, `some`, `find`, `findIndex` and `filter` callbacks.
 
 ```ts
 /** @ensures result === (s === undefined || s === '' ? 0 : s.length) */

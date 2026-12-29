@@ -390,7 +390,8 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
   }
   // `typeof x` has an answer for every value.
   if (ts.isTypeOfExpression(parent)) return false;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent)) return false;
+  if (ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return false;
   const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
   const context = checker.getContextualType(at as ts.Expression);
   // After an assignment, TypeScript narrows a boolean variable to true or false.

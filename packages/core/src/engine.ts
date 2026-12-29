@@ -4267,12 +4267,17 @@ class Execution {
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
-    this.queries.push({
-      loc: decreases.loc,
-      coverage: this.coverage('decreases', decreases.loc, running),
-      ...clause('decreases', 'Loop measure may be negative'),
-      formula: running.and(before.z.lt(0)),
-    });
+    const bounded = (z: Arith, guard: Bool, loc = decreases.loc) =>
+      this.queries.push({
+        loc,
+        coverage: this.coverage('decreases', decreases.loc, guard),
+        ...clause('decreases', 'Loop measure may be negative'),
+        formula: guard.and(z.lt(0)),
+      });
+    // Without a test at the start, each back edge begins another pass. The bound is owed there, and not before the
+    // first pass, which may be the only one.
+    const endless = test.kind === 'literal' && test.value === true;
+    if (!endless) bounded(before.z, running);
     const next = new Map(env);
     // Only back edges (fallthrough and continue) owe preservation and progress.
     // Returns carry their own guard to the function postconditions, even in nested loops.
@@ -4290,6 +4295,7 @@ class Execution {
       establish(state, guard, 'Loop invariant not preserved' + suffix, at);
       const after = this.clause(decreases, state, guard);
       if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+      if (endless) bounded(after.z, guard, at);
       this.queries.push({
         loc: at ?? decreases.loc,
         coverage: this.coverage('decreases', decreases.loc, guard),
@@ -4305,9 +4311,13 @@ class Execution {
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
-    // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
-    for (const { env: state, path: from, loc } of jumps.continue)
-      back(state, this.block(stmt.update, state, from, exits), loc);
+    // The update runs outside each `try` that the `continue` leaves, and after its `finally`. In a `do` loop it can break.
+    for (const { env: state, path: from, loc } of jumps.continue) {
+      this.jumps.push(jumps);
+      const again = this.block(stmt.update, state, from, exits);
+      this.jumps.pop();
+      back(state, again, loc);
+    }
     const step = body.find((s) => s.kind === 'assign' && s.name === inferred.counter);
     for (const q of this.queries.slice(first))
       if (
@@ -4443,7 +4453,10 @@ class Execution {
       }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
+        const { testing } = this;
+        this.testing ||= !!stmt.loops;
         const value = this.expr(stmt.test, env, path);
+        this.testing = testing;
         path = this.step.returned ?? path;
         const test = predicate(value, stmt.loc);
         const sides = apart(value);

@@ -32,7 +32,7 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 | -------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | Functions      | Named functions, top-level arrow functions, async functions, parameter defaults, recursion                   | [Functions](supported/functions.md), [async](supported/async.md)   |
 | Statements     | `const`, `let`, `var`, assignments, branches, ternaries, short-circuit logic, `throw`, `try`                 | [Statements](supported/statements.md)                              |
-| Loops          | `while`, counted `for`, `for...of` over a readonly array, unlabeled `break` and `continue`                   | [Loops](vts/loops.md)                                              |
+| Loops          | `while`, `do`, counted `for`, `for...of` over a readonly array, unlabeled `break` and `continue`             | [Loops](vts/loops.md)                                              |
 | Numbers        | `number` with fractions, infinities, NaN and both signed zeros; `int` for safe integers; `bigint`            | [Numbers](numbers.md)                                              |
 | Strings        | UTF-16 code units: comparison, concatenation, `length`, indexing, a subset of search and slicing methods     | [Strings](strings.md)                                              |
 | Arrays         | Readonly arrays: `length`, indexed reads, inline callbacks, `reduce`, `includes`, `indexOf`, `slice`, spread | [Arrays](supported/arrays.md), [collections](vts/collections.md)   |

@@ -247,7 +247,8 @@ Each tag means the same as a call of the imported [`invariant(...)`, `decreases(
 - Before a branch or a loop body without braces, `@assert` holds on entry to that branch or iteration. Before the `if` of an `else if` on its own line, it holds only in the `else` branch.
 - In a loop such as `while (++i < n)`, an invariant holds [each time after the update](vts/loops.md#update-the-counter-in-the-condition).
 - With `--isolated` and in class methods, a plain `number` is binary64 unless you use `--safe-integer`. Give a counter that a measure uses an integer type such as `int`.
-- Labeled loops and `do` loops are unsupported.
+- Before a [`do` loop](vts/loops.md#run-the-body-first-with-do-and-while), `@invariant` is about the start of each pass, also the first one.
+- Labeled loops are unsupported.
 
 ## Avoid test theater
 
