@@ -128,7 +128,7 @@ export class Quota {
 
 Two calls can both pass the test before one of them adds its amount. Write `this.used += amount` before the `await`, or repeat the test after it.
 
-- **`this.x = await e` writes the field after the wait,** so the check knows its value until the next `await`. `this.x += await e`, `this.a.x = await e` and an `await` inside another expression are rejected. Give the value a name first: `const value = await e;`.
+- **`this.x = await e` writes the field after the wait,** so the check knows its value until the next `await`. A compound assignment such as `this.x += await e` reads `this.x` before evaluating `e` and writes the sum after the wait. This can overwrite a concurrent update. To add to the latest value, write `const value = await e; this.x += value;`. For a nested target such as `this.a.x` or an `await` inside another expression, give the awaited value a name first.
 - **A postcondition reads `this` only in `old(...)`,** as in `@ensures result === old(this.count)`, because more code can run before the caller goes on. Write the whole path in it, as in `old(this.a.b)`. What the object keeps belongs in the `@invariant`. `@snapshot` and `@preserves` are rejected.
 - **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be a promise of one, if no checked method calls the method.
 - **`await this.load(x)` runs the body of `load`,** like any call of a method. Without `await` or `return` the call is rejected, and so is a call from a method that is not `async`, a constructor or a getter.

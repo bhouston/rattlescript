@@ -2722,7 +2722,7 @@ function lowerWith(
         const { left, operatorToken, right } = effect;
         const object = unwrap((left as ts.PropertyAccessExpression).expression);
         if (
-          operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          (operatorToken.kind !== ts.SyntaxKind.EqualsToken && !compoundOperator(operatorToken.kind)) ||
           !(ts.isIdentifier(object) || object.kind === ts.SyntaxKind.ThisKeyword) ||
           !refers(lowering, left, scope, {})
         )
@@ -2730,13 +2730,22 @@ function lowerWith(
             node,
             `Other code can run during this await. Give the value a name first, as in const value = ${right.getText()}`,
           );
-        // The object is a name, so only the value is evaluated before the wait, and the write is after it.
+        // A compound assignment reads the field before even starting the call on the right.
+        // Other code can overwrite that field during suspension, but cannot change the saved operand.
+        const before: Stmt[] = [];
+        if (operatorToken.kind !== ts.SyntaxKind.EqualsToken) {
+          const old = lowering.expression(left, scope, {});
+          const name = '#operand' + temporaries++;
+          before.push({ kind: 'const', name, expr: old.expr, loc });
+          lowering.updates.set(left, { ...old, expr: { kind: 'var', name, loc } });
+        }
         const { sort, expr } = lowering.expression(right, scope, {});
         const name = '#awaited' + temporaries++;
         lowering.updates.set(right, { sort, expr: { kind: 'var', name, loc } });
         const stored = store(lowering, effect, scope)!;
         lowering.updates.delete(right);
-        return [{ kind: 'const', name, expr, loc }, ...afterWait(lowering, loc), ...stored];
+        lowering.updates.delete(left);
+        return [...before, { kind: 'const', name, expr, loc }, ...afterWait(lowering, loc), ...stored];
       }
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
