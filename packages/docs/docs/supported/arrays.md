@@ -6,6 +6,7 @@ sidebar_label: Arrays and collections
 # Arrays and collections
 
 This page lists which array methods, `Map` and `Set` operations and lookup tables a checked function can use.
+In a top-level TypeScript function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Refined element types and JSDoc declarations do not enable this mode.
 
 | Feature                                                                            | Status      | Notes                                                                                                                                                                 |
 | ---------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

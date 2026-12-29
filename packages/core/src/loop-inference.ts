@@ -58,9 +58,11 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
   const sort = scope.get(left.name);
   if (sort !== 'number' && sort !== 'bigint') return;
   const text =
-    right.kind === 'string' && right.method === 'length' && right.args[0]?.kind === 'var'
-      ? right.args[0].name
-      : undefined;
+    right.kind === 'field' && right.field === 'length' && right.object.kind === 'var'
+      ? right.object.name
+      : right.kind === 'string' && right.method === 'length' && right.args[0]?.kind === 'var'
+        ? right.args[0].name
+        : undefined;
   if (right.kind !== 'length' && right.kind !== 'var' && right.kind !== 'literal' && !text) return;
   const bound =
     right.kind === 'literal'
