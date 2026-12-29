@@ -20,9 +20,10 @@ import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
-import { bindingsOf, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
+import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 
@@ -191,8 +192,88 @@ export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants
 const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, constants: Constants) =>
   ts.isIdentifier(d.name) && d.initializer ? writtenRegex(d.initializer, checker, constants) : undefined;
 
+/** Methods of a string whose result is a string. */
+const textMethods = new Set(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+    ' ',
+  ),
+);
+
+/** Whether a function has a contract of its own, so that every caller has to pass values of the declared types. */
+const hasContract = (fn: ts.Node, checker: ts.TypeChecker) =>
+  ts.isFunctionLike(fn) &&
+  (ts.getJSDocTags(fn).some(({ tagName }) => contractTag.test('@' + tagName.text)) ||
+    ('body' in fn &&
+      !!fn.body &&
+      ts.isBlock(fn.body) &&
+      fn.body.statements.some(
+        (line) =>
+          ts.isExpressionStatement(line) && ts.isCallExpression(line.expression) && !!marker(checker, line.expression),
+      )));
+
+/** Whether the code shows that a value is a string. Its type is no proof, since a value of type `any` has every type. */
+function isText(given: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): boolean {
+  const recurse = (node: ts.Expression) => isText(node, checker, seen);
+  const node = unwrap(given);
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) return true;
+  if (ts.isConditionalExpression(node)) return recurse(node.whenTrue) && recurse(node.whenFalse);
+  // A sum is never an object. A number has none of the methods.
+  if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  if (ts.isCallExpression(node))
+    return (
+      ts.isPropertyAccessExpression(node.expression) &&
+      textMethods.has(node.expression.name.text) &&
+      recurse(node.expression.expression)
+    );
+  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  const d = name?.parent;
+  if (!name || !d || !(ts.isParameter(d) || ts.isVariableDeclaration(d)) || d.name !== name) return false;
+  // Its other values are strings, if this one is.
+  if (seen.has(d)) return true;
+  seen.add(d);
+  const type = ts.isParameter(d) ? (d.type ?? ts.getJSDocType(d)) : undefined;
+  if (
+    ts.isParameter(d) ? type?.kind !== ts.SyntaxKind.StringKeyword || !hasContract(d.parent, checker) : !d.initializer
+  )
+    return false;
+  return (
+    (!d.initializer || recurse(d.initializer)) &&
+    namesOf(name.getSourceFile())
+      .get(name.text)!
+      .filter((use) => use !== name && assigned(use) && bindingsOf(use).includes(name))
+      .every(
+        ({ parent }) =>
+          ts.isBinaryExpression(parent) &&
+          (parent.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken ||
+            (parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && recurse(parent.right))),
+      )
+  );
+}
+
 // Each of them leaves lastIndex alone, or sets it to 0 for the g flag, which `test` does not take.
 const readers = new Set(['replace', 'replaceAll', 'split', 'search', 'match']);
+
+const patternChanges = new WeakMap<ts.SourceFile, boolean>();
+/**
+ * Whether a file has a name that lets an object change what a regular expression matches. The type of `s` in
+ * `s.search(re)` can hide such an object. A new `test` or `exec` is found by its name, whatever object gets it.
+ */
+function changesPatterns(file: ts.SourceFile) {
+  const known = patternChanges.get(file);
+  if (known !== undefined) return known;
+  const found = contains(file, (node) => {
+    if (ts.isPropertyAccessExpression(node))
+      return ts.isIdentifier(node.expression) && node.expression.text === 'Symbol' && readers.has(node.name.text);
+    // As in `Object.defineProperty(re, 'flags', ...)`.
+    if (ts.isStringLiteralLike(node) && node.text === 'flags') return true;
+    return (
+      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+      ['compile', 'setPrototypeOf', '__proto__', 'defineProperties'].includes(node.text)
+    );
+  });
+  patternChanges.set(file, found);
+  return found;
+}
 
 /**
  * Why a regular expression can be another one, or match in another way, than its literal says. `running` has the files
@@ -219,9 +300,6 @@ function regexProblem(
       : checker.getSymbolAtLocation(node);
     return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
   };
-  // The type of `s` in `s.search(re)` can hide another object, whose method gets the regular expression.
-  const namesCompile = (other: ts.SourceFile) =>
-    contains(other, (node) => (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'compile');
   // A call of any other function could change the object.
   const reads = (node: ts.Node) => {
     let use = node;
@@ -239,23 +317,25 @@ function regexProblem(
       ts.isPropertyAccessExpression(parent.expression) &&
       readers.has(parent.expression.name.text) &&
       !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike) &&
-      !(frozen && running.some(namesCompile))
+      (isText(parent.expression.expression, checker) || !running.some(changesPatterns))
     );
   };
   const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s)`;
   const inStrings = `s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text})`;
+  const needsText =
+    'If a file of the project can change a pattern, as with the name compile, setPrototypeOf or Symbol.replace, the code has to show that s is a string, as for a string parameter of a function with a contract';
   // Another script can use the names of a script.
   const open = !isModule(file, checker) || contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval');
   if (frozen && isConst && !open && running.includes(file)) {
     const use = otherUse(d, checker, running, reads);
     if (!use) return;
     const { line } = use.getSourceFile().getLineAndCharacterOfPosition(use.getStart());
-    return `${name.text} is a regular expression that other code could change. See ${use.parent.getText().split('\n')[0]} in line ${line + 1} of ${basename(use.getSourceFile().fileName)}. Object.freeze does not protect it from compile, so the files of the project can only use it in ${direct} and, if none of them has the name compile, in ${inStrings}`;
+    return `${name.text} is a regular expression that other code could change. See ${use.parent.getText().split('\n')[0]} in line ${line + 1} of ${basename(use.getSourceFile().fileName)}. Object.freeze does not protect it from compile, so the files of the project can only use it in ${direct} and in ${inStrings}. ${needsText}`;
   }
   return (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) !== 0 ||
     open ||
     contains(file, (node) => ts.isIdentifier(node) && means(node) && !reads(node))
-    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${direct}, ${inStrings}, and cannot be exported, unless it is a const with Object.freeze(...) around the value`
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${direct}, ${inStrings}, and cannot be exported, unless it is a const with Object.freeze(...) around the value. ${needsText}`
     : undefined;
 }
 
