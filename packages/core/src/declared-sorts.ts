@@ -446,6 +446,19 @@ export function refuseFalsy(
     );
 }
 
+/**
+ * Whether TypeScript accepts a value such as '' or 0 for an object type, as for `{ length: number }`. A type without
+ * required fields gets one by way of `{}`.
+ */
+export function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
+  const object = checker.getNonNullableType(type);
+  const values = [checker.getStringType(), checker.getNumberType(), checker.getBigIntType(), checker.getFalseType()];
+  return (
+    object.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional) ||
+    values.some((value) => checker.isTypeAssignableTo(value, object))
+  );
+}
+
 export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 

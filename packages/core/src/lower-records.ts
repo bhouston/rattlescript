@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { allKinds, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
+import { allKinds, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
   collectionParts,
@@ -398,19 +398,6 @@ function asked(lowering: Lowering, node: ts.Expression, scope: Scope): 'missing'
   return tests ? 'true' : undefined;
 }
 
-/**
- * Whether TypeScript accepts a value such as '' or 0 for an object type, as for `{ length: number }`. A type without
- * required fields gets one by way of `{}`.
- */
-function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
-  const object = checker.getNonNullableType(type);
-  const values = [checker.getStringType(), checker.getNumberType(), checker.getBigIntType(), checker.getFalseType()];
-  return (
-    object.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional) ||
-    values.some((value) => checker.isTypeAssignableTo(value, object))
-  );
-}
-
 /** The input that says whether there is an object. The object around it has to be there. */
 const stateOf = (lowering: Lowering, { name, state, index, when }: RecordPath, loc: Location) =>
   state
@@ -494,7 +481,7 @@ export function objectAnd(lowering: Lowering, node: ts.Expression, scope: Scope,
 function presence(lowering: Lowering, node: ts.Expression, path: RecordPath, scope: Scope): Typed | undefined {
   const test = asked(lowering, node, scope);
   const { name, nil, optional } = path;
-  if (!(nil ?? optional) || !test) return;
+  if (!test) return;
   let id = node;
   while (ts.isParenthesizedExpression(id) || ts.isNonNullExpression(id)) id = id.expression;
   const { checker } = lowering;
@@ -507,6 +494,7 @@ function presence(lowering: Lowering, node: ts.Expression, path: RecordPath, sco
       node,
       `TypeScript accepts values such as '' and 0 for the type of ${name}, which are false here. Compare it with null or undefined instead`,
     );
+  if (!(nil ?? optional)) return;
   const loc = location(node);
   const value = (at: RecordPath): Typed => {
     const { sort, expr } = whether(lowering, at, node);
