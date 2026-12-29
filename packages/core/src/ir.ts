@@ -490,7 +490,7 @@ export type ArrayMethod =
 export type Stmt = {
   loc: Location;
   /** A name identifies the call in an abstract counterexample if the model lets it throw. */
-  calls?: boolean | string;
+  calls?: boolean | { dateSetter: string; literalArguments: boolean };
   /**
    * The check of a default. No caller that leaves the argument out gives a value that a requirement could restrict, so
    * the check assumes only the requirements up to `after`, or none of them.
