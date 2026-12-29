@@ -66,6 +66,18 @@ test.each<[string, wrong: string, right: string, change: (a: Account) => void, .
     (a) => a.n++,
   ],
   [
+    'a competing write during a compound assignment',
+    method('this.n = 2n; this.n += await this.load(1n); return this.n === 4n;'),
+    method('this.n = 2n; this.n += await this.load(1n); return this.n === 3n;'),
+    (a) => a.n++,
+  ],
+  [
+    'a write to another field during a compound assignment',
+    method('this.child.v = 1n; this.n *= await this.load(2n); return this.child.v === 1n;'),
+    method('const n = this.n; this.n *= await this.load(2n); return this.n === n * 2n;'),
+    (a) => a.child.v++,
+  ],
+  [
     'what the method wrote',
     method('this.n = 1n; await null; return this.n === 1n;'),
     method('await null; this.n = 1n; return this.n === 1n;'),
@@ -274,7 +286,6 @@ export class Box {
 const name = 'Give the value a name first';
 const own = 'gives a promise. Read its value with await';
 test.each([
-  ['a compound write', '/** @ensures true */ async f(): Promise<void> { this.n += await this.load(1n); }', name],
   [
     'a write to a nested field',
     '/** @ensures true */ async f(): Promise<void> { this.child.v = await this.load(1n); }',
