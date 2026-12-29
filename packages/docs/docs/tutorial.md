@@ -211,16 +211,16 @@ jobs:
 
 Keep the tests. They run the code you ship, and VerifyScript checks a [model of it](verification.md#what-you-still-have-to-trust).
 
-The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.18](https://github.com/bhouston/verifyscript/releases/tag/v0.0.18).
+The repository also has an action that installs the CLI for you. This example pins the action to the first VerifyScript commit and the CLI to 0.0.1.
 
 ```yaml
 - uses: actions/setup-node@v6
   with:
     node-version: 22
-- uses: bhouston/verifyscript@v0.0.18
+- uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
   id: verify
   with:
-    version: '0.0.18'
+    version: '0.0.1'
     files: src/pages.js src/prices.js
     args: --isolated
     minimum-coverage: 80

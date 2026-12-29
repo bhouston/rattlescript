@@ -2,7 +2,7 @@
 
 The badge shows the percentage from the last successful default branch verification published by this workflow. A failed check leaves the previous badge in place. Click the badge to see the latest runs.
 
-Save this as `.github/workflows/verify.yml`. The example uses [v0.0.18](https://github.com/bhouston/verifyscript/releases/tag/v0.0.18) for both actions and the CLI. Update all three together. Change `main` if your default branch has another name.
+Save this as `.github/workflows/verify.yml`. The example pins both actions to the first VerifyScript commit and the CLI to 0.0.1. Update all three together. Change `main` if your default branch has another name.
 
 ```yaml
 name: Verify
@@ -31,10 +31,10 @@ jobs:
         with:
           node-version: 22
       # Install project dependencies here if needed for type resolution.
-      - uses: bhouston/verifyscript@v0.0.18
+      - uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
         id: check
         with:
-          version: '0.0.18'
+          version: '0.0.1'
           minimum-coverage: 0
 
   badge:
@@ -44,7 +44,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: bhouston/verifyscript/badge@v0.0.18
+      - uses: bhouston/verifyscript/badge@8070c897436387b8fdd6a9b997508828d232bf3d
         with:
           coverage: ${{ needs.verify.outputs.coverage }}
 ```

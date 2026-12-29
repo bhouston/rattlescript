@@ -85,16 +85,16 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [VerifyScript GitHub Action](https://github.com/bhouston/verifyscript/blob/main/action.yml). Keep the action and npm CLI on the same [release](https://github.com/bhouston/verifyscript/releases).
 
 ```yaml
-- uses: bhouston/verifyscript@v0.0.18
+- uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
   id: verify
   with:
-    version: '0.0.18'
+    version: '0.0.1'
     minimum-coverage: 0
 ```
 
 Omit `files` to check the current project. For a monorepo, use `args: --project packages/core` with the actual package path. Report the scope alongside `verified`, `trusted`, `checked` and `coverage`. The minimum is a percentage and defaults to zero. Verification errors still fail CI. Preserve existing thresholds and tests.
 
-See the [CI tutorial](https://verifyscript.org/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/verifyscript/blob/main/badge/README.md), pass the coverage output to `bhouston/verifyscript/badge@v0.0.18` in a separate job with write access only on default-branch pushes.
+See the [CI tutorial](https://verifyscript.org/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/verifyscript/blob/main/badge/README.md), pass the coverage output to `bhouston/verifyscript/badge@8070c897436387b8fdd6a9b997508828d232bf3d` in a separate job with write access only on default-branch pushes.
 
 ## More
 
