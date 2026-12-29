@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import { loadProject, verify } from '../packages/core/src/index.js';
+import { createVerificationSession, loadProject, verify } from '../packages/core/src/index.js';
 
 // Imports without a file extension. The file that TypeScript reads must be the only one that can run.
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-paths-'));
@@ -147,6 +147,17 @@ test('a map can disable a re-exported JavaScript file', async () => {
   expect(report.messages).toContain(
     "Ambiguous import. A bundler can replace './b.js' because browser in src/package.json maps './b.js'",
   );
+});
+
+test('a warm session sees an ancestor package map added after the first check', async () => {
+  const { dir } = await check({ 'src/a.ts': use('./b.js'), 'src/b.ts': id(1), 'src/package.json': '{}' });
+  const project = loadProject([join(dir, 'src/a.ts')]);
+  const session = createVerificationSession();
+  expect((await session.verify(project.files, project)).diagnostics).toEqual([]);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module', browser: { './src/b.js': false } }));
+  const report = await session.verify(project.files, project);
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics.some((d) => d.message.includes("maps './src/b.js'"))).toBe(true);
 });
 
 test('mapping a package or a different file leaves the import alone', async () => {

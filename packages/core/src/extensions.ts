@@ -153,23 +153,32 @@ export const assetExtension = new RegExp(
   'i',
 );
 
+// Many imports share the same ancestors. A new checker must see edits to their package maps.
+const packageMaps = new WeakMap<ts.TypeChecker, Map<string, ReturnType<typeof readMaps>>>();
+
+function readMaps(manifest: string) {
+  if (!ts.sys.fileExists(manifest)) return [];
+  const json = ts.parseConfigFileTextToJson(manifest, ts.sys.readFile(manifest) ?? '').config;
+  return ['browser', 'react-native', 'alias'].flatMap((field) => {
+    const map = json?.[field];
+    return map && typeof map === 'object' ? Object.keys(map).map((key) => ({ field, key })) : [];
+  });
+}
+
 /** The package map that can replace a file or its compiled output when a bundler loads it. */
-export function mapped(path: string): string | undefined {
+export function mapped(path: string, checker?: ts.TypeChecker): string | undefined {
+  let cache = checker && packageMaps.get(checker);
+  if (checker && !cache) packageMaps.set(checker, (cache = new Map()));
   // A nearer package.json can set only options, so check every parent folder.
   for (let dir = dirname(path); ; dir = dirname(dir)) {
     const manifest = resolve(dir, 'package.json');
-    if (ts.sys.fileExists(manifest)) {
-      const json = ts.parseConfigFileTextToJson(manifest, ts.sys.readFile(manifest) ?? '').config;
-      for (const field of ['browser', 'react-native', 'alias']) {
-        const map = json?.[field];
-        if (!map || typeof map !== 'object') continue;
-        for (const key of Object.keys(map)) {
-          // A bare key such as "fs" names a package. Keep treating any matching asset name as possible code.
-          if (implementationFile(path) && !relativePath(key)) continue;
-          const file = resolve(dir, key);
-          if (file === path || compilesTo(path, file)) return `${field} in ${manifest} maps '${key}'`;
-        }
-      }
+    const entries = cache?.get(manifest) ?? readMaps(manifest);
+    cache?.set(manifest, entries);
+    for (const { field, key } of entries) {
+      // A bare key such as "fs" names a package. Keep treating any matching asset name as possible code.
+      if (implementationFile(path) && !relativePath(key)) continue;
+      const file = resolve(dir, key);
+      if (file === path || compilesTo(path, file)) return `${field} in ${manifest} maps '${key}'`;
     }
     if (dir === dirname(dir)) return;
   }
@@ -186,7 +195,8 @@ export function assetFile(from: string, name: string): string | undefined {
   const exists = (file: string) => ts.sys.fileExists(file);
   const scripts = [...sourceCandidates(path), path + '.es6', path + '.es'];
   const real = ts.sys.realpath?.(path) ?? path;
-  if (!exists(path) || !assetExtension.test(real) || scripts.some(exists) || [path, real].some(mapped)) return;
+  if (!exists(path) || !assetExtension.test(real) || scripts.some(exists) || [path, real].some((file) => mapped(file)))
+    return;
   return path;
 }
 
