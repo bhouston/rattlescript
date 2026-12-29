@@ -4674,14 +4674,14 @@ class Execution {
   }
 
   /**
-   * Change `env` as a call can that runs a method or one of its overrides: the fields that the contract lets them write
+   * Change `env` as a call can that uses a trusted method or override contract: the fields that the contract lets them write
    * get an unknown value. Each keeps the invariants of every object, if they hold where it starts.
    */
-  private anyOverride(fn: Fn, env: Env, path: Bool, loc: Location) {
+  private applyMethodEffects(fn: Fn, env: Env, path: Bool, loc: Location) {
     const name = declaredName(fn.name);
+    const reason = fn.trusted ? 'which has @trusted' : 'which a subclass overrides';
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
-    if (this.unfinished.length)
-      throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    if (this.unfinished.length) throw new Unsupported(loc, `A constructor cannot call ${name}, ${reason}`);
     // ponytail: at the start of an iteration nothing would say which invariants an object of an earlier one has.
     if (fn.someObject && this.loops && this.others.size)
       throw new Unsupported(
@@ -4693,7 +4693,7 @@ class Execution {
       if (sort === 'object')
         this.refuse(
           this.heap!.isGlobal(env.get(param) as ObjectTerm),
-          `Cannot pass a @scratch or @fixed object to ${name}, which a subclass overrides`,
+          `Cannot pass a @scratch or @fixed object to ${name}, ${reason}`,
           loc,
           path,
         );
@@ -4719,7 +4719,7 @@ class Execution {
   /** Other code runs. It finds every object as a caller of a method would, and leaves them so, with any other values. */
   private yields(env: Env, path: Bool, loc: Location) {
     if (this.unfinished.length) throw new Unsupported(loc, 'A constructor cannot call an async method');
-    // ponytail: as in `anyOverride`. Other code can make an object at each `await`.
+    // ponytail: as in `applyMethodEffects`. Other code can make an object at each `await`.
     if (this.heap!.foreign && this.loops && this.others.size)
       throw new Unsupported(
         loc,
@@ -4749,7 +4749,7 @@ class Execution {
     if (!facts.length) return;
     this.queries.push({
       loc,
-      message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+      message: 'No result can satisfy the contract of ' + declaredName(fn.name) + ' for this call',
       formula: this.ctx.And(path, ...facts),
       expectSat: true,
       library: path,
@@ -4859,8 +4859,10 @@ class Execution {
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
+    // An expanded trusted method has the same field effects as a call through an override contract.
+    const methodContract = fn.relies ?? (fn.expanded && fn.trusted);
     const summary =
-      call && (!!fn.relies || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
+      call && (methodContract || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -4899,7 +4901,7 @@ class Execution {
     // only after the precondition and termination obligations above.
     if (previous || summary) {
       const outer = this.before;
-      const given = fn.relies && this.anyOverride(fn, env, path, loc);
+      const given = methodContract ? this.applyMethodEffects(fn, env, path, loc) : undefined;
       // The first proof that a call to any override relies on is the one of the method itself.
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);

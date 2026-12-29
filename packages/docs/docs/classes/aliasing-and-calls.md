@@ -44,6 +44,8 @@ class Point {
 
 VerifyScript expands the body of `subtract`, even though it has no contract, and checks its preconditions against the state at each call. The caller does not assume the postconditions of the called method. They are checked separately when its file is an input.
 
+For a [trusted method](../contracts.md#trust-a-function-of-your-own), the caller uses the declared postconditions and field permissions. A trusted method without `@writes` promises to change nothing visible to the caller.
+
 A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To replay such a failure, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class.
 
 **Limits.**

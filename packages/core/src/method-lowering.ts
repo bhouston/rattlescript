@@ -1192,6 +1192,27 @@ function lowerWith(
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
     const waits = isAsync(method);
+    const trusted = ts.isMethodDeclaration(method) && !!trustedBody(method);
+    if (trusted) {
+      if (
+        !isMethod ||
+        waits ||
+        part ||
+        base ||
+        file !== source ||
+        method.asteriskToken ||
+        method.parameters.some((p) => p.initializer ?? p.questionToken ?? p.dotDotDotToken) ||
+        ts.getJSDocTags(method).some(notificationTag)
+      )
+        fail(
+          method,
+          'Expected a synchronous @trusted instance method in this file without overrides or optional parameters',
+        );
+      if (!method.type && !ts.getJSDocReturnType(method))
+        fail(method, 'A @trusted method needs a declared result type');
+      if (!ts.getJSDocTags(method).some((t) => ['requires', 'ensures'].includes(t.tagName.text)))
+        fail(method, 'A @trusted method needs a contract');
+    }
     if (waits) {
       checkAsync(declaration, checker, false, (param) => {
         const originalParam = method.parameters[declaration.parameters.indexOf(param)]!;
@@ -1238,7 +1259,7 @@ function lowerWith(
     const scalarArrays: Param[] = [];
     // A reset changes the field binding, not the array at entry. Keep the latter for preconditions and old(...).
     const rebound = new Map<string, string>();
-    const uses = isMethod && !constructs && !expanded && !part && !code ? ownFields(declaration) : [];
+    const uses = isMethod && !constructs && !expanded && !trusted && !part && !code ? ownFields(declaration) : [];
     const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
@@ -1521,6 +1542,7 @@ function lowerWith(
       invariants,
       globals,
       ...(expanded && { expanded }),
+      ...(trusted && { trusted }),
       ...(constructs && { constructs }),
       ...(result?.nullable && { nullable: true }),
       ...(part &&
@@ -1528,6 +1550,19 @@ function lowerWith(
           relies: [proofKey(method), ...part.overrides.map((override) => proofKey(override, method))],
         }),
     };
+    if (
+      trusted &&
+      (hasArrays ||
+        fields ||
+        elements ||
+        fn.functions ||
+        records.length ||
+        fn.sort === 'object' ||
+        params.slice(1).some((p) => p.sort === 'object') ||
+        missing ||
+        layout)
+    )
+      fail(method, 'A @trusted method can take only scalar arguments and return a scalar or void');
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part };
     lowered.push(entry);
     accessed.set(fn, accesses);
@@ -1776,20 +1811,26 @@ function lowerWith(
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
 
-    /** What a call can rely on if it can run an override: only the fields in `@writes` change. */
-    function anyOverride(): Stmt[] {
+    /** For an override or a trusted method, only the fields in `@writes` change. */
+    function contractEffects(): Stmt[] {
       const unsupported = (what: string) =>
-        fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
+        fail(
+          method,
+          `${what} in the contract of ${labelOf(method)}${trusted ? ' with @trusted' : ', which a subclass overrides'}`,
+        );
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
       if (arrayResult || missing) unsupported('This result type is unsupported');
       const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
       for (const path of lists.reads ?? []) {
+        // A read permission can name an opaque native field. No value is loaded for it.
+        if (trusted && !path.startsWith('this.')) fail(method, 'Expected a receiver field in @reads');
         const [root, ...keys] = path.split('.');
         accesses.push({ root: [root, ...keys.slice(0, -1)].join('.'), key: keys.at(-1)!, kind: 'read' });
       }
       const changes = (lists.writes ?? []).flatMap((path, i): Stmt[] => {
+        if (trusted && !/^this\.\w+$/.test(path)) fail(method, 'Expected a direct receiver field in @writes');
         const { object, key, declared } = named(path, 'writes');
         if (declared.sort === 'object') unsupported(`${path} is no number, string or boolean, so it is unsupported`);
         const { loc } = object.expr;
@@ -3472,12 +3513,14 @@ function lowerWith(
         initializers: (lowering: Lowering) =>
           hasBase(declaration.parent as ts.ClassDeclaration) ? [] : initializers(lowering),
       }),
-      ...(part && { instead: () => ('runs' in part ? runOverride(part.runs) : anyOverride()) }),
+      ...((part ?? trusted) && {
+        instead: () => (part && 'runs' in part ? runOverride(part.runs) : contractEffects()),
+      }),
     };
     if (part && ts.getJSDocTags(method).some(notificationTag))
       fail(method, `The contract of ${labelOf(method)}, which a subclass overrides, cannot name a notification`);
     const constants = moduleConstants(declaration.getSourceFile(), checker);
-    refuseFeatures(declaration, checker);
+    if (!trusted) refuseFeatures(declaration, checker);
     const locals = { ...noNumbers(), floats: numbers.floats, whole: numbers.whole, folds: numbers.folds };
     const linked = new Set<string>();
     for (const [node, stored] of storedArrays) {
@@ -3534,6 +3577,13 @@ function lowerWith(
       fn.body.unshift({ kind: 'let', name: current, expr: { kind: 'array', name, loc: fn.loc }, loc: fn.loc });
     for (const [local, id] of locals.names) numbers.names.set(local, id);
     const slots = ts.getJSDocTags(method).filter(({ tagName }) => tagName.text === 'preserves');
+    if (
+      trusted &&
+      slots.some(({ comment }) =>
+        permittedPaths(String(comment)).some((path) => permissionOf(method, 'writes')?.includes(path)),
+      )
+    )
+      fail(method, 'A @trusted method cannot both write and preserve the same field');
     if (slots.length) fn.preserves = slots.flatMap(({ comment }) => permittedPaths(String(comment)).map(preserved));
     if (constructs) fn.body.push({ kind: 'return', expr: self.expr, loc: location(declaration) });
     // The end of a method returns undefined.
@@ -3611,14 +3661,20 @@ function lowerWith(
   for (const { method, fn, part } of lowered)
     if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
   // The replacement can throw after it has changed the field.
+  if (
+    lowered.some(({ fn }) => fn.trusted && fn.expanded) &&
+    lowered.some(({ copy, fn }) => !fn.trusted && some(copy.body!, ts.isTryStatement))
+  )
+    fail(root, 'A call to a @trusted method that may throw is unsupported with try');
   if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
     fail(notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
-  for (const { copy, part } of lowered) {
+  for (const { copy, part, fn } of lowered) {
     // Only the contract of such a method was lowered.
-    const read = part
-      ? copy.body!.statements.filter((node) => /^\w*(?:requires|ensures)\(/.test(node.getText()))
-      : [copy];
+    const read =
+      part || fn.trusted
+        ? copy.body!.statements.filter((node) => /^\w*(?:requires|ensures)\(/.test(node.getText()))
+        : [copy];
     for (const node of read) standardCalls(node, written, own);
   }
   const used = accessed.get(checked)!;

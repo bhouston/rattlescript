@@ -759,6 +759,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     files,
     others,
     native,
+    generatedClasses: classes?.generated,
     approved: packs.approved,
     /** Bundled packs that this run may not use. */
     unapproved: packs.bundled.filter((path) => !packs.trusted(path)),

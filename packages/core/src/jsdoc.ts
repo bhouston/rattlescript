@@ -172,8 +172,11 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
 function trustedProblems(source: ts.SourceFile, reject: (offset: number, message: string) => void) {
   const { text } = source;
   const attached = new Set<number>();
-  for (const node of source.statements) {
-    const fn = ts.isFunctionDeclaration(node) ? node : constArrow(node)?.fn;
+  const candidates = source.statements.flatMap((s): (ts.Statement | ts.MethodDeclaration)[] =>
+    ts.isClassDeclaration(s) && s.name ? s.members.filter(ts.isMethodDeclaration) : [s],
+  );
+  for (const node of candidates) {
+    const fn = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) ? node : constArrow(node)?.fn;
     if (!fn || !trustedBody(node)) continue;
     const tags = ts.getJSDocTags(node);
     const own = tags.filter(({ tagName }) => tagName.text === 'trusted').map((tag) => tag.getStart());
@@ -213,7 +216,7 @@ function trustedProblems(source: ts.SourceFile, reject: (offset: number, message
   })(source);
 }
 const trustedElsewhere =
-  '@trusted is supported only in the last JSDoc comment before a top-level function with a body or a const with an arrow function, in a TypeScript or JavaScript file';
+  '@trusted is supported only in the last JSDoc comment before a top-level function or method with a body, or a const with an arrow function, in a TypeScript or JavaScript file';
 
 const predicate = ts.SyntaxKind.TypePredicate;
 /** Insert the clauses of each contract as calls at the start of the body, and map positions back. */

@@ -1869,7 +1869,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const clause = generated(call);
         if (methods && !clause) fail(call, 'Write the contract of a method as JSDoc tags');
         // A call of the method runs its body, so nothing relies on its guarantees.
-        if (fn.expanded && !fn.relies && kind !== 'requires') continue;
+        if (fn.expanded && !fn.relies && !fn.trusted && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         if (kind === 'requires') clauses.push([fn.requires.length, call.arguments[0]!]);
         const arg = call.arguments[0]!;

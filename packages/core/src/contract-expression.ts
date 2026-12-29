@@ -470,12 +470,12 @@ export function contractEdits(input: string | ClauseSyntax, base = 0, declaresIm
 }
 
 /**
- * The body of a top-level function with `@trusted`. Its contract is assumed, so no check reads the code. TypeScript still
+ * The body of a function or method with `@trusted`. Its contract is assumed, so no check reads the code. TypeScript still
  * checks its types.
  */
 export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
   const fn = ts.isVariableStatement(node) ? node.declarationList.declarations[0]?.initializer : node;
-  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn))) return;
+  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn))) return;
   return ts.getJSDocTags(node).some(({ tagName }) => tagName.text === 'trusted') ? fn.body : undefined;
 }
 
