@@ -459,11 +459,26 @@ function rewriteProgram(
     parsed.bind(source);
     return source;
   };
+  // An isolated projection has only ES declarations. Give it just the
+  // logging methods, without introducing the rest of the DOM globals.
+  const consoleLib = resolve(libraryFolder, 'lib.verifyscript.console.d.ts');
+  if (projected) {
+    const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
+    libraryFiles.set(
+      consoleLib,
+      ts.createSourceFile(
+        consoleLib,
+        'declare var console: { ' + methods.join(' ') + ' };',
+        ts.ScriptTarget.ES2022,
+        true,
+      ),
+    );
+  }
   const load = (others: string[], known?: ts.Program) =>
     ts.createProgram(
       // checkTypes reports a missing file.
-      [...inputs.files, ...definitions, ...(projected ? [] : [...others, ...inputs.ambient])].filter((path) =>
-        host.fileExists(path),
+      [...inputs.files, ...definitions, ...(projected ? [consoleLib] : [...others, ...inputs.ambient])].filter(
+        (path) => path === consoleLib || host.fileExists(path),
       ),
       options,
       known

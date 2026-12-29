@@ -106,7 +106,7 @@ import {
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
-import { namesOf } from './scopes.js';
+import { isGlobal, namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead, type Lookup } from './lower-collections.js';
 import {
   bindRecord,
@@ -249,7 +249,7 @@ import {
   statements,
 } from './ir.js';
 import type { CallbackContract, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
-import { libraryTypes, platformFile, type Libraries } from './library.js';
+import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -1230,6 +1230,53 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         fail(call, 'Use a lemma in a comment before a statement, as in /** @lemma name(a, b) */, so that no call runs');
       const { expr } = lowering.expression(use, scope, contract, { lemma: true });
       return [{ kind: 'lemma', expr, loc }];
+    }
+    const access = call.expression;
+    if (
+      ts.isPropertyAccessExpression(access) &&
+      ts.isIdentifier(access.expression) &&
+      access.expression.text === 'console'
+    ) {
+      const method = access.name.text;
+      // The separate method checker reads the original file without the projection's globals.
+      const implicit =
+        lowering.policy.method && !checker.getSymbolAtLocation(access.expression) && isGlobal(access.expression);
+      if (
+        (!implicit && !platformGlobal(access.expression, checker)) ||
+        ts.isOptionalChain(call) ||
+        !['log', 'info', 'warn', 'error', 'debug'].includes(method) ||
+        lowering.fn.lemma ||
+        lowering.fn.spec
+      )
+        fail(call, 'Use a direct call of the global console.log, info, warn, error or debug in executable code');
+      // Formatting an object can invoke user code. Evaluate every scalar argument,
+      // even though no contract can observe the text that the host writes.
+      const values = call.arguments.map((arg) => {
+        const value = lowering.expression(arg, scope, executable);
+        if (!['string', 'number', 'float64', 'float32', 'boolean', 'bigint', 'null', 'undefined'].includes(value.sort))
+          fail(arg, 'Pass a primitive value to console.' + method + '. Printing an object can run user code');
+        return value;
+      });
+      const name = 'console.' + method;
+      return [
+        {
+          kind: 'external',
+          receiver: 'console',
+          loc,
+          args: values.map((v) => v.expr),
+          spec: {
+            name,
+            params: values.map(({ sort }, i) => ({ name: 'arg' + i, sort })),
+            fields: new Set(),
+            float64: lowering.float64,
+            sort: 'void',
+            requires: [],
+            ensures: [],
+            throws: true,
+            declaration: { ...loc, name, declaration: name + ' writes output without changing program values' },
+          },
+        },
+      ];
     }
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;

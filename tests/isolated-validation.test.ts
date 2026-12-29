@@ -184,3 +184,50 @@ test('copies constants used only by parameter defaults', async () => {
     message: expect.stringContaining("Cannot find name 'UNKNOWN'"),
   });
 });
+
+test('checks primitive output in isolated functions and methods', async () => {
+  const source = `/**
+ * @ensures result === (n > 0)
+ * @param {number} n
+ * @returns {boolean}
+ */
+export function positive(n) {
+  if (!(n > 0)) console.warn('not positive', n);
+  return n > 0;
+}
+export class Player {
+  constructor() {
+    /** @type {boolean} */
+    this.playing = false;
+  }
+  /** @ensures this.playing === true */
+  play() {
+    if (this.playing) console.warn('already playing');
+    this.playing = true;
+  }
+}`;
+  expect(await check(source, true)).toEqual({ verified: ['positive', 'Player.play'] });
+});
+
+test.each([
+  ["console.warn('test'); return false;", 'Postcondition failed'],
+  ['console.warn(n / 0n); return true;', 'Division by zero'],
+  ['console.error({ get value() { return n; } }); return true;', ''],
+  ["console.table('text'); return true;", ''],
+  ['const console = { warn() { throw Error(); } }; console.warn(); return true;', ''],
+  ['console.warn = () => {}; console.warn(); return true;', ''],
+  ['try { console.log(n); } catch { return false; } return true;', 'Postcondition failed'],
+])('checks output arguments and effects in %s', async (body, problem) => {
+  const report = await check(`/** @param {bigint} n
+ * @returns {boolean}
+ * @ensures result */
+export function f(n) { ${body} }`);
+  expect(report).toMatchObject({ message: expect.stringContaining(problem) });
+});
+
+test('refuses a logger declared outside an isolated function', async () => {
+  const report = await check(`const console = { warn() { throw Error(); } };
+/** @ensures true */
+export function f() { console.warn(); return 1; }`);
+  expect(report).toHaveProperty('message');
+});
