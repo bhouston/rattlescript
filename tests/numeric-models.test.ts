@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-models-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -139,6 +140,94 @@ export function invalid(): string { return (1.25).toFixed(101); }`,
   );
   expect(report.verified).toHaveLength(cases.length);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'toFixed precision out of range']);
+});
+
+test('toFixed of an input that equals a constant has the last digit of Node', () =>
+  expectProofPair({
+    source: `/**
+ * @requires x === 1.25
+ * @ensures target: result === '1.3'
+ */
+export function subject(x: number): string { return x.toFixed(1); }`,
+    property: "result === '1.3'",
+    replacement: "result === '1.2'",
+    witness: { x: '1.25', $result: '"1.3"' },
+  }));
+
+test('formats of inputs restricted to constants match Node at rounding boundaries', async () => {
+  const values = [1.2499999999999998, 1.25, 1.2500000000000002, -1.25, 0, -0, 1e21, 5e-324];
+  const calls = ['toFixed', 'toExponential', 'toPrecision'] as const;
+  const text = (value: number) => (Object.is(value, -0) ? '-0' : String(value));
+  const claims = values.flatMap((value, i) =>
+    calls.map((call) => {
+      const [low, high] = call === 'toPrecision' ? [1, 2] : [0, 1];
+      return { value, name: `${call}${i}`, call, low, high, texts: [value[call](low), value[call](high)] };
+    }),
+  );
+  const source = (wrong: boolean) =>
+    claims
+      .map(
+        ({ value, name, call, low, high, texts: [first, second] }) => `/** @requires Object.is(x, ${text(value)})
+ * @ensures result === (short ? '${first}' : '${second}${wrong ? '0' : ''}') */
+export function ${name}(x: number, short: boolean): string { return x.${call}(short ? ${low} : ${high}); }`,
+      )
+      .join('\n');
+  const right = await check(source(false));
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toEqual(claims.map(({ name }) => name));
+  const wrong = await check(source(true));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => [d.message, d.counterexample?.short])).toEqual(
+    claims.map(() => ['Postcondition failed', 'false']),
+  );
+});
+
+test('formats find constants in guards, choices, contracts and other inputs', async () => {
+  const result = await check(`/** @ensures x !== 1.25 || result === '1.3' */
+export function claim(x: number): string { return x.toFixed(1); }
+/** @ensures result === '' || result === '1.3' */
+export function early(x: number): string { if (x !== 1.25) return ''; return x.toFixed(1); }
+/** @ensures result === (n === 1 ? '1.00' : n === 2 ? '2.00' : '') */
+export function cases(n: number): string {
+  switch (n) { case 1: return n.toFixed(2); case 2: return n.toFixed(2); default: return ''; }
+}
+/** @ensures result === (first ? '1.3' : 'NaN') */
+export function arms(first: boolean): string { const x = first ? 1.25 : NaN; return x.toFixed(1); }
+/** @requires x === y && y === 1.25 && (digits === 0 || digits === 1.9)
+ * @ensures result === (digits === 0 ? '1' : '1.3') */
+export function chain(x: number, y: number, digits: number): string { return x.toFixed(digits); }
+/** @requires s.length === 3
+ * @ensures result === '3.0' */
+export function integer(s: string): string { return s.length.toFixed(1); }
+/** @ensures result === x.toFixed(1) */
+export function consistent(x: number): string { return x === 1.25 ? x.toFixed(1) : x.toFixed(1); }`);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toEqual(['claim', 'early', 'cases', 'arms', 'chain', 'integer', 'consistent']);
+});
+
+test('a constant says nothing about a format of another value', async () => {
+  const result = await check(`/** @ensures result === '1.3' */
+export function free(x: number): string { return x.toFixed(1); }
+/** @requires x !== 1.25
+ * @ensures result === '1.3' */
+export function excluded(x: number): string { return x.toFixed(1); }
+/** @requires x === 1.25
+ * @ensures result === '1.3' */
+export function changed(x: number): string { const y = x + 1; return y.toFixed(1); }
+/** @requires x === 1.25 && (digits === 0 || digits === 1)
+ * @ensures result === '1.3' */
+export function digits(x: number, digits: number): string { return x.toFixed(digits); }
+/** @requires x === 1.25 */
+export function range(x: number, wide: boolean): string { return x.toFixed(wide ? 101 : 1); }`);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics.map((d) => [d.line, d.message])).toEqual([
+    [1, 'Postcondition failed'],
+    [4, 'Postcondition failed'],
+    [7, 'Postcondition failed'],
+    [10, 'Postcondition failed'],
+    [13, 'toFixed precision out of range'],
+  ]);
+  expect(result.diagnostics.at(-1)!.counterexample).toMatchObject({ x: '1.25', wide: 'true' });
 });
 
 test('toExponential and toPrecision check the digits in the order of JavaScript', async () => {
