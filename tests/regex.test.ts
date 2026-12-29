@@ -413,3 +413,16 @@ test.each(['/a/gi', String.raw`/a\/b[/]\d+/y`, '/(?:)/'])(
     expect((await check(code("result === 'wrong'"))).messages).toEqual(['Postcondition failed']);
   },
 );
+
+test('fresh RegExp tests start at zero and respect sticky matching', async () => {
+  const r = await check(`const R = '^[0-9]+$';
+ const flags = 'g';
+ /** @ensures result === /^[0-9]+$/.test(s) */
+ export function dig(s: string): boolean { return new RegExp(R, flags).test(s); }
+ /** @ensures !result */
+ export function sticky(): boolean { return new RegExp('a|b', 'y').test('xb'); }
+ /** @ensures result */
+ export function wrong(): boolean { return new RegExp('a', 'y').test('xa'); }`);
+  expect(r.messages).toEqual(['Postcondition failed']);
+  expect(r.verified.toSorted()).toEqual(['dig', 'sticky']);
+});

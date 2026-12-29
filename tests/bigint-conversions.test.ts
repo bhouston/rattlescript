@@ -176,7 +176,7 @@ test.each([
   ['bigint', 'x >>> 1n', 'TS2365'],
   ['bigint', 'x >> 1', 'TS2365'],
   ['number', 'x >> 1n', 'TS2365'],
-  ['bigint', 'x & 1n', 'A bigint supports only << and >> with a literal count'],
+  ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a literal count'],
   ['string | null', 'Number(x)', 'Number(string|null) is unsupported. Compare the value with null or undefined first'],
   ['string', 'BigInt(x)', 'BigInt(string) is unsupported'],
   ['boolean', 'Number(x)', 'Number(boolean) is unsupported. Write x ? 1 : 0'],
@@ -261,4 +261,11 @@ test('a generated test repeats the conversions of a failed postcondition', async
   const path = file(fn('f', 'int', ['requires x === 3', 'ensures Number(result >> 1n) === x'], 'return BigInt(x);'));
   const { tests } = await verifyWithTests([path], join(dir, 'generated.test.mjs'));
   expect(tests).toContain('assert.ok((Number((result >> 1n)) === 3));');
+});
+
+test('low bigint masks give a Euclidean residue', async () => {
+  expect(await messages('bigint', ['ensures result >= 0n && result <= 255n'], 'return x & 0xffn;')).toEqual([]);
+  expect(await messages('bigint', ['requires x === -2n', 'ensures result === 254n'], 'return x & 0xffn;')).toEqual([]);
+  expect(await messages('bigint', ['ensures result === 0n'], 'return x & 0n;')).toEqual([]);
+  expect(await messages('bigint', ['ensures result < 255n'], 'return x & 0xffn;')).toEqual(['Postcondition failed']);
 });

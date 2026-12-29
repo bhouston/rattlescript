@@ -285,6 +285,8 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 
 The `source` property keeps the pattern text and escapes without the delimiters or flags. Reading it leaves `lastIndex` unchanged. The value of `typeof slug` is `"object"`.
 
+A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+
 ### Search and match
 
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
