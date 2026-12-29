@@ -984,7 +984,7 @@ export function collectionSort(
 }
 
 /** The sort of the keys, or of the values if `i` is 1. */
-function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy): Sort {
+function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy, checked = false): Sort {
   if (!i) refuseNil(a, checker, 'Map and Set keys');
   else if (policy.method) refuseNil(a, checker, 'Map values in a method');
   const type = checker.getTypeFromTypeNode(a);
@@ -1002,7 +1002,7 @@ function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, poli
   }
   const sort = declared(base, scalarAnnotation(a), checker, policy);
   const range = numericAnnotationName(scalarAnnotation(a), checker);
-  if (range && numericRefinement(range, '', location(a), false))
+  if (!checked && range && numericRefinement(range, '', location(a), false))
     fail(
       a,
       `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
@@ -1024,6 +1024,25 @@ function collectionTypes(type: ts.TypeNode | undefined, checker: ts.TypeChecker,
   return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments : undefined;
 }
 
+// Only checked inputs can use these ranges. They become quantified requirements
+// over the entries, which every caller must prove, including callers with wider types.
+function entryRange(element: ts.TypeNode, checker: ts.TypeChecker) {
+  const range = numericAnnotationName(scalarAnnotation(element), checker);
+  return range && numericRefinement(range, '', location(element), false) ? range : undefined;
+}
+
+export function rangedSet(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
+  if (policy.method || (policy.floating && !policy.mixed)) return;
+  const element = collectionTypes(type, checker, 'Set')?.[0];
+  if (!element || !type!.getText().startsWith('ReadonlySet')) return;
+  const range = entryRange(element, checker);
+  if (!range) return;
+  return {
+    sort: arrayOf(collectionPart(element, 0, checker, policy, true) as Scalar),
+    refinement: range + '[]',
+  };
+}
+
 /** The array that stands for a parameter that is a Set. Without arrays it stays a collection. */
 export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): ArraySort | undefined {
   const element =
@@ -1043,14 +1062,25 @@ export function changedCollection(param: ts.ParameterDeclaration, checker: ts.Ty
 }
 
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */
-export function mapShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+export function mapShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  checked = false,
+): Shape | undefined {
   if (policy.method || (policy.floating && !policy.mixed)) return;
   const types = collectionTypes(type, checker, 'Map');
   if (types?.length !== 2) return;
+  const ranges = checked && type!.getText().startsWith('ReadonlyMap');
   return types.map((type, i) => {
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
     if (generic && isNullable(generic)) fail(type, nullableElements);
-    return { name: ['key', 'value'][i]!, sort: generic ?? collectionPart(type, i, checker, policy) };
+    const refinement = ranges && entryRange(type, checker);
+    return {
+      name: ['key', 'value'][i]!,
+      sort: generic ?? collectionPart(type, i, checker, policy, !!refinement),
+      ...(refinement && { refinement }),
+    };
   });
 }
 

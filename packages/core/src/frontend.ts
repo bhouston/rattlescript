@@ -227,6 +227,7 @@ import {
   scalarSort,
   changedCollection,
   mapShape,
+  rangedSet,
   setSort,
   type Policy,
 } from './declared-sorts.js';
@@ -2554,7 +2555,9 @@ export function lower(
           const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
           const array = missing ? presentType(type, checker) : type;
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
-          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
+          const checked = !external && !trusted && !callback && !proofOnly(node);
+          const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
+          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy, checked);
           const elements =
             library || shape
               ? undefined
@@ -2579,7 +2582,9 @@ export function lower(
             missing && !shape && !elements && !maybe
               ? list?.array
                 ? arraysOf(id, list.sort)[0]!.sort
-                : (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
+                : (rangedInput?.sort ??
+                  setSort(array, checker, general) ??
+                  arraySort(array, checker, general, 'parameter'))
               : undefined;
           const sort = nullable('boolean', nil) as Nullable;
           const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
@@ -2611,7 +2616,7 @@ export function lower(
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);
-            const annotated = optionalSort ?? parameterSort(param, checker, general, true);
+            const annotated = rangedInput?.sort ?? optionalSort ?? parameterSort(param, checker, general, true);
             if (omitted && !optionalSort && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
             // The domain of NormalizedFloat is stated in binary64.
             const integer =
@@ -2635,8 +2640,14 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(own))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            const set = setSort(array, checker, general);
-            params.push({ ...behind, name: id, sort: own, ...(set && { set: true as const }) });
+            const set = rangedInput?.sort ?? setSort(array, checker, general);
+            params.push({
+              ...behind,
+              name: id,
+              sort: own,
+              ...(rangedInput && { refinement: rangedInput.refinement }),
+              ...(set && { set: true as const }),
+            });
           }
         }
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
