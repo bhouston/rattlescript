@@ -2379,12 +2379,13 @@ function lowerWith(
                 ? fail(node, 'A call through super is unsupported in a getter')
                 : self
               : lowering.expression(callee.expression, scope, mode);
-      const cls = above ?? (receiver ? receiver.object?.type : { file, name });
+      const direct = above ?? (created && ts.isIdentifier(callee) ? created : undefined);
+      const cls = direct ? methods.forwardedConstructor(direct) : receiver ? receiver.object?.type : { file, name };
       if (!cls) return fail(node, 'Expected an object with a known class');
       const target = above
-        ? methods.creator(above, false)
+        ? methods.creator(cls, false)
         : created
-          ? methods.creator(created, !ts.isIdentifier(callee))
+          ? methods.creator(cls, !ts.isIdentifier(callee))
           : ts.isIdentifier(callee)
             ? methods.helper(cls)
             : methods.method(cls, callee.name.text, true, superUser(callee, method));
@@ -2891,7 +2892,7 @@ function lowerWith(
       const effect = node.expression;
       if (ts.isCallExpression(effect) && effect.expression.kind === ts.SyntaxKind.SuperKeyword) {
         if (!constructs) fail(node, 'Expected super(...) in a constructor');
-        const base = methods.resolve(baseClass(node));
+        const base = methods.resolve(methods.forwardedConstructor(baseClass(node)));
         // The fields of a class get their values when the constructor of its base class has returned.
         const made: Stmt[] = withoutConstructor(base, method.parent as ts.ClassDeclaration, effect)
           ? initializers(lowering, withContracts(sources, base).copy)
