@@ -524,6 +524,31 @@ export const recordShape = (
   reading?: Reading,
 ): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
 
+/** Inspect each instantiated arm of a generic union with explicit object members.
+ * Keep the source of type arguments so fieldType can reject hidden numeric refinements.
+ */
+export function genericUnionShapes(
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  around?: Reading,
+): Shape[] | undefined {
+  if (!ts.isTypeReferenceNode(type) || !type.typeArguments?.length) return;
+  const given = checker.getTypeFromTypeNode(type);
+  if (!given.isUnion()) return;
+  const alias = given.aliasSymbol?.declarations?.[0];
+  if (
+    !alias ||
+    !ts.isTypeAliasDeclaration(alias) ||
+    !alias.typeParameters ||
+    !ts.isUnionTypeNode(alias.type) ||
+    !alias.type.types.every(ts.isTypeLiteralNode)
+  )
+    return;
+  const shapes = given.types.map((t) => shapeOf(typeMembers(t, type, [type], checker), type, checker, policy, around));
+  return shapes.every((s): s is Shape => !!s) ? shapes : undefined;
+}
+
 function shapeOf(
   found: Members | undefined,
   type: ts.TypeNode,

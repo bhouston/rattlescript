@@ -148,7 +148,7 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
   if (type.isUnion() && type.types.every(object))
     fail(
       node,
-      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, of the elements of an array, as in xs: readonly Shape[], or of a field that is always there in one of these objects, as in { id: int; shape: Circle | Square }. A generic alias such as Option<bigint> is unsupported',
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, of the elements of an array, as in xs: readonly Shape[], or of a field that is always there in one of these objects, as in { id: int; shape: Circle | Square }. For a generic alias, write each member as an object literal type',
     );
 }
 

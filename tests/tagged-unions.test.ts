@@ -39,6 +39,25 @@ export function size(f: Frozen): number { return f.type === 'circle' ? f.r : 0; 
   expect((await check(shadow)).verified).toEqual([]);
 });
 
+test('generic tagged parameters take the instantiated field types', async () => {
+  const code = (claim: string) => `type Opt<T> = {kind: 'some'; value: T} | {kind: 'none'};
+/** @ensures ${claim} */
+export function value(x: Opt<bigint>): bigint { return x.kind === 'some' ? x.value : 0n; }`;
+  expect(await check(code("result === (x.kind === 'some' ? x.value : 0n)"))).toEqual({
+    verified: ['value'],
+    messages: [],
+  });
+  expect((await check(code('result === 0n'))).messages).toEqual(['Postcondition failed']);
+  const numeric = code('result <= 255').replaceAll('bigint', 'number').replace('0n', '0');
+  expect((await check(numeric)).messages).toEqual(['Postcondition failed']);
+  const getter = code('result === 0n').replace('value: T', 'get value(): T');
+  expect((await check(getter)).verified).toEqual([]);
+  const maybe = code('result === 0n')
+    .replace('Opt<bigint>', 'Opt<bigint | undefined>')
+    .replace('x.value :', '(x.value ?? 1n) :');
+  expect((await check(maybe)).verified).toEqual([]);
+});
+
 test.each([
   [
     's: Shape',
