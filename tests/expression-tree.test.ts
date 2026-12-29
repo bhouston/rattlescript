@@ -43,7 +43,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   external: { receiver: 'e', spec: { ...spec, sort: 'void' }, args: [a, b], guard: [], date: c },
   date: { of: 'time', operand: a },
   lengthOf: { operand: a },
-  math: { method: 'max', args: [a, b], quotient: false },
+  math: { method: 'max', args: [a, b], quotient: false, spread: c },
   string: { method: 'slice', args: [a, b], regex: '' },
   call: {
     name: 'a',
@@ -62,6 +62,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   chunks: { name: 'xs' },
   pick: { name: 'xs', at: 'ys' },
   sorted: { name: 'xs', descending: false },
+  matchLengths: { operand: a, regex: '/a+/', floating: false },
   parts: { operand: a, separator: ',', regex: '/,/' },
   keys: { checks: [a, b], valuesOf: 'keys' },
   fresh: { values: [a, b], sort: 'number[]' },

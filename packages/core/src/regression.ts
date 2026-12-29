@@ -84,7 +84,7 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       // A replacement with a callback, whose text is not here.
       if (args.length > 2) return;
       if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
-      if (expr.method === 'encodeURIComponent') return;
+      if (['encodeURIComponent', 'match', 'afterMatch'].includes(expr.method)) return;
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;

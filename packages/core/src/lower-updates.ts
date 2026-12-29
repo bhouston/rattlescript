@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { always } from './evaluation-order.js';
 import { assign } from './lower-locals.js';
 import { executable, type Lowering } from './lowering.js';
 import { marker } from './contract-expression.js';
@@ -16,46 +17,6 @@ const isUpdate = (node: ts.Node): node is Update =>
   (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
   !!compoundOperator(node.operator) &&
   ts.isIdentifier(node.operand);
-
-/**
- * Whether a statement that evaluates a node always does so, exactly once. This lists the forms that do, so any other one
- * counts as one that may not. The default of a pattern and a callback may not run, and a call can be a contract.
- */
-function always(node: ts.Node, statement: ts.Statement): boolean {
-  const { parent } = node;
-  if (parent === statement) return true;
-  // `?.` can skip what follows it.
-  if (ts.isOptionalChain(parent)) return false;
-  let runs: boolean;
-  if (ts.isConditionalExpression(parent)) runs = parent.condition === node;
-  else if (ts.isVariableDeclaration(parent)) runs = parent.initializer === node;
-  else if (ts.isBinaryExpression(parent)) {
-    const operator = parent.operatorToken.getText();
-    // On the left of `=`, `[a = b]` and `{ a: a = b }` are patterns with a default.
-    runs =
-      parent.left === node
-        ? operator !== '=' || !(ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node))
-        : !['&&', '||', '??', '&&=', '||=', '??='].includes(operator);
-  } else
-    runs =
-      ts.isVariableDeclarationList(parent) ||
-      ts.isParenthesizedExpression(parent) ||
-      ts.isPropertyAccessExpression(parent) ||
-      ts.isElementAccessExpression(parent) ||
-      ts.isPrefixUnaryExpression(parent) ||
-      ts.isTypeOfExpression(parent) ||
-      ts.isAwaitExpression(parent) ||
-      ts.isAssertionExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isSpreadElement(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
-      ts.isTemplateExpression(parent) ||
-      ts.isTemplateSpan(parent);
-  return runs && always(parent, statement);
-}
 
 /**
  * The `++` and `--` in the indexes of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so

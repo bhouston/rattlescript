@@ -209,8 +209,9 @@ export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume):
   return count;
 }
 
-/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it. */
+/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it and the match is empty. */
 export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
+  // Build the match text only when read. Extra terms change solver search even for a split that discards them.
   const { start, end, runs, lead, pivot, tail, uniquePrefix } = parseMatch(literal);
   const none = ctx.String.val('');
   const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
@@ -221,7 +222,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
   if (start && end) {
     const found = matching(s, runsRegex(runs));
-    return { found, before: ctx.If(found, none, s), after: none };
+    return {
+      found,
+      before: ctx.If(found, none, s),
+      get match() {
+        return ctx.If(found, s, none);
+      },
+      after: none,
+    };
   }
   if (uniquePrefix) {
     const pattern = runsRegex(runs);
@@ -230,7 +238,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const after = part('after');
     assume(s.eq(match.concat(after)));
     assume(ctx.If(found, matching(match, pattern), after.eq(none)));
-    return { found, before: ctx.If(found, none, s), after };
+    return {
+      found,
+      before: ctx.If(found, none, s),
+      get match() {
+        return ctx.If(found, match, none);
+      },
+      after,
+    };
   }
   const before = part('before');
   if (end) {
@@ -241,7 +256,7 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     // Every other pattern at the end has one place where it can start.
     const [only, second] = runs;
     if (only && !second) assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
-    return { found, before, after: none };
+    return { found, before, match, after: none };
   }
   const fixed: Regex = { kind: 'seq', items: pivot.map(one) };
   const first = lead && part('lead');
@@ -269,7 +284,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
     const next = join([...rest.slice(k + 1), after]);
     assume(found.implies(full(rest[k]!, run).or(matching(next, one(run.units), anything).not())));
   }
-  return { found, before, after };
+  return {
+    found,
+    before,
+    get match() {
+      return join([...(first ? [first] : []), middle, ...rest]);
+    },
+    after,
+  };
 }
 
 /** The index of the first match for a pattern of which only the matching strings are known. */
@@ -291,16 +313,19 @@ export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume):
 }
 
 /** The length of `s.split(regex)`. Only the first parts are counted one by one. */
-export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
+export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume, lengths?: Arith[]): Arith {
   // oxlint-disable-next-line unicorn/no-array-sort
   const count = ctx.Function.declare('#string.parts ' + literal, ctx.String.sort(), ctx.Int.sort());
   const partsOf = (z: Seq) => count.call(z) as Arith;
   assume(partsOf(s).le(s.length().add(1)));
   let rest = s;
   for (let k = 0; k < 3; k++) {
-    const { found, after } = firstMatch(ctx, rest, literal, assume);
+    const { found, before, after } = firstMatch(ctx, rest, literal, assume);
+    lengths?.push(rest.length().sub(before.length()).sub(after.length()));
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));
+    // Every remaining match consumes at least one unit. Bound the suffix as well as the full input.
+    if (lengths) assume(partsOf(after).le(after.length().add(1)));
     rest = after;
   }
   return partsOf(s);

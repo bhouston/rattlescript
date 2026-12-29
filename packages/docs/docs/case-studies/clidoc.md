@@ -43,4 +43,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The fallback hash and schema validation remain outside these contracts. Choosing a safe backtick fence needs the maximum of a variable number of matches ([#1421](https://github.com/bhouston/verifyscript/issues/1421)).
+The fallback hash and schema validation remain outside these contracts. The Markdown helpers `code` and `fenced` spread the lengths of all backtick runs into `Math.max`. With input length at most eight UTF-16 code units, the [spread bound](../supported/arrays.md#spread-into-mathmax) holds and the verifier can prove that the delimiters surround the input. The helpers accept longer strings too. Their callers would need to establish a bound, or the helpers could compute the maximum in a loop. These conditional proofs are excluded from the count.

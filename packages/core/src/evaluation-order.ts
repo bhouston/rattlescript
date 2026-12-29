@@ -1,4 +1,4 @@
-import type ts from 'typescript';
+import ts from 'typescript';
 import { arrayName, byPlace, children, type Expr } from './ir.js';
 import { location } from './unsupported.js';
 
@@ -8,7 +8,8 @@ import { location } from './unsupported.js';
  * the lengths of two strings that exist are far below the limit that the engine assumes.
  */
 const informs = (e: Expr): boolean =>
-  ['call', 'external', 'increase', 'string', 'parts', 'join', 'joined'].includes(e.kind) || children(e).some(informs);
+  ['call', 'external', 'increase', 'string', 'parts', 'matchLengths', 'join', 'joined'].includes(e.kind) ||
+  children(e).some(informs);
 
 /** Whether an expression has no check and no call. It lists what is safe, so a new kind of expression is not. */
 const unchecked = (e: Expr): boolean =>
@@ -61,4 +62,47 @@ export function canRunFirst(
     return reached && children(e).every(keeps);
   };
   return result.every(keeps);
+}
+
+/**
+ * Whether a statement that evaluates a node always does so, exactly once. This lists the forms that do, so any other one
+ * counts as one that may not. The default of a pattern and a callback may not run, and a call can be a contract.
+ */
+export function always(node: ts.Node, statement: ts.Statement): boolean {
+  const { parent } = node;
+  if (parent === statement) return true;
+  // `?.` can skip what follows it.
+  if (ts.isOptionalChain(parent)) return false;
+  let runs: boolean;
+  if (ts.isConditionalExpression(parent)) runs = parent.condition === node;
+  else if (ts.isVariableDeclaration(parent)) runs = parent.initializer === node;
+  else if (ts.isBinaryExpression(parent)) {
+    const operator = parent.operatorToken.getText();
+    // On the left of `=`, `[a = b]` and `{ a: a = b }` are patterns with a default.
+    runs =
+      parent.left === node
+        ? operator !== '=' || !(ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node))
+        : !['&&', '||', '??', '&&=', '||=', '??='].includes(operator);
+  } else
+    runs =
+      ts.isVariableDeclarationList(parent) ||
+      ts.isParenthesizedExpression(parent) ||
+      ts.isPropertyAccessExpression(parent) ||
+      ts.isElementAccessExpression(parent) ||
+      ts.isPrefixUnaryExpression(parent) ||
+      ts.isTypeOfExpression(parent) ||
+      ts.isAwaitExpression(parent) ||
+      ts.isAssertionExpression(parent) ||
+      ts.isSatisfiesExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isTemplateExpression(parent) ||
+      ts.isTemplateSpan(parent) ||
+      // A child. An attribute is an argument of a call.
+      ts.isJsxExpression(parent) ||
+      ts.isJsxElement(parent);
+  return runs && always(parent, statement);
 }
