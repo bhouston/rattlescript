@@ -9,14 +9,14 @@ const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-mixed-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function fixture(source: string, extension = 'rts') {
+function fixture(source: string, extension = 'vts') {
   const file = join(directory, 'example' + ++id + '.' + extension);
   writeFileSync(file, source);
   return file;
 }
 
 test('erases numeric types, keeps explicit rounding and runs the mixed array example', async () => {
-  const result = await compile(['examples/native/samples.rts']);
+  const result = await compile(['examples/native/samples.vts']);
   expect(result.diagnostics).toEqual([]);
   const { javascript, declarations } = result.outputs[0];
   expect(declarations).toContain('values: readonly number[], index: number, gain: number');

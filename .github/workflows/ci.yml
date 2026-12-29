@@ -40,8 +40,8 @@ jobs:
           path: coverage/self/
           if-no-files-found: error
       - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
-      - run: node packages/cli/dist/cli.js build --lib es2022,dom --types node examples/native/*.rts examples/platform/*.rts
-      - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.rts
+      - run: node packages/cli/dist/cli.js build --lib es2022,dom --types node examples/native/*.vts examples/platform/*.vts
+      - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.vts
       - run: pnpm test:release
       - run: pnpm package:check
       - run: pnpm docs:build

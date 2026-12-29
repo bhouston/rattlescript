@@ -1,13 +1,13 @@
 # TypeScript projects
 
-Run `verifyscript check` without files in a project. It checks the functions that have a contract and everything their proofs use, and counts the rest. `verifyscript` finds and reads `tsconfig.json` the way `tsc` does.
+Run `vsc check` without files in a project. It checks the functions that have a contract and everything their proofs use, and counts the rest. `vsc` finds and reads `tsconfig.json` the way `tsc` does.
 
 ```sh
-verifyscript check                      # check the project of the nearest tsconfig.json
-verifyscript check --project packages/a # check another project, by file or folder
-verifyscript check --all                # also check the functions without a contract
-verifyscript check src/price.ts         # check one file with the options of its project
-verifyscript build                      # compile the .rts files of the project
+vsc check                      # check the project of the nearest tsconfig.json
+vsc check --project packages/a # check another project, by file or folder
+vsc check --all                # also check the functions without a contract
+vsc check src/price.ts         # check one file with the options of its project
+vsc build                      # compile the .vts files of the project
 ```
 
 Comments, `extends` and error messages work as in TypeScript.
@@ -16,20 +16,20 @@ Comments, `extends` and error messages work as in TypeScript.
 
 | To check                                                   | Do this                                                           |
 | ---------------------------------------------------------- | ----------------------------------------------------------------- |
-| The functions with a contract, and what their proofs use   | `verifyscript check`                                              |
+| The functions with a contract, and what their proofs use   | `vsc check`                                                       |
 | One more function                                          | Give it a contract, or a parameter or result type such as `uint8` |
-| A file that only calls functions with contracts            | Name it: `verifyscript check src/cart.ts`                         |
-| Every function of the project files                        | `verifyscript check --all`                                        |
-| Every function of one file                                 | Name it: `verifyscript check src/price.ts`                        |
-| Another project, or one that a `references` list names     | `verifyscript check --project packages/a`                         |
-| Only the functions with a contract in the JavaScript files | `verifyscript check --isolated`                                   |
+| A file that only calls functions with contracts            | Name it: `vsc check src/cart.ts`                                  |
+| Every function of the project files                        | `vsc check --all`                                                 |
+| Every function of one file                                 | Name it: `vsc check src/price.ts`                                 |
+| Another project, or one that a `references` list names     | `vsc check --project packages/a`                                  |
+| Only the functions with a contract in the JavaScript files | `vsc check --isolated`                                            |
 | `.js` files in a project                                   | Turn on `allowJs` or `checkJs`, as for `tsc`                      |
 
 The rest of this section gives the exact rules.
 
 ### What a project check covers
 
-**Without files,** `verifyscript check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
+**Without files,** `vsc check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.vts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
 In these files, VerifyScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
 
@@ -57,7 +57,7 @@ With default project checking, VerifyScript also warns when these files name a f
 
 A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
 
-A parameter or result with a [numeric type](numbers.md) of `@verifyscript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
+A parameter or result with a [numeric type](numbers.md) of `@verifyscript/core`, such as `uint8`, counts as a contract. Every declaration of a `.vts` file is checked.
 
 An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
 
@@ -75,11 +75,11 @@ VerifyScript does not find every such change, and can then report a contract as 
 
 Files that import each other are checked together. Names follow the scoping rules of TypeScript, so each file can have its own `clamp`, constants and types, and a call means the function that TypeScript resolves it to. When a function name appears more than once in a run, reports add the end of the path, as in `clamp (volume.ts)`. Two functions with the same name in one file are reported as `Duplicate function`.
 
-`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `verifyscript build` takes only the `.rts` files.
+`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `vsc build` takes only the `.vts` files.
 
 ### Name files, or work without a tsconfig.json
 
-**With files,** `verifyscript` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+**With files,** `vsc` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
@@ -106,7 +106,7 @@ Messages about the project have no counterexample. Find the start of yours here.
 
 ## Project references
 
-A `tsconfig.json` that only lists `references` has no files to check. `verifyscript check` names the referenced projects so that you can check each one with `--project`. When you name a file, `verifyscript` uses the referenced project that includes it.
+A `tsconfig.json` that only lists `references` has no files to check. `vsc check` names the referenced projects so that you can check each one with `--project`. When you name a file, `vsc` uses the referenced project that includes it.
 
 ## Relative imports
 
@@ -187,7 +187,7 @@ These options are fixed, because proofs rely on them:
 | `libReplacement`                      | `false` | A package cannot replace the built-in types.                                                                               |
 | `ignoreDeprecations`                  | `6.0`   | Options that TypeScript 6 deprecates, such as `baseUrl`, work without an error.                                            |
 | `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |
-| `noEmit`                              | `true`  | `check` writes nothing. `verifyscript build` has its own `--outDir`.                                                       |
+| `noEmit`                              | `true`  | `check` writes nothing. `vsc build` has its own `--outDir`.                                                                |
 
 A proof reads every type as `strict` does. In a project without `strictNullChecks`, `tsc` accepts `null` for a parameter `x: number`. No proof covers such a call. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on in the project, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
 
@@ -205,7 +205,7 @@ As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` E
 
 ### TypeScript version
 
-`verifyscript` uses its own copy of TypeScript 6.0 and its built-in types, not the version in the project. Those types include `Temporal` and WebGPU. An option that `tsconfig.json` leaves out has the default of TypeScript 6, except `types`: without it, all packages in `node_modules/@types` are loaded, as in TypeScript 5.
+`vsc` uses its own copy of TypeScript 6.0 and its built-in types, not the version in the project. Those types include `Temporal` and WebGPU. An option that `tsconfig.json` leaves out has the default of TypeScript 6, except `types`: without it, all packages in `node_modules/@types` are loaded, as in TypeScript 5.
 
 If the project needs a built-in type of a later version, TypeScript reports the name as unknown, and the files that are [checked together](#which-files-are-checked) with that one are not verified.
 

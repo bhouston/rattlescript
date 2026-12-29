@@ -32,7 +32,7 @@ if (report.diagnostics.length) process.exitCode = 1;
 
 Each diagnostic has a `file`, `line`, `column` and `message`. A failed check can also have a `counterexample`, which maps each name to its value as a string. `abstract: true` marks a model that may describe a state the program never reaches. Reproduce such an input in JavaScript before you treat it as a bug. [Diagnostics](diagnostics.md) explains each kind of result.
 
-The file names on this page are from the [example gallery](https://github.com/bhouston/verifyscript/blob/main/examples/README.md). The `verifyscript` commands need the [CLI](tutorial.md#1-install), and the [CLI guide](cli-guide.md) covers its exit codes and build output.
+The file names on this page are from the [example gallery](https://github.com/bhouston/verifyscript/blob/main/examples/README.md). The `vsc` commands need the [CLI](tutorial.md#1-install), and the [CLI guide](cli-guide.md) covers its exit codes and build output.
 
 ## Load a project
 
@@ -49,19 +49,19 @@ const report = await verify(files, { compilerOptions, otherFiles: skipped });
 
 ## Build in memory
 
-`compile` checks `.rts` modules and returns the JavaScript and the declarations in memory. If a check fails, `outputs` is empty.
+`compile` checks `.vts` modules and returns the JavaScript and the declarations in memory. If a check fails, `outputs` is empty.
 
 ```ts
 import { compile } from '@verifyscript/core';
 
-const { outputs, diagnostics } = await compile(['pixel.rts']);
+const { outputs, diagnostics } = await compile(['pixel.vts']);
 ```
 
 ## Check which guarantees were proved
 
 `check` and `build` show the number of explicit preconditions and postconditions for each verified function. Each entry also shows the effective default for plain `number` after applying per-function annotations. Explicit numeric types keep their own semantics. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
 
-For CI, run `verifyscript check --require-postconditions discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
+For CI, run `vsc check --require-postconditions discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
 
 A missing guarantee produces a diagnostic and exit code 1. The same flag on `build` prevents emission. Omit the flag to allow safety-only checks. This is a syntax check for the presence of a clause. More complicated tautologies and incomplete specifications can still pass.
 
@@ -93,7 +93,7 @@ Use `queryResourceLimit` to give a hard query more work, or to fail faster. It a
 
 The solver can also run out of memory, at 1 GB. That function is then inconclusive, and the others are still checked. Counterexamples found before that point are reported without the search for simpler values.
 
-`onQuery` and `verifyscript check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+`onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
 
 ## Caching and evidence
 
@@ -107,7 +107,7 @@ For editors and watch processes, keep one session per project. Pass the full set
 import { createVerificationSession } from '@verifyscript/core';
 
 const session = createVerificationSession();
-const files = ['scan.rts'];
+const files = ['scan.vts'];
 await session.verify(files);
 const report = await session.verify(files);
 console.log(report.checked, report.reused); // 0 1 for an unchanged scan
@@ -120,8 +120,8 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 ### Inspect proof evidence and restrict trusted contracts
 
 ```sh
-verifyscript check --evidence --require-certificates clamp.rts
-verifyscript build --types node --approved-contracts es,node buffer.rts
+vsc check --evidence --require-certificates clamp.vts
+vsc build --types node --approved-contracts es,node buffer.vts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@verifyscript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
@@ -137,7 +137,7 @@ By default all [packs that `lib` and `types` select](contracts.md) are allowed, 
 ```ts
 import { generateLinearProof, replayLinearProof } from '@verifyscript/core';
 
-const files = ['clamp.rts'];
+const files = ['clamp.vts'];
 const { proof, diagnostics } = await generateLinearProof(files);
 if (!proof) throw new Error(JSON.stringify(diagnostics));
 const saved = JSON.stringify(proof);
@@ -151,7 +151,7 @@ Use the same resolved file paths, source order and numeric settings. Changing ev
 ### Require checked certificates
 
 ```ts
-const report = await verify(['clamp.rts'], { requireCertificates: true });
+const report = await verify(['clamp.vts'], { requireCertificates: true });
 ```
 
 Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), VerifyScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of integer comparisons into cases and writes each case as a list of inequalities between polynomials with integer coefficients. Bounded Fourier–Motzkin elimination then looks for a certificate of one of two kinds. A separate checker uses exact `bigint` arithmetic to confirm it. This option checks certificates in memory.
@@ -177,7 +177,7 @@ These contracts and classes are for code that writes numbers into typed arrays w
 
 ### Strided writes in isolated JavaScript
 
-Run `verifyscript check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/verifyscript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+Run `vsc check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/verifyscript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
 
 - `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset. The offset may be a sum of fields, literals and integer parameters, so `stridedFloat64(this.array, this.stride, this.offset + component, 1, index)` with `@ensures writesRow(this.array, value)` specifies a single-component store such as `setComponent(index, component, value)`.
 - `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.

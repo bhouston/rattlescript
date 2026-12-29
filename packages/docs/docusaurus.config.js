@@ -76,7 +76,7 @@ module.exports = {
             { to: '/docs/common-functions', label: 'Common functions' },
             { to: '/docs/jsdoc', label: 'JSDoc' },
             { to: '/docs/diagnostics', label: 'Diagnostics' },
-            { to: '/docs/rts', label: '.rts modules' },
+            { to: '/docs/vts', label: '.vts modules' },
             { to: '/docs/cli-guide', label: 'CLI' },
             { to: '/docs/api', label: 'API' },
           ],

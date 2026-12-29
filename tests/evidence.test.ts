@@ -14,7 +14,7 @@ import {
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-evidence-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
-const clamp = 'examples/native/clamp.rts';
+const clamp = 'examples/native/clamp.vts';
 
 test('distinguishes precondition witnesses from certified goals at original source positions', () => {
   const json = execFileSync(process.execPath, [...cli, 'check', '--evidence', '--require-certificates', clamp], {
@@ -33,7 +33,7 @@ test('distinguishes precondition witnesses from certified goals at original sour
 
 test('records external caller obligations alongside trusted declarations and drops failed proofs', async () => {
   const pack = join(dir, 'sensor.d.ts');
-  const file = join(dir, 'read.rts');
+  const file = join(dir, 'read.vts');
   writeFileSync(
     pack,
     `interface Sensor {
@@ -70,7 +70,7 @@ test('records external caller obligations alongside trusted declarations and dro
 
 test('checks implicit packs even when reusing a session and blocks CLI emission', async () => {
   const session = createVerificationSession();
-  const root = join(dir, 'root.rts');
+  const root = join(dir, 'root.vts');
   writeFileSync(root, 'export function root(x: number): number requires x >= 0; { return Math.sqrt(x); }');
   for (const numericMode of ['float64', 'mixed'] as const) {
     const accepted = await session.verify([root], { numericMode, approvedContracts: ['es'] });
@@ -130,7 +130,7 @@ test('names an unapproved pack only for a library type in rejected code', async 
 
 test('audits the premises of each goal separately and never uses a later assumption', async () => {
   const pack = join(dir, 'meter.d.ts');
-  const file = join(dir, 'meter.rts');
+  const file = join(dir, 'meter.vts');
   writeFileSync(
     pack,
     `interface Meter {
@@ -170,7 +170,7 @@ test('audits the premises of each goal separately and never uses a later assumpt
 });
 
 test('proof support names only necessary callee summaries, including in certificate mode', async () => {
-  const file = join(dir, 'calls.rts');
+  const file = join(dir, 'calls.vts');
   writeFileSync(
     file,
     `

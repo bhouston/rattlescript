@@ -4,7 +4,7 @@ This page shows a class with a contract, a method that changes fields and how to
 
 ## Check a class in an ordinary module
 
-A top-level class in a JavaScript or TypeScript file can carry JSDoc contracts on its methods. `verifyscript check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/verifyscript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
+A top-level class in a JavaScript or TypeScript file can carry JSDoc contracts on its methods. `vsc check` checks them without `--isolated`. In [counter.ts](https://github.com/bhouston/verifyscript/blob/main/examples/classes/counter.ts), `old(this.count)` is the field value on entry.
 
 ```ts
 import type { int } from '@verifyscript/core';
@@ -34,13 +34,13 @@ For a class with an `@invariant`, the field initializers or the constructor must
 
 ## Choose a checking mode
 
-Start with `verifyscript check` and the names of your files. It checks every top-level class that has a contract tag, and it also reads the other code of those files to find stores that can break a field type or an invariant. In a project, `verifyscript check` without file names reads the files with a contract and those that they import, by the [rules of a project check](tsconfig.md).
+Start with `vsc check` and the names of your files. It checks every top-level class that has a contract tag, and it also reads the other code of those files to find stores that can break a field type or an invariant. In a project, `vsc check` without file names reads the files with a contract and those that they import, by the [rules of a project check](tsconfig.md).
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A function or method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
 ## Check class methods in isolation
 
-Use `verifyscript check --isolated Point.js` or `verify(['Point.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
+Use `vsc check --isolated Point.js` or `verify(['Point.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 A mutating method can use local constants, write direct numeric fields of `this` with `=`, `+=`, `-=`, `*=` or `/=`, and return an object such as `this` or an output parameter. In a postcondition, `old(p.x)` means the value on entry. Use `Object.is` to check signed zero and NaN exactly.
 

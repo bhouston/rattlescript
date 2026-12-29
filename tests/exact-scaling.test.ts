@@ -7,7 +7,7 @@ import { verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-scaling-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function check(source: string, extension = '.rts') {
+function check(source: string, extension = '.vts') {
   const file = join(directory, 'case' + ++id + extension);
   writeFileSync(file, source);
   return verify([file], { numericMode: 'mixed' });

@@ -9,7 +9,7 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-pack-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(body: string, pack?: string) {
-  const source = join(dir, 'input.rts');
+  const source = join(dir, 'input.vts');
   const path = join(dir, 'reader.d.ts');
   writeFileSync(source, body);
   if (pack) writeFileSync(path, pack);

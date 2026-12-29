@@ -27,7 +27,7 @@ It does not mean the function is correct. If the contract leaves something out, 
 - VerifyScript's translation of your code into logic
 - the Z3 solver
 - any library contracts the proof uses
-- the JavaScript emitter, if you build `.rts` files
+- the JavaScript emitter, if you build `.vts` files
 - the JavaScript engine
 - callers outside the checked code, who must respect the types and `@requires`. In a project check without `--all`, that includes functions without a contract
 - code that could [change built-ins or methods at run time](verification.md#changes-to-built-ins-prototypes-and-methods) without naming them
@@ -44,11 +44,11 @@ The test suite compares results with Node and includes adversarial cases, but th
 
 No. A `Counterexample` gives inputs you can run yourself. With loops, arrays, `Map` and `Set`, or calls to helpers, you may get a `Solver model (may be abstract)` instead. It shows a state that the contracts and invariants allow, and your program might never reach it. The usual cause is a loop invariant or a helper's contract that says too little. See [how to read a model](diagnostics.md#read-a-model).
 
-For a synchronous export with scalar inputs in code you trust, try [`verifyscript replay file.ts`](cli-guide.md#replay-a-counterexample). It runs the function in Node. A `confirmed` result means the same promise failed on that call. If replay skips a case, the diagnostic still needs investigation.
+For a synchronous export with scalar inputs in code you trust, try [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample). It runs the function in Node. A `confirmed` result means the same promise failed on that call. If replay skips a case, the diagnostic still needs investigation.
 
 ## Will it work on my existing code?
 
-On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `verifyscript check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
+On some functions. VerifyScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `vsc check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
 
 As one data point, 885 of 3,909 eligible declarations in Three.js verify (22.6%), including 377 of 541 functions and methods in its math code (69.7%). Those contracts were written for this project on a fork, not inferred by VerifyScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
@@ -62,16 +62,16 @@ Floating point, products of several variables and complex string conditions can 
 
 ## Does it change my bundle or runtime?
 
-JSDoc contracts are comments. They need no imports, add no runtime cost, and `verifyscript check` never rewrites your source. There are two other cases:
+JSDoc contracts are comments. They need no imports, add no runtime cost, and `vsc check` never rewrites your source. There are two other cases:
 
 - Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@verifyscript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) for the invariants of loops and of `reduce`, and for assertions.
-- `verifyscript build` compiles `.rts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](rts/publishing.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
+- `vsc build` compiles `.vts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](vts/publishing.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
 
 As a development dependency it is not small. A fresh install took about 70 MB, mostly Z3 and TypeScript.
 
 ## Does my code leave my machine?
 
-No. Z3 runs locally as WebAssembly. `verifyscript check` does not execute your code or contact a server.
+No. Z3 runs locally as WebAssembly. `vsc check` does not execute your code or contact a server.
 
 ## Isn't writing the contract as hard as writing the code?
 

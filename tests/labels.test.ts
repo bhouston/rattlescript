@@ -8,7 +8,7 @@ import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-labels-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-function fixture(code: string, extension = 'rts') {
+function fixture(code: string, extension = 'vts') {
   const path = join(dir, 'labels' + id++ + '.' + extension);
   writeFileSync(path, code);
   return path;

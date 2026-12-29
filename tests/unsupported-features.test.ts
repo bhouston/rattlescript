@@ -42,7 +42,7 @@ const other = '/** @returns {number}\n * @ensures true */\nexport function other
 const forms: [name: string, ext: string, isolated: boolean, code: (before: string, body: string) => string][] = [
   ['.ts', 'ts', false, (d, b) => `${d}/** @ensures true */\nexport function f(x: number): number { ${b} }`],
   ['.js', 'js', false, (d, b) => `${d}${tags}export function f(x) { ${b} }`],
-  ['.rts', 'rts', false, (d, b) => `${d}export function f(x: number): number\n  ensures true;\n{ ${b} }`],
+  ['.vts', 'vts', false, (d, b) => `${d}export function f(x: number): number\n  ensures true;\n{ ${b} }`],
   ['--isolated', 'js', true, (d, b) => `${d}${tags}export function f(x) { ${b} }`],
   ['.ts method', 'ts', false, (d, b) => `${d}export class C {\n/** @ensures true */\nf(x: number): number { ${b} }\n}`],
   ['.js method', 'js', false, (d, b) => `${d}export class C {\n${tags}f(x) { ${b} }\n}`],

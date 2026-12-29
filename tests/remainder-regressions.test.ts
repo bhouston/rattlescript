@@ -207,7 +207,7 @@ test.each(['x % 2', 'x % 0', 'x % -1', 'x % 1.5', 'x % x', '1 % x', '(x + 0.5) %
 );
 
 test('checks the lodash isLength and runs its emitted JavaScript', async () => {
-  const file = join(directory, 'length.rts');
+  const file = join(directory, 'length.vts');
   writeFileSync(
     file,
     `const MAX_SAFE_INTEGER = 9007199254740991;

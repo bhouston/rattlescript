@@ -260,7 +260,7 @@ test('no spelling of a call hides the name', async () => {
 test('a global implies does not take the meaning of the native contract function', async () => {
   const native = fixture(
     'export function f(x: int): int ensures implies(x === 1, result === 1); { return x; }',
-    '.rts',
+    '.vts',
   );
   expect(await verified([native], false)).toEqual(['f']);
   await rejects(

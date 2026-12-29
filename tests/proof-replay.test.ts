@@ -7,7 +7,7 @@ import { generateLinearProof, replayLinearProof, verify } from '../packages/core
 const dir = mkdtempSync(join(tmpdir(), 'replay-linear-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function program(minimum: number) {
-  const file = join(dir, 'bound.rts');
+  const file = join(dir, 'bound.vts');
   writeFileSync(
     file,
     `export function bound(x:bigint):bigint
@@ -19,7 +19,7 @@ function program(minimum: number) {
 }
 
 test('replay serialized guarded proofs independently of solver obligation checks', async () => {
-  const files = ['examples/native/clamp.rts'];
+  const files = ['examples/native/clamp.vts'];
   const { proof, diagnostics } = await generateLinearProof(files);
   expect(diagnostics).toEqual([]);
   expect(proof?.steps.some((s) => s.rule === 'linear-combination' && s.weights.length > 1)).toBe(true);
@@ -64,7 +64,7 @@ test('reject stale, missing, extra and unsupported steps, malformed weights and 
 });
 
 test('unsupported proof generation reports the gap and publishes no partial proof', async () => {
-  const file = join(dir, 'square.rts');
+  const file = join(dir, 'square.vts');
   writeFileSync(file, 'export function square(x:bigint):bigint ensures result >= x; { return x*x; }');
   const report = await generateLinearProof([file]);
   expect(report.proof).toBeUndefined();

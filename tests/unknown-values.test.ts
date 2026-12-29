@@ -124,7 +124,7 @@ export function e(x) { return /** @type {number} */ (x); }
   ),
 );
 
-test('verifies and builds a .rts file', async () => {
+test('verifies and builds a .vts file', async () => {
   const file = fixture(
     `
 export function isNumber(x: unknown): boolean
@@ -133,7 +133,7 @@ export function isNumber(x: unknown): boolean
   return typeof x === 'number';
 }
 `,
-    '.rts',
+    '.vts',
   );
   const { outputs, diagnostics } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -234,7 +234,7 @@ export function f(x: unknown): boolean
   return type === 'object';
 }
 `,
-    '.rts',
+    '.vts',
   );
   const { outputs, diagnostics } = await compile([file]);
   expect(diagnostics).toEqual([]);

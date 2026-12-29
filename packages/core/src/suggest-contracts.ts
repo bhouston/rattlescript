@@ -241,7 +241,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
     seen.add(key);
   };
   for (const file of paths.filter((path) => !declarationFile.test(path)).map((path) => resolve(path))) {
-    if (file.endsWith('.rts')) {
+    if (file.endsWith('.vts')) {
       unsupported({ file, line: 1, column: 1, message: 'Contract suggestions need a JavaScript or TypeScript file' });
       continue;
     }

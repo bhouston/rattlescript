@@ -9,7 +9,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const boundary = 2 ** 53;
 
 test.each([1n, 10n])('two bigint calls guarantee growth with step %s', async (step) => {
-  const file = join(dir, 'bigint.rts');
+  const file = join(dir, 'bigint.vts');
   writeFileSync(
     file,
     `
@@ -33,7 +33,7 @@ test.each([1n, 10n])('two bigint calls guarantee growth with step %s', async (st
 });
 
 test('two binary64 increments stall at an integer input of 2 ** 53', async () => {
-  const file = join(dir, 'binary64.rts');
+  const file = join(dir, 'binary64.vts');
   const check = (guarantee: string) => {
     writeFileSync(
       file,

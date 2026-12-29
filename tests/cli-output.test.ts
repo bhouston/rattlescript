@@ -123,7 +123,7 @@ const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'chec
 test('exit codes separate verified, failed and misused checks', () => {
   for (const mode of [[], ['--format', 'github'], ['--json'], ['--review'], ['--assumptions'], ['--evidence']]) {
     expect(status('examples/refund.js', ...mode), mode.join()).toBe(0);
-    expect(status('examples/failing/broken.rts', ...mode), mode.join()).toBe(1);
+    expect(status('examples/failing/broken.vts', ...mode), mode.join()).toBe(1);
   }
   for (const flags of ['--json', '--evidence', '--assumptions', '--review', '--gen-tests=x.mjs', '--format=github'])
     expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
@@ -169,7 +169,7 @@ test('watch rechecks after a save, a replaced file and an edited import', async 
 const native = (n: string) => `function one(): bigint ensures result === 1n; { return ${n}; }`;
 
 test('watch reports an error during a later run and continues', async () => {
-  const file = join(dir, 'reserved.rts');
+  const file = join(dir, 'reserved.vts');
   writeFileSync(file, native('1n'));
   const exitCode = process.exitCode;
   const stop = new AbortController();
@@ -238,7 +238,7 @@ test('the action passes inputs as data and keeps the exit status', () => {
   // Stand in for npm, since the package is not published yet.
   for (const [path, body] of [
     [join(temp, 'npm'), 'printf "npm:%s\\n" "$@"'],
-    [join(bin, 'verifyscript'), 'printf "verifyscript:%s\\n" "$@"; exit 1'],
+    [join(bin, 'vsc'), 'printf "vsc:%s\\n" "$@"; exit 1'],
   ] as const) {
     writeFileSync(path, '#!/bin/sh\n' + body + '\n');
     chmodSync(path, 0o755);
@@ -262,7 +262,7 @@ test('the action passes inputs as data and keeps the exit status', () => {
   expect(result.status, result.stderr).toBe(1);
   expect(existsSync(join(work, 'pwned'))).toBe(false);
   expect(result.stdout).toContain('npm:verifyscript@1.2.3; touch pwned\n');
-  const args = [...result.stdout.matchAll(/^verifyscript:(.*)$/gm)].map(([, value]) => value);
+  const args = [...result.stdout.matchAll(/^vsc:(.*)$/gm)].map(([, value]) => value);
   expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--lib', 'es2022,*', '`touch', 'pwned`']);
   expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
   expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);
@@ -366,7 +366,7 @@ test('commands without files use the nearest tsconfig.json', () => {
     'tsconfig.json':
       '{ "compilerOptions": { "allowJs": true, "target": "es2022", "types": [] }, /* all */ "include": ["*"], }',
     'one.js': source('1n'),
-    'two.rts': native('1n').replace('one', 'two'),
+    'two.vts': native('1n').replace('one', 'two'),
     'plain.ts': 'export const plain = 1;',
     'plain.test.ts': 'export const plain = 2;',
   });
@@ -381,7 +381,7 @@ test('commands without files use the nearest tsconfig.json', () => {
   expect(checked.status).toBe(0);
   expect(JSON.parse(run('check', '-p', 'tsconfig.json', '--isolated', '--json').stdout)).toMatchObject({
     verified: ['one'],
-    skippedFiles: [/plain\.ts$/, /two\.rts$/, /plain\.test\.ts$/].map((name) => expect.stringMatching(name)),
+    skippedFiles: [/plain\.ts$/, /two\.vts$/, /plain\.test\.ts$/].map((name) => expect.stringMatching(name)),
     testFiles: [expect.stringMatching(/plain\.test\.ts$/)],
   });
   const built = run('build', '--project', '.');

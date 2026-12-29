@@ -19,7 +19,7 @@ import { fail, location } from './unsupported.js';
 /** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
 function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   const type = checker.getTypeAtLocation(param);
-  // A type parameter keeps its meaning, and `.rts` has rules of its own for the callbacks of this package.
+  // A type parameter keeps its meaning, and `.vts` has rules of its own for the callbacks of this package.
   if (
     type.flags & ts.TypeFlags.TypeParameter ||
     ['IncreasingBigInt', 'GrowingStep'].includes(type.aliasSymbol?.name ?? '')

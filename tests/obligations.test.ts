@@ -31,10 +31,10 @@ test('reports contract tags in ordinary comments', async () => {
   const verified = `/**\n${types} * @ensures result < 0\n */\n${body}`;
   expect(await messages(fixture('// @ensures result > 0\n' + verified), true)).toHaveLength(1);
   const native = 'export function f(x: bigint): bigint { return -1n; }';
-  expect(await messages(fixture('/* @ensures result > 0n */\n' + native, '.rts'))).toEqual([
+  expect(await messages(fixture('/* @ensures result > 0n */\n' + native, '.vts'))).toEqual([
     `1:4 Contract tag @ensures ${ordinary}`,
   ]);
-  expect(await messages(fixture('/** @ensure result > 0n */\n' + native, '.rts'))).toEqual([
+  expect(await messages(fixture('/** @ensure result > 0n */\n' + native, '.vts'))).toEqual([
     '1:5 Unknown contract tag @ensure. Did you mean @ensures?',
   ]);
 });
@@ -44,7 +44,7 @@ test('keeps prose, strings and commented-out JSDoc', async () => {
   expect(await messages(fixture(source + body))).toEqual([]);
   expect(await messages(fixture(source + body), true)).toEqual([]);
   const native = 'export function f(): string ensures result === "// @ensures no"; { return "// @ensures no"; }';
-  expect(await messages(fixture(native, '.rts'))).toEqual([]);
+  expect(await messages(fixture(native, '.vts'))).toEqual([]);
 });
 
 test('reports a contract tag with one wrong letter', async () => {
@@ -83,7 +83,7 @@ test('does not read a binding named Int32 as the contract limits', async () => {
     await messages(fixture(`/** @ensures result === Int32.MAX_VALUE */\n${signature} { return 2147483647; }`, '.ts')),
   ).toEqual(['2:19 ' + confused]);
   expect(
-    await messages(fixture(`${signature} ensures result === Int32.MAX_VALUE; { return 2147483647; }`, '.rts')),
+    await messages(fixture(`${signature} ensures result === Int32.MAX_VALUE; { return 2147483647; }`, '.vts')),
   ).toEqual(['1:19 ' + confused]);
   const limit = '/** @ensures result === Int32.MAX_VALUE */\nexport function f(): number { return 2147483647; }';
   expect(await messages(fixture(limit, '.ts'))).toEqual([]);

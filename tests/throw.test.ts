@@ -309,7 +309,7 @@ test('nothing that a proof relies on can throw', async () => {
     function test(n: int): int { let i = 1; while (positive(i) < n) invariant i > 0; decreases n - i; { i = i + 1; } return i; }
     function callback(xs: readonly int[]): boolean ensures !result || xs.length > 0; { return xs.every((x) => positive(x) > 0); }`,
     {},
-    '.rts',
+    '.vts',
   );
   // The condition of a loop runs.
   expect(report.verified).toEqual(['positive', 'test']);
@@ -454,7 +454,7 @@ test('a build keeps the throw and declares the contract', async () => {
     }
     export function same(n: int): int ensures result === n; { return n; }`;
   for (const checkedExports of [false, true]) {
-    const { outputs, diagnostics, mayThrow } = await compile([fixture(source, '.rts')], { checkedExports });
+    const { outputs, diagnostics, mayThrow } = await compile([fixture(source, '.vts')], { checkedExports });
     expect(diagnostics).toEqual([]);
     expect(mayThrow).toEqual(['positive']);
     const { positive: compiled } = evaluate(outputs[0]!.javascript, 'positive');

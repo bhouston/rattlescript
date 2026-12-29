@@ -42,7 +42,7 @@ offsets, with widths 4 and 8. The result can be `NaN` or an infinity, so test it
 with `Number.isFinite` before relying on it.
 
 All unsigned reads also accept the `Uint` spelling in place of `UInt`.
-The [fixed-width example](../../../../examples/platform/buffer.rts) uses exact byte
+The [fixed-width example](../../../../examples/platform/buffer.vts) uses exact byte
 semantics. Variable-width and 64-bit reads provide bounds only. Save the
 result in a local to refer to it more than once.
 
@@ -58,7 +58,7 @@ result in a local to refer to it more than once.
 
 ## Files, streams and sockets
 
-The [progress example](../../../../examples/platform/progress.rts) combines
+The [progress example](../../../../examples/platform/progress.vts) combines
 `WriteStream`, `ReadStream` and `Stats` to size a terminal progress bar.
 
 | Interface                        | Source                                                                                                                                        | Contract                                                                                                                                                                                              |

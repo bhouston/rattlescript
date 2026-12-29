@@ -47,7 +47,7 @@ try {
     'sample.js',
   ]);
   copyFileSync('examples/discount.js', join(cwd, 'discount.js'));
-  copyFileSync('examples/platform/buffer.rts', join(cwd, 'buffer.rts'));
+  copyFileSync('examples/platform/buffer.vts', join(cwd, 'buffer.vts'));
   run(process.execPath, [
     '--input-type=module',
     '-e',
@@ -56,7 +56,7 @@ try {
     import { verify, compile } from '@verifyscript/core';
     const report = await verify(['discount.js']);
     assert.deepEqual(report.verified, ['discount']);
-    const result = await compile(['buffer.rts'], { compilerOptions: { types: ['node'] } });
+    const result = await compile(['buffer.vts'], { compilerOptions: { types: ['node'] } });
     assert.deepEqual(result.diagnostics, []);
     assert.equal(result.outputs.length, 1);
   `,
@@ -65,10 +65,10 @@ try {
   const cli = manifest('cli');
   assert.equal(cli.version, core.version);
   assert.equal(cli.dependencies['@verifyscript/core'], core.version);
-  const bin = join(cwd, 'node_modules/.bin/verifyscript');
+  const bin = join(cwd, 'node_modules/.bin/vsc');
   assert.equal(run(bin, ['--version']).trim(), core.version);
-  assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
-  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['verifyscript build']);
+  assert.deepEqual(JSON.parse(run(bin, ['discount.js', '--json'])).verified, ['discount']);
+  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['vsc build']);
   install(tarballs[2]);
   const plugin = manifest('typescript-plugin');
   assert.equal(plugin.version, core.version);

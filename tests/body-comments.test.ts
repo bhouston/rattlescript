@@ -1046,12 +1046,12 @@ test.each(
   expect(await check(withFact(body, text))).toEqual({ verified: ['known', 'f'], problems: [] });
 });
 
-test('a .rts file rejects an assertion in a comment', async () => {
+test('a .vts file rejects an assertion in a comment', async () => {
   const { problems } = await check(
     'function f(n: int): int\n  ensures result === n;\n{\n  /** @assert n > 1 */\n  return n;\n}',
-    'rts',
+    'vts',
   );
-  expect(problems[0]).toContain('JSDoc contract tags are not checked in .rts files');
+  expect(problems[0]).toContain('JSDoc contract tags are not checked in .vts files');
 });
 
 // With --isolated, a name of a comment or of a clause means the constant of the module wherever no local hides it, and

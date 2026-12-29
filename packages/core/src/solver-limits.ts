@@ -8,7 +8,7 @@ import type { Solver } from 'z3-solver';
 // the test suite, `pnpm check:core` and `pnpm check:three`. The largest proofs
 // take about 6 million steps, or 7.7 million in isolated mode. Much higher
 // limits delay the retries, which often answer sooner. Recalibrate from
-// `verifyscript check --trace-solver` when upgrading it.
+// `vsc check --trace-solver` when upgrading it.
 export const resourceLimits = {
   /** The main query, unless Options.queryResourceLimit replaces it. */
   query: 8_000_000,

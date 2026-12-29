@@ -5,11 +5,11 @@ sidebar_label: Lemmas and induction
 
 # Specifications, lemmas and induction
 
-A [`.rts` module](../rts.md) can name a property with a `spec function`, prove a fact once with a `lemma function` and prove recursive code by induction. None of this appears in the emitted JavaScript.
+A [`.vts` module](../vts.md) can name a property with a `spec function`, prove a fact once with a `lemma function` and prove recursive code by induction. None of this appears in the emitted JavaScript.
 
 ## Specify an algorithm
 
-A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.rts) proves a stronger guarantee by describing the entire prefix before the result.
+A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.vts) proves a stronger guarantee by describing the entire prefix before the result.
 
 ```text
 // The prefix before the result contains no matches.
@@ -44,7 +44,7 @@ export function firstNonzero(items: readonly bigint[]): int
 
 ## Reuse a proof in a native module
 
-A private `lemma function` proves a property of its inputs. For example, [stride.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/stride.rts) checks that the last component of an interleaved attribute lies within a vertex stride.
+A private `lemma function` proves a property of its inputs. For example, [stride.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/stride.vts) checks that the last component of an interleaved attribute lies within a vertex stride.
 
 ```text
 lemma function fits(stride: bigint, offset: bigint, width: bigint): void
@@ -63,7 +63,7 @@ A TypeScript or JavaScript file states a lemma as a [function with `@lemma`](../
 
 ## Share proofs between native modules
 
-Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.rts`.
+Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.vts`.
 
 ```ts
 export spec function zeroPrefix(a: readonly bigint[], end: int): boolean {
@@ -80,7 +80,7 @@ export lemma function extend(a: readonly bigint[], i: int): void
 A neighboring module can import both names.
 
 ```ts
-import { extend, zeroPrefix } from './prefix.rts';
+import { extend, zeroPrefix } from './prefix.vts';
 
 export function advance(a: readonly bigint[], i: int): int
   requires 0 <= i && i < a.length;
@@ -92,7 +92,7 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. VerifyScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. VerifyScript follows relative `.vts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Files can [repeat function names](../tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
 
@@ -102,7 +102,7 @@ A group of mutually recursive functions or lemmas uses simultaneous induction. G
 
 ## Prove a lemma by induction
 
-A lemma can call itself with an explicit integer measure. In [monotone.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/monotone.rts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
+A lemma can call itself with an explicit integer measure. In [monotone.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/monotone.vts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
 
 ```text
 lemma function monotone(i: bigint, j: bigint): void
@@ -118,7 +118,7 @@ When `i === j`, the two products are equal. On the other path the verifier check
 
 ## Give a scalar type an invariant
 
-[byte.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.
+[byte.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/byte.vts) defines a byte as a number that satisfies a named predicate.
 
 ```text
 /** @numeric int */

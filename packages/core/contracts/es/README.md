@@ -3,10 +3,10 @@
 The [ES pack](index.d.ts) is always loaded. It describes the supported JavaScript built-ins.
 
 ```sh
-verifyscript check es.rts pixel.rts
+vsc check es.vts pixel.vts
 ```
 
-The [audio example](../../../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak. The [date example](../../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
+The [audio example](../../../../examples/platform/es.vts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak. The [date example](../../../../examples/platform/dates.vts) turns a weekday into a Monday-first column.
 
 | File                                   | Interfaces                                                                                         |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -132,7 +132,7 @@ After a NaN check, a value marked as a whole number can be assigned to an `int`.
 - `DataView` exposes `byteLength`, `byteOffset`, and the integer readers `getInt8`, `getUint8`, `getInt16`, `getUint16`, `getInt32` and `getUint32`. For a read of width `w`, the caller must establish `0 <= offset && offset <= view.byteLength - w`. Offsets are relative to the view. The optional boolean byte order argument on multibyte reads is evaluated and checked. Both orders have the same output range.
 - `DataView` also has `getFloat32`, `getFloat64`, `getBigInt64` and `getBigUint64` in executable code, with the same offset rule. Pass the byte order explicitly, as in `view.getFloat64(0, false)`. A `getFloat32` result is a `float32`, and both floating-point readers can return NaN or infinity. The BigInt readers return the full signed or unsigned 64-bit range. Two reads of the same bytes are not known to be equal.
 - `Float32Array`, `Float64Array`, `BigInt64Array` and `BigUint64Array` expose the same size fields as the integer arrays below. Read an element with `a.at(i)`. Indexing with `a[i]` is unsupported for these types.
-- Signed and unsigned 8-, 16- and 32-bit integer typed arrays and `Uint8ClampedArray` expose `length`, `byteOffset`, `byteLength` and `BYTES_PER_ELEMENT`. Indexing requires `0 <= index && index < array.length`. The [pixel example](../../../../examples/platform/pixel.rts) proves a channel stays in range.
+- Signed and unsigned 8-, 16- and 32-bit integer typed arrays and `Uint8ClampedArray` expose `length`, `byteOffset`, `byteLength` and `BYTES_PER_ELEMENT`. Indexing requires `0 <= index && index < array.length`. The [pixel example](../../../../examples/platform/pixel.vts) proves a channel stays in range.
 
 The model assumes valid attached buffers, stable sizes and offsets, and ordinary host implementations. Field ranges are independent. The verifier does not derive a relationship between `byteLength` and `length`. Indexed reads from a given typed array use a stable sequence of integers. DataView reads decode shared bytes within one view, using big endian by default or little endian when the flag is true. The model does not infer shared storage between different parameters. Contents must stay stable during a verified call.
 

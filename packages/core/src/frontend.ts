@@ -320,7 +320,7 @@ export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
   if (ts.isClassDeclaration(node)) {
-    if (native) return 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file';
+    if (native) return 'Unsupported top-level class in a .vts file. Declare classes in a .ts or .js file';
     const part = hasContractTag(node) && uncheckedPart(node);
     return part
       ? `Unsupported top-level class. Its contracts are not checked, because it ${part}. Remove that, or move the contracts to functions`
@@ -332,11 +332,11 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
       if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
-        return 'an async function in a .rts file. Declare it in a .ts or .js file';
+        return 'an async function in a .vts file. Declare it in a .ts or .js file';
       return node.name
         ? 'a function without a body. ' +
             (native
-              ? 'Overloads are unsupported in a .rts file, so write one signature'
+              ? 'Overloads are unsupported in a .vts file, so write one signature'
               : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
@@ -1637,7 +1637,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       const call = node.expression;
       const kind = marker(checker, call);
       if (kind === 'requires' || kind === 'ensures' || kind === 'decreases') {
-        // A JSDoc or .rts clause.
+        // A JSDoc or .vts clause.
         const clause = generated(call);
         if (methods && !clause) fail(call, 'Write the contract of a method as JSDoc tags');
         // A call of the method runs its body, so nothing relies on its guarantees.
@@ -1943,7 +1943,7 @@ export function lower(
     if (form) attempt(() => fail(form, commonJsUnsupported));
   }
   // Constants first, so a default can name one declared later in the file.
-  // Any other value is an error only where a function uses it. In a .rts file every declaration has to be supported.
+  // Any other value is an error only where a function uses it. In a .vts file every declaration has to be supported.
   const constants: Constants = new Set();
   const files = new Set(sources);
   let skipped = 0;

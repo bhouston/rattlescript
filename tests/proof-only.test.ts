@@ -8,13 +8,13 @@ import { forall, exists } from '../packages/core/src/index.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-spec-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
-  const file = join(dir, 'test.rts');
+  const file = join(dir, 'test.vts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('the emitted first-match code is independent of every proof construct', async () => {
-  const { outputs, diagnostics } = await compile(['examples/native/first.rts']);
+  const { outputs, diagnostics } = await compile(['examples/native/first.vts']);
   expect(diagnostics).toEqual([]);
   const { javascript, declarations } = outputs[0];
   // Contracts stay in comments, without the specifications they use.
@@ -33,7 +33,7 @@ test('the emitted first-match code is independent of every proof construct', asy
 });
 
 test('the first-match proof fails when the algorithm skips an initial match', async () => {
-  const source = readFileSync('examples/native/first.rts', 'utf8');
+  const source = readFileSync('examples/native/first.vts', 'utf8');
   const report = await build(source.replace('let index = 0;', 'let index = items.length > 0 ? 1 : 0;'));
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0].message).toMatch(/invariant failed on entry/i);

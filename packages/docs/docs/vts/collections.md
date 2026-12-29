@@ -5,13 +5,13 @@ sidebar_label: Arrays, Map and Set
 
 # Arrays, Map and Set
 
-Read arrays with callbacks, build new ones, and use `Map` and `Set`. The examples are [`.rts` modules](../rts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
+Read arrays with callbacks, build new ones, and use `Map` and `Set`. The examples are [`.vts` modules](../vts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
 
 ## Check array callbacks
 
 Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped results and mutable local arrays can also hold strings.
 
-In [arrays.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+In [arrays.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.vts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
 export function curve(scores: readonly int[], bonus: int): readonly int[]
@@ -147,7 +147,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 ## Build an array with push
 
-A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
+A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.vts), `range` states the length and contents built so far as loop invariants.
 
 ```text
 export function range(n: int): readonly int[]
@@ -191,7 +191,7 @@ Only the array is new. Objects in it are the same objects as in the array that t
 
 ## Use Map and Set
 
-Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/inventory.vts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text
 export function stock(counts: ReadonlyMap<string, int>, item: string): int

@@ -323,7 +323,7 @@ test('checked exports evaluate regex preconditions at runtime', async () => {
   return s;
 }
 `,
-    'rts',
+    'vts',
   );
   const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);

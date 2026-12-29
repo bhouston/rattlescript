@@ -14,18 +14,18 @@ Install the CLI with `npm install -g verifyscript`. The `node` pack also needs
 `npm install --save-dev @types/node` in your project.
 
 ```sh
-verifyscript check --lib es2022,dom --types node webgpu.rts buffer.rts
+vsc check --lib es2022,dom --types node webgpu.vts buffer.vts
 ```
 
 ```ts
 import { verify } from '@verifyscript/core';
 
-const report = await verify(['buffer.rts'], { compilerOptions: { types: ['node'] } });
+const report = await verify(['buffer.vts'], { compilerOptions: { types: ['node'] } });
 ```
 
 ## JavaScript standard library
 
-The [ES guide](es/README.md) covers the supported Math and Number operations, dates, typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.rts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.rts) reads the last two bytes of a DataView with a caller-selected byte order. The [date example](../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
+The [ES guide](es/README.md) covers the supported Math and Number operations, dates, typed arrays, ArrayBuffer and DataView. The [pixel example](../../../examples/platform/pixel.vts) verifies a clamped adjustment. The [audio example](../../../examples/platform/es.vts) reads the last two bytes of a DataView with a caller-selected byte order. The [date example](../../../examples/platform/dates.vts) turns a weekday into a Monday-first column.
 
 ## Browser APIs
 
@@ -39,7 +39,7 @@ Both interfaces expose dimensions as
 so the pack allows every integer from 0 to 4,294,967,295 inclusive.
 This is a conservative bound. A browser can impose smaller allocation limits.
 
-[The canvas example](../../../examples/platform/canvas.rts) finds the left
+[The canvas example](../../../examples/platform/canvas.vts) finds the left
 coordinate of a right-aligned image. It assumes both dimensions fit.
 A canvas can be resized in JavaScript. Its dimensions must remain stable
 for the duration of the verified call.
@@ -50,7 +50,7 @@ dimensions, [HTMLImageElement](https://html.spec.whatwg.org/multipage/embedded-c
 dimensions including `naturalWidth` and `naturalHeight`, and
 [HTMLVideoElement](https://html.spec.whatwg.org/multipage/media.html#htmlvideoelement)
 dimensions including `videoWidth` and `videoHeight`.
-[The square crop example](../../../examples/platform/video.rts) uses the decoded frame size.
+[The square crop example](../../../examples/platform/video.vts) uses the decoded frame size.
 The element's layout may differ.
 
 Other supported fields include the following.
@@ -69,7 +69,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-verifyscript check --lib es2022,dom draw.rts webgpu.rts
+vsc check --lib es2022,dom draw.vts webgpu.vts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
@@ -77,7 +77,7 @@ verifyscript check --lib es2022,dom draw.rts webgpu.rts
 `drawingBufferWidth` and `drawingBufferHeight` as nonnegative sizes of
 type `GLsizei`, a signed 32-bit integer. The pack permits zero and makes
 no assumption that the drawing buffer matches the canvas.
-[The pixel count example](../../../examples/platform/viewport.rts) bounds each
+[The pixel count example](../../../examples/platform/viewport.vts) bounds each
 dimension before multiplying to keep the area within the safe integer range.
 
 The pack also gives exact values for context constants such as
@@ -90,7 +90,7 @@ lists what is covered and what is not.
 For [WebGPU](https://www.w3.org/TR/webgpu/), pass objects such as
 `GPUTexture`, `GPUBuffer` and `GPUSupportedLimits` directly to verified functions.
 For example, pass `device.limits` from the caller.
-[The storage binding example](../../../examples/platform/webgpu.rts) caps the
+[The storage binding example](../../../examples/platform/webgpu.vts) caps the
 remaining bytes in a buffer at `limits.maxStorageBufferBindingSize`.
 
 The pack covers texture dimensions, mip and sample counts, buffer sizes,
@@ -100,7 +100,7 @@ compilation message locations. Unsigned 32-bit fields allow 0 through
 message locations), the caller must supply values within JavaScript's safe
 integer range. Only use fields exposed by the target browser.
 
-[The drawing example](../../../examples/platform/draw.rts) sets a viewport and
+[The drawing example](../../../examples/platform/draw.vts) sets a viewport and
 draws one triangle. VerifyScript checks signed 32-bit coordinates and nonnegative
 signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
 the seven primitive modes and nonnegative signed 32-bit values for `first` and
@@ -139,10 +139,10 @@ readers above model the exact value from the underlying bytes.
 As a [Uint8Array subclass](https://nodejs.org/api/buffer.html#buffer),
 a Buffer also supports indexed reads with values from 0 to 255. VerifyScript
 requires `0 <= index && index < length` before each read.
-[The PCM audio example](../../../examples/platform/audio.rts) combines two
+[The PCM audio example](../../../examples/platform/audio.vts) combines two
 indexed bytes with a signed high byte to decode a 24-bit sample.
 
-[The buffer example](../../../examples/platform/buffer.rts) combines two reads
+[The buffer example](../../../examples/platform/buffer.vts) combines two reads
 into a 24-bit value. VerifyScript checks both offsets and the result range.
 The final postcondition gives the exact value in terms of three indexed bytes.
 Swapping LE and BE breaks the proof. Reads on the same receiver share stable bytes.

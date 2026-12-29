@@ -122,7 +122,7 @@ export function clamp(x: number, low: number): number {
   return x;
 }
 `);
-  // A failure in a function with a contract is for verifyscript check. An early return handles valid input.
+  // A failure in a function with a contract is for vsc check. An early return handles valid input.
   expect(await suggestContracts([file])).toEqual({ suggestions: [], unsupported: [] });
 });
 
@@ -167,7 +167,7 @@ export class Counter {
 }
 ` + average,
   );
-  const native = save('fn id(x: int): int { return x; }\n', '.rts');
+  const native = save('fn id(x: int): int { return x; }\n', '.vts');
   const { suggestions, unsupported } = await suggestContracts([file, native]);
   expect(suggestions).toMatchObject([{ name: 'average', requires: 'count !== 0n' }]);
   expect(unsupported).toMatchObject([

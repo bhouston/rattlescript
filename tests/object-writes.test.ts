@@ -300,7 +300,7 @@ test.each(features)('$name', async ({ source, verified, failures, model, breaks 
   expect(ran.right).toEqual(ran.right.map(() => true));
 });
 
-test('JavaScript with JSDoc types and .rts files', async () => {
+test('JavaScript with JSDoc types and .vts files', async () => {
   const js = `/** @typedef {{ value: bigint, name: string }} Item */
 /**
  * @param {Item} item
@@ -322,7 +322,7 @@ export function wrong(a, b) { raise(a, 1n); }`;
   (await load(js)).wrong(item, item);
   expect(item.value).toBe(2n);
 
-  const rts = `type Account = { value: bigint };
+  const vts = `type Account = { value: bigint };
 export function inc(a: Account): void
   ensures a.value === old(a.value) + 1n;
 {
@@ -333,11 +333,11 @@ export function wrong(a: Account): void
 {
   inc(a);
 }`;
-  const native = await verify([save(rts, 'rts')]);
+  const native = await verify([save(vts, 'vts')]);
   expect(native.verified).toEqual(['inc']);
   expect(messages(native)).toEqual(['Postcondition failed']);
   // The compiled module has no declaration of old.
-  const built = await compile([save(rts.slice(0, rts.indexOf('export function wrong')), 'rts')]);
+  const built = await compile([save(vts.slice(0, vts.indexOf('export function wrong')), 'vts')]);
   expect(built.diagnostics).toEqual([]);
   expect(built.outputs[0]!.javascript).not.toMatch(/function old|var old/);
   expect(built.outputs[0]!.declarations).not.toMatch(/function old/);
@@ -393,7 +393,7 @@ export function leave(a: Whole): void { set(a); }`;
   expect([Number.isInteger(a.v), Number.isInteger(b.v)]).toEqual([false, true]);
 });
 
-test('a .rts module with a function named old keeps it', async () => {
+test('a .vts module with a function named old keeps it', async () => {
   const own = `function old(x: bigint): bigint
   ensures result === x;
 {
@@ -404,7 +404,7 @@ export function same(x: bigint): bigint
 {
   return old(x);
 }`;
-  expect(await verify([save(own, 'rts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
+  expect(await verify([save(own, 'vts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
 });
 
 const rejected: [name: string, body: string, message: string][] = [

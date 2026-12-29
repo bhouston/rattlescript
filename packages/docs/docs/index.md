@@ -12,7 +12,7 @@ It is experimental and handles a [subset of the language](supported.md). You nee
 npm install -g verifyscript
 ```
 
-This adds the `verifyscript` command, which you run on files much like `tsc`.
+This adds the `vsc` command, which you run on files much like `tsc`.
 
 ## Check a function
 
@@ -33,7 +33,7 @@ export function discount(price, coupon) {
 ```
 
 ```text
-$ verifyscript check discount.js
+$ vsc discount.js
 discount.js:7:13  Postcondition failed
   7 |  * @ensures result >= 0n && result <= price
     |             ^
@@ -48,7 +48,7 @@ return coupon >= price ? 0n : price - coupon;
 ```
 
 ```text
-$ verifyscript check discount.js
+$ vsc discount.js
 ✓ discount
   1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -62,23 +62,23 @@ You can also install the command in a project and add it to the `package.json` s
 
 ```sh
 npm install --save-dev verifyscript
-npm pkg set scripts.verify="verifyscript check"
+npm pkg set scripts.verify="vsc check"
 npm run verify -- discount.js
 ```
 
 ## Find the command you need
 
-| I want to…                                              | Start with                                                                                                                                                                | Then read                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Check one annotated function in a mixed JavaScript file | `verifyscript check --isolated file.js` checks only the functions with contracts.                                                                                         | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
-| Check a TypeScript file                                 | `verifyscript check file.ts` checks the file as a whole. Every function in it should be typed and supported.                                                              | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
-| Check a project                                         | `verifyscript check` without files uses the nearest `tsconfig.json`. It checks the functions with contracts and what their proofs use.                                    | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
-| Understand a failure                                    | A `Counterexample` lists inputs you can run. A `Solver model (may be abstract)` is a state the program might never reach. `Inconclusive` is neither a proof nor a bug.    | [Diagnostics](diagnostics.md)                                                        |
-| Reproduce a failure in trusted code                     | `verifyscript replay file.ts` runs supported scalar counterexamples on exported functions in Node.                                                                        | [Replay outcomes](cli-guide.md#replay-a-counterexample)                              |
-| Find a useful guarantee or loop invariant               | `verifyscript suggest --ensures --loops file.ts` checks candidate annotations without editing the source.                                                                 | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
-| Check which promises got a proof                        | `verifyscript check --clause-coverage file.ts` reports each explicit clause. Use `--require-clause-coverage` to enforce it in CI.                                         | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
-| Keep a failing example                                  | `verifyscript check --gen-tests pages.test.mjs pages.js` writes the failing input to a Node test. `node --test` runs it.                                                  | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
-| Review a suspiciously easy pass                         | `verifyscript check --review file.ts` tries trivial replacements, such as returning a constant. A line marked `allowed` means the contract would accept that replacement. | [Review a contract](ai-agents.md#review-the-contract)                                |
+| I want to…                                              | Start with                                                                                                                                                             | Then read                                                                            |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Check one annotated function in a mixed JavaScript file | `vsc check --isolated file.js` checks only the functions with contracts.                                                                                               | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
+| Check a TypeScript file                                 | `vsc check file.ts` checks the file as a whole. Every function in it should be typed and supported.                                                                    | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
+| Check a project                                         | `vsc check` without files uses the nearest `tsconfig.json`. It checks the functions with contracts and what their proofs use.                                          | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
+| Understand a failure                                    | A `Counterexample` lists inputs you can run. A `Solver model (may be abstract)` is a state the program might never reach. `Inconclusive` is neither a proof nor a bug. | [Diagnostics](diagnostics.md)                                                        |
+| Reproduce a failure in trusted code                     | `vsc replay file.ts` runs supported scalar counterexamples on exported functions in Node.                                                                              | [Replay outcomes](cli-guide.md#replay-a-counterexample)                              |
+| Find a useful guarantee or loop invariant               | `vsc suggest --ensures --loops file.ts` checks candidate annotations without editing the source.                                                                       | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
+| Check which promises got a proof                        | `vsc check --clause-coverage file.ts` reports each explicit clause. Use `--require-clause-coverage` to enforce it in CI.                                               | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
+| Keep a failing example                                  | `vsc check --gen-tests pages.test.mjs pages.js` writes the failing input to a Node test. `node --test` runs it.                                                        | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
+| Review a suspiciously easy pass                         | `vsc check --review file.ts` tries trivial replacements, such as returning a constant. A line marked `allowed` means the contract would accept that replacement.       | [Review a contract](ai-agents.md#review-the-contract)                                |
 
 ## Where to go next
 
@@ -87,7 +87,7 @@ npm run verify -- discount.js
 - [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy. Give your agent the [VerifyScript skill (SKILL.md)](https://github.com/bhouston/verifyscript/blob/main/skills/verifyscript/SKILL.md) to use that workflow in your project.
 - [Common functions](common-functions.md) has complete examples to copy.
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
-- [VerifyScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
+- [VerifyScript modules](vts.md) (`.vts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
 ## Before you rely on a result
 

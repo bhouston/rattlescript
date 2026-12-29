@@ -16,8 +16,8 @@ test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma',
 
   const dir = mkdtempSync(join(tmpdir(), 'verifyscript-three-imports-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const bounds = join(dir, 'bounds.rts');
-  const client = join(dir, 'client.rts');
+  const bounds = join(dir, 'bounds.vts');
+  const client = join(dir, 'client.vts');
   const params = 'value: float64, min: float64, max: float64';
   const proof = `export spec function bounded(x: float64, a: float64, b: float64): boolean {
     return x >= a && x <= b;
@@ -30,7 +30,7 @@ test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma',
   // Preserve the fork's executable body, adding only an erased lemma call.
   writeFileSync(
     client,
-    `import { bounded, boundClamp } from './bounds.rts';
+    `import { bounded, boundClamp } from './bounds.vts';
     export function clamp(${params}): float64
       requires !Number.isNaN(value) && min <= max;
       ensures bounded(result, min, max);

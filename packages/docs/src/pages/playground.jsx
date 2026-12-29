@@ -6,7 +6,7 @@ import { watch } from '../playground/watch.js';
 import { presets } from '../playground/presets.js';
 import styles from './playground.module.css';
 
-const languages = ['js', 'ts', 'rts'];
+const languages = ['js', 'ts', 'vts'];
 const reloadKey = 'verifyscript-playground-reload';
 
 // Solver threads need a cross-origin isolated page. The service worker supplies
@@ -337,7 +337,7 @@ export default function Playground() {
                 <h2>Unavailable in this browser</h2>
                 <p>The playground cannot run here because {unavailable}. Private windows can cause this.</p>
                 <p>
-                  Try a current desktop browser, or check a file with <code>verifyscript check</code> after{' '}
+                  Try a current desktop browser, or check a file with <code>vsc check</code> after{' '}
                   <Link to="/docs">installing the CLI</Link>.
                 </p>
               </>
@@ -370,7 +370,7 @@ export default function Playground() {
           </div>
         </div>
         <p className={styles.note}>
-          The playground checks one file with the default settings of <code>verifyscript check</code>. VerifyScript is
+          The playground checks one file with the default settings of <code>vsc check</code>. VerifyScript is
           experimental. Read <Link to="/docs/verification">what a passing check means</Link> before relying on it.{' '}
           <a href={base + 'licenses.txt'}>Third-party licenses</a>
         </p>

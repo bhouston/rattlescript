@@ -264,7 +264,7 @@ describe('DataView reads', () => {
   const requires = 'v.byteLength >= 4';
   const ensures = 'v.getInt32(0, true)';
   test('the original verifies and holds at runtime', async () => {
-    const report = await check(spec(requires, ensures, 'v.getInt32(0, true)'), es, 'rts');
+    const report = await check(spec(requires, ensures, 'v.getInt32(0, true)'), es, 'vts');
     expect(report).toEqual({ verified: ['read'], diagnostics: [] });
     expect(violated(undefined, requires, ensures, 'v.getInt32(0, true)')).toBe('holds');
   });
@@ -284,7 +284,7 @@ describe('DataView reads', () => {
     ['short view', 'v.byteLength >= 3', 'v.getInt32(0, true)', 'range'],
     ['overrun at the end', requires, 'v.getInt32(v.byteLength - 3, true)', 'range'],
   ])('rejects %s and the counterexample replays', async (_, pre, body, failure) => {
-    const cex = await rejected(spec(pre, ensures, body), 'read', es, 'rts', true);
+    const cex = await rejected(spec(pre, ensures, body), 'read', es, 'vts', true);
     expect(violated(cex, pre, ensures, body)).toBe(failure);
   });
 });

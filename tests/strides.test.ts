@@ -7,7 +7,7 @@ import { verify, compile } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'strides-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(source: string) {
-  const file = join(dir, 'scan.rts');
+  const file = join(dir, 'scan.vts');
   writeFileSync(file, source);
   return [file];
 }

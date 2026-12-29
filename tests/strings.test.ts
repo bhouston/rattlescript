@@ -396,7 +396,7 @@ test('native modules emit string code unchanged and guard exported string argume
   return greeting;
 }
 `,
-    'rts',
+    'vts',
   );
   const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -424,7 +424,7 @@ export function initial(name: Name): string
   return name[0];
 }
 `,
-    'rts',
+    'vts',
   );
   expect(await verify([file])).toEqual({ verified: ['nonEmpty', 'initial'], diagnostics: [] });
 });

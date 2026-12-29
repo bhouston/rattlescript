@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(tmpdir(), 'contract-summary-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test('counts clauses once across return paths, exemptions and cached runs', async () => {
-  const file = join(dir, 'input.rts');
+  const file = join(dir, 'input.vts');
   writeFileSync(
     file,
     `spec function valid(x: float64): boolean {return x >= 0;}

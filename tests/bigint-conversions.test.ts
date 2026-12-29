@@ -246,7 +246,7 @@ test('a checked export repeats the conversions of its contract', async () => {
   ensures result === BigInt(x) << 2n;
 { return BigInt(x) << 2n; }
 `,
-    'rts',
+    'vts',
   );
   const { diagnostics, outputs } = await compile([path], { checkedExports: true });
   expect(diagnostics).toEqual([]);

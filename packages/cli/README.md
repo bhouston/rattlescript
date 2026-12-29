@@ -7,11 +7,13 @@
 [![Documentation](https://img.shields.io/badge/docs-CLI-blue)](https://verifyscript.org/docs/cli)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
 
-Use `verifyscript` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, VerifyScript shows you an input that breaks it.
+Use `vsc` to check contracts in JavaScript and TypeScript from your terminal or CI. When a contract fails, VerifyScript shows you an input that breaks it.
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [CLI reference](https://verifyscript.org/docs/cli) · [GitHub](https://github.com/bhouston/verifyscript)
 
 ## Check your first contract
+
+The `verifyscript` package installs the `vsc` command. It defaults to `check`, so `vsc checkout.js` and `vsc check checkout.js` do the same thing.
 
 Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
@@ -32,7 +34,7 @@ export function amountDue(price, coupon, credit) {
 
 ```console
 $ npm install -g verifyscript
-$ verifyscript check checkout.js
+$ vsc checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -50,7 +52,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ verifyscript check checkout.js
+$ vsc checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -61,25 +63,25 @@ VerifyScript is an **experimental** static verifier for a subset of JavaScript a
 ## Commands
 
 ```sh
-verifyscript check                          # check the functions with contracts in the project of the nearest tsconfig.json
-verifyscript check --all                    # check the other functions too
-verifyscript check file.js                  # check a JavaScript, TypeScript or .rts file
-verifyscript check --isolated file.js       # check only the annotated functions in an existing .js file
-verifyscript check --watch file.js          # check again whenever a file changes
-verifyscript check --format github file.js  # also annotate failures in GitHub Actions
-verifyscript check --json file.js           # print the report as JSON
-verifyscript check --warn-number-types      # also list the numbers without a type such as int or float64
-verifyscript build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
-verifyscript build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
+vsc check                          # check the functions with contracts in the project of the nearest tsconfig.json
+vsc check --all                    # check the other functions too
+vsc check file.js                  # check a JavaScript, TypeScript or .vts file
+vsc check --isolated file.js       # check only the annotated functions in an existing .js file
+vsc check --watch file.js          # check again whenever a file changes
+vsc check --format github file.js  # also annotate failures in GitHub Actions
+vsc check --json file.js           # print the report as JSON
+vsc check --warn-number-types      # also list the numbers without a type such as int or float64
+vsc build file.vts                 # verify a .vts module, then write JavaScript and .d.ts files with its contracts to build/
+vsc build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
 
-With a `tsconfig.json`, `verifyscript` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
+With a `tsconfig.json`, `vsc` uses your `paths`, `lib`, `types` and other settings. See [TypeScript projects](https://verifyscript.org/docs/tsconfig).
 
 The exit code is 0 when everything passes, 1 for a failed, unsupported or inconclusive check, and 2 for a usage or configuration error. `build` writes nothing if a check fails.
 
-Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript. The [`.rts` guide](https://verifyscript.org/docs/rts) covers modules that compile to JavaScript.
+Use `@requires` for what callers must provide and `@ensures` for what the function guarantees. The [JSDoc guide](https://verifyscript.org/docs/jsdoc) covers loops, arrays and TypeScript. The [`.vts` guide](https://verifyscript.org/docs/vts) covers modules that compile to JavaScript.
 
-Calls to a package are checked against the JSDoc contracts in its type declarations. `verifyscript build` writes these contracts for your own modules. See [library contracts](https://verifyscript.org/docs/contracts).
+Calls to a package are checked against the JSDoc contracts in its type declarations. `vsc build` writes these contracts for your own modules. See [library contracts](https://verifyscript.org/docs/contracts).
 
 Most async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://verifyscript.org/docs/supported) before starting on a large file.
 

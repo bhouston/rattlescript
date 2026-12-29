@@ -147,7 +147,7 @@ test.each([
   ['Date', dates],
   ['parseFloat, parseInt and Number of a string', parsed],
 ])('%s contracts prove what they say and no more', async (_area, rows) => {
-  const file = join(dir, 'rows.rts');
+  const file = join(dir, 'rows.vts');
   writeFileSync(
     file,
     rows.map((row, i) => declare('good' + i, row, row[4]) + declare('bad' + i, row, row[5])).join(''),
@@ -158,7 +158,7 @@ test.each([
 });
 
 test('rejects calls outside the domain, past the end or without a byte order', async () => {
-  const file = join(dir, 'domain.rts');
+  const file = join(dir, 'domain.vts');
   const calls = {
     'Math.acosh(0.5)': 'Precondition failed calling Math.acosh',
     'Math.atanh(1.5)': 'Precondition failed calling Math.atanh',
@@ -269,7 +269,7 @@ test('reads a string as a number only in code, from a string, with the global fu
 });
 
 test('never assumes that two reads of a changing value agree', async () => {
-  const file = join(dir, 'reads.rts');
+  const file = join(dir, 'reads.vts');
   const pairs = ['Math.random() === Math.random()', 'd.getHours() === d.getHours()'];
   writeFileSync(
     file,
@@ -281,7 +281,7 @@ test('never assumes that two reads of a changing value agree', async () => {
 });
 
 test('emits a weekday column for valid and invalid dates', async () => {
-  const { outputs, diagnostics } = await compile(['examples/platform/dates.rts']);
+  const { outputs, diagnostics } = await compile(['examples/platform/dates.vts']);
   expect(diagnostics).toEqual([]);
   const { weekdayColumn } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect([4, 5, 11].map((day) => weekdayColumn(new Date(2026, 0, day)))).toEqual([6, 0, 6]);

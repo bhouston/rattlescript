@@ -11,13 +11,13 @@ const types = `
  type Small = bigint where valid;
 `;
 function check(source: string) {
-  const file = join(dir, 'input.rts');
+  const file = join(dir, 'input.vts');
   writeFileSync(file, types + source);
   return compile([file]);
 }
 
 test('refinements are proved at boundaries and erased in the emitted program', async () => {
-  const report = await compile(['examples/native/byte.rts']);
+  const report = await compile(['examples/native/byte.vts']);
   expect(report.diagnostics).toEqual([]);
   const { javascript, declarations } = report.outputs[0];
   expect(declarations).toContain('export type Byte = number');
@@ -27,7 +27,7 @@ test('refinements are proved at boundaries and erased in the emitted program', a
 });
 
 test('the Byte refinement excludes fractional callers under binary64 defaults', async () => {
-  const source = readFileSync('examples/native/byte.rts', 'utf8');
+  const source = readFileSync('examples/native/byte.vts', 'utf8');
   const report = await check(source + '\nfunction fractional(): number { return brighten(0.5); }');
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics).toMatchObject([{ message: 'Conversion to int requires a safe integer' }]);
@@ -73,7 +73,7 @@ export function bad(): bigint | null
 `;
 async function checkFiles(files: Record<string, string>) {
   for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, name), source);
-  const { verified, diagnostics } = await compile([join(dir, 'use.rts')]);
+  const { verified, diagnostics } = await compile([join(dir, 'use.vts')]);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 const base = `spec function isNat(x: bigint): boolean { return x >= 0n; }
@@ -85,11 +85,11 @@ const direct = 'Use a refinement directly on a parameter, return or local';
 test.each(['Nat', 'Nat | null', '(Nat) | undefined | null'])(
   'an imported refinement is checked in %s',
   async (type) => {
-    const source = use("import type { Nat } from './base.rts';", type).replaceAll(
+    const source = use("import type { Nat } from './base.vts';", type).replaceAll(
       'bigint | null',
       'bigint | null | undefined',
     );
-    const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': source });
+    const { verified, messages } = await checkFiles({ 'base.vts': base, 'use.vts': source });
     expect(verified).toEqual(expect.arrayContaining(['via', 'good']));
     expect(verified).not.toContain('bad');
     expect(messages).toEqual(['Precondition failed calling via']);
@@ -97,30 +97,30 @@ test.each(['Nat', 'Nat | null', '(Nat) | undefined | null'])(
 );
 
 test.each([
-  ["import type { Second } from './second.rts';", 'Second'],
-  ["import type { Nat } from './base.rts';\ntype Mine = Nat;", 'Mine'],
-  ["import type { Nat as N } from './base.rts';\ntype Mine = N | null;", 'Mine'],
-  ["import type { Nat } from './base.rts';", 'Nat | bigint'],
+  ["import type { Second } from './second.vts';", 'Second'],
+  ["import type { Nat } from './base.vts';\ntype Mine = Nat;", 'Mine'],
+  ["import type { Nat as N } from './base.vts';\ntype Mine = N | null;", 'Mine'],
+  ["import type { Nat } from './base.vts';", 'Nat | bigint'],
 ])('an imported refinement is not lost: %s', async (imported, type) => {
-  const second = "import type { Nat } from './base.rts';\nexport type Second = Nat;\n";
+  const second = "import type { Nat } from './base.vts';\nexport type Second = Nat;\n";
   const { verified, messages } = await checkFiles({
-    'base.rts': base,
-    'second.rts': second,
-    'use.rts': use(imported, type),
+    'base.vts': base,
+    'second.vts': second,
+    'use.vts': use(imported, type),
   });
   expect(verified).toEqual([]);
   expect(messages).toContain(direct);
 });
 
 test('a type with the same name as a refinement of another file is not one', async () => {
-  const imported = "import type { Plain } from './base.rts';\ntype Nat = Plain;\ntype Mine = Nat;";
-  const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': use(imported, 'Mine') });
+  const imported = "import type { Plain } from './base.vts';\ntype Nat = Plain;\ntype Mine = Nat;";
+  const { verified, messages } = await checkFiles({ 'base.vts': base, 'use.vts': use(imported, 'Mine') });
   expect(verified).toEqual(expect.arrayContaining(['via', 'good', 'bad']));
   expect(messages).toEqual([]);
 });
 
 test('an import type cannot hide a refinement', async () => {
-  const { verified, messages } = await checkFiles({ 'base.rts': base, 'use.rts': use('', "import('./base.rts').Nat") });
+  const { verified, messages } = await checkFiles({ 'base.vts': base, 'use.vts': use('', "import('./base.vts').Nat") });
   expect(verified).not.toContain('via');
   expect(messages).toEqual([expect.stringContaining('Import the type at the top of the file')]);
 });
@@ -136,18 +136,18 @@ export function make(x: bigint): ${type}
 test.each([
   ['type Big = bigint;', 'Big'],
   ['type Big = bigint;', 'Big | null'],
-  ["import type { Plain } from './base.rts';", 'Plain'],
+  ["import type { Plain } from './base.vts';", 'Plain'],
 ])('a contract can follow a named return type: %s %s', async (declared, type) => {
-  const right = await checkFiles({ 'base.rts': base, 'use.rts': make(declared, type) });
+  const right = await checkFiles({ 'base.vts': base, 'use.vts': make(declared, type) });
   expect(right.messages).toEqual([]);
   expect(right.verified).toContain('make');
-  const wrong = await checkFiles({ 'base.rts': base, 'use.rts': make(declared, type, '1n') });
+  const wrong = await checkFiles({ 'base.vts': base, 'use.vts': make(declared, type, '1n') });
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
 
 test('an imported refinement is proved for a result with a contract', async () => {
-  const source = make("import type { Nat } from './base.rts';", 'Nat');
-  expect((await checkFiles({ 'base.rts': base, 'use.rts': source })).messages).toEqual([
+  const source = make("import type { Nat } from './base.vts';", 'Nat');
+  expect((await checkFiles({ 'base.vts': base, 'use.vts': source })).messages).toEqual([
     'Return type invariant failed: Nat',
   ]);
 });
@@ -156,7 +156,7 @@ test.each(['type P = { readonly x: bigint };', 'interface P { readonly x: bigint
   'a named return type can be that of an object: %s',
   async (declared) => {
     const file = (value: string) => ({
-      'use.rts': make(declared, 'P', value).replace('result ===', 'result.x ===').replace('return x', 'return { x }'),
+      'use.vts': make(declared, 'P', value).replace('result ===', 'result.x ===').replace('return x', 'return { x }'),
     });
     expect(await checkFiles(file('x'))).toMatchObject({ verified: ['make'], messages: [] });
     expect(await checkFiles(file('1n'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
@@ -164,7 +164,7 @@ test.each(['type P = { readonly x: bigint };', 'interface P { readonly x: bigint
 );
 
 test('the checker says that a named return type is missing', async () => {
-  const { verified, messages } = await checkFiles({ 'use.rts': make('', 'Missing') });
+  const { verified, messages } = await checkFiles({ 'use.vts': make('', 'Missing') });
   expect(verified).toEqual([]);
   expect(messages).toContainEqual(expect.stringContaining("Cannot find name 'Missing'"));
 });

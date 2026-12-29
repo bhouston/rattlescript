@@ -9,7 +9,7 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-counterexamples-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function model(code: string) {
-  const path = join(dir, ++index + '.rts');
+  const path = join(dir, ++index + '.vts');
   writeFileSync(path, code);
   const { diagnostics } = await verify([path]);
   expect(diagnostics).toHaveLength(1);

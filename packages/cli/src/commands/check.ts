@@ -16,12 +16,13 @@ import {
 
 export const command = defineCommand({
   command: 'check [files..]',
+  aliases: ['$0'],
   describe:
-    'Check the contracts in JavaScript, TypeScript and .rts files, and print an input for each one that can fail',
+    'Check the contracts in JavaScript, TypeScript and .vts files, and print an input for each one that can fail',
   builder: (parser) =>
     sourceOptions(
       parser,
-      'JavaScript, TypeScript or .rts files. Without files, check the project of the nearest tsconfig.json',
+      'JavaScript, TypeScript or .vts files. Without files, check the project of the nearest tsconfig.json',
     ).options({
       'init-proof': {
         type: 'string',

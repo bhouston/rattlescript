@@ -382,7 +382,7 @@ export function pick<T extends string | object, U>(xs: readonly T[], x: T, y: U 
 export function id<T>(x: T): T ensures is(result, x); { return x; }
 export function first<T>(xs: readonly T[]): T | undefined requires xs.length > 0; ensures Object.is(result, xs[0]); { return xs[0]; }
 export function use(n: int): int ensures is(result, n); { return id(n); }`,
-    '.rts',
+    '.vts',
   );
   const { outputs, diagnostics } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
@@ -409,7 +409,7 @@ test('compiled contracts verify again', async () => {
   const file = fixture(
     `/** @template T */
 export function same<T extends object>(x: T, y: T | undefined): T ensures result === x; { return x; }`,
-    '.rts',
+    '.vts',
   );
   const { outputs } = await compile([file], {});
   expect(await check(outputs[0]!.javascript, '.js')).toMatchObject({ verified: ['same'], messages: [] });

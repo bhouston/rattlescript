@@ -626,7 +626,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const ambient = inputs.filter((path) => declarationFile.test(path));
   const otherFiles = (config.otherFiles ?? [])
     .map((path) => resolve(path))
-    // No .rts file can change what another file declares.
+    // No .vts file can change what another file declares.
     .filter((path) => implementationFile(path) && !inputs.includes(path));
   const diagnostics: Diagnostic[] = [];
   const { files, native } = nativeSources(roots, diagnostics);

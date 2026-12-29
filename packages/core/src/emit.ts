@@ -190,7 +190,7 @@ export const markers = new Set([
 
 /**
  * Emit a verified standalone module. The checker must own the original AST.
- * `imported` has the .rts sources whose types the declarations import from the same folder.
+ * `imported` has the .vts sources whose types the declarations import from the same folder.
  */
 export function emit(
   source: ts.SourceFile,
@@ -217,7 +217,7 @@ export function emit(
       if (
         typeOnly &&
         binding &&
-        node.moduleSpecifier.text.endsWith('.rts') &&
+        node.moduleSpecifier.text.endsWith('.vts') &&
         !checker.getAliasedSymbol(binding).declarations?.some(proofOnly)
       ) {
         types.set(node, [...(types.get(node) ?? []), spec]);
@@ -255,7 +255,7 @@ export function emit(
         if (!names) return undefined;
         const { factory } = context;
         // Every output goes to one folder, under the name of its source.
-        const module = `./${basename((node.moduleSpecifier as ts.StringLiteral).text, '.rts')}.js`;
+        const module = `./${basename((node.moduleSpecifier as ts.StringLiteral).text, '.vts')}.js`;
         return factory.createImportDeclaration(
           undefined,
           factory.createImportClause(

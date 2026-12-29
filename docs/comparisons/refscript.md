@@ -1,12 +1,12 @@
 # VerifyScript and RefScript
 
-[RefScript](https://github.com/UCSD-PL/refscript) is a research checker for TypeScript. Its strongest lesson for VerifyScript is how to **infer routine loop bounds** while leaving the programmer in charge of what a function promises. VerifyScript at `4abf229` already supports [scalar refinements](../../examples/native/byte.rts) such as a byte constrained to the range 0 through 255. RefScript also lets a refinement refer to another argument, so an index can carry information about which array it belongs to.
+[RefScript](https://github.com/UCSD-PL/refscript) is a research checker for TypeScript. Its strongest lesson for VerifyScript is how to **infer routine loop bounds** while leaving the programmer in charge of what a function promises. VerifyScript at `4abf229` already supports [scalar refinements](../../examples/native/byte.vts) such as a byte constrained to the range 0 through 255. RefScript also lets a refinement refer to another argument, so an index can carry information about which array it belongs to.
 
 ## Which facts should a programmer have to write?
 
 Consider a loop that walks an array from left to right. In the [Refined TypeScript paper’s reduce example](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4), the callback expects an index valid for the array being reduced. The checker tracks the initial and updated values of the loop counter separately. It generates constraints at the point where those values meet on successive iterations. Solving them and using the loop guard lets it establish that the index passed to the callback is in bounds. The author supplies the callback contract and the checker works out the local arithmetic.
 
-In [VerifyScript’s findNonzero](../../examples/native/scan.rts), the programmer writes both of these clauses.
+In [VerifyScript’s findNonzero](../../examples/native/scan.vts), the programmer writes both of these clauses.
 
 ```text
 invariant 0 <= index && index <= items.length;

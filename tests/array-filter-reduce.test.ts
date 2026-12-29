@@ -8,14 +8,14 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-filter-reduce-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
-function write(source: string, extension = 'rts') {
+function write(source: string, extension = 'vts') {
   const file = join(dir, `fold${count++}.${extension}`);
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') =>
+const check = (source: string, extension = 'vts') =>
   verify([write(source, extension)], { numericMode: 'safe-integer' });
-const messages = async (source: string, extension = 'rts') =>
+const messages = async (source: string, extension = 'vts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 

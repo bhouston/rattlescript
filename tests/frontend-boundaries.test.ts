@@ -235,9 +235,9 @@ test.each([
     'Specifications can only reference earlier specifications',
   ],
   ['function f():void{ghost const a=1,b=2;}', 'Expected a single ghost const inside a block'],
-  ["import {f} from './missing.rts';", 'Expected a named native proof import'],
+  ["import {f} from './missing.vts';", 'Expected a named native proof import'],
 ])('checks proof-only declarations after native parsing: %s', (input, message) => {
-  const parsed = parse('input.rts', input);
+  const parsed = parse('input.vts', input);
   if ('message' in parsed) throw new Error(parsed.message);
   const [source, checker] = checked(parsed.text);
   parsed.bind(source);
@@ -321,7 +321,7 @@ test.each([
 });
 
 test('reports both declaration and use of an unresolved refinement', () => {
-  const parsed = parse('input.rts', 'type Age = number where unknown; function f(x:Age):number{return x;}');
+  const parsed = parse('input.vts', 'type Age = number where unknown; function f(x:Age):number{return x;}');
   if ('message' in parsed) throw new Error(parsed.message);
   const [source, checker] = checked(parsed.text);
   parsed.bind(source);

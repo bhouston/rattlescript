@@ -18,6 +18,8 @@ Inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle), Verify
 
 ## Check your first contract
 
+The `verifyscript` package installs the `vsc` command. It defaults to `check`, so `vsc checkout.js` and `vsc check checkout.js` do the same thing.
+
 Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
 ```js
@@ -37,7 +39,7 @@ export function amountDue(price, coupon, credit) {
 
 ```console
 $ npm install -g verifyscript
-$ verifyscript check checkout.js
+$ vsc checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -45,7 +47,7 @@ checkout.js:8:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`verifyscript replay checkout.js`](packages/docs/docs/cli-guide.md#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`vsc replay checkout.js`](packages/docs/docs/cli-guide.md#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
 
 Keep the comment and stop at zero in the function body:
 
@@ -57,7 +59,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ verifyscript check checkout.js
+$ vsc checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -69,7 +71,7 @@ You can also install it in a project and add it to the `package.json` scripts:
 
 ```sh
 npm install --save-dev verifyscript
-npm pkg set scripts.verify="verifyscript check"
+npm pkg set scripts.verify="vsc check"
 npm run verify -- checkout.js
 ```
 
@@ -104,17 +106,17 @@ export function discount(price: bigint, coupon: bigint): bigint {
 
 Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Declare the [narrowest type](packages/docs/docs/numbers.md#narrow-your-numbers) that is true, such as `int` for safe integers or `uint8` for bytes. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
-In an existing JavaScript file, `verifyscript check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `verifyscript check` without files uses your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
+In an existing JavaScript file, `vsc check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `vsc check` without files uses your [`tsconfig.json`](https://verifyscript.org/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
 In a monorepo, point `--project` at the package that contains your code. For example, from the workspace root, run this to check the files selected by `packages/core/tsconfig.json`:
 
 ```sh
-verifyscript check --project packages/core
+vsc check --project packages/core
 ```
 
-## Or write a `.rts` module
+## Or write a `.vts` module
 
-VerifyScript modules put the clauses in the syntax. `verifyscript build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
+VerifyScript modules put the clauses in the syntax. `vsc build checkout.vts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
 
 ```ts
 export function amountDue(
@@ -131,7 +133,7 @@ export function amountDue(
 }
 ```
 
-VerifyScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/rts/publishing.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
+VerifyScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/vts/publishing.md#validate-callers-of-a-native-module). See the [`.vts` guide](packages/docs/docs/vts.md).
 
 ## What it can check today
 
@@ -145,7 +147,7 @@ VerifyScript also reads contracts from the type declarations of [packages you im
 
 It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
 
-You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.rts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
+You are trusting VerifyScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.vts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
 
 ## Relationship to Rattle
 
@@ -155,7 +157,7 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 
 | Package                                                         | Use it to                                                | Guide                                                |
 | --------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
-| [`verifyscript`](packages/cli)                                  | Check files and build `.rts` modules in a terminal or CI | [CLI reference](https://verifyscript.org/docs/cli)   |
+| [`verifyscript`](packages/cli)                                  | Check files and build `.vts` modules in a terminal or CI | [CLI reference](https://verifyscript.org/docs/cli)   |
 | [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                 | [API guide](https://verifyscript.org/docs/api)       |
 | [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                         | [Editor setup](https://verifyscript.org/docs/editor) |
 

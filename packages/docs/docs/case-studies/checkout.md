@@ -13,7 +13,7 @@ Checkout is a worked example, not someone else's project. We wrote five short fu
 
 ## How it was integrated
 
-A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. Each rule is a line of contract in the comment above a function, in JavaScript or TypeScript. There is no configuration: `verifyscript check` takes the file.
+A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. Each rule is a line of contract in the comment above a function, in JavaScript or TypeScript. There is no configuration: `vsc check` takes the file.
 
 `@requires` is what the caller must provide. `@ensures` is what the function promises, and a name such as `addsUp` before a promise is optional. Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
 
@@ -56,7 +56,7 @@ expect(splitInTwo(0n)).toEqual({ first: 0n, second: 0n });
 ```
 
 ```console
-$ verifyscript check split.ts
+$ vsc check split.ts
 split.ts:6:21  Postcondition failed [addsUp]
   6 |  * @ensures addsUp: result.first + result.second === total
     |                     ^
@@ -98,7 +98,7 @@ expect(percentOff(5000n, 100n)).toBe(0n);
 ```
 
 ```console
-$ verifyscript check percent-off.js
+$ vsc check percent-off.js
 percent-off.js:11:28  Postcondition failed [withinOneCent]
   11 |  * @ensures withinOneCent: price * percent < (price - result + 1n) * 100n
      |                            ^
@@ -140,7 +140,7 @@ expect(discountShare(100n, 100n, 300n)).toBe(33n);
 ```
 
 ```console
-$ verifyscript check discount-share.js
+$ vsc check discount-share.js
 discount-share.js:15:10  Division by zero
   15 |   return (discount * line) / order;
      |          ^
@@ -183,7 +183,7 @@ expect(refundable(5000n, 2000n, 1000n)).toBe(1000n);
 ```
 
 ```console
-$ verifyscript check refundable.js
+$ vsc check refundable.js
 refundable.js:10:28  Postcondition failed [neverOverpays]
   10 |  * @ensures neverOverpays: refunded + result <= paid
      |                            ^
@@ -226,7 +226,7 @@ expect(reserve(10, 10, 1)).toBe(0);
 ```
 
 ```console
-$ verifyscript check reserve.js
+$ vsc check reserve.js
 reserve.js:10:22  Postcondition failed [bounded]
   10 |  * @ensures bounded: 0 <= result && result <= wanted
      |                      ^
@@ -246,7 +246,7 @@ return Math.min(wanted, available);
 The code is in [examples/checkout](https://github.com/bhouston/verifyscript/tree/main/examples/checkout) of the VerifyScript repository: the fixed versions with their contracts in `checkout.js` and `split.ts`, and the buggy versions in `failing/`. All five fixes verify:
 
 ```console
-$ verifyscript check checkout.js split.ts
+$ vsc checkout.js split.ts
 ✓ percentOff
   1 precondition, 3 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 ✓ discountShare
@@ -265,11 +265,11 @@ The proofs cover every permitted input, not a sample, under the [stated model an
 ## What this does not show
 
 - **These bugs are not beyond testing.** One more well-chosen test would catch each of them, and so might a property-based test. The contract saves you from having to think of the input.
-- **A proof is only as good as its contract.** A function that must only return at least zero could always return zero. `verifyscript check --review` looks for [simple replacements like that](../diagnostics.md#check-whether-a-contract-permits-a-simpler-implementation).
+- **A proof is only as good as its contract.** A function that must only return at least zero could always return zero. `vsc check --review` looks for [simple replacements like that](../diagnostics.md#check-whether-a-contract-permits-a-simpler-implementation).
 - **Only these functions are covered.** `discountShare` rounds each share down, so the shares can add up to less than the discount. Its contract says nothing about who gets the leftover cents. Databases, currencies, concurrent requests and unverified callers are also outside the proof.
 
-From `examples/checkout`, run `verifyscript check --require-clause-coverage --json checkout.js split.ts`. The [clause report](../diagnostics.md#find-clauses-that-did-not-get-a-proof) lists 13 proved postconditions and six preconditions that callers must meet.
+From `examples/checkout`, run `vsc check --require-clause-coverage --json checkout.js split.ts`. The [clause report](../diagnostics.md#find-clauses-that-did-not-get-a-proof) lists 13 proved postconditions and six preconditions that callers must meet.
 
-After reviewing the examples, try `verifyscript replay failing/*.js failing/split.ts`. [Replay](../cli-guide.md#replay-a-counterexample) executes code in Node. It confirms the percentage, refund and reservation failures. It skips the division by zero and the predicate on the two fields of the split result. All five still fail the static check.
+After reviewing the examples, try `vsc replay failing/*.js failing/split.ts`. [Replay](../cli-guide.md#replay-a-counterexample) executes code in Node. It confirms the percentage, refund and reservation failures. It skips the division by zero and the predicate on the two fields of the split result. All five still fail the static check.
 
 The [test for this page](https://github.com/bhouston/verifyscript/blob/main/tests/checkout-example.test.ts) runs the unit tests above against both versions, and checks that each buggy version fails at the contract shown.

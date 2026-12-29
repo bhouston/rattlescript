@@ -11,7 +11,7 @@ This page belongs to the guide to [class methods](../classes.md), which starts w
 
 ## Read an instance in a function
 
-A checked function can take an instance of a class and read its fields, as it does for an [object of an interface](../rts/records.md#pass-a-record). The class does not need contracts. VerifyScript [reports a class](../supported/files.md#code-that-is-not-checked) with methods or accessors but without contracts in a file that it checks, and `import type` does not add the file of the class to the check:
+A checked function can take an instance of a class and read its fields, as it does for an [object of an interface](../vts/records.md#pass-a-record). The class does not need contracts. VerifyScript [reports a class](../supported/files.md#code-that-is-not-checked) with methods or accessors but without contracts in a file that it checks, and `import type` does not add the file of the class to the check:
 
 ```ts
 // view.ts
@@ -37,7 +37,7 @@ export function scaled(view: View, factor: number): number {
 }
 ```
 
-The fields of base classes, a class as the type of a field or of the elements of an array, and object patterns such as `{ width }: View` work too. In JavaScript, an assignment to `this` in the constructor declares a field. A field without a declared type can be read if TypeScript infers `number`, `bigint`, `boolean` or `string` for it. A field with [an array](../rts/records.md#read-an-array-in-a-field) needs a declared type.
+The fields of base classes, a class as the type of a field or of the elements of an array, and object patterns such as `{ width }: View` work too. In JavaScript, an assignment to `this` in the constructor declares a field. A field without a declared type can be read if TypeScript infers `number`, `bigint`, `boolean` or `string` for it. A field with [an array](../vts/records.md#read-an-array-in-a-field) needs a declared type.
 
 The function reads the value that a field has when it is called. No checked function changes an instance outside the methods of its class, so two parameters can be the same instance. A call from checked code has to prove the range of each field, such as `level: uint8`.
 

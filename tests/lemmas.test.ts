@@ -7,13 +7,13 @@ import { compile, reviewContracts } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-lemma-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
-  const file = join(dir, 'test.rts');
+  const file = join(dir, 'test.vts');
   writeFileSync(file, text);
   return compile([file]);
 }
 
 test('erases a stride lemma and runs the emitted JavaScript', async () => {
-  const source = readFileSync('examples/native/stride.rts', 'utf8');
+  const source = readFileSync('examples/native/stride.vts', 'utf8');
   const withProof = await build(source);
   const without = await build(
     source.slice(source.indexOf('export function')).replace('fits(stride, offset, width);', ''),
@@ -89,12 +89,12 @@ test.each([
 });
 
 test('reviews only executable return values when a module contains lemmas', async () => {
-  const report = await reviewContracts(['examples/native/stride.rts']);
+  const report = await reviewContracts(['examples/native/stride.vts']);
   expect(report.diagnostics).toEqual([]);
   expect([...new Set(report.review.map((item) => item.name))]).toEqual(['lastComponent']);
 });
 
-const induction = readFileSync('examples/native/monotone.rts', 'utf8');
+const induction = readFileSync('examples/native/monotone.vts', 'utf8');
 
 test('proves monotonicity by direct induction and erases the recursive proof', async () => {
   const { diagnostics, verified, outputs } = await build(induction);

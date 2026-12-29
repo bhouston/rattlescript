@@ -29,7 +29,7 @@ export function negate(x) { return -x; }`;
 });
 
 test('checks a native source using the host platform path', async () => {
-  const path = join(dir, 'native.rts');
+  const path = join(dir, 'native.vts');
   writeFileSync(path, 'export function identity(x: bigint): bigint ensures result === x; { return x; }');
   const report = await verify([path]);
   expect(report.diagnostics).toEqual([]);
@@ -37,7 +37,7 @@ test('checks a native source using the host platform path', async () => {
 });
 
 test('strict postcondition policy applies after resolving a native source path', async () => {
-  const path = join(dir, 'strict.rts');
+  const path = join(dir, 'strict.vts');
   writeFileSync(
     path,
     `export function missing(x: bigint): bigint { return x; }

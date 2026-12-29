@@ -318,7 +318,7 @@ export function cube(n: int): number { let r = n; r *= n; r *= n; return r; }`,
 });
 
 test('a lemma can use the result of a function whose number leaves the integers', async () => {
-  const file = join(dir, 'lemma.rts');
+  const file = join(dir, 'lemma.vts');
   const run = async (claim: string) => {
     writeFileSync(
       file,

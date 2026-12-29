@@ -12,7 +12,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(() => Object.assign(resourceLimits, limits));
 
 let index = 0;
-async function failure(code: string, options: Options = {}, extension = '.rts') {
+async function failure(code: string, options: Options = {}, extension = '.vts') {
   const path = join(dir, ++index + extension);
   writeFileSync(path, code);
   const { diagnostics } = await verify([path], options);
@@ -20,7 +20,7 @@ async function failure(code: string, options: Options = {}, extension = '.rts') 
   return diagnostics[0]!;
 }
 async function verifies(code: string) {
-  const path = join(dir, ++index + '.rts');
+  const path = join(dir, ++index + '.vts');
   writeFileSync(path, code);
   expect((await verify([path])).diagnostics).toEqual([]);
 }
@@ -196,7 +196,7 @@ test('inputs used by a precondition or by the path are relevant', async () => {
 });
 
 test('an input used only by the contract of a callee is relevant', async () => {
-  const path = join(dir, 'callee.rts');
+  const path = join(dir, 'callee.vts');
   writeFileSync(
     path,
     `export function above(y: int): int requires y < 100; ensures result > y; { return y + 1; }
@@ -282,7 +282,7 @@ test('the extra work stays within its limit', async () => {
 });
 
 test('no simpler model is sought for a proof', async () => {
-  const path = join(dir, 'proof.rts');
+  const path = join(dir, 'proof.vts');
   writeFileSync(path, sum('ensures Object.is(result, x + y);'));
   const queries: QueryTiming[] = [];
   expect((await verify([path], { onQuery: (q) => queries.push(q) })).diagnostics).toEqual([]);

@@ -18,7 +18,7 @@ import { sharedContext } from './shared-context.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-limits-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 // True, but not settled by a few hundred thousand solver steps.
-const hard = join(directory, 'cubes.rts');
+const hard = join(directory, 'cubes.vts');
 writeFileSync(
   hard,
   `export function cubes(a: bigint, b: bigint, c: bigint): boolean
@@ -57,7 +57,7 @@ test('Z3 takes a known number of steps on every platform', async () => {
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
   const session = createVerificationSession();
   const events: QueryTiming[] = [];
-  const paths = ['examples/native/samples.rts'];
+  const paths = ['examples/native/samples.vts'];
   const cold = await session.verify(paths, { onQuery: (event) => events.push(event) });
   expect(cold.diagnostics).toEqual([]);
   expect(events).toContainEqual(
@@ -84,7 +84,7 @@ test('the work for a function does not depend on earlier checks', async () => {
     return events.map(({ strategy, outcome, resources }) => ({ strategy, outcome, resources }));
   };
   const first = await work();
-  await verify(['examples/native/samples.rts']);
+  await verify(['examples/native/samples.vts']);
   expect(await work()).toEqual(first);
 });
 
@@ -108,7 +108,7 @@ export function f(x, y, z, r) { const s = x * x + y * y + z * z; return s > r * 
 
 test('explicit solver limits apply to main queries and invalidate session reuse', async () => {
   const session = createVerificationSession();
-  const paths = ['examples/native/samples.rts'];
+  const paths = ['examples/native/samples.vts'];
   for (const options of [{ queryTimeoutMs: 50000 }, { queryResourceLimit: 500000 }, { queryResourceLimit: 600000 }]) {
     const events: QueryTiming[] = [];
     const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
@@ -130,7 +130,7 @@ test('a resource limit stops the same query at the same step whatever ran before
   ]);
   expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
   // The context counts every query, but each check has its own limit.
-  await verify(['examples/native/samples.rts']);
+  await verify(['examples/native/samples.vts']);
   const second = await trace({ queryResourceLimit: 200000 });
   expect(second.report).toEqual(first.report);
   expect(second.main.resources).toBe(200000);

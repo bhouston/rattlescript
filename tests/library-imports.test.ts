@@ -674,11 +674,11 @@ describe('a contract on checked code is never trusted', () => {
       'app/package.json': '{"name":"app"}',
       'app/node_modules/lib/package.json': '{"types":"./index.d.ts"}',
       'app/node_modules/lib/index.d.ts': lie,
-      'app/node_modules/lib/main.rts':
+      'app/node_modules/lib/main.vts':
         "import { next } from 'lib';\nexport function f(x: bigint): bigint\n  ensures result > x;\n{ return next(x); }",
     });
-    symlinkSync(join(dir, 'app/node_modules/lib/main.rts'), join(dir, 'app/main.rts'));
-    const { verified, diagnostics } = await verify([join(dir, 'app/main.rts')]);
+    symlinkSync(join(dir, 'app/node_modules/lib/main.vts'), join(dir, 'app/main.vts'));
+    const { verified, diagnostics } = await verify([join(dir, 'app/main.vts')]);
     expect(verified).toEqual([]);
     expect(diagnostics.map((d) => d.message).join()).toContain('belongs to a package being checked');
   });
@@ -1073,7 +1073,7 @@ export function f(${params}): ${result} { ${body.replace('ENSURES', `ensures((r:
     const native = `import { positive } from 'acme';
 function through(n: int): int ensures result === n; { return positive(n); }
 export function f(n: int): int ensures result > 0; { assert ${name}(n) === n; return n; }`;
-    expect((await report({ ...acme, 'main.rts': native }, 'main.rts')).messages).toEqual([message]);
+    expect((await report({ ...acme, 'main.vts': native }, 'main.vts')).messages).toEqual([message]);
     // A build keeps this call, so the assertion can use its value.
     const bound = main(`ENSURES const p = ${name}(n); assert(p === n); return n;`);
     expect((await report(bound)).messages).toEqual([]);
@@ -1112,7 +1112,7 @@ export function f(n: int): int ensures result > 0; { assert ${name}(n) === n; re
   if (n <= 0) throw new RangeError('n');
   return n;
 }`;
-    const { outputs, diagnostics } = await compile([join(project({ 'lib.rts': native }), 'lib.rts')]);
+    const { outputs, diagnostics } = await compile([join(project({ 'lib.vts': native }), 'lib.vts')]);
     expect(diagnostics).toEqual([]);
     const files = (body: string) => ({ ...main(body, 'r > 0'), 'acme/index.d.ts': outputs[0]!.declarations });
     expect(await report(files('ENSURES return positive(n);'))).toMatchObject({ mayThrow: ['through', 'f'] });
@@ -1218,7 +1218,7 @@ export function wrong(p: { b: int; a: int }): int { return f(p); }`,
 
   test('a compiled module keeps the type of each parameter', async () => {
     const dir = project({
-      'index.rts': `/** Whether the first point is on the grid.
+      'index.vts': `/** Whether the first point is on the grid.
  * @param first the point */
 export function f({ x }: { readonly x: int }, { x: other }: { readonly x: number }): boolean
   ensures result === true;
@@ -1229,7 +1229,7 @@ export function clash({ x }: { readonly x: int }, param1: int, param0: number): 
   ensures result === x;
 { return x; }`,
     });
-    const { outputs, diagnostics } = await compile([join(dir, 'index.rts')]);
+    const { outputs, diagnostics } = await compile([join(dir, 'index.vts')]);
     expect(diagnostics).toEqual([]);
     const { declarations, javascript } = outputs[0]!;
     expect(declarations).toContain(`
@@ -1261,11 +1261,11 @@ export function bad3(): number { return clash({ x: 1 }, 2.5, 1); }`,
 describe('a built function that destructures its parameter', () => {
   const build = async (parameter: string, main: string) => {
     const dir = project({
-      'lib.rts': `export function add(${parameter}): bigint
+      'lib.vts': `export function add(${parameter}): bigint
   ensures result === a + b;
 { return a + b; }`,
     });
-    const { outputs, diagnostics } = await compile([join(dir, 'lib.rts')]);
+    const { outputs, diagnostics } = await compile([join(dir, 'lib.vts')]);
     expect(diagnostics).toEqual([]);
     return check({
       'acme/index.d.ts': outputs[0]!.declarations,

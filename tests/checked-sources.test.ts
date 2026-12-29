@@ -425,8 +425,8 @@ describe('unsupported forms', () => {
 
   test('two sources with one output, and a build without checks', async () => {
     const f = 'export function f(x: bigint): bigint { return x; }';
-    const rts = 'export function g(x: bigint): bigint { return x; }';
-    await expect(build({ 'a.ts': f, 'a.rts': rts }, {}, ['a.ts', 'a.rts'])).rejects.toThrow('Duplicate output');
+    const vts = 'export function g(x: bigint): bigint { return x; }';
+    await expect(build({ 'a.ts': f, 'a.vts': vts }, {}, ['a.ts', 'a.vts'])).rejects.toThrow('Duplicate output');
     await expect(build({ 'a.ts': f }, { checkedExports: false })).rejects.toThrow('Other files need checked exports');
   });
 });

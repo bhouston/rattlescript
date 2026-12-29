@@ -73,7 +73,7 @@ async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'verifyscript-differential-'));
   const lower = vi.spyOn(frontend, 'lower');
   try {
-    const file = join(dir, 'numeric.rts');
+    const file = join(dir, 'numeric.vts');
     writeFileSync(
       file,
       `

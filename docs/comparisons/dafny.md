@@ -4,11 +4,11 @@ Dafny offers a useful division of labor for array searches. The author explains 
 
 ## What counts as a successful search?
 
-Consider `[0n, 3n, 5n]`. VerifyScript’s [findNonzero](../../examples/native/scan.rts) returns index 1. Its contract also permits index 2, since that element is nonzero, and even 3, the sentinel for a failed search. A replacement implementation that always returned the array length would satisfy both postconditions. The existing contract suffices to protect a caller that checks the sentinel before reading a nonzero value. A caller that treats the sentinel as evidence that every element is zero needs a stronger promise.
+Consider `[0n, 3n, 5n]`. VerifyScript’s [findNonzero](../../examples/native/scan.vts) returns index 1. Its contract also permits index 2, since that element is nonzero, and even 3, the sentinel for a failed search. A replacement implementation that always returned the array length would satisfy both postconditions. The existing contract suffices to protect a caller that checks the sentinel before reading a nonzero value. A caller that treats the sentinel as evidence that every element is zero needs a stronger promise.
 
 [Dafny’s linear search tutorial](https://dafny.org/dafny/OnlineTutorial/guide#arrays) shows how to establish that promise. Its `Find` searches for a key and returns a negative index on failure. A quantified loop invariant records that every earlier element differs from the key. At the end of an unsuccessful search, this fact covers the whole array. The contract allows any matching position on success.
 
-VerifyScript’s [firstNonzero](../../examples/native/first.rts) goes further for its search predicate. Its `allZero(items, index)` invariant becomes a postcondition about the prefix before the result. Returning 2 or 3 would put the nonzero value at index 1 inside that prefix. Only 1 satisfies the full contract. The [compiler tests](../../tests/proof-only.test.ts) also check that proof machinery disappears from the generated JavaScript. The two examples give VerifyScript users a way to see exactly what the extra specification buys them.
+VerifyScript’s [firstNonzero](../../examples/native/first.vts) goes further for its search predicate. Its `allZero(items, index)` invariant becomes a postcondition about the prefix before the result. Returning 2 or 3 would put the nonzero value at index 1 inside that prefix. Only 1 satisfies the full contract. The [compiler tests](../../tests/proof-only.test.ts) also check that proof machinery disappears from the generated JavaScript. The two examples give VerifyScript users a way to see exactly what the extra specification buys them.
 
 ## How much progress must the author explain?
 

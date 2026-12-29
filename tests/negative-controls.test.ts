@@ -63,7 +63,7 @@ test.each([1, 2])('caller uses the external summary for receiver %i', async (n) 
 });
 
 test('missing external summary is diagnosed separately', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rts-absent-'));
+  const dir = mkdtempSync(join(tmpdir(), 'vts-absent-'));
   try {
     const file = join(dir, 'subject.ts');
     writeFileSync(

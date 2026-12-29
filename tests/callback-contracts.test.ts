@@ -10,7 +10,7 @@ import {
   verifyWithAssumptions,
 } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rts-callback-contracts-'));
+const dir = mkdtempSync(join(tmpdir(), 'vts-callback-contracts-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = join(dir, 'twice.ts');
 function save(code: string) {

@@ -29,7 +29,8 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "verifyscript": "./dist/cli.js"
+    "verifyscript": "./dist/cli.js",
+    "vsc": "./dist/cli.js"
   },
   "files": [
     "dist"

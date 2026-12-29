@@ -20,7 +20,7 @@ test('lists only used decoding methods and their source declarations', () => {
       '--assumptions',
       '--types',
       'node',
-      'examples/platform/buffer.rts',
+      'examples/platform/buffer.vts',
     ],
     { encoding: 'utf8' },
   );
@@ -29,7 +29,7 @@ test('lists only used decoding methods and their source declarations', () => {
   expect(assumptions).toMatchObject([
     {
       name: 'readUInt24LE',
-      file: expect.stringMatching(/buffer\.rts$/),
+      file: expect.stringMatching(/buffer\.vts$/),
       line: 2,
       numericMode: 'mixed',
       trusted: [
@@ -48,7 +48,7 @@ test('lists only used decoding methods and their source declarations', () => {
 });
 
 test('makes an edited byte model visible even when emitted JS is identical', async () => {
-  const file = join(dir, 'sample.rts');
+  const file = join(dir, 'sample.vts');
   const pack = join(dir, 'pack.d.ts');
   writeFileSync(file, 'export function read(b:Buffer): number requires b.length >= 2; { return b.readUInt16LE(0); }');
   const check = async (order: string) => {
@@ -67,7 +67,7 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
 });
 
 test('records transitive assumptions once and excludes failed declarations', async () => {
-  const path = join(dir, 'caller.rts');
+  const path = join(dir, 'caller.vts');
   writeFileSync(
     path,
     `
@@ -85,7 +85,7 @@ test('records transitive assumptions once and excludes failed declarations', asy
 });
 
 test('reports array assumptions and per-function modes including isolated scope', async () => {
-  const { assumptions } = await verifyWithAssumptions(['examples/native/samples.rts', 'examples/lookup.js']);
+  const { assumptions } = await verifyWithAssumptions(['examples/native/samples.vts', 'examples/lookup.js']);
   expect(assumptions.find((x) => x.name === 'sample')).toMatchObject({
     scope: 'module',
     numericMode: 'mixed',
@@ -104,7 +104,7 @@ test('reports array assumptions and per-function modes including isolated scope'
 });
 
 test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
-  const result = await verifyWithAssumptions(['examples/platform/pixel.rts', 'examples/platform/draw.rts'], {
+  const result = await verifyWithAssumptions(['examples/platform/pixel.vts', 'examples/platform/draw.vts'], {
     compilerOptions: dom,
   });
   expect(result.diagnostics).toEqual([]);
@@ -212,7 +212,7 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
 });
 
 test('lists the declarations of a nested library object that a function reads', async () => {
-  const file = join(dir, 'nested.rts');
+  const file = join(dir, 'nested.vts');
   writeFileSync(file, 'export function size(url: URL): int ensures result >= 0; { return url.searchParams.size; }');
   const { assumptions } = await verifyWithAssumptions([file], { compilerOptions: dom });
   const names = assumptions[0]!.trusted.map((d) => d.name);

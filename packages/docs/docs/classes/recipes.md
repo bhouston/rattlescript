@@ -27,7 +27,7 @@ For range lists, `@requires writableRanges(this.updateRanges)` assumes a stable 
 
 For several pushes, specify the entire suffix with `@ensures appended(this.updateRanges, {start, count}, {start: next, count: size})` and require `this.updateRanges.length + 2 <= Uint32.MAX_VALUE`. Each record is an object literal with numeric fields, and one `push` can take several. The checker compares each field with `Object.is`, in sequence order. Field enumeration order is outside the contract. A method can change such an array only with `push`, `shift` and an assignment to `length`, or store a new array with `this.items = []`. It cannot read the elements. `appended`, `appendedRange` and `shifted` compare with the array at entry, so they work only in `@ensures`. Two fields can hold the same array unless a precondition such as `@requires this.a !== this.b` excludes it.
 
-The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Download it and run `verifyscript check --isolated queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. A class with such an invariant needs a constructor, and every member needs a contract. Check the whole class for diagnostics before relying on its invariant.
+The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/isolated/queue.js) uses `@invariant boundedSequence(this.items, this.capacity)`. Download it and run `vsc check --isolated queue.js`. The constructor takes a `validCapacity` integer from zero through 4,294,967,295 and creates a fresh empty array. Each method assumes the invariant at entry and must preserve it on exit. An append needs room for the entire suffix. A shift needs a nonempty queue. A clear resets the same array in place. A class with such an invariant needs a constructor, and every member needs a contract. Check the whole class for diagnostics before relying on its invariant.
 
 This model assumes ordinary writable receiver fields and exclusive control of an extensible dense array with writable length, writable and configurable indexed data properties, and standard `push` and `shift`. Exclude proxies, inherited setters, subclass overrides and outside mutation. The verifier models lengths and capacity as exact integers and payloads as binary64 values. It does not enforce ownership at runtime.
 
@@ -39,7 +39,7 @@ Isolated methods can reference named constants from relative JavaScript imports 
 
 ## Name numeric limits in contracts
 
-Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. VerifyScript reserves these names in native `.rts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. A file whose contracts use a limit cannot declare or import a value with one of these names, such as a class called `Int32`, and neither can a global declaration file. Literal bounds still work.
+Use `@requires uintRange(n, Uint32.MAX_VALUE)` for an unsigned 32-bit input or `@ensures Int16.MIN_VALUE <= result && result <= Int16.MAX_VALUE` for signed 16-bit bounds. VerifyScript reserves these names in native `.vts` contract clauses, JavaScript contract comments and contract packs. They need no imports and create no runtime globals. A file whose contracts use a limit cannot declare or import a value with one of these names, such as a class called `Int32`, and neither can a global declaration file. Literal bounds still work.
 
 | Names                                                 | Meaning of `MIN_VALUE` and `MAX_VALUE`                              |
 | ----------------------------------------------------- | ------------------------------------------------------------------- |
@@ -88,7 +88,7 @@ pnpm check:three
 To check a single file and follow its method calls, run
 
 ```sh
-pnpm verifyscript check --isolated submodules/three.js/src/math/Vector3.js
+pnpm vsc check --isolated submodules/three.js/src/math/Vector3.js
 ```
 
 The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations carrying postconditions. The denominator counts top-level function declarations and methods of top-level classes, including static methods. It excludes constructors and nested functions. Getter and setter coverage is reported separately. A passing declaration establishes only its stated contracts under the documented assumptions.

@@ -268,7 +268,7 @@ export function clamp(value: number, min: number, max: number): number {
   ]);
   writeFileSync(ts, body.replace('> max) return value', '> max) return max'));
   expect(await verify([ts])).toEqual({ verified: ['clamp'], diagnostics: [] });
-  const path = join(dir, 'ignored.rts');
+  const path = join(dir, 'ignored.vts');
   writeFileSync(path, body);
   const report = await verify([path]);
   expect(report.verified).toEqual([]);

@@ -162,7 +162,7 @@ ${type}/** @ensures result === (s.n ?? s.b ?? 0) */
 export function f(s: Partial<Omit<Layout, 'size'>>): int { return s.n ?? s.b ?? 0; }
 /** @ensures result === s.n */
 export function g(s: Required<Omit<Layout, 'size'>>): int { return s.n; }`;
-  const plain = await compile([save(native, 'rts')]);
+  const plain = await compile([save(native, 'vts')]);
   expect(plain.diagnostics).toEqual([]);
   expect(await verify([save(plain.outputs[0]!.javascript, 'js')])).toEqual({ verified: ['f', 'g'], diagnostics: [] });
   const { outputs, diagnostics } = await compile([save(source)], { checkedExports: true });

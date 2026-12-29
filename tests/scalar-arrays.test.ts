@@ -40,7 +40,7 @@ export function bad(xs) { return xs[0]; }
 });
 
 test('checked exports validate every scalar array element and reject holes', async () => {
-  const path = join(dir, 'guard.rts');
+  const path = join(dir, 'guard.vts');
   writeFileSync(path, `export function first(xs: readonly string[]): string requires xs.length > 0; { return xs[0]; }`);
   const result = await compile([path], { checkedExports: true });
   expect(result.diagnostics).toEqual([]);
@@ -75,7 +75,7 @@ export function outOfBounds(xs) { return xs[0]; }
 });
 
 test('bounded quantifiers preserve element semantics', async () => {
-  const path = join(dir, 'quantified.rts');
+  const path = join(dir, 'quantified.vts');
   writeFileSync(
     path,
     `export function first(xs: readonly string[]): string
@@ -93,7 +93,7 @@ test('bounded quantifiers preserve element semantics', async () => {
 });
 
 test('checked exports reject non-boolean elements', async () => {
-  const path = join(dir, 'guard-flags.rts');
+  const path = join(dir, 'guard-flags.vts');
   writeFileSync(
     path,
     `export function first(xs: readonly boolean[]): boolean requires xs.length > 0; { return xs[0]; }`,
@@ -109,7 +109,7 @@ test('checked exports reject non-boolean elements', async () => {
 });
 
 test('preserves string array values through filtering', async () => {
-  const path = join(dir, 'filter.rts');
+  const path = join(dir, 'filter.vts');
   writeFileSync(
     path,
     `export function nonempty(xs: readonly string[]): readonly string[]

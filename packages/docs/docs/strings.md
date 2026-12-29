@@ -4,7 +4,7 @@
 
 ## Guard a part that can be missing
 
-Save this as `params.ts` and run `verifyscript check params.ts`. The `if` is the guard: the code adds the part only where there is one.
+Save this as `params.ts` and run `vsc check params.ts`. The `if` is the guard: the code adds the part only where there is one.
 
 ```ts
 /** @ensures sourceUrl.includes('?') || result === targetUrl */
@@ -42,10 +42,10 @@ export function truncate(label, width) {
 ```
 
 ```sh
-verifyscript check truncate.js
+vsc check truncate.js
 ```
 
-String parameters, locals, results and literals work in TypeScript, JSDoc and `.rts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.rts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.
+String parameters, locals, results and literals work in TypeScript, JSDoc and `.vts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.vts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.
 
 ## Supported operations
 
@@ -79,7 +79,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                    |
 | `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                          |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
@@ -164,7 +164,7 @@ An empty separator gives the code units, so `''.split('')` has no parts.
 
 `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
 
-The whole array works like any other [array of strings](rts/collections.md#check-array-callbacks): in `for...of`, with an index that is a variable, in `every`, `some`, `find`, `filter`, `map`, `slice`, `includes` and `indexOf`, as an argument and as a result. Give it a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`:
+The whole array works like any other [array of strings](vts/collections.md#check-array-callbacks): in `for...of`, with an index that is a variable, in `every`, `some`, `find`, `filter`, `map`, `slice`, `includes` and `indexOf`, as an argument and as a result. Give it a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`:
 
 ```ts
 /** @ensures result.every((part) => !part.includes(',')) && result.length >= 1 */
@@ -200,7 +200,7 @@ export function dirname(path: string): string {
 
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
-This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](rts/collections.md#search-copy-and-join-arrays) are known.
+This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
 
 `s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. See [guard a part that can be missing](#guard-a-part-that-can-be-missing).
 
@@ -254,7 +254,7 @@ Each operation takes a different set of patterns:
 
 The sections [search and match](#search-and-match) and [replace and split](#replace-and-split-with-a-regular-expression) give the exact rules.
 
-JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.vts` contracts accept any supported pattern.
 
 Patterns may use literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S`, `.`, character classes with ranges and negation, groups `(...)` and `(?:...)`, alternation, and the greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000. `.` excludes `\n`, `\r`, U+2028 and U+2029, and a negated class such as `[^a]` matches any other code unit, including a lone surrogate. `^` may only start and `$` may only end a top-level alternative, as in `/^a|b$/`.
 

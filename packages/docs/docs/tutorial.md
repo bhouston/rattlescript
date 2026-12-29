@@ -42,7 +42,7 @@ The contract is a comment, so it does not change how the function runs.
 ## 3. Read the counterexample
 
 ```text
-$ verifyscript check pages.js
+$ vsc pages.js
 pages.js:8:28  Postcondition failed [everyItemFits]
   8 |  * @ensures everyItemFits: result * perPage >= items
     |                            ^
@@ -57,7 +57,7 @@ The caret points at the broken promise. With 4 items and 3 per page, the functio
 `--gen-tests` writes the failing input to a Node test.
 
 ```sh
-verifyscript check --gen-tests pages.test.mjs pages.js
+vsc check --gen-tests pages.test.mjs pages.js
 node --test
 ```
 
@@ -86,7 +86,7 @@ return Math.floor(items / perPage) + 1;
 ```
 
 ```text
-$ verifyscript check pages.js
+$ vsc pages.js
 ✓ pageCount
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -110,7 +110,7 @@ Here one does. The regression test passes too, and the function is still wrong: 
 `--review` helps you notice a weak contract. It asks whether a much simpler function would also pass.
 
 ```text
-$ verifyscript check --review pages.js
+$ vsc check --review pages.js
 ✓ pageCount
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
   pageCount: return items — allowed (differs from implementation)
@@ -127,7 +127,7 @@ A function that returns `items`, one page per item, satisfies the contract. Noth
 If there is a last page, the pages before it must not already hold everything. Check again.
 
 ```text
-$ verifyscript check pages.js
+$ vsc pages.js
 pages.js:9:26  Postcondition failed [noEmptyPage]
   9 |  * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
     |                          ^
@@ -142,7 +142,7 @@ return Math.ceil(items / perPage);
 ```
 
 ```text
-$ verifyscript check --review pages.js
+$ vsc check --review pages.js
 ✓ pageCount
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 4 alternative returns checked
@@ -151,7 +151,7 @@ $ verifyscript check --review pages.js
 
 Both promises hold for every permitted `items` and `perPage`, and none of the simple replacements pass. The review tries only a few replacements, so a clean review does not prove a contract complete.
 
-While you edit, `verifyscript check --watch pages.js` checks again after each save. Press Ctrl-C to stop it. To see a failure under the line that causes it as you type, [set up your editor](editor.md).
+While you edit, `vsc check --watch pages.js` checks again after each save. Press Ctrl-C to stop it. To see a failure under the line that causes it as you type, [set up your editor](editor.md).
 
 **You can stop here.** You have written a contract, read a counterexample, saved it as a test and verified a fix. The next two steps are for a project you already have: checking a file that holds other code, and running the check in CI.
 
@@ -168,7 +168,7 @@ export async function load(url) {
 The default check needs every function in the file to be typed and supported. Here it stops before verifying anything.
 
 ```text
-$ verifyscript check pages.js
+$ vsc pages.js
 pages.js:15:28  TS7006 Parameter 'url' implicitly has an 'any' type.
   15 | export async function load(url) {
      |                            ^
@@ -181,7 +181,7 @@ pages.js:16:17  TS2304 Cannot find name 'fetch'.
 Use `--isolated` for existing JavaScript files. It checks only the functions that carry a contract and ignores the rest.
 
 ```text
-$ verifyscript check --isolated pages.js
+$ vsc check --isolated pages.js
 ✓ pageCount
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -205,7 +205,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g verifyscript
-      - run: verifyscript check --isolated --format github pages.js
+      - run: vsc check --isolated --format github pages.js
       - run: node --test
 ```
 
@@ -241,7 +241,7 @@ If you use a coding agent, [install the VerifyScript skill](ai-agents.md#install
 
 ## Next
 
-- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `verifyscript check`, and see which functions it covers
+- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `vsc check`, and see which functions it covers
 - [See failures in your editor](editor.md)
 - [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Will it work on my code?](supported.md)

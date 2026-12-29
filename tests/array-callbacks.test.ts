@@ -8,12 +8,12 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-callbacks-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
-function write(source: string, extension = 'rts') {
+function write(source: string, extension = 'vts') {
   const file = join(dir, `callbacks${count++}.${extension}`);
   writeFileSync(file, source);
   return file;
 }
-const check = (source: string, extension = 'rts') =>
+const check = (source: string, extension = 'vts') =>
   verify([write(source, extension)], { numericMode: 'safe-integer' });
 const messages = async (source: string) => (await check(source)).diagnostics.map((d) => d.message);
 const messagesTs = async (source: string) => (await check(source, 'ts')).diagnostics.map((d) => d.message);

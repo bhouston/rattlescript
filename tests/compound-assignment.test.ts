@@ -164,7 +164,7 @@ test('VerifyScript compound updates verify and emit runnable JavaScript', async 
   if (a != y) { x *= 2; }
   return x;
 }`,
-        'rts',
+        'vts',
       ),
     ],
     { numericMode: 'safe-integer' },

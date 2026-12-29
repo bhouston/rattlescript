@@ -150,7 +150,7 @@ export default function Home() {
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
               {contract}
             </CodeBlock>
-            <Terminal label="Failing check" command="verifyscript check checkout.js">
+            <Terminal label="Failing check" command="vsc checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
               {'\n  8 |  * @ensures result >= 0n\n    |             '}
               <span className={styles.fail}>^</span>
@@ -185,7 +185,7 @@ export default function Home() {
               <p>
                 On this example,{' '}
                 <Link to="/docs/cli-guide#replay-a-counterexample">
-                  <code>verifyscript replay checkout.js</code>
+                  <code>vsc replay checkout.js</code>
                 </Link>{' '}
                 calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
                 you trust.
@@ -195,8 +195,8 @@ export default function Home() {
                 {fix}
               </CodeBlock>
               <p>
-                <code>verifyscript check checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no
-                permitted price, coupon and credit gives a negative total.
+                <code>vsc checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no permitted price,
+                coupon and credit gives a negative total.
               </p>
               <Link to="/docs/tutorial">Follow the tutorial</Link>
             </div>
@@ -236,9 +236,9 @@ export default function Home() {
             <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
           </p>
           <p>
-            For new code, a <code>.rts</code> module makes the contract part of the function signature.{' '}
-            <code>verifyscript build checkout.rts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code>{' '}
-            file. <Link to="/docs/rts">Write a VerifyScript module</Link>
+            For new code, a <code>.vts</code> module makes the contract part of the function signature.{' '}
+            <code>vsc build checkout.vts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code> file.{' '}
+            <Link to="/docs/vts">Write a VerifyScript module</Link>
           </p>
         </section>
 

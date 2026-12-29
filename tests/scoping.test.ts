@@ -131,31 +131,31 @@ type Age = bigint where valid;
 function f(x: Age): bigint ensures result > ${n}; { return x; }
 `;
   const linked = (n: string) => ({
-    'a.rts': `export spec function linked(): boolean { return true; }\n${native('10n', '10n')}`,
-    'b.rts': `import { linked } from './a.rts';\n${native('0n', n)}`,
+    'a.vts': `export spec function linked(): boolean { return true; }\n${native('10n', '10n')}`,
+    'b.vts': `import { linked } from './a.vts';\n${native('0n', n)}`,
   });
-  const verified = ['f (a.rts)', 'linked', 'valid (a.rts)', 'valid (b.rts)'];
-  expect(await check(linked('0n'))).toEqual({ verified: [...verified, 'f (b.rts)'].toSorted(), messages: [] });
+  const verified = ['f (a.vts)', 'linked', 'valid (a.vts)', 'valid (b.vts)'];
+  expect(await check(linked('0n'))).toEqual({ verified: [...verified, 'f (b.vts)'].toSorted(), messages: [] });
   expect(await check(linked('10n'))).toEqual({ verified, messages: ['Postcondition failed'] });
 });
 
 test('a refinement can have an imported or renamed predicate, or the name of a library type', async () => {
   const files = (n: string) => ({
-    'a.rts': 'export spec function valid(x: bigint): boolean { return x > 5n; }',
-    'b.rts': `import { valid as big } from './a.rts';
+    'a.vts': 'export spec function valid(x: bigint): boolean { return x > 5n; }',
+    'b.vts': `import { valid as big } from './a.vts';
 spec function valid(x: bigint): boolean { return x > 0n; }
 type Date = bigint where big;
 function f(x: Date): bigint ensures result > ${n}; { return x; }
 function g(x: bigint): bigint requires valid(x); { return f(x); }`,
   });
-  const verified = ['f', 'valid (a.rts)', 'valid (b.rts)'];
+  const verified = ['f', 'valid (a.vts)', 'valid (b.vts)'];
   // The precondition of g is weaker than the refinement.
   expect(await check(files('5n'))).toEqual({ verified, messages: ['Precondition failed calling f'] });
   expect((await check(files('6n'))).messages).toContain('Postcondition failed');
   const local = `type Age = bigint where valid;
 spec function valid(x: bigint): boolean { return x > 0n; }
 function f(valid: Age): bigint ensures result > 0n; { return valid; }`;
-  expect((await check({ 'c.rts': local })).verified).toContain('f');
+  expect((await check({ 'c.vts': local })).verified).toContain('f');
 });
 
 test('a library function never takes the contract of a function in another file', async () => {
@@ -182,7 +182,7 @@ test('a repeated name in one scope is an error', async () => {
   ])
     expect(await check({ 'a.ts': source, 'b.ts': one })).toMatchObject({ verified: ['value'] });
   const native = 'const L = 1;\nfunction f(x: int): int ensures result === L; { const x = 1; const L = 2; return x; }';
-  expect((await check({ 'a.rts': native })).verified).toEqual([]);
+  expect((await check({ 'a.vts': native })).verified).toEqual([]);
 });
 
 test('scripts share a scope, so a repeated function there is an error', async () => {
@@ -212,7 +212,7 @@ export function f(x) { const LIMIT = 2, y = x * LIMIT; { return y; } }`;
   const [late] = project({ 'a.js': js(2).replace('return y;', 'return y / 0 === 1;') });
   expect((await verify([late!])).diagnostics[0]).toMatchObject({ line: 6 });
 
-  const rts = (n: number) => `const LIMIT = 5;
+  const vts = (n: number) => `const LIMIT = 5;
 export function f(x: int): int
   requires x === LIMIT;
   ensures result === ${n} * LIMIT;
@@ -225,9 +225,9 @@ export function g(n: bigint): bigint requires n > 0n && n < 9n; ensures result =
   return i;
 }`;
   const verified = ['f', 'g'];
-  expect(await check({ 'a.rts': rts(2) })).toEqual({ verified, messages: [] });
-  expect(await check({ 'a.rts': rts(3) })).toEqual({ verified: ['g'], messages: ['Postcondition failed'] });
-  const built = await compile(project({ 'a.rts': rts(2) }));
+  expect(await check({ 'a.vts': vts(2) })).toEqual({ verified, messages: [] });
+  expect(await check({ 'a.vts': vts(3) })).toEqual({ verified: ['g'], messages: ['Postcondition failed'] });
+  const built = await compile(project({ 'a.vts': vts(2) }));
   expect(built.diagnostics).toEqual([]);
   const { f } = await import('data:text/javascript,' + encodeURIComponent(built.outputs[0]!.javascript));
   expect(f(5)).toBe(10);
@@ -364,11 +364,11 @@ test('generated tests and checked exports use the declared name', async () => {
 
   const native = (n: number, extra = '') =>
     `${extra}export function value(xs: readonly bigint[]): int requires xs.length === ${n} && xs.every((xs) => xs > 0n); { return ${n}; }`;
-  const link_ = "import { linked } from './a.rts';\n";
+  const link_ = "import { linked } from './a.vts';\n";
   const built = await compile(
     project({
-      'a.rts': native(1, 'export spec function linked(): boolean { return true; }\n'),
-      'b.rts': native(2, link_),
+      'a.vts': native(1, 'export spec function linked(): boolean { return true; }\n'),
+      'b.vts': native(2, link_),
     }),
     { checkedExports: true },
   );
@@ -473,9 +473,9 @@ ${claim('f', 'return part() * Total();', 'result === 1')}`,
 
 test('built files keep the contracts and numeric types of their own functions', async () => {
   const files = project({
-    'a.rts': `export spec function linked(): boolean { return true; }
+    'a.vts': `export spec function linked(): boolean { return true; }
 export function step(x: int): int requires x < 5; ensures result === x + 1; { return x + 1; }`,
-    'b.rts': `import { linked } from './a.rts';
+    'b.vts': `import { linked } from './a.vts';
 export function step(x: bigint): bigint requires x > 7n; ensures result === x - 1n; { return x - 1n; }`,
   });
   const { diagnostics, outputs } = await compile(files, { checkedExports: true });
@@ -496,9 +496,9 @@ export function step(x: bigint): bigint requires x > 7n; ensures result === x - 
 
 test('a built plain number gets the numeric mode of its own function', async () => {
   const files = project({
-    'a.rts': `export spec function linked(): boolean { return true; }
+    'a.vts': `export spec function linked(): boolean { return true; }
 export function same(x: number): number { return x; }`,
-    'b.rts': `import { linked } from './a.rts';
+    'b.vts': `import { linked } from './a.vts';
 export function same(x: number, y: float64): number { return x; }`,
   });
   const { diagnostics, outputs } = await compile(files, { numericMode: 'safe-integer' });

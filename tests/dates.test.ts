@@ -452,8 +452,8 @@ test('a value that is not the same each time is not in a contract or a callback'
   expect((await check(map('string'))).messages[0]).toMatch(parsed);
   expect((await check(map('number'))).messages).toEqual([]);
   const spec = (type: string) => `spec function start(x: ${type}): boolean { return +new Date(x) === 0; }`;
-  expect((await check(spec('string'), 'a.rts')).messages[0]).toMatch(parsed);
-  expect((await check(spec('number'), 'a.rts')).messages).toEqual([]);
+  expect((await check(spec('string'), 'a.vts')).messages[0]).toMatch(parsed);
+  expect((await check(spec('number'), 'a.vts')).messages).toEqual([]);
 });
 
 test('only the Date of the platform counts', async () => {

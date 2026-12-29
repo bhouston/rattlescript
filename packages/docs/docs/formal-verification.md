@@ -32,7 +32,7 @@ export function amountDue(price, coupon, credit) {
 - **A test** with `amountDue(100n, 10n, 20n)` returns `70n`, just as we expect.
 - **The contract** asks whether the amount due can ever be negative when both discounts meet their individual limits.
 
-Run `verifyscript check checkout.js` after [installing the CLI](index.md). VerifyScript finds a counterexample. On a one-cent purchase, a one-cent coupon and one cent of credit are each valid. Together they leave a balance of **−1 cent**.
+Run `vsc checkout.js` after [installing the CLI](index.md). VerifyScript finds a counterexample. On a one-cent purchase, a one-cent coupon and one cent of credit are each valid. Together they leave a balance of **−1 cent**.
 
 ## What a proof buys you
 
@@ -49,7 +49,7 @@ Keep the check in [continuous integration](tutorial.md#8-run-it-in-ci). If a lat
 
 ## Would giving everything away pass?
 
-Yes. `return 0n` also satisfies `result >= 0n`. Run `verifyscript check --review checkout.js` to see which simple replacements the contract allows.
+Yes. `return 0n` also satisfies `result >= 0n`. Run `vsc check --review checkout.js` to see which simple replacements the contract allows.
 
 To protect the shop as well as the customer, add these two promises to the same JSDoc comment.
 

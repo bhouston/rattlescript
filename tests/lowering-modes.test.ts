@@ -31,7 +31,7 @@ const prelude = `
 `;
 
 function messages(text: string) {
-  const parsed = parse('input.rts', prelude + text);
+  const parsed = parse('input.vts', prelude + text);
   if ('message' in parsed) throw new Error(parsed.message);
   return lowered(parsed.text, parsed.bind);
 }

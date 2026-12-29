@@ -9,7 +9,7 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-quantifiers-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
-  const file = join(dir, 'quantified.rts');
+  const file = join(dir, 'quantified.vts');
   writeFileSync(file, source);
   return verify([file], { numericMode: 'safe-integer' });
 }

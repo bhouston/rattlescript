@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rts-number-default-'));
+const dir = mkdtempSync(join(tmpdir(), 'vts-number-default-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(name: string, code: string) {
   const path = join(dir, name);
@@ -48,7 +48,7 @@ test('plain TypeScript number includes NaN unless legacy integer semantics are r
 
 test('native number handles negative zero and supports float arrays alongside explicit int', async () => {
   const path = fixture(
-    'array.rts',
+    'array.vts',
     `
     export function isMinusZero(x: number): boolean
       requires x === 0;

@@ -12,7 +12,7 @@
     "build": "pnpm --filter verifyscript... --filter @verifyscript/typescript-plugin run build",
     "test": "pnpm build && vitest run",
     "check": "tsx packages/cli/src/cli.ts check",
-    "verifyscript": "tsx packages/cli/src/cli.ts",
+    "vsc": "tsx packages/cli/src/cli.ts",
     "check:core": "pnpm build && tsx scripts/check-core.ts",
     "check:sound": "tsx scripts/false-proofs.ts",
     "check:three": "pnpm --filter @verifyscript/three check:three",

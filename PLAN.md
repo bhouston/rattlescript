@@ -15,17 +15,17 @@ Each feature ships with a program that verifies and a broken one that must fail.
 
 **Language coverage**
 
-- Binary64 `number` by default, with [NaN, signed zeros, overflow and rounding](examples/failing/rounding.rts), alongside [checked integers and binary32](examples/native/samples.rts)
+- Binary64 `number` by default, with [NaN, signed zeros, overflow and rounding](examples/failing/rounding.vts), alongside [checked integers and binary32](examples/native/samples.vts)
 - [Strings](examples/slug.ts) as UTF-16 code units, and regular-expression tests for a regular subset
 - `while`, [counted `for` and `for...of`](examples/count.js) loops, `break` and `continue`, with inferred invariants for common patterns
 - [Array callbacks](examples/curve.js), arrays built locally with `push`, `Map` and `Set`, and record parameters
 - Recursion with a decreasing measure, including mutual recursion
 - `throw` of a standard error, `try`, `catch` and `finally`. The report names the functions that may throw
 
-**The `.rts` language**
+**The `.vts` language**
 
-- Modules that [compile to JavaScript and TypeScript declarations](examples/native/triangular.rts). Nothing is emitted when a proof fails
-- [Quantifiers, specification functions and ghost snapshots](examples/native/first.rts), [scalar type invariants](examples/native/byte.rts), and lemmas shared between modules
+- Modules that [compile to JavaScript and TypeScript declarations](examples/native/triangular.vts). Nothing is emitted when a proof fails
+- [Quantifiers, specification functions and ghost snapshots](examples/native/first.vts), [scalar type invariants](examples/native/byte.vts), and lemmas shared between modules
 - Optional runtime checks on exported functions
 
 **Trust and tooling**
@@ -41,7 +41,7 @@ Each feature ships with a program that verifies and a broken one that must fail.
 1. **Accept more ordinary code.** Support [nullable parameters and results](https://github.com/bhouston/verifyscript/issues/271) and [explicit loop invariants in JSDoc](https://github.com/bhouston/verifyscript/issues/230).
 2. **Make results repeatable.** Replace wall-clock solver budgets with a [deterministic limit](https://github.com/bhouston/verifyscript/issues/308), so a loaded machine gives the same answer as an idle one. Reduce [inconclusive floating-point queries](https://github.com/bhouston/verifyscript/issues/235).
 3. **Report more in one run.** Keep checking a class after its [first unsupported method](https://github.com/bhouston/verifyscript/issues/282).
-4. **Bring results into the editor.** The [TypeScript plugin](packages/docs/docs/editor.md) covers `.ts` and `.js` files. Build a language server for `.rts` files and for TypeScript 7, whose own server loads no plugins, and report the range of each problem from core.
+4. **Bring results into the editor.** The [TypeScript plugin](packages/docs/docs/editor.md) covers `.ts` and `.js` files. Build a language server for `.vts` files and for TypeScript 7, whose own server loads no plugins, and report the range of each problem from core.
 5. **Scale to larger projects.** Keep proofs between runs, and discard them when code or trusted declarations change.
 
 ## Reducing what must be trusted

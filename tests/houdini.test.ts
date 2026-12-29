@@ -265,9 +265,9 @@ test('gives up on the remaining guesses after eight rounds', async () => {
 });
 
 test('infers the prefix specification of the first-match example', async () => {
-  const source = readFileSync('examples/native/first.rts', 'utf8').replace(/ +(invariant|decreases) .*;\n/g, '');
+  const source = readFileSync('examples/native/first.vts', 'utf8').replace(/ +(invariant|decreases) .*;\n/g, '');
   expect(source).not.toMatch(/invariant|decreases/);
-  const file = join(dir, 'first.rts');
+  const file = join(dir, 'first.vts');
   writeFileSync(file, source);
   const report = await verify([file]);
   expect(report.diagnostics).toEqual([]);

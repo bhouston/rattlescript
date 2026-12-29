@@ -58,13 +58,13 @@ test.each([
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });
 
-test('suggests a .ts or .js file for a class in a .rts file', async () => {
+test('suggests a .ts or .js file for a class in a .vts file', async () => {
   const path = fixture(
     'class Box { id(x: number) { return x; } }\nfunction f(x: bigint): bigint\n  ensures result === x;\n{ return x; }\n',
-    '.rts',
+    '.vts',
   );
   expect((await verify([path], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file',
+    'Unsupported top-level class in a .vts file. Declare classes in a .ts or .js file',
   ]);
 });
 

@@ -1,6 +1,6 @@
 // Runs verified code in Node on many inputs and looks for a false guarantee.
 // The contracts are evaluated here as JavaScript, by their documented meaning.
-// Only the .rts clause syntax is read with the checker's own parser.
+// Only the .vts clause syntax is read with the checker's own parser.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -733,9 +733,9 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
   };
   try {
     for (const [path, text] of Object.entries(checked.files)) {
-      const native = path.endsWith('.rts');
+      const native = path.endsWith('.vts');
       const parsed = native ? parse(path, text) : undefined;
-      if (parsed && 'message' in parsed) return abandon('unreadable .rts');
+      if (parsed && 'message' in parsed) return abandon('unreadable .vts');
       const kind = path.endsWith('.js') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
       const source = ts.createSourceFile(path, parsed?.text ?? text, ts.ScriptTarget.ES2022, true, kind);
       parsed?.bind(source);

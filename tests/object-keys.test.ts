@@ -124,7 +124,7 @@ test('what is proved holds in Node for objects that have other keys than their t
     export function others(o: { length: number }): string[]
       ensures result.every((k) => k !== 'length');
     { return Object.keys(o).filter((k) => k !== 'length'); }`;
-  const { diagnostics, outputs } = await compile([save(source, 'rts')]);
+  const { diagnostics, outputs } = await compile([save(source, 'vts')]);
   expect(diagnostics).toEqual([]);
   const {
     count: size,

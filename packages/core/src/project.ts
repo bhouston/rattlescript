@@ -19,8 +19,8 @@ import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { hasContractTag } from './contract-expression.js';
 
-// `include` patterns also match .rts files.
-const extraFileExtensions = [{ extension: '.rts', isMixedContent: false, scriptKind: ts.ScriptKind.Deferred }];
+// `include` patterns also match .vts files.
+const extraFileExtensions = [{ extension: '.vts', isMixedContent: false, scriptKind: ts.ScriptKind.Deferred }];
 
 // Used when no tsconfig.json applies.
 const defaults: ts.CompilerOptions = {
@@ -106,8 +106,8 @@ export interface ProjectSettings {
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
   types?: string;
-  /** Return only the `.rts` files, or only the JavaScript files: `.js`, `.mjs`, `.cjs` and `.jsx`. */
-  only?: '.js' | '.rts';
+  /** Return only the `.vts` files, or only the JavaScript files: `.js`, `.mjs`, `.cjs` and `.jsx`. */
+  only?: '.js' | '.vts';
 }
 
 /** Files and options read by {@link loadProject}. */
@@ -144,7 +144,7 @@ const describe = (errors: readonly ts.Diagnostic[]) =>
  * @param file - Path of a source file.
  */
 export function hasContract(file: string): boolean {
-  if (file.endsWith('.rts')) return true;
+  if (file.endsWith('.vts')) return true;
   const text = ts.sys.readFile(file) ?? '';
   // A misspelled or misplaced tag also counts, so that it is reported.
   if (annotate(file, text)) return true;
@@ -172,9 +172,7 @@ function projectHint(config: string) {
     ['*/tsconfig.json', '*/*/tsconfig.json'],
     3,
   );
-  const example = candidate
-    ? ' For example, verifyscript check --project ' + relative(process.cwd(), dirname(candidate))
-    : '';
+  const example = candidate ? ' For example, vsc check --project ' + relative(process.cwd(), dirname(candidate)) : '';
   return '\nUse --project to select a package folder or tsconfig.json.' + example;
 }
 
@@ -308,7 +306,7 @@ const core = '@verifyscript/core';
 
 /**
  * Resolve imports as TypeScript does, except that this package always means the running verifier and an
- * import between .rts files always means the checked source. No project setting can replace either.
+ * import between .vts files always means the checked source. No project setting can replace either.
  */
 export function resolveImports(
   host: ts.CompilerHost,

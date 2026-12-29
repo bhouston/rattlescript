@@ -6,7 +6,7 @@ import { compile, createVerificationSession, verify, verifyWithAssumptions } fro
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-callbacks-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-function save(source: string, name = 'example.rts') {
+function save(source: string, name = 'example.vts') {
   const file = join(dir, name);
   writeFileSync(file, source);
   return file;

@@ -2,7 +2,7 @@
 
 Start from a function that already verifies. These are the functions people often try first: totals, paging, clamping, retry delays and masking. Each one has a contract you can copy, and the note after it gives a change that makes the check fail, so you can see what the contract catches.
 
-Copy one into a file of its own and run `verifyscript check` on it. Use `.js` for the JavaScript examples and `.ts` for the TypeScript one.
+Copy one into a file of its own and run `vsc check` on it. Use `.js` for the JavaScript examples and `.ts` for the TypeScript one.
 
 | You are writing                   | Example                                                               | What it shows                         |
 | --------------------------------- | --------------------------------------------------------------------- | ------------------------------------- |
@@ -33,7 +33,7 @@ export function total(cents) {
 }
 ```
 
-Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](rts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
+Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
 
 ### With `reduce`
 

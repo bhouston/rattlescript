@@ -6,7 +6,7 @@ const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
 const run = (...args: string[]) => execFileSync(process.execPath, [...cli, ...args], { encoding: 'utf8' });
 
 test('CLI reports every input file in structured output', () => {
-  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.rts');
+  const output = run('check', '--json', 'examples/refund.js', 'examples/native/discount.vts');
   expect(JSON.parse(output)).toMatchObject({
     verified: ['refund', 'discount'],
     diagnostics: [],
@@ -18,7 +18,7 @@ test('CLI reports every input file in structured output', () => {
 }, 15000);
 
 test('CLI separates verification failures from usage errors', () => {
-  const error = spawnSync(process.execPath, [...cli, 'check', 'examples/failing/caller.ts'], {
+  const error = spawnSync(process.execPath, [...cli, 'examples/failing/caller.ts'], {
     encoding: 'utf8',
   });
   expect(error.status).toBe(1);
@@ -26,24 +26,25 @@ test('CLI separates verification failures from usage errors', () => {
   expect(error.stderr).toContain('balance = 0');
   const usage = spawnSync(process.execPath, [...cli, 'check', '--nope'], { encoding: 'utf8' });
   expect(usage.status).toBe(2);
-  expect(usage.stderr).toContain('Usage: verifyscript <command> --help');
+  expect(usage.stderr).toContain('Usage: vsc <command> --help');
 }, 15000);
 
 test('OpenCLI describes the same file commands and flags as help', () => {
   const { commands } = JSON.parse(run('__opencli'));
+  expect(commands['vsc check'].aliases ?? []).not.toContain('$0');
   expect(Object.keys(commands).toSorted()).toEqual([
-    'verifyscript build',
-    'verifyscript check',
-    'verifyscript explore-aliases',
-    'verifyscript explore-numerics',
-    'verifyscript replay',
-    'verifyscript suggest',
+    'vsc build',
+    'vsc check',
+    'vsc explore-aliases',
+    'vsc explore-numerics',
+    'vsc replay',
+    'vsc suggest',
   ]);
   for (const name of ['check', 'build']) {
-    const command = commands['verifyscript ' + name];
+    const command = commands['vsc ' + name];
     expect(command.args).toMatchObject([{ name: 'files', required: false, variadic: true }]);
     const help = run(name, '--help');
-    expect(help).toContain(`verifyscript ${name} `);
+    expect(help).toContain(`vsc ${name} `);
     for (const flag of command.flags) expect(help).toContain('--' + flag.name);
     expect(command.flags).toContainEqual(
       expect.objectContaining({ name: name === 'check' ? 'gen-tests' : 'checked-exports' }),

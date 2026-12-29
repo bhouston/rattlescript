@@ -13,7 +13,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 type Input = number | number[];
 interface Program {
   seed: number;
-  extension: 'ts' | 'rts';
+  extension: 'ts' | 'vts';
   source: string;
   inputs: Input[][];
   requires: (...args: Input[]) => boolean;
@@ -55,7 +55,7 @@ function generate(seed: number): Program[] {
   return [
     {
       seed,
-      extension: 'rts',
+      extension: 'vts',
       source: `function convert(x: float64): float64
   ensures Object.is(result, Math.${operation}(x));
 { return Math.${operation}(x); }
@@ -102,7 +102,7 @@ async function replay(program: Program, dir: string) {
   const { source, seed, extension } = program;
   const file = join(dir, 'probe.' + extension);
   writeFileSync(file, source);
-  const built = extension === 'rts' ? await compile([file]) : undefined;
+  const built = extension === 'vts' ? await compile([file]) : undefined;
   const report = built ?? (await verify([file]));
   const issue = report.diagnostics[0];
   if (issue) {
@@ -191,7 +191,7 @@ test('a faulty lowering can prove an incorrect return but cannot fool the runtim
     const result = await replay(
       {
         seed: 0,
-        extension: 'rts',
+        extension: 'vts',
         source: 'export function probe(x: int): int ensures result === 1; {return 0;}',
         inputs: integers.map((x) => [x]),
         requires: () => true,

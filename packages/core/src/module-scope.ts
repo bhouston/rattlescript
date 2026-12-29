@@ -579,7 +579,7 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
   const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
     !verbatim && names.length > 0 && names.every((name) => name.isTypeOnly);
   if (ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)) return true;
-  // An import between .rts files brings definitions that a proof uses.
+  // An import between .vts files brings definitions that a proof uses.
   if (isNative(node.getSourceFile())) return false;
   if (ts.isExportDeclaration(node))
     return (
@@ -616,7 +616,7 @@ export function checkModule(
   const bindings = clause?.namedBindings;
   const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
   if ((contracts || isNative(source)) && !named)
-    fail(node, 'Only named value imports are supported from @verifyscript/core and in .rts files');
+    fail(node, 'Only named value imports are supported from @verifyscript/core and in .vts files');
   const declared = checker.getSymbolAtLocation(module)?.declarations;
   const target = declared?.find(ts.isSourceFile);
   const relative = relativePath(path);
