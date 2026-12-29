@@ -316,6 +316,8 @@ export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume
     lengths?.push(rest.length().sub(before.length()).sub(after.length()));
     assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
     assume(partsOf(after).ge(1));
+    // Every remaining match consumes at least one unit. Bound the suffix as well as the full input.
+    if (lengths) assume(partsOf(after).le(after.length().add(1)));
     rest = after;
   }
   return partsOf(s);

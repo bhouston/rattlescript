@@ -9,7 +9,7 @@ const longest = { ...runs, result: 'number', body: 'return Math.max(0, ...' + le
 test('Array.from preserves the order and lengths of runs before spreading', async () => {
   const report = await runCases(head, [
     { ...runs, name: 'rightOrder', ensures: 'r.length === 2 && r[0] === 1 && r[1] === 3' },
-    { ...runs, name: 'wrongOrder', result: 'int[]', ensures: 'r.length === 2 && r[1] === 1', breaks: "['`a```']" },
+    { ...runs, name: 'wrongOrder', ensures: 'r[1] === 1', breaks: "['`a```']" },
     { ...longest, name: 'rightLongest', ensures: 'r === 3' },
     { ...longest, name: 'rightAbsent', requires: "s === 'plain'", ensures: 'Object.is(r, 0)' },
     { ...longest, name: 'rightBound', requires: 's.length <= 8', ensures: 'r >= 0 && r <= s.length' },
