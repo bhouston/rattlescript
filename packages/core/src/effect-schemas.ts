@@ -53,7 +53,7 @@ function exported(node: ts.Node, checker: ts.TypeChecker): string | undefined {
 
 /** What is read of the schema module. */
 export const effectParts =
-  'Struct, Array, Union, Literal, optional, String, Number and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems, maxItems and filter';
+  'Struct, Array, NonEmptyArray, Union, NullOr, Literal, optional, String, Number, Int, Positive and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems, maxItems and filter';
 const unread = (name: string) => `Schema.${name} is unsupported in a schema. Only ${effectParts} are read`;
 
 const textual = /^(?:title|description|identifier|message)$/;
@@ -188,6 +188,10 @@ export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: 
   }
   const made = { node, nil: none };
   if (!call) {
+    if (name === 'Int' || name === 'Positive') {
+      const tests = name === 'Int' ? plains.get('int')! : [compare('>', 0)];
+      return { ...made, open: true, scalars: [{ kind: 'float64', type: 'number', tests }] };
+    }
     if (!Object.hasOwn(kinds, name)) fail(node, unread(name));
     const type = name.toLowerCase();
     return { ...made, open: true, scalars: [{ kind: kinds[name as keyof typeof kinds], type, tests: [] }] };
@@ -198,6 +202,12 @@ export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: 
       if (given.length !== 1 || !ts.isObjectLiteralExpression(first!))
         return fail(call, 'Schema.Struct is read only with one object literal of fields');
       return objectOf(call, first, inner);
+    case 'NonEmptyArray':
+      if (given.length !== 1) fail(call, 'Schema.NonEmptyArray is read only with one schema');
+      return { ...made, element: inner(first!), size: { least: 1 } };
+    case 'NullOr':
+      if (given.length !== 1) fail(call, 'Schema.NullOr is read only with one schema');
+      return union([inner(first!), { node, nil: { ...none, null: true }, scalars: [] }], call);
     case 'Array':
       if (given.length !== 1) fail(call, 'Schema.Array is read only with one schema');
       return { ...made, element: inner(first!) };

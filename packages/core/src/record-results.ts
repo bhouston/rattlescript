@@ -621,6 +621,14 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     : scalar
       ? { scalar }
       : (elementsOf(lowering, d.initializer!, scope) ?? scalarElements(lowering, d, checker.getNonNullableType(type)));
+  if (!of) {
+    const init = plainName(d.initializer!);
+    if (
+      ts.isConditionalExpression(init) &&
+      [init.whenTrue, init.whenFalse].some((arm) => isParse(plainName(arm), checker))
+    )
+      return fail(init, 'Store each parse result in a const inside its own branch before using the nullable array');
+  }
   if (!of) return fail(d, 'Declare the type of this local, as in const xs: readonly number[] | null = …');
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
   const name = '#local' + d.pos;
