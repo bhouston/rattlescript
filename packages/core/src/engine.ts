@@ -1646,6 +1646,11 @@ class Execution {
     });
   }
 
+  private projected(x: fp.FloatTerm): Arith {
+    const sum = x.guardedSum;
+    return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z)) : this.project(x.z);
+  }
+
   private isSafe(x: fp.FloatTerm): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
     return fp.each(x.z, (z) => {
@@ -2212,7 +2217,9 @@ class Execution {
     // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
     switch (e.kind) {
       case 'array': {
-        const value = e.of ? this.contentOf(env.get(e.name) as Coll, path)['.' + e.of] : this.array(e.name, env);
+        const value = e.of
+          ? this.contentOf(env.get(e.name) as Coll, path)[e.of === 'identity' ? '#id' : '.' + e.of]
+          : this.array(e.name, env);
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
       }
@@ -2893,7 +2900,7 @@ class Execution {
           const guard =
             product &&
             product.factor.z.ge(0).and(product.factor.z.le(1)).and(safe(product.bound.z)).and(product.bound.z.ge(0));
-          let projected = this.project(value);
+          let projected = source.sort === 'float64' ? this.projected(source) : this.project(value);
           if (product && guard) {
             // RNE multiplication is monotone: 0 <= t <= 1 and a safe
             // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
@@ -3233,8 +3240,8 @@ class Execution {
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
               if (!this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
-              const left = a.integer?.z ?? this.project(a.z);
-              const right = b.integer?.z ?? this.project(b.z);
+              const left = a.integer?.z ?? this.projected(a);
+              const right = b.integer?.z ?? this.projected(b);
               const exact = compareIntegers(e.op, left, right);
               if (exact) return bool(this.ctx.If(this.isSafe(x), exact, test));
             }
@@ -3320,6 +3327,16 @@ class Execution {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
             if (nonnegative || (leftPart && rightPart))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
+          }
+          if (result && (e.op === '+' || e.op === '-') && !!leftPart !== !!rightPart) {
+            const operand = leftPart ? b : a;
+            // Seeing an isSafeInteger test does not mean it held. Under the guard, the
+            // exact integer sum agrees with the rounded result whenever that result is safe.
+            if (this.checked(operand.z)) {
+              const left = leftPart?.z ?? this.project(a.z);
+              const right = rightPart?.z ?? this.project(b.z);
+              result.guardedSum = { guard: this.isSafe(operand), z: e.op === '+' ? left.add(right) : left.sub(right) };
+            }
           }
           if (result)
             return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits: fp.resultBits(e.op, a, b) };

@@ -13,6 +13,8 @@ import {
   anything,
   arraySort,
   arrayType,
+  mapShape,
+  setSort,
   declared,
   generic,
   hidesNumeric,
@@ -734,6 +736,19 @@ function recordField(
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const list = names ? presentType(propType, checker) : propType;
+  if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
+    const map = mapShape(list, checker, policy);
+    const set = setSort(list, checker, policy);
+    if (map || set)
+      return {
+        name,
+        array: true,
+        collection: map ? 'Map' : 'Set',
+        sort: map ?? elementSort(set!),
+        ...(names && { nil: admit('boolean') as Nullable }),
+        ...mark,
+      };
+  }
   const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
@@ -1249,12 +1264,19 @@ export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', 
 export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
+/** Whether a record parameter contains a Map or Set. */
+export function collectionFields(shape: Shape): boolean {
+  return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
+}
+
 /** The inputs for the fields of an object. `outer` says when there is an object. */
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
-  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
+  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
     if (array)
-      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) });
+      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
+        (input) => (collection === 'Set' && isArray(input.sort) ? { ...input, set: true } : input),
+      );
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [

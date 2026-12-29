@@ -219,8 +219,30 @@ The checker models a collection as the set of keys present, a value for each key
 - `get` returns `undefined` for a missing key. [Compare it](../supported/values.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it. Class methods need `??` or `!`.
 - Keys and values in a function can include `null` and `undefined`, as in `Map<string | null, number>` and `Set<string | undefined>`. The two missing values are distinct keys. Class methods still require keys without either value.
 - `for...of` and spreads read the entries of a [local](#visit-a-local-map-or-set), of a [`Set` parameter](#read-a-set-parameter) and of a [`Map` parameter](#read-a-map-parameter). `forEach` is rejected.
-- A parameter of a method must be a `ReadonlyMap` or a `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
+- A parameter of a method must be a `ReadonlyMap` or a `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, or created from an iterable. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
+
+### Return a collection or read one in a record
+
+A synchronous top-level function can return an empty collection, a local or a parameter. The result type can be mutable or readonly and can include `null` or `undefined`. A postcondition describes the entries at return.
+
+```ts
+/** @ensures result.size <= words.length */
+export function lengths(words: readonly string[]): Map<string, number> {
+  const seen = new Map<string, number>();
+  for (const word of words) seen.set(word, word.length);
+  return seen;
+}
+
+/** @ensures result === index.names.has(name) */
+export function has(index: { readonly names: ReadonlySet<string> }, name: string): boolean {
+  return index.names.has(name);
+}
+```
+
+Read a collection field of a record parameter with `size`, `has` or, for a map, `get`. In an array of collections only the size is available, as in `sets[i].size`. To read entries, pass a collection separately.
+
+A returned parameter still refers to the caller's collection. VerifyScript rejects calls returning collections because a caller could change the original through the result. Calls to functions that read a collection field and checked exports with these fields or results are also unsupported.
 
 ### Visit a local Map or Set
 

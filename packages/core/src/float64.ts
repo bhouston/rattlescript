@@ -33,6 +33,8 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
+  /** Exact integer sum or difference when both the operand and result are safe integers. */
+  guardedSum?: { guard: Bool; z: Arith };
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */

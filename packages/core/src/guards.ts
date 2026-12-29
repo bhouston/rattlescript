@@ -26,7 +26,7 @@ import {
   type Shape,
   type When,
 } from './ir.js';
-import { isPair, maybeOf } from './records.js';
+import { collectionFields, isPair, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -430,6 +430,14 @@ export function guardExports(
       diagnostics.push(
         error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
       );
+      continue;
+    }
+    if (fn.records && collectionFields(fn.records)) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set fields'));
+      continue;
+    }
+    if (fn.collectionResult) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set results'));
       continue;
     }
     if (fn.constrained) {

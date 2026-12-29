@@ -8,7 +8,7 @@ Write one contract expression per line. Use JSDoc types in JavaScript and ordina
 
 The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
-The first two sections check one function, in JavaScript and in TypeScript. [Tag lookup](#tag-lookup) lists every tag in one table.
+The first two sections check one function, in JavaScript and in TypeScript. For syntax and examples by tag, see the [JSDoc Reference](jsdoc-reference.md).
 
 ## Check a discount
 
@@ -90,20 +90,7 @@ The caller must pay at least the price. Returning `0n` would satisfy the first g
 
 ## Tag lookup
 
-The links lead to the rules and an example.
-
-| Tag                                            | Where it goes                                         | What it means                                                                                                                                   |
-| ---------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@requires`                                    | The comment of a function or method                   | What callers must provide. The checker only considers inputs that satisfy it                                                                    |
-| `@ensures`                                     | The comment of a function or method                   | What the function promises. `result` is the return value                                                                                        |
-| `@decreases`                                   | The comment of a recursive function, or before a loop | A measure: an integer that stays at or above zero and shrinks in every call or [iteration](#loop-invariants-and-assertions)                     |
-| `@invariant`                                   | Before a loop or the callback of `reduce`             | What [holds before the loop and after every iteration](#loop-invariants-and-assertions). On a class, what [every method keeps true](classes.md) |
-| `@assert`                                      | Before a statement or a closing brace                 | What [must hold each time execution gets there](#loop-invariants-and-assertions). Later code can use it                                         |
-| `@lemma`                                       | Alone on a line of the comment of a function          | Makes the function a [lemma](#state-and-use-a-lemma): a fact with a proof of its own                                                            |
-| `@lemma name(a, b)`                            | Before a statement or a closing brace                 | [Uses the lemma](#state-and-use-a-lemma) there for these arguments                                                                              |
-| `@trusted`                                     | The comment of a function                             | Callers rely on its contract [without a check of its body](contracts.md#trust-a-function-of-your-own)                                           |
-| `@pure`                                        | The comment of a function that takes a function       | Names a [function parameter](supported/functions.md#function-parameters) without effects                                                        |
-| `@snapshot`, `@reads`, `@writes`, `@preserves` | The comment of a class or method                      | Contracts for fields. See [Class methods](classes.md)                                                                                           |
+The [JSDoc Reference](jsdoc-reference.md) lists VerifyScript tags by purpose, with examples and placement rules.
 
 - **Name a clause** with `@ensures inRange: low <= result`. A failure then prints [`Postcondition failed [inRange]`](diagnostics.md#name-individual-guarantees).
 - **Write a condition** with [`implies(condition, consequence)`](#state-a-conditional-guarantee).
