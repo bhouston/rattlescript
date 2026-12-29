@@ -142,7 +142,8 @@ export async function suggestAnnotations(
     const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
     const nodes = new Map<number, ts.IterationStatement>();
     function visit(node: ts.Node) {
-      if (ts.isWhileStatement(node) || ts.isForStatement(node)) nodes.set(node.getStart(), node);
+      if (ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForStatement(node))
+        nodes.set(node.getStart(), node);
       ts.forEachChild(node, visit);
     }
     visit(source);

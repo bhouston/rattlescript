@@ -325,7 +325,7 @@ test.each([
   ['an initializer', 'const k = i++;', value('++', 'i')],
   ['an index in &&', 'return i < 1 && xs[i++] > 0 ? 1 : 0;', value('++', 'i')],
   ['a return', 'return --i;', value('--', 'i')],
-  ['do...while', 'do {} while (++i < n);', 'Unsupported statement: DoStatement'],
+  ['the middle of a do...while test', 'do {} while (i < n && ++j < n);', value('++', 'j')],
   ['a const', 'const k = 0; while (++k < n) {}', 'Cannot assign to'],
   ['an element', 'while (++xs[0] < n) {}', 'only permits reading'],
   [
