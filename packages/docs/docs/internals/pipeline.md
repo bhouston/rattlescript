@@ -139,6 +139,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
+The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
+
 ## 5. Ask Z3
 
 `Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.
@@ -156,6 +158,8 @@ For `startsWith` and `endsWith`, the engine can use the count of a repeated lite
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
+
+A call can return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
 
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 

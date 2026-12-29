@@ -175,6 +175,19 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
+/** Whether a formula is about any float64 or its bits. */
+function hasFloat(formula: Z3Expr, seen = new Set<number>()): boolean {
+  const { ctx } = formula;
+  if (ctx.isFP(formula)) return true;
+  if (seen.has(formula.id())) return false;
+  seen.add(formula.id());
+  // The body of a quantifier can have one too.
+  return !ctx.isApp(formula) || formula.children().some((child) => hasFloat(child, seen));
+}
+
+const conjuncts = (formula: Bool): Bool[] =>
+  formula.ctx.isAnd(formula) ? (formula.children() as Bool[]).flatMap(conjuncts) : [formula];
+
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   if (term.sort === 'unknown') {
     const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
@@ -252,6 +265,8 @@ export interface Problem {
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
   relaxFacts: Bool[];
+  /** What the bits of a float64 say where its integer is not known, each with a free constant to replace it. */
+  rounded: [Bool | Arith, Bool | Arith][];
   /** Tests of a calculated float64 for zero, each with a test of its operands, and these. See `zeroTest`. */
   zeroTests: { tests: [Bool, Bool][]; inputs: FP[] };
   limits: Limit[];
@@ -644,8 +659,27 @@ export class Answering {
             operands.release();
           }
         };
+        // A position that a call or a sum calculates is an integer on the paths that matter. Without all that is said
+        // about float64 values, only integers are left. That only adds models, so unsat proves the goal.
+        const integers = async (): Promise<Answer> => {
+          const { rounded } = problem;
+          if (!rounded.length || requireCertificates || q.expectSat) return 'unknown';
+          const goal = this.ctx.substitute(q.formula, ...rounded) as Bool;
+          if (goal.eqIdentity(q.formula)) return 'unknown';
+          const facts = [...solver.assertions()].map((fact) => this.ctx.substitute(fact, ...rounded) as Bool);
+          const exact = new this.ctx.Solver();
+          try {
+            limitSolver(exact, resourceLimits.fresh, timeoutMs);
+            exact.add(...[...facts, goal].flatMap(conjuncts).filter((fact) => !hasFloat(fact)));
+            const outcome = await attempt('boolean', resourceLimits.fresh, () => exact.check(), exact);
+            return outcome === 'unsat' ? outcome : 'unknown';
+          } finally {
+            exact.release();
+          }
+        };
         const { eager, limits } = problem;
         let first = (await sample(false)) ? 'sat' : await zeros();
+        if (first === 'unknown') first = await integers();
         if (first === 'unknown' && (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat)
           first = await relax(eager ? limits : []);
         if (first === 'unsat') {
@@ -689,7 +723,7 @@ export class Answering {
           const values: [Z3Expr, Z3Expr][] = [];
           const texts = q.short ? args.flatMap((arg) => stringIn(arg) ?? []) : [];
           for (const arg of args) {
-            if (arg.sort === 'float64') values.push([arg.z, one]);
+            if (arg.sort === 'float64') values.push(arg.integer ? [arg.integer.z, this.ctx.Int.val(1)] : [arg.z, one]);
             if (mistake && arg.sort === 'unknown') {
               const { z, whole } = timeOf(arg);
               const { number } = arg.views;

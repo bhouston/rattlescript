@@ -4,7 +4,15 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
-import { booleanContradiction, classify, floating, withinError, zeroTest } from '../packages/core/src/float64.js';
+import {
+  booleanContradiction,
+  classify,
+  floating,
+  promote,
+  promoted,
+  withinError,
+  zeroTest,
+} from '../packages/core/src/float64.js';
 import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -180,3 +188,14 @@ test('the solver confirms the test of a sum and a difference for zero for all op
     solver.release();
   }
 }, 120_000);
+
+test('only the value of a converted integer gives that integer back', async () => {
+  const ctx = await getContext();
+  const n = ctx.Int.const('n');
+  const x = ctx.Float.const('x', ctx.Float.sort64());
+  expect(promoted(promote(n))?.eqIdentity(n)).toBe(true);
+  expect(promoted(promote(n.add(1)))?.eqIdentity(n.add(1))).toBe(true);
+  expect([x, x.neg(), promote(n).neg(), ctx.Float.val(1, ctx.Float.sort64())].map(promoted)).toEqual(
+    Array(4).fill(undefined),
+  );
+});
