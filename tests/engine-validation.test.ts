@@ -202,7 +202,8 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
         { message: 'Postcondition failed', counterexample: { x: '2', $result: '2' } },
       ]);
     } else {
-      expect(retries).toEqual(['unsat', 'unknown']);
+      // The final retry confirms a seeded sample. An unknown answer still proves nothing.
+      expect(retries).toEqual(['unsat', 'unknown', 'unknown']);
       expect(report.diagnostics).toEqual([
         {
           ...loc,

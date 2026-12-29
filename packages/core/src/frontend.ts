@@ -1,3 +1,5 @@
+import { rowBody, rowReads } from './row-results.js';
+import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
@@ -1920,6 +1922,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               ...resultPath(result, fn.recordResult, param, inner),
               ...(fn.collectionResult && { map: true }),
             });
+          if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
+          if (fn.buckets) bucketReads(checker, arg.body, param);
           if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
@@ -1967,6 +1971,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
+    if (fn.rows) {
+      fn.body.push(
+        ...rowBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node)), fn.rows),
+      );
+      break;
+    }
+    if (fn.buckets) {
+      fn.body.push(
+        ...bucketBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node))),
+      );
+      break;
+    }
     fn.body.push(...lowering.statement(node, locals));
   }
   lowering.checkReads();
@@ -2873,7 +2889,19 @@ export function lower(
         // TypeScript also calls `any` an array.
         const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
-        const mapResult = mapShape(collectionType, checker, numericPolicy);
+        const rows =
+          plain &&
+          written &&
+          ts.isArrayTypeNode(written) &&
+          ts.isArrayTypeNode(written.elementType) &&
+          ts.isFunctionDeclaration(node) &&
+          node.body &&
+          !givesPromise(node)
+            ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
+            : undefined;
+        const buckets =
+          !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
+        const mapResult = buckets ?? mapShape(collectionType, checker, numericPolicy);
         const setResult = setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
@@ -2896,7 +2924,9 @@ export function lower(
             ? undefined
             : plain && !written && !external && !givesPromise(node)
               ? inferredArray(result, checker, numericPolicy)
-              : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
+              : rows
+                ? 'number[]'
+                : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
@@ -2938,7 +2968,9 @@ export function lower(
             ...(missing && { missing }),
             ...(records.length && { records }),
             ...(Object.keys(functions).length && { functions }),
+            ...(rows && { rows }),
             ...(arrayResult && { arrayResult }),
+            ...(buckets && { buckets: true }),
             ...(collectionResult && { collectionResult }),
             ...(!collectionResult &&
               (arrayResult || recordsResult?.array) &&

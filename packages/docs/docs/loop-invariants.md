@@ -29,6 +29,25 @@ export function countPositive(amounts) {
 
 VerifyScript also guesses invariants from the function contract and keeps only the guesses it can prove. When a proof still fails, the diagnostic names the loop to annotate. [Loop proofs](vts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches) lists what it guesses.
 
+## Binary search
+
+The checker can infer that the search interval stays inside the array. Here the postcondition allows either a valid index or the sentinel `-1`. It does not guarantee that the search finds every matching element.
+
+```ts
+/** @ensures result >= -1 && result < a.length */
+export function binarySearch(a: number[], x: number): number {
+  let lo = 0;
+  let hi = a.length;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (a[mid] === x) return mid;
+    if (a[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return -1;
+}
+```
+
 ## Write an invariant and a measure
 
 After a loop, the checker knows about a variable that the loop changes only what the invariants say. When it asks for an invariant, state what is true at the start of every iteration.
@@ -116,7 +135,19 @@ Here `xs.filter((x) => x > 0)` would verify without an invariant. See [Build an 
 
 ## Give reduce an invariant
 
-`reduce` is a loop too. Write the comment directly before the callback. The invariant can use the accumulator, the index and names from outside the callback, but not the element.
+For a sum that starts at zero, the checker can infer that the accumulator remains nonnegative when the inputs have known nonnegative bounds.
+
+```ts
+/**
+ * @requires xs.every(x => 0 <= x && x <= 100)
+ * @ensures result >= 0
+ */
+export function total(xs: number[]): number {
+  return xs.reduce((sum, x) => sum + x, 0);
+}
+```
+
+For stronger properties, `reduce` may need an explicit invariant. Write the comment directly before the callback. The invariant can use the accumulator, the index and names from outside the callback, but not the element.
 
 ```js
 /**

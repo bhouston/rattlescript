@@ -145,7 +145,7 @@ export function write3(xs: import('./b.js').Mutable): number { xs[0] = 1; return
   });
   expect(verified).toEqual(['name', 'member', 'type']);
   expect(messages).toEqual(
-    Array.from({ length: 3 }, () => expect.stringContaining('Array parameter xs is changed here')),
+    Array.from({ length: 3 }, () => expect.stringContaining('Type invariant failed: array index in bounds')),
   );
 });
 

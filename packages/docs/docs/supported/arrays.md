@@ -6,6 +6,7 @@ sidebar_label: Arrays and collections
 # Arrays and collections
 
 This page lists which array methods, `Map` and `Set` operations and lookup tables a checked function can use.
+In a top-level TypeScript function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Refined element types and JSDoc declarations do not enable this mode.
 
 | Feature                                                                            | Status      | Notes                                                                                                                                                                 |
 | ---------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,7 +18,7 @@ This page lists which array methods, `Map` and `Set` operations and lookup table
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                      |
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                 |
 | Arrays with a fixed length                                                         | Partial     | [Parameters and results](#arrays-with-a-fixed-length) of functions, such as `readonly [number, number]`, with scalar elements.                                        |
-| Changing an array parameter                                                        | Unsupported | `Array parameter xs is changed here`. Read `number[]` freely, but build a new array to return.                                                                        |
+| Changing an array parameter                                                        | Partial     | Synchronous TypeScript functions can assign scalar elements at proven in-bounds indices.                                                                              |
 | `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                 |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                |
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                      |
@@ -39,6 +40,26 @@ A synchronous function can return a new array of numbers, strings, booleans or b
 **Limits.**
 
 - Declare the result explicitly for refinements and tuples.
+
+### Nested array results
+
+For a result declared as `T[][]`, the checker tracks row lengths and checks both indices on an element read. It leaves the element values unknown. Return a literal such as `[[x], []]` or build consecutive slices in a loop.
+
+```ts
+/**
+ * @requires 1 <= size && size <= 1000
+ * @ensures result.length <= xs.length
+ */
+export function chunk<T>(xs: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += size) {
+    out.push(xs.slice(i, i + size));
+  }
+  return out;
+}
+```
+
+The slice loop must start at zero and advance by a parameter between 1 and 4,294,967,295. Each iteration consumes at least one position, even for fractional strides. The proof bounds the count and row lengths without predicting the exact partition. Calls returning nested arrays and checked exports of these functions are unsupported.
 
 ## Optional array methods
 
@@ -79,6 +100,8 @@ A function can [read fields of the elements, search, and use `filter`, `slice`, 
 - An assertion that repeats the type, as in `return xs[0] as Item`, still requires a proof that the element exists.
 
 ## `Map` and `Set`
+
+A grouping function can return a fresh `Map<string, T[]>`. Its contract can read `size` and test membership with `has`. In one `for...of` pass, bind the result of `get` to a constant. If it is `undefined`, set the key to a new singleton array. Otherwise push the current item through that constant. This keeps each bucket associated with one key. The checker rejects intervening writes, reads of the returned buckets and calls that return these maps.
 
 A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](../vts/collections.md#use-map-and-set) or to a [field of a class](../classes/fields.md#keep-a-map-or-a-set-in-a-field).
 

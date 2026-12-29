@@ -6,6 +6,7 @@ import { replayFeasibility, witnesses, type Witness } from './replay-feasibility
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
 const modules: Record<string, Options> = {
+  'core/src/verified-sampling.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'cli/src/verified-exploration.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-clock.js': {
     numericMode: 'mixed',

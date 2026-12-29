@@ -71,6 +71,7 @@ const comparedTools = [
   ['formver-ts', '/docs/comparisons/formver-ts'],
   ['esverify', '/docs/comparisons/esverify'],
   ['RefScript', '/docs/comparisons/refscript'],
+  ['fast-check', '/docs/comparisons/fast-check'],
 ];
 
 // Each row lists the feature followed by one answer per tool in comparedTools order.
@@ -78,56 +79,66 @@ const comparison = [
   [
     'Fit with your project',
     [
-      ['JavaScript', 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
-      ['TypeScript', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
-      ['JSDoc contracts', 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
-      ['JavaScript types via JSDoc', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['npm-only install', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Comment-only annotations', 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
-      ['Library contracts', 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
-      ['Trust by package or file', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Export checks at runtime', 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
-      ['Editor errors', 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
+      ['JavaScript', 'Yes', 'No', 'No', 'No', 'Yes', 'No', 'Yes'],
+      ['TypeScript', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['JSDoc contracts', 'Yes', 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['JavaScript types via JSDoc', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
+      ['npm-only install', 'Yes', 'No', 'Yes', 'No', 'No', 'No', 'Yes'],
+      ['Comment-only annotations', 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes', 'No'],
+      ['Library contracts', 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes', 'No'],
+      ['Trust by package or file', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
+      ['Export checks at runtime', 'Yes', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Editor errors', 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes', 'No'],
     ],
   ],
   [
     'What a result tells you',
     [
-      ['Floating-point rounding', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['NaN and Infinity', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Contents of split() results', 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
-      ['Loop termination', 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
-      ['Failing inputs', 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
-      ['Counterexample replay in JS', 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
-      ['Regression test generation', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Clause coverage in CI', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Flags trivial implementations', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Proofs checked without the solver', 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
+      ['Proof for all permitted inputs', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'No'],
+      ['Floating-point rounding', 'Yes', 'No', 'No', 'No', 'No', 'No', 'Yes'],
+      ['NaN and Infinity', 'Yes', 'No', 'No', 'No', 'No', 'No', 'Yes'],
+      ['Contents of split() results', 'Yes', 'Partial', 'No', 'No', 'No', 'No', 'Yes'],
+      ['Loop termination', 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No', 'No'],
+      ['Failing inputs', 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['Counterexample replay in JS', 'Yes', 'No', 'No', 'No', 'Yes', 'No', 'Yes'],
+      ['Regression test generation', 'Yes', 'No', 'Yes', 'No', 'No', 'No', 'No'],
+      ['Clause coverage in CI', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
+      ['Flags trivial implementations', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
+      ['Proofs checked without the solver', 'Partial', 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
+    ],
+  ],
+  [
+    'Property-based testing',
+    [
+      ['Custom generators for nested data', 'No', '—', '—', '—', '—', '—', 'Yes'],
+      ['Shrinking failing arrays and records', 'No', '—', '—', '—', '—', '—', 'Yes'],
+      ['Generated sequences of model commands', 'No', '—', '—', '—', '—', '—', 'Yes'],
+      ['Randomized promise resolution order', 'No', '—', '—', '—', '—', '—', 'Yes'],
     ],
   ],
   [
     'Help with writing contracts',
     [
-      ['Infers loop invariants', 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Separate loop proof files', 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Suggests pre- and postconditions', 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Reads Zod and Effect 3 schemas', 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Handwritten lemmas', 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
+      ['Infers loop invariants', 'Partial', 'No', 'Partial', 'No', 'No', 'Yes', 'No'],
+      ['Separate loop proof files', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
+      ['Suggests pre- and postconditions', 'Yes', 'No', 'Yes', 'No', 'No', 'No', 'No'],
+      ['Reads Zod and Effect 3 schemas', 'Partial', 'No', 'Yes', 'No', 'No', 'No', 'No'],
+      ['Handwritten lemmas', 'Partial', 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
     ],
   ],
   [
     'Code it accepts',
     [
-      ['null and undefined', 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
-      ['throw', 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
-      ['try, catch and finally', 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
-      ['Arrays of objects', 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
-      ['Tagged union parameters', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
-      ['Generic functions', 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
-      ['Closures and function parameters', 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
-      ['Writes to object parameters', 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
-      ['Classes', 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
-      ['await', 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
+      ['null and undefined', 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes', 'Yes'],
+      ['throw', 'Yes', 'Partial', 'No', 'No', 'No', 'Yes', 'Yes'],
+      ['try, catch and finally', 'Yes', 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
+      ['Arrays of objects', 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes', 'Yes'],
+      ['Tagged union parameters', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['Generic functions', 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes', 'Yes'],
+      ['Closures and function parameters', 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes', 'Yes'],
+      ['Writes to object parameters', 'Yes', 'No', 'Yes', 'No', 'No', 'Yes', 'Yes'],
+      ['Classes', 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes', 'Yes'],
+      ['await', 'Partial', 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
     ],
   ],
 ];
@@ -148,9 +159,9 @@ const openIssues = {
 
 const verifiedExamples = {
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
-  'Floating-point rounding': ['Small-angle bounds', '/docs/numbers#small-angles-on-a-known-runtime'],
+  'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
-  'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
+  'Infers loop invariants': ['Binary search', '/docs/loop-invariants#binary-search'],
   'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
   'null and undefined': ['Nullable array elements', '/docs/supported/values#missing-elements-and-fields'],
@@ -288,7 +299,12 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="comparison">
-          <h2 id="comparison">Compare JavaScript and TypeScript verifiers</h2>
+          <h2 id="comparison">Compare verification and property-based testing</h2>
+          <p>
+            VerifyScript checks a contract for every permitted input in its model.{' '}
+            <Link to="/docs/comparisons/fast-check">fast-check</Link> runs JavaScript on generated inputs. Its
+            checkmarks describe what you can test at runtime.
+          </p>
           <p className={styles.scrollHint}>
             Scroll for more tools <span aria-hidden="true">→</span>
           </p>
@@ -346,8 +362,9 @@ export default function Home() {
           </div>
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
-            <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source. Each partial VerifyScript rating links to an open issue with an example of what is missing.
+            <span className={styles.no}>■</span> no, — unassessed. “No” means rejected, or not found in the project’s
+            documentation and source. Each partial VerifyScript rating links to an open issue with an example of what is
+            missing.
           </p>
           <p>
             VerifyScript can check{' '}
