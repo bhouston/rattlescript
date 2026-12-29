@@ -158,7 +158,7 @@ export function fileName(path: string): string {
 | `parts.at(-1)`, `s.split('/').pop()` | The last part. Matches of the separator must not be able to overlap, as those of `'aa'` can. |
 | `s.split('/').shift()`               | The first part.                                                                              |
 
-The number of parts is exact for a string separator, and up to three parts for a regular expression. The solver connects it to the parts only for the first matches: two for a string separator, three for a regular expression. So after `const p = s.split(',')`, the test `p.length > 3` does not prove that `p[3]` exists, but `p[3] !== undefined` does. A failed contract about more parts of a regular expression can show an impossible model.
+For a string separator the count is exact. After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists. The same applies to a regular expression such as `/\r?\n/` whose matches consume exactly one occurrence of a single delimiter. Other regular expressions generally connect the length to only the first three matches. A failed contract about more parts can show an impossible model. For a literal string and one character set repeated one or more times, a direct expression such as `'a,b,c,d'.split(/[,]+/).length` computes the full count.
 
 An empty separator gives the code units, so `''.split('')` has no parts.
 

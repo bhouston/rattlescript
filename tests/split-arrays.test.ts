@@ -205,3 +205,39 @@ export function g(s) { const [name] = s.split('='); return name; }
   for (const own of ['String.prototype.split = () => [];', 'Array.prototype[Symbol.iterator] = function* () {};'])
     expect((await check(code(own), { extension: 'js', isolated: true })).verified, own).toEqual([]);
 }, 60_000);
+
+test('links a length guard to the requested part and counts single-delimiter matches exactly', async () => {
+  expect(
+    await check(String.raw`
+/** @ensures true */
+export function fourth(s: string): string {
+  const p = s.split(',');
+  if (p.length > 3) return p[3];
+  return '';
+}
+/** @requires s.split(/\r?\n/).length === 2
+ * @ensures true */
+export function second(s: string): string { return s.split(/\r?\n/)[1]; }
+/** @ensures result === 4 */
+export function count(): number { return 'a,b,c,d'.split(/[,]+/).length; }
+/** @ensures result === 3 */
+export function runs(): number { return ',,,a,,'.split(/,+/).length; }`),
+  ).toEqual({
+    verified: ['fourth', 'second', 'count', 'runs'],
+    messages: [],
+  });
+});
+
+test('counts runs greedily and does not accept a too-weak length guard', async () => {
+  expect(
+    await check(`
+/** @ensures result === 4 */
+export function wrong(): number { return ',,,a,,'.split(/,+/).length; }
+/** @ensures true */
+export function short(s: string): string {
+  const p = s.split(',');
+  if (p.length >= 3) return p[3];
+  return '';
+}`),
+  ).toMatchObject({ verified: [], messages: ['Postcondition failed', expect.stringContaining('undefined')] });
+});
