@@ -2,14 +2,15 @@
 sidebar_label: Overview
 ---
 
-# Compare VerifyScript with other verifiers
+# Compare VerifyScript with other tools
 
-Each guide shows one task in another verifier and in VerifyScript, and says what carries over.
+Each guide shows one task in another tool and in VerifyScript, and says what carries over.
 
 ## JavaScript and TypeScript tools
 
 | Tool                          | What it offers                                       | How to do it in VerifyScript                                                                           |
 | ----------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [fast-check](fast-check.md)   | Generated tests and shrinking of failing inputs      | State a numeric property once and run `vsc check` to look for counterexamples and prove the contract.  |
 | [LemmaScript](lemmascript.md) | Specifications in TypeScript comments                | Put `@requires` and `@ensures` in a JSDoc comment above the function.                                  |
 | [Theorem](theoremts.md)       | Contract suggestions and tests from counterexamples  | Run `vsc suggest` to find candidate contracts and `vsc check --gen-tests` to save a failing case.      |
 | [formver-ts](formver-ts.md)   | Runtime checks for callers of verified functions     | Build a copy with `vsc build --checked-exports` and import that copy in the application.               |

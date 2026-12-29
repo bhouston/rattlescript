@@ -1,3 +1,4 @@
+import { numericSample, sampleSeed } from './numeric-samples.js';
 import { replayArrays } from './replay-arrays.js';
 import {
   Z3_decl_kind as Op,
@@ -556,9 +557,30 @@ export class Answering {
             unit.release();
           }
         };
+        const sample = async (random: boolean) => {
+          if (problem.sets || tape || requireCertificates || q.kind !== 'postcondition' || q.expectSat) return false;
+          const values = numericSample(fn, random);
+          if (!values) return false;
+          const chosen: [Z3Expr, Z3Expr][] = [];
+          for (const [i, arg] of args.entries()) {
+            if (arg.sort !== 'float64' || !this.ctx.isConst(arg.z)) return false;
+            chosen.push([arg.z, this.ctx.Float.val(values[i]!, this.ctx.Float.sort64())]);
+          }
+          const facts = [...solver.assertions(), q.formula];
+          return (
+            (await search(
+              [
+                ...facts.map((f) => this.ctx.substitute(f, ...chosen) as Bool),
+                ...chosen.map(([a, b]) => a.eq(b) as Bool),
+              ],
+              resourceLimits.sample,
+            )) === 'sat'
+          );
+        };
         const { eager, limits } = problem;
-        const first =
-          (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat
+        const first = (await sample(false))
+          ? 'sat'
+          : (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat
             ? await relax(eager ? limits : [])
             : 'unknown';
         if (first === 'unsat') {
@@ -831,6 +853,8 @@ export class Answering {
           if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
             status = 'sat';
         }
+        const sampled = status === 'unknown' && (await sample(true));
+        if (sampled) status = 'sat';
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
@@ -1111,6 +1135,12 @@ export class Answering {
               model?.release();
             }
           };
+          if (sampled)
+            return {
+              ...failure(q, q.message),
+              ...inSource(shown),
+              hint: 'Found by numeric sampling with seed ' + sampleSeed,
+            };
           this.simplify = simplify;
           return { ...failure(q, q.message + this.foldHint(q)), ...inSource(shown) };
         }

@@ -292,6 +292,23 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
     return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
   };
   if (range.mayNaN || !holds(range.min) || !holds(range.max)) return;
+  // For a scaled quotient, include the closed endpoint only if the
+  // comparison holds at scale * 1 as well. Avoid bit-blasting division.
+  if (
+    roundedProduct(term.z) &&
+    unit.ctx.isApp(unit) &&
+    unit.decl().kind() === Op.Z3_OP_FPA_DIV &&
+    unit.arg(0).eqIdentity(unit.ctx.FloatRM.RNE())
+  ) {
+    for (const i of [1, 2]) {
+      if (!term.z.arg(i).eqIdentity(unit)) continue;
+      const scale = constant(term.z.arg(3 - i) as FP);
+      if (scale === undefined || !holds(scale)) continue;
+      const x = unit.arg(1) as FP,
+        y = unit.arg(2) as FP;
+      return x.ge(0).and(x.le(y)).and(y.gt(0)).and(y.isInf().not());
+    }
+  }
   const sort = unit.ctx.Float.sort64();
   return unit.ctx.Float.val(0, sort).le(unit).and(unit.lt(1));
 }
@@ -888,4 +905,42 @@ export function withinError(method: string, args: FP[], budget: number): Bool {
     return small.and(x.eq(half)).or(exact);
   }
   throw new Error('Unexpected error predicate');
+}
+
+// A necessary condition on a rounded result. Replacing that result with
+// a fresh float is useful only for an unsat proof. A model proves nothing.
+export function rangeFacts(z: FP, bounds: Iterable<number>): Bool[] {
+  const ctx = z.ctx;
+  function operands(x: FP, kind: Op) {
+    if (ctx.isApp(x) && x.decl().kind() === kind && x.arg(0).eqIdentity(ctx.FloatRM.RNE()))
+      return [x.arg(1) as FP, x.arg(2) as FP] as const;
+  }
+  const finite = (x: FP) => x.isInf().not().and(x.ge(0));
+  const product = operands(z, Op.Z3_OP_FPA_MUL);
+  if (product) {
+    const [a, b] = product;
+    // Even an overflowing product is ordered. Exclude 0 times infinity.
+    if (!ctx.isConst(a) || !ctx.isConst(b)) return [];
+    return [finite(a).and(finite(b)).implies(z.ge(0))];
+  }
+  const sum = operands(z, Op.Z3_OP_FPA_ADD);
+  if (!sum) return [];
+  for (const [a, step] of [sum, [sum[1], sum[0]]] as const) {
+    const factors = operands(step, Op.Z3_OP_FPA_MUL);
+    if (!factors) continue;
+    for (const [difference, t] of [factors, [factors[1], factors[0]]] as const) {
+      const sub = operands(difference, Op.Z3_OP_FPA_SUB);
+      if (!sub || !sub[1].eqIdentity(a)) continue;
+      const b = sub[0];
+      const guard = a.ge(0).and(a.le(b)).and(t.ge(0)).and(t.le(1));
+      // For 0 <= a <= b <= K, rounded b-a exceeds b-a by at most
+      // K*epsilon (subnormal differences are exact). Scaling by t cannot
+      // increase it. The final addition rounds monotonically, so compute
+      // the upper endpoint with the same binary64 rounding.
+      return [...bounds]
+        .filter((k) => k >= 1 && Number.isSafeInteger(k))
+        .map((k) => guard.and(b.le(k)).implies(z.ge(a).and(z.le(k + k * Number.EPSILON))));
+    }
+  }
+  return [];
 }

@@ -136,7 +136,7 @@ test('proofs accept expressions only, and fail closed on malformed or missing in
   expect(readFileSync(file, 'utf8')).toBe(advance);
 });
 
-test('a proof for the Recharts bisect loop establishes index bounds on nonempty arrays', async () => {
+test('explicit and inferred proofs for the Recharts bisect loop establish index bounds on nonempty arrays', async () => {
   // Recharts 3.11.3 src/util/scale/createCategoricalInverse.ts, as annotated on the case-study fork.
   const { entry, check, file } = await setup(`import type { float64, int } from '@verifyscript/core';
 /** @requires haystack.length > 0
@@ -158,5 +158,5 @@ export function bisect(haystack: ReadonlyArray<float64>, needle: float64): int {
   entry.invariants = ['0 <= lo && lo <= hi && hi <= haystack.length'];
   entry.decreases = 'hi - lo';
   expect(await check()).toMatchObject({ verified: ['bisect'], diagnostics: [] });
-  expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
+  expect(await verify([file])).toMatchObject({ verified: ['bisect'], diagnostics: [] });
 });

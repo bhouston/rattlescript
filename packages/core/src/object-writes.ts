@@ -140,6 +140,36 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   return !!element && !(element.flags & ts.TypeFlags.Object);
 }
 
+// Direct indexed stores on dense arrays use the same heap as arrays
+// reached through object fields. Include callers so aliases stay visible.
+function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isExpressionStatement(node.parent)
+  )
+    return false;
+  const target = written(node);
+  if (!target || !ts.isElementAccessExpression(target) || !ts.isIdentifier(target.expression)) return false;
+  const param = checker.getSymbolAtLocation(target.expression)?.valueDeclaration;
+  if (
+    !param ||
+    !ts.isParameter(param) ||
+    param.parent !== fn ||
+    param.dotDotDotToken ||
+    !param.type ||
+    isLemma(fn) ||
+    proofOnly(fn)
+  )
+    return false;
+  const type = checker.getTypeAtLocation(param);
+  const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  return (
+    checker.isArrayType(type) &&
+    !!element &&
+    !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean))
+  );
+}
 const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
 
 /**
@@ -174,6 +204,7 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
+        if (indexedStore(fn, node, checker)) return true;
         const target = written(node);
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
           return some(
@@ -286,7 +317,14 @@ export class ObjectWrites {
     const promises: NonNullable<Fn['functions']> = {};
     const params: Param[] = [];
     const arrayParams = new Map<string, ts.ParameterDeclaration>();
-    let sharedArrays = async;
+    let sharedArrays =
+      async ||
+      some(
+        node.body,
+        (part) =>
+          indexedStore(node, part, checker) ||
+          (ts.isCallExpression(part) && this.changing.has(calleeOf(part, checker)!)),
+      );
     for (const param of node.parameters) {
       if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
         fail(
