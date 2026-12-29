@@ -257,7 +257,8 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
   const ambient = paths.filter((path) => declarationFile.test(path));
   const report: ContractSuggestionReport = { suggestions: [], unsupported: [] };
   const seen = new Set<string>();
-  const unsupported = ({ file, line, column, message }: Diagnostic) => {
+  const unsupported = ({ file, line, column, message: originalMessage }: Diagnostic) => {
+    let message = originalMessage;
     if (/TS\d{4}/.test(message)) message += ' Fix this TypeScript error and rerun suggest to check for more failures.';
     const key = [file, line, column, message].join(':');
     if (!seen.has(key)) report.unsupported.push({ file, line, column, message });
