@@ -55,6 +55,36 @@ function steps(body: Stmt[], scope: Scope): Map<string, Step> {
   return out;
 }
 
+/** Candidate range of literal steps. Walk backwards so continue discards the remaining steps. */
+function stepBounds(body: Stmt[], name: string, low = 0n, high = 0n): [bigint, bigint] | undefined {
+  for (const s of body.toReversed()) {
+    if (s.kind === 'continue') low = high = 0n;
+    else if (s.kind === 'if') {
+      const a = stepBounds(s.yes, name, low, high);
+      const b = stepBounds(s.else, name, low, high);
+      if (!a || !b) return;
+      low = a[0] < b[0] ? a[0] : b[0];
+      high = a[1] > b[1] ? a[1] : b[1];
+    } else if (s.kind === 'assign' && s.name === name) {
+      const e = s.expr;
+      if (
+        e.kind !== 'binary' ||
+        (e.op !== '+' && e.op !== '-') ||
+        e.left.kind !== 'var' ||
+        e.left.name !== name ||
+        e.right.kind !== 'literal'
+      )
+        return;
+      const x = e.right.value;
+      if (typeof x !== 'bigint' && (typeof x !== 'number' || !Number.isSafeInteger(x))) return;
+      const amount = e.op === '+' ? BigInt(x) : -BigInt(x);
+      low += amount;
+      high += amount;
+    } else if (s.kind === 'while' || s.kind === 'switch' || s.kind === 'try') return;
+  }
+  return [low, high];
+}
+
 const conjuncts = (e: Expr): Expr[] =>
   e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
 
@@ -265,6 +295,54 @@ export function linear(
         const shared = gcd(by, other);
         relations.push(bin('===', times(by / shared, change), times(other / shared, moved)));
       } else relations.push(bin('===', times(other.minus ? -by : by, change), bin('*', ref(other.name), moved)));
+    }
+    // The sum of the counter before each step is a triangular number.
+    // Double it to avoid division. For a sum after each step, use +by
+    // instead of -by. Houdini checks these even if a jump skips an update.
+    const first: Expr = loop.start ? ref(start) : { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
+    const indexAt = body.findIndex((s) => s.kind === 'assign' && s.name === loop.index);
+    const writes = new Map<string, number>();
+    for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
+    for (const [name, count] of writes) {
+      if (name === loop.index || scope.get(name) !== sort || relations.length >= maxRelations) continue;
+      if (step.has(name) && !skipped.has(name)) continue;
+      const of = `${start}:${name}`;
+      const change = bin('-', ref(name), ref(of));
+      const at = body.findIndex((s) => s.kind === 'assign' && s.name === name);
+      const update = body[at];
+      if (count === 1 && update?.kind === 'assign' && (sort === 'bigint' || Number.isSafeInteger(Number(2n * by)))) {
+        const e = update.expr;
+        if (
+          e.kind === 'binary' &&
+          (e.op === '+' || e.op === '-') &&
+          e.left.kind === 'var' &&
+          e.left.name === name &&
+          e.right.kind === 'var' &&
+          e.right.name === loop.index
+        ) {
+          const offset = at < indexAt ? -by : by;
+          const ends = bin('+', bin('+', first, ref(loop.index)), {
+            kind: 'literal',
+            value: sort === 'bigint' ? offset : Number(offset),
+            loc,
+          });
+          relations.push(bin('===', times((e.op === '+' ? 2n : -2n) * by, change), bin('*', moved, ends)));
+          entry.push({ name: of, of: name });
+          continue;
+        }
+      }
+      // Sum literal steps along the body. A conditional step can also
+      // contribute zero. Every bound is checked on all paths, including continue.
+      const bounds = stepBounds(body, name);
+      if (!bounds) continue;
+      const [low, high] = bounds;
+      if (sort === 'number' && ![low, high].every((x) => Number.isSafeInteger(Number(x)))) continue;
+      const k = by < 0n ? -by : by;
+      const distance = by < 0n ? times(-1n, moved) : moved;
+      const scale = times(k, change);
+      entry.push({ name: of, of: name });
+      if (low === high) relations.push(bin('===', scale, times(low, distance)));
+      else relations.push(bin('&&', bin('<=', times(low, distance), scale), bin('<=', scale, times(high, distance))));
     }
   }
   const from = loop.start || guesses.length > loop.guesses.length;
