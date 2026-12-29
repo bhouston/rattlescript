@@ -783,3 +783,74 @@ test.each([
   expect(report.verified).not.toContain('Cart.read');
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+const steps = `export class Point {
+  x = 1;
+  origin = 0;
+  /** @returns {number}
+   * @ensures Object.is(result, (this.x - this.origin) * (this.x - this.origin))
+   */
+  get distanceSq() {
+    const dx = this.x - this.origin;
+    const square = dx * dx;
+    return square;
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, (this.x - this.origin) * (this.x - this.origin))
+   */
+  read() { return this.distanceSq; }
+}`;
+
+test('a read uses the proven postcondition of a getter with several local calculations', async () => {
+  const both = { verified: ['Point.get.distanceSq', 'Point.read'], diagnostics: [] };
+  expect(await check(steps)).toEqual(both);
+  expect(await check(steps.replace('const square = dx * dx;\n    return square;', 'return dx * dx;'))).toEqual(both);
+  expect(await check(steps.replace('this.origin;\n    const square', 'this.origin, square'))).toEqual(both);
+  const wrong = await check(steps.replace('dx * dx', 'dx + dx'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', line: 5 });
+  // The caller knows the contract and not the body.
+  const weak = steps.replace('Object.is(result, (this.x - this.origin) * (this.x - this.origin))', 'true');
+  expect(await check(weak)).toMatchObject({
+    verified: ['Point.get.distanceSq'],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+});
+
+test('two reads of a getter with several locals describe the fields at each read', async () => {
+  const twice = (claim: string) =>
+    steps.replace(
+      /\/\*\* @returns \{number\}\n[^\n]*\n {3}\*\/\n {2}read\(\).*/,
+      `/** @returns {boolean}
+   * @requires this.x === 1 && this.origin === 0
+   * @ensures ${claim}
+   */
+  read() { const before = this.distanceSq; this.x = 3; return before === this.distanceSq; }`,
+    );
+  expect((await check(twice('!result'))).diagnostics).toEqual([]);
+  expect(await check(twice('result'))).toMatchObject({
+    verified: ['Point.get.distanceSq'],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+});
+
+test.each([
+  ['a write', 'dx * dx', 'dx * ++this.x'],
+  ['a call', 'dx * dx', 'dx * Math.random()'],
+  ['a method call', 'dx * dx', 'dx * this.read()'],
+  ['another getter', 'dx * dx', 'dx * this.distanceSq'],
+  ['a later local', 'this.x - this.origin;', 'square;'],
+  ['a module variable', 'dx * dx', 'dx * scale'],
+  ['a let', 'const square', 'let square'],
+  ['a statement between', 'const square', 'this.origin = 0; const square'],
+])('a getter with several locals and %s cannot justify a read', async (_, from, to) => {
+  const report = await check('let scale = 1;\n' + steps.replace(from, to));
+  expect(report.verified).not.toContain('Point.read');
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('an override of a getter with several locals prevents use of the base guarantee', async () => {
+  const report = await check(steps + '\nclass Flat extends Point { get distanceSq() { return 0; } }');
+  expect(report.verified).not.toContain('Point.read');
+  expect(report.diagnostics.map(({ message }) => message).join()).toContain('Flat');
+});
