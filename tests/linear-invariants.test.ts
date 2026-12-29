@@ -488,3 +488,24 @@ export function fn(n, x) {
   expect((await check(strict, options)).verified).toEqual([]);
   expect(evaluate(strict, 'fn').fn(1, Number.MAX_VALUE)).toBe(Number.MAX_VALUE);
 });
+
+test.each([
+  ['i--; i--;', '3n * n <= 2n * result && 2n * result <= 3n * (n + 1n)'],
+  ['if(i === 3n) i--; else i -= 1n;', 'result === 3n * n'],
+  ['if(i === 3n) { i--; continue; } i--;', 'result === 3n * n'],
+])('sums a countdown with equal progress on each path: %s', async (steps, claim) => {
+  const right = body('while(i > 0n) {s += 3n; ' + steps + '}', claim);
+  expect((await check(right)).diagnostics).toEqual([]);
+  const wrong = right.replace('s += 3n', 's += 5n');
+  expect((await check(wrong)).verified).toEqual([]);
+  expect(evaluate(wrong, 'fn').fn(4n)).not.toBe(evaluate(right, 'fn').fn(4n));
+});
+
+test('a rising counter can advance by two smaller increments', async () => {
+  const source = body('while(i < n) { s += 1n; i++; i++; }', 'n <= 2n * result && 2n * result <= n + 1n').replace(
+    'let i = n',
+    'let i = 0n',
+  );
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('i++; i++;', 'i++;'))).verified).toEqual([]);
+});
