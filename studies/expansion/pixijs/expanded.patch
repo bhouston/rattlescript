@@ -16,26 +16,6 @@ index d3a6616..724973c 100644
  const isCornerWithinStroke = (
      pX: number,
      pY: number,
-diff --git a/src/rendering/renderers/gpu/shader/BindGroup.ts b/src/rendering/renderers/gpu/shader/BindGroup.ts
-index c248022..41d6ceb 100644
---- a/src/rendering/renderers/gpu/shader/BindGroup.ts
-+++ b/src/rendering/renderers/gpu/shader/BindGroup.ts
-@@ -9,6 +9,7 @@ import type { BindResource } from './BindResource';
- // and puts the new one in without visiting the others. The two mixes are independent: the pair behaves
- // as one 64-bit hash, and BindGroupSystem compares both halves.
- 
-+/** @ensures Number.isInteger(result) && result >= -2147483648 && result <= 2147483647 */
- function mixLow(binding: number, id: number): number
- {
-     let h = Math.imul(id + 0x9E3779B9, 0x85EBCA6B) ^ Math.imul(binding + 1, 0xC2B2AE35);
-@@ -21,6 +22,7 @@ function mixLow(binding: number, id: number): number
-     return h ^ (h >>> 16);
- }
- 
-+/** @ensures Number.isInteger(result) && result >= -2147483648 && result <= 2147483647 */
- function mixHigh(binding: number, id: number): number
- {
-     let h = Math.imul(id + 0x7F4A7C15, 0x27D4EB2F) ^ Math.imul(binding + 0x165667B1, 0x9E3779B1);
 diff --git a/src/rendering/renderers/shared/texture/CanvasPool.ts b/src/rendering/renderers/shared/texture/CanvasPool.ts
 index a6b09bd..2ae7e42 100644
 --- a/src/rendering/renderers/shared/texture/CanvasPool.ts
@@ -51,35 +31,3 @@ index a6b09bd..2ae7e42 100644
  function bucketKey(width: number, height: number): number
  {
      return (width << 17) + (height << 2);
-diff --git a/src/scene/container/utils/multiplyColors.ts b/src/scene/container/utils/multiplyColors.ts
-index 54977b5..7f6864b 100644
---- a/src/scene/container/utils/multiplyColors.ts
-+++ b/src/scene/container/utils/multiplyColors.ts
-@@ -6,6 +6,11 @@ const WHITE_BGR = 0xFFFFFF;
-  * @param localBGRColor
-  * @param parentBGRColor
-  * @internal
-+ * @requires Number.isInteger(localBGRColor) && localBGRColor >= 0 && localBGRColor <= 0xffffff
-+ * @requires Number.isInteger(parentBGRColor) && parentBGRColor >= 0 && parentBGRColor <= 0xffffff
-+ * @ensures implies(localBGRColor === 0xffffff, Object.is(result, parentBGRColor))
-+ * @ensures implies(parentBGRColor === 0xffffff, Object.is(result, localBGRColor))
-+ * @ensures implies(localBGRColor === 0 || parentBGRColor === 0, result === 0)
-  */
- export function multiplyColors(localBGRColor: number, parentBGRColor: number)
- {
-diff --git a/src/scene/container/utils/multiplyHexColors.ts b/src/scene/container/utils/multiplyHexColors.ts
-index 59909ec..45b64e3 100644
---- a/src/scene/container/utils/multiplyHexColors.ts
-+++ b/src/scene/container/utils/multiplyHexColors.ts
-@@ -2,6 +2,11 @@
-  * @param color1
-  * @param color2
-  * @internal
-+ * @requires Number.isInteger(color1) && color1 >= 0 && color1 <= 0xffffff
-+ * @requires Number.isInteger(color2) && color2 >= 0 && color2 <= 0xffffff
-+ * @ensures implies(color1 === 0xffffff, Object.is(result, color2))
-+ * @ensures implies(color2 === 0xffffff, Object.is(result, color1))
-+ * @ensures implies(color1 === 0 || color2 === 0, result === 0)
-  */
- export function multiplyHexColors(color1: number, color2: number): number
- {
