@@ -16,11 +16,11 @@ async function check(code: string) {
 }
 
 /** What `probe()` returns in Node. */
-function run(code: string): unknown {
+function run(code: string, ...args: unknown[]): unknown {
   const { outputText } = ts.transpileModule(code.replace(/^import .*$/gm, ''), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   });
-  return new Function(outputText.replace(/^export /gm, '') + '\nreturn probe();')();
+  return new Function('args', outputText.replace(/^export /gm, '') + '\nreturn probe(...args);')(args);
 }
 const holds = (ensures: string, result: unknown) => new Function('result', `return ${ensures};`)(result) as boolean;
 
@@ -40,6 +40,30 @@ const pick =
 
 // Each row: the helpers, the body of `probe`, its result type, a true guarantee and a false one.
 const calls: [string, string, string, string, string, string][] = [
+  [
+    'an array element at an earlier index',
+    '/** @requires 0 <= i && i < xs.length\n * @ensures result === b */\nfunction item(xs: readonly bigint[], i: int, b: bigint = xs[i]!): bigint { return b; }\n',
+    'const data = [4n,5n]; const i:int = 0; return item(data,1);',
+    'bigint',
+    'result === 5n',
+    'result === 4n',
+  ],
+  [
+    'an array element at its current length minus one',
+    '/** @requires xs.length > 0\n * @ensures result === b */\nfunction last(xs: readonly bigint[], b: bigint = xs[xs.length - 1]!): bigint { return b; }\n',
+    'const data = [4n]; data.push(5n); return last(data);',
+    'bigint',
+    'result === 5n',
+    'result === 4n',
+  ],
+  [
+    'an arithmetic expression in the caller',
+    next,
+    'const x = 1; return next(x + 1);',
+    'number',
+    'result === 3',
+    'result === 2',
+  ],
   ['a parameter before it', next, 'return next(3);', 'number', 'result === 4', 'result === 3'],
   ['undefined as the argument', next, 'return next(3, undefined);', 'number', 'result === 4', 'result === 3'],
   ['an argument in its place', next, 'return next(3, 9);', 'number', 'result === 9', 'result === 4'],
@@ -137,7 +161,11 @@ test.each([
     'function g(a: number): number { return a; }\nexport function probe(a: number, b: number = g(a)): number { return b; }',
     constant,
   ],
-  ['an element', 'export function probe(xs: readonly number[], b: number = xs[0]!): number { return b; }', constant],
+  [
+    'an unguarded element',
+    'export function probe(xs: readonly number[], b: number = xs[0]!): number { return b; }',
+    'Array index out of bounds',
+  ],
   ['the length of a string', 'export function probe(s: string, b: number = s.length): number { return b; }', constant],
   ['strings that it joins', 'export function probe(s: string, t: string = s + s): string { return t; }', constant],
   ['a Date', 'export function probe(d: Date, b: boolean = !d): boolean { return b; }', constant],
@@ -148,8 +176,8 @@ test.each([
     constant,
   ],
   [
-    'an argument that is no name',
-    `${next}export function probe(x: number): number { return next(x + 1); }`,
+    'an argument that runs a function',
+    `${next}export function probe(x: number): number { return next(next(x)); }`,
     'The default of b reads a. Pass b, or pass a name or a literal for a',
   ],
 ])('refuses a default that reads %s', async (_, code, message) => {
@@ -271,4 +299,21 @@ function g(x: number = ${value}): number { return x; }
 export function f(v: number | undefined): number { return g(v); }`;
   expect((await check(text(0))).messages).toContain('Precondition failed calling g');
   expect((await check(text(1))).verified).toContain('f');
+});
+
+test('the index of a default must be in bounds before any requirement names that default', async () => {
+  const body = (clauses: string) =>
+    int +
+    `/** ${clauses}
+ * @ensures result === v */
+function read(xs: readonly bigint[], v: bigint = xs[0]!): bigint { return v; }
+export function probe(data:readonly bigint[]): bigint { return read(data); }`;
+  const right = body('@requires xs.length > 0');
+  expect(run(right, [])).toBe(undefined);
+  const report = await check(right);
+  expect(report.verified).toEqual(['read']);
+  expect(report.messages).toMatch(/Array index out of bounds|Precondition failed calling read/);
+  const wrong = await check(body('@requires v > 0n\n * @requires xs.length > 0'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain('Array index out of bounds');
 });

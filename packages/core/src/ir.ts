@@ -313,7 +313,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'array'; name: string; of?: 'key' | 'value' }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
-  | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
+  | { kind: 'join'; arrays: Expr[]; sort: ArraySort; spreadArgs?: true }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
