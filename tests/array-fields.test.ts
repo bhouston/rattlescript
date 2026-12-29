@@ -184,15 +184,15 @@ function top(o: { xs: readonly uint8[] }): number { requires(o.xs.length > 0); e
 test.each([
   ['order.items.push({ price: 1 });', 'push is supported only on a local array'],
   ['const { items } = order; items.push({ price: 1 });', 'push is supported only on a local array'],
-  ['order.items.length = 0;', 'An array in a field can be read only in a parameter'],
-  ['order.items = [];', 'An array in a field can be read only in a parameter'],
+  ['order.items.length = 0;', 'Use a required array field with scalar elements'],
+  ['order.items = [];', 'Use a required array field with scalar elements'],
   ['order.items[0] = { price: 1 };', 'Object parameter order.items[0] is changed here'],
   ['order.items[0]!.price = 1;', 'Object parameter order.items[0]!.price is changed here'],
   ['order.items.sort((a, b) => a.price - b.price);', 'Array method sort is unsupported'],
   ['order.items.reverse();', 'Array method reverse is unsupported'],
   ['const clear = () => { order.items.pop(); }; clear();', "Unknown or unsupported variable 'order'"],
-  ['order.id = 1;', 'An array in a field can be read only in a parameter'],
-  ['set(order.items[0]!);', 'An array in a field can be read only in a parameter'],
+  ['order.id = 1;', 'Use a required array field with scalar elements'],
+  ['set(order.items[0]!);', 'Use a required array field with scalar elements'],
 ])('a function with the write %s is rejected', async (body, message) => {
   const found = await messages(`${types}
 /** @ensures o.price === 1 */
@@ -568,7 +568,11 @@ test.each([
   ['bag: { items: Item[] | string[] }', 'return bag.items.length;', 'Record fields must be number'],
   ['box: { bag?: Bag }', 'return box.bag?.items?.length ?? 0;', 'An array in a field can be read only in a parameter'],
   ['bag: { tags: null; price: number }', 'return size(bag);', 'does not declare items as a plain field'],
-  ['bag: Bag', 'if (!bag.items) bag.items = []; return bag.items.length;', 'An array in a field can be read only in a'],
+  [
+    'bag: Bag',
+    'if (!bag.items) bag.items = []; return bag.items.length;',
+    'Use a required array field with scalar elements',
+  ],
 ])('an array that can be missing: with (%s), %s is rejected', async (params, body, message) => {
   const found = await messages(`import { ensures } from '@verifyscript/core';
 ${missing}

@@ -818,7 +818,10 @@ class Execution {
         assume: (assume) => this.queries.push({ assume }),
         domain: (field, value) => {
           const facts: Bool[] = [];
-          if (value.sort === 'number') facts.push(safe(value.z));
+          if (value.sort === 'number') {
+            facts.push(safe(value.z));
+            if (field.arrayLength) facts.push(minusZero(value).not());
+          }
           if (field.sort === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
           const loc = { file: '', line: 0, column: 0 };
           const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
