@@ -1733,13 +1733,15 @@ export function guarded(x: unknown): boolean {
 /** @ensures result */
 export function field(x: unknown): boolean {
   const r = Holder.safeParse(x);
-  return !r.success || r.data.items[0] === null || r.data.items[0].id.length >= 2;
+  if (!r.success) return true;
+  const data = r.data;
+  return data.items[0] === null || data.items[0].id.length >= 2;
 }
 /** @ensures result */
 export function wrong(x: unknown): boolean {
   const xs = Records.parse(x);
   return xs[0] !== null;
 }`);
-  expect(verified.toSorted()).toEqual(['field', 'guarded']);
+  expect(verified.toSorted(), messages.join('\n')).toEqual(['field', 'guarded']);
   expect(messages).toEqual(['Postcondition failed']);
 });
