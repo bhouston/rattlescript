@@ -12,7 +12,7 @@ import {
   fulfilled,
   givesPromise,
   immutable,
-  immediateAwait,
+  localAwait,
   isAsync,
   promiseAll,
   reachesTrusted,
@@ -228,7 +228,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   };
   return list.declarations.flatMap((d) => {
     if (!ghost && isAsync(lowering.declaration) && fulfilled(checker.getTypeAtLocation(d), checker)) {
-      const pair = immediateAwait(d, checker);
+      const pair = localAwait(d, checker);
       if (pair) {
         const target = lowering.signatureOf(pair.call.expression);
         if (!target || !givesPromise(target.declaration) || !immutable(checker.getTypeAtLocation(pair.value)))

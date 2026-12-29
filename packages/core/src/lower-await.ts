@@ -38,7 +38,7 @@ import { isParse, parsesDate, unnamedParse } from './schemas.js';
 // is a statement, and after it the fields and elements of these parameters have any values of their types. Such an
 // object has no second name in a local that is in use at an `await`. An array, a Map or a Set that the function makes
 // has no name outside it, so nothing changes it. A parameter can also be a promise of a number, a bigint, a boolean or a
-// string. A call may also have a name if the very next statement awaits it once.
+// string. A constant can also hold the promise of a call that the same block awaits once, see `localAwait`.
 
 /** Whether a function is declared with `async`. */
 export const isAsync = (node: ts.Node): boolean =>
@@ -207,11 +207,59 @@ const startsOrWaits = (node: ts.Node) =>
   suspension(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
+/** The operators that cannot throw for values of one scalar type. A bigint division by zero throws. */
+const total = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+]);
+
 /**
- * With no evaluation between starting a call and awaiting it, both statements have the same semantics as
- * `await f(args)`. Check the whole block, including uses in closures or shorthand properties.
+ * Whether an expression reads only literals and scalar locals and constants that have their value already, and cannot
+ * throw. A function that has started cannot change what it reads, and it changes nothing itself.
  */
-export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+function isStill(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  const e = unwrap(node);
+  const still = (part: ts.Expression) => isStill(part, checker);
+  if (ts.isIdentifier(e)) {
+    const d = valueSymbol(e, checker)?.valueDeclaration;
+    const root = d && (ts.isBindingElement(d) ? ts.walkUpBindingElementsAndPatterns(d) : d);
+    return (
+      !!root &&
+      root.end <= e.pos &&
+      (ts.isParameter(root) ||
+        (ts.isVariableDeclaration(root) &&
+          (isConst(root.parent) || !!ts.findAncestor(root, (n) => ts.isFunctionLike(n))))) &&
+      immutable(checker.getTypeAtLocation(e))
+    );
+  }
+  if (ts.isPrefixUnaryExpression(e))
+    return [ts.SyntaxKind.MinusToken, ts.SyntaxKind.ExclamationToken].includes(e.operator) && still(e.operand);
+  if (ts.isBinaryExpression(e)) return total.has(e.operatorToken.kind) && still(e.left) && still(e.right);
+  if (ts.isConditionalExpression(e)) return [e.condition, e.whenTrue, e.whenFalse].every(still);
+  return (
+    ts.isLiteralExpression(e) ||
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind)
+  );
+}
+
+const isConst = (list: ts.Node) => (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+
+/**
+ * The call that a constant starts and the one `await` of it in the same block. Lowering the call at the `await` gives
+ * it the same arguments and the same preconditions, and nothing between them can tell the difference: either the
+ * `await` is the next statement, or the arguments and the constants between them only read scalars that nothing writes
+ * there. Check the whole block, including uses in closures or shorthand properties.
+ */
+export function localAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
   const list = d.parent;
   const call = d.initializer;
   if (
@@ -228,8 +276,16 @@ export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecke
   )
     return;
   const block = list.parent.parent;
-  const next = block.statements.at(block.statements.indexOf(list.parent) + 1);
+  const start = block.statements.indexOf(list.parent) + 1;
+  const between = (s: ts.Statement) =>
+    ts.isVariableStatement(s) &&
+    isConst(s.declarationList) &&
+    s.declarationList.declarations.every(
+      ({ name, initializer }) => ts.isIdentifier(name) && !!initializer && isStill(initializer, checker),
+    );
+  const next = block.statements.slice(start).find((s) => !between(s));
   if (!next) return;
+  if (next !== block.statements[start] && !call.arguments.every((arg) => isStill(arg, checker))) return;
   const value =
     ts.isReturnStatement(next) || ts.isExpressionStatement(next)
       ? next.expression
@@ -324,10 +380,10 @@ export function checkAsync(
         n,
         `An async function inside a checked function is unsupported. Declare it at the top level${ts.isCallExpression(n.parent) ? ', and pass a call of it, as in xs.map((x) => f(x))' : ''}`,
       );
-    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !immediateAwait(n, checker))
+    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !localAwait(n, checker))
       fail(
         n,
-        `A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const ${n.name.getText()} = await ...`,
+        `A local promise needs a direct async call in a const and one await in the same block. Only constants computed from numbers, bigints, booleans and strings can be between them, and then the arguments have to be such values too. Read the value with await, as in const ${n.name.getText()} = await ...`,
       );
     if (held.length && ts.isAwaitExpression(n) && !standsAlone(n))
       fail(
