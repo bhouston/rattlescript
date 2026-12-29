@@ -617,7 +617,7 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
   const refuse = (): never =>
     fail(
       node,
-      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, without calls, fields and assignments`,
+      `${node.getText()} is unsupported in a function that is passed to a checked function. Such a function can only compute with its parameters and with the numbers, bigints, booleans and strings of the function around it, with no calls except Math.abs, Math.sign, Math.min and Math.max, and no fields or assignments`,
     );
   const each = (...parts: ts.Expression[]) => {
     for (const part of parts) onlyComputes(lowering, part, scope, own);
@@ -637,6 +637,19 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     if (own.has(name) || isScalar(scope.get(name))) return;
     const symbol = lowering.checker.getSymbolAtLocation(node);
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return;
+    return refuse();
+  }
+  // These exact intrinsics are deterministic for all numeric inputs, including
+  // NaN and signed zero. The usual math lowering still checks arity and types.
+  if (ts.isCallExpression(node) && !ts.isOptionalChain(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { expression, name } = node.expression;
+    if (
+      ts.isIdentifier(expression) &&
+      expression.text === 'Math' &&
+      builtIn(lowering.checker.getSymbolAtLocation(expression)?.valueDeclaration) &&
+      ['abs', 'sign', 'min', 'max'].includes(name.text)
+    )
+      return each(...node.arguments);
     return refuse();
   }
   if (ts.isParenthesizedExpression(node)) return each(node.expression);
