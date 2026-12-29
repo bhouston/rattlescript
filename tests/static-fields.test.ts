@@ -143,3 +143,37 @@ describe('a class with a static field that has a value', () => {
     expect((await check(user('Object.is(result, p.x)', getter))).verified).toEqual([]);
   });
 });
+
+test.each([
+  ['x?: number;', 'Optional members are unsupported in checked classes'],
+  ['constructor(public x: number) {}', 'Parameter properties are unsupported in checked classes'],
+  [
+    'static f = /** @ensures result === 1 */ (): number => 2;',
+    'Contracts are unsupported in the value of a static field',
+  ],
+])('a class with %s does not suppress checks of an unrelated class', async (field, reason) => {
+  const bad = `export class Unsupported {
+    ${field}
+    /** @ensures true */
+    value(): number { return 1; }
+  }\n`;
+  const good = cell('static readonly max: number = 60;');
+  expect(await check(bad + good)).toEqual({ verified: ['T.get'], messages: [expect.stringContaining(reason)] });
+  const wrong = await check(good.replace('return this.n;', 'return 0;') + bad);
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain('Postcondition failed');
+});
+
+test('the omitted class is unavailable to other classes even when its method has a contract', async () => {
+  const result = await check(
+    cell('x?: number;') +
+      `
+export class Uses {
+  /** @ensures Object.is(result, t.n) */
+  read(t: T): number { return t.get(); }
+}`,
+  );
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContain('Optional members are unsupported in checked classes');
+  expect(result.messages.length).toBeGreaterThan(1);
+});

@@ -8,7 +8,7 @@ import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
 import { functionArgument } from './local-functions.js';
-import { collectionFields, holdsArray, inputsOf } from './records.js';
+import { collectionFields, holdsArray, inputsOf, parameterKey } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -549,7 +549,7 @@ export function functionCall(
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
   const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
-  const inputs = parameters.map((p) => p.name.getText());
+  const inputs = parameters.map(parameterKey);
   // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));

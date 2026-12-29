@@ -915,6 +915,8 @@ class Execution {
       message: 'Array index out of bounds',
       formula: path.and(at.lt(0).or(at.ge(this.heap!.size(value)))),
     });
+    // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
+    if (access.field === '#array cells') return { ...value, key: { sort: 'number', z: at } };
     return this.heap!.element(value, at);
   }
 

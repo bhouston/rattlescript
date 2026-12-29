@@ -1175,6 +1175,15 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
+export function parameterKey(param: ts.ParameterDeclaration): string {
+  const text = param.name.getText();
+  if (!ts.isObjectBindingPattern(param.name)) return text;
+  const list = param.parent.parameters;
+  const index = list.indexOf(param);
+  return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
+}
+
 /**
  * The inputs of a destructured parameter, in the order of the shape. A field without a name in the pattern, which only
  * a package function has, takes its path.

@@ -107,12 +107,18 @@ function named(member: ts.ClassElement, key: string, checker: ts.TypeChecker) {
 }
 
 /** Whether a constructor or method always assigns `this.key`, in a statement of its own, or does so before `read`. */
-export function setsField(body: ts.Block | undefined, key: string, read?: ts.Node): boolean {
+export function setsField(
+  body: ts.Block | undefined,
+  key: string,
+  read?: ts.Node,
+  callsStore?: (call: ts.CallExpression) => boolean,
+): boolean {
   // A nested function can be called before the statements above it.
   if (read && ts.findAncestor(read, (at) => at === body || ts.isFunctionDeclaration(at)) !== body) return false;
   for (const statement of body?.statements ?? []) {
     if (read ? statement.end > read.pos : returns(statement, false)) return false;
     let value = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+    if (value && ts.isCallExpression(value) && callsStore?.(value)) return true;
     while (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const { left } = value;
       if (ts.isPropertyAccessExpression(left) && left.expression.kind === ts.SyntaxKind.ThisKeyword)
