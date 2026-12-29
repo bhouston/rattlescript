@@ -1142,10 +1142,7 @@ export function checkFields(
   // An array of records can only be passed by name.
   const element = (type: ts.Type) =>
     checker.getIndexTypeOfType(checker.getNonNullableType(type), ts.IndexKind.Number) ??
-    fail(
-      arg,
-      'The type of the elements of this array is not known here, as for toSorted in a class method. Use a function for it',
-    );
+    fail(arg, 'The type of the elements of this array is not known here. Declare the type of the array');
   compare(element(checker.getTypeAtLocation(arg)), elements === 'each' ? wanted : element(wanted), '');
 }
 

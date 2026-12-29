@@ -876,7 +876,15 @@ function created(
         ? sortedPositions(lowering, call as Parameters<typeof sortedPositions>[1], records, scope)
         : iterate(lowering, call, scope, executable, all, 'number[]', 'filter', undefined, records).expr;
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
-  return { path: { name, sort, array: true }, made: [...(source?.made ?? []), ...chosenOnes] };
+  // Method projections use ES2022 library types, so toSorted can have no inferred result.
+  // It only reorders references. Check the source elements against the declared result directly.
+  const checked = method.text === 'toSorted' && lowering.methods && declared?.type;
+  if (checked) checkFields(lowering.checker, object, checked, 'each');
+  return {
+    path: { name, sort, array: true },
+    made: [...(source?.made ?? []), ...chosenOnes],
+    ...(checked && { checked: true }),
+  };
 }
 
 /** Whether an expression is a variable or an array in a field, as in `order.items`. */
