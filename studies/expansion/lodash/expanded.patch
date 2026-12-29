@@ -1,24 +1,3 @@
-diff --git a/endsWith.js b/endsWith.js
-index 1554a6e..2a5364b 100644
---- a/endsWith.js
-+++ b/endsWith.js
-@@ -26,6 +26,16 @@ import toString from './toString.js';
-  * _.endsWith('abc', 'b', 2);
-  * // => true
-  */
-+/**
-+ * VerifyScript contract for string operands and the default position.
-+ * @param {string} [string]
-+ * @param {string} [target]
-+ * @param {number} [position]
-+ * @returns {boolean}
-+ * @requires typeof string === 'string' && typeof target === 'string'
-+ * @requires position === undefined
-+ * @ensures typeof string === 'string' && typeof target === 'string' && result === string.endsWith(target)
-+ */
- function endsWith(string, target, position) {
-   string = toString(string);
-   target = baseToString(target);
 diff --git a/head.js b/head.js
 index bc7ccbd..944e900 100644
 --- a/head.js
@@ -57,44 +36,3 @@ index cf6d1ed..5b5bce7 100644
   * @ensures empty: array.length !== 0 || result === undefined
   * @ensures last: array.length === 0 || Object.is(result, array[array.length - 1])
   */
-diff --git a/startsWith.js b/startsWith.js
-index 19ca033..b44dc00 100644
---- a/startsWith.js
-+++ b/startsWith.js
-@@ -26,6 +26,16 @@ import toString from './toString.js';
-  * _.startsWith('abc', 'b', 1);
-  * // => true
-  */
-+/**
-+ * VerifyScript contract for string operands and the default position.
-+ * @param {string} [string]
-+ * @param {string} [target]
-+ * @param {number} [position]
-+ * @returns {boolean}
-+ * @requires typeof string === 'string' && typeof target === 'string'
-+ * @requires position === undefined
-+ * @ensures typeof string === 'string' && typeof target === 'string' && result === string.startsWith(target)
-+ */
- function startsWith(string, target, position) {
-   string = toString(string);
-   position = position == null
-diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
-index 79e492e..d77a66f 100644
---- a/verifyscript.tsconfig.json
-+++ b/verifyscript.tsconfig.json
-@@ -75,6 +75,7 @@
-     "defaultTo.js",
-     "drop.js",
-     "dropRight.js",
-+    "endsWith.js",
-     "eq.js",
-     "head.js",
-     "identity.js",
-@@ -111,6 +112,7 @@
-     "sortedIndexOf.js",
-     "sortedLastIndex.js",
-     "sortedLastIndexOf.js",
-+    "startsWith.js",
-     "stubArray.js",
-     "stubFalse.js",
-     "stubString.js",
