@@ -1,4 +1,5 @@
 import { rowBody, rowReads } from './row-results.js';
+import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
@@ -1922,6 +1923,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               ...(fn.collectionResult && { map: true }),
             });
           if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
+          if (fn.buckets) bucketReads(checker, arg.body, param);
           if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
@@ -1972,6 +1974,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (fn.rows) {
       fn.body.push(
         ...rowBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node)), fn.rows),
+      );
+      break;
+    }
+    if (fn.buckets) {
+      fn.body.push(
+        ...bucketBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node))),
       );
       break;
     }
@@ -2891,7 +2899,9 @@ export function lower(
           !givesPromise(node)
             ? arraySort(written.elementType, checker, numericPolicy, 'parameter')
             : undefined;
-        const mapResult = mapShape(collectionType, checker, numericPolicy);
+        const buckets =
+          !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
+        const mapResult = buckets ?? mapShape(collectionType, checker, numericPolicy);
         const setResult = setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
@@ -2960,6 +2970,7 @@ export function lower(
             ...(Object.keys(functions).length && { functions }),
             ...(rows && { rows }),
             ...(arrayResult && { arrayResult }),
+            ...(buckets && { buckets: true }),
             ...(collectionResult && { collectionResult }),
             ...(!collectionResult &&
               (arrayResult || recordsResult?.array) &&

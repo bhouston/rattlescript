@@ -392,6 +392,7 @@ export class Lowering {
   /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
+  bucket?: ts.Identifier;
   readonly collections = new Set<string>();
   readonly setResults = new Set<ts.Symbol>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
@@ -891,6 +892,7 @@ export class Lowering {
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
+    if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
     return signature;
   }
 
