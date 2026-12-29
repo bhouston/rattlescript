@@ -140,7 +140,38 @@ function bigintConstant(d: ts.VariableDeclaration): boolean {
 }
 const minus = ts.SyntaxKind.MinusToken;
 
-// Copy only closed numeric initializers and bigint literals, including the numbers of imported consts. The copies stand
+// Keep the expression for the ordinary checker to evaluate. Only earlier
+// constants and unshadowed built-ins may contribute to its value.
+function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclaration>): boolean {
+  const accepts = (value: ts.Expression): boolean => constantExpression(value, earlier);
+  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return true;
+  if (ts.isIdentifier(node)) {
+    const ids = bindingsOf(node);
+    const id = ids[0];
+    return id
+      ? ids.length === 1 && ts.isVariableDeclaration(id.parent) && earlier.has(id.parent)
+      : node.text === 'parseFloat';
+  }
+  if (ts.isParenthesizedExpression(node)) return accepts(node.expression);
+  if (ts.isPrefixUnaryExpression(node)) return node.operator === minus && accepts(node.operand);
+  if (ts.isBinaryExpression(node))
+    return (
+      ['+', '-', '*', '/', '**'].includes(node.operatorToken.getText()) && accepts(node.left) && accepts(node.right)
+    );
+  const fn = ts.isCallExpression(node) ? node.expression : node;
+  if (
+    !ts.isPropertyAccessExpression(fn) ||
+    !ts.isIdentifier(fn.expression) ||
+    fn.expression.text !== 'Math' ||
+    bindingsOf(fn.expression).length
+  )
+    return false;
+  return ts.isCallExpression(node)
+    ? ['max', 'min'].includes(fn.name.text) && node.arguments.every(accepts)
+    : fn.name.text === 'PI';
+}
+
+// Copy numeric initializers, including the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
 // same places. `host` has the comment of the function.
 function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): Piece[] {
@@ -176,6 +207,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   for (const parameter of fn.parameters) if (parameter.initializer) visit(parameter.initializer);
   visit(body);
   const parts: Piece[] = [];
+  const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const d of stmt.declarationList.declarations) {
@@ -183,18 +215,32 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       if (problem)
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
       if (
-        !ts.isIdentifier(d.name) ||
-        !names.has(d.name.text) ||
-        !d.initializer ||
-        !(closedNumericExpression(d.initializer) || bigintConstant(d)) ||
-        /[$\\]/.test(d.getText())
+        ts.isIdentifier(d.name) &&
+        d.initializer &&
+        !/[$\\]/.test(d.getText()) &&
+        constantExpression(d.initializer, earlier)
       )
-        continue;
-      const claim = bigintConstant(d) ? lostStatementType(stmt) : constantClaim(d, d.initializer.getText());
-      if (claim) throw new Error(claim);
-      parts.push({ origin: d.getStart(), text: copied(d) });
+        earlier.add(d);
     }
   }
+  // Discover dependencies backwards, then emit them in declaration order.
+  const needed = new Set(names.keys());
+  for (const d of [...earlier].toReversed()) {
+    if (!needed.has(d.name.getText())) continue;
+    const stmt = d.parent.parent as ts.VariableStatement;
+    const value = d.initializer!;
+    const closed = closedNumericExpression(value);
+    if (!closed && !bigintConstant(d) && (ts.getJSDocType(d) || ts.getJSDocSatisfiesTag(d))) continue;
+    const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
+    if (claim) throw new Error(claim);
+    function collect(node: ts.Node) {
+      if (ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node.parent)) needed.add(node.text);
+      ts.forEachChild(node, collect);
+    }
+    collect(value);
+    parts.push({ origin: d.getStart(), text: copied(d) });
+  }
+  parts.reverse();
   for (const [name, [id, at]] of names) {
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });

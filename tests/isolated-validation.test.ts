@@ -184,3 +184,47 @@ test('copies constants used only by parameter defaults', async () => {
     message: expect.stringContaining("Cannot find name 'UNKNOWN'"),
   });
 });
+
+test.each([
+  ['const A = 2; const K = A + 1;', '3'],
+  ['const K = 3n + 1n;', '4n'],
+  ['const K = Math.max(3, 1);', '3'],
+  ['const K = 3 ** 1;', '3'],
+])('isolated assertions retain %s', async (declarations, value) => {
+  const run = (op: string) =>
+    check(`${declarations}
+  /** @returns {boolean}
+   * @ensures result */
+  export function f() {
+    /** @assert K ${op} ${value} */
+    return true;
+  }`);
+  expect(await run('===')).toEqual({ verified: ['f'] });
+  expect(await run('!==')).toMatchObject({ message: expect.stringMatching(/assertion/i) });
+});
+test('an isolated function can call an unshadowed parseFloat alias', async () => {
+  expect(
+    await check(
+      `const p = parseFloat;
+  /** @returns {number}
+   * @ensures result >= 0 */
+  export function f() { const n = p("3"); return n >= 0 ? n : 0; }`,
+      true,
+    ),
+  ).toEqual({ verified: ['f'] });
+});
+test.each([
+  'let A = 2; const K = A + 1;',
+  'const Math = { max: () => 0 }; const K = Math.max(3, 1);',
+  'Math.max = () => 0; const K = Math.max(3, 1);',
+])('an isolated assertion cannot assume %s', async (source) => {
+  expect(
+    await check(`${source}
+  /** @returns {boolean}
+   * @ensures result */
+  export function f() {
+    /** @assert K === 3 */
+    return true;
+  }`),
+  ).toHaveProperty('message');
+});
