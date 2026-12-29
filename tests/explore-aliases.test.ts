@@ -1,8 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { exploreAliases, aliasTests } from '../packages/cli/src/explore-aliases.js';
 
@@ -25,13 +24,24 @@ test('pairwise exploration respects disjointness and a configuration budget', ()
   expect(() => exploreAliases(fixture, 0)).toThrow(/budget/);
 });
 
-test('generated Node regressions fail on the pinned Box3 and pass after reading size before writing', () => {
+test('generated Node regressions fail on a shared output and pass after reading size before writing', () => {
   const dir = mkdtempSync(join(tmpdir(), 'alias test-'));
   try {
     const fixture = join(dir, 'example #1.mjs');
     const tests = join(dir, 'test.mjs');
-    const source =
-      'export * from ' + JSON.stringify(pathToFileURL(resolve('packages/three/scripts/box3-aliases.mjs')).href) + ';\n';
+    const source = `
+      class Point { constructor(x){this.x=x;} }
+      class Interval { min=new Point(0); max=new Point(4); }
+      class Result { center=new Point(0); radius=-1; }
+      export function create(){ return {box:new Interval(),target:new Result()}; }
+      export function requires({box}){return box.min!==box.max && box.min.x<=box.max.x;}
+      export function snapshot({box}){return (box.max.x-box.min.x)/2;}
+      export function check(radius,{target},result){return result===target && radius===target.radius;}
+      export function invoke({box,target}){
+        target.center.x=(box.min.x+box.max.x)/2;
+        target.radius=(box.max.x-box.min.x)/2;
+        return target;
+      }`;
     writeFileSync(fixture, source);
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'explore-aliases', fixture, ...args], {
@@ -57,14 +67,9 @@ test('generated Node regressions fail on the pinned Box3 and pass after reading 
     expect(failed.stdout).toContain('# fail 2');
     writeFileSync(
       fixture,
-      source +
-        `
-      export function invoke({box,target}) {
-        const radius = box.getSize(target.center.clone()).length() * 0.5;
-        box.getCenter(target.center);
-        target.radius = radius;
-        return target;
-      }`,
+      source
+        .replace('target.center.x=', 'const radius=(box.max.x-box.min.x)/2; target.center.x=')
+        .replace('target.radius=(box.max.x-box.min.x)/2;', 'target.radius=radius;'),
     );
     const fixed = replay();
     expect(fixed.status, fixed.stdout).toBe(0);

@@ -1,8 +1,7 @@
 import { afterAll, test, expect } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ts from 'typescript';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-stride-'));
@@ -17,13 +16,6 @@ function check(source: string) {
   return verify(fixture(source), options);
 }
 function vertex(interleaved = false) {
-  const owner = interleaved ? 'InterleavedBufferAttribute' : 'BufferAttribute';
-  const file = 'submodules/three.js/src/core/' + owner + '.js';
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  const method = source.statements
-    .filter(ts.isClassDeclaration)
-    .find((s) => s.name?.text === owner)!
-    .members.find((m) => m.name?.getText() === 'setXYZ')!;
   const view = interleaved ? 'this.data.array' : 'this.array';
   const stride = interleaved ? 'this.data.stride' : 'this.itemSize';
   const offset = interleaved ? 'this.offset' : '0';
@@ -39,20 +31,24 @@ function vertex(interleaved = false) {
   * @ensures result === this
   * @ensures writesRow(${view}, x, y, z)
   */
- ${method.getText()}
+ setXYZ(index,x,y,z) {
+   ${interleaved ? 'index = index * this.data.stride + this.offset;' : 'index *= this.itemSize;'}
+   if (this.normalized) { x=this.scale(x); y=this.scale(y); z=this.scale(z); }
+   ${view}[ index + 0 ] = x;
+   ${view}[ index + 1 ] = y;
+   ${view}[ index + 2 ] = z;
+   return this;
+ }
  }`;
 }
 
-test.each([true, false])(
-  'checks the original fork setter and every untouched cell (interleaved %s)',
-  async (interleaved) => {
-    const result = await verifyWithEvidence(fixture(vertex(interleaved)), options);
-    expect(result.diagnostics).toEqual([]);
-    expect(result.verified).toEqual(['Vertex.setXYZ']);
-    expect(result.evidence[0].permissions?.ranges).toContainEqual(expect.stringContaining('@ensures writesRow('));
-    expect(result.evidence[0].permissions?.writes).toEqual([interleaved ? 'this.data.array' : 'this.array']);
-  },
-);
+test.each([true, false])('checks a row setter and every untouched cell (interleaved %s)', async (interleaved) => {
+  const result = await verifyWithEvidence(fixture(vertex(interleaved)), options);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toEqual(['Vertex.setXYZ']);
+  expect(result.evidence[0].permissions?.ranges).toContainEqual(expect.stringContaining('@ensures writesRow('));
+  expect(result.evidence[0].permissions?.writes).toEqual([interleaved ? 'this.data.array' : 'this.array']);
+});
 
 test('rejects incomplete and empty vertices and invalid row layout', async () => {
   for (const length of [0, 1, 2, 4, 5]) {
@@ -115,12 +111,10 @@ test('rejects a stale fact through a shifted view while proving an untouched suf
   );
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('2, 5)', '1, 5)'))).diagnostics[0]?.message).toBe('Postcondition failed');
-  const path = join(process.cwd(), 'submodules/three.js/src/core/BufferAttribute.js');
-  const { BufferAttribute } = await import(/* @vite-ignore */ path);
   const array = new Float64Array(9);
   const saved = array.subarray(4);
   const previous = saved.slice();
-  new BufferAttribute(array, 3).setXYZ(1, 10, 11, 12);
+  array.set([10, 11, 12], 3);
   expect(saved[1]).toBe(12);
   expect(saved.slice(2)).toEqual(previous.slice(2));
 });

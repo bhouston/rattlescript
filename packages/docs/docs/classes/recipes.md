@@ -120,24 +120,25 @@ The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 ## Check Three.js contracts
 
-The submodule pins the [annotated Three.js fork](https://github.com/bhouston/three.js/tree/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7). From a checkout with dependencies installed, run
+From the root of the [Three.js study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run
 
 ```sh
-git submodule update --init --depth 1 submodules/three.js
-pnpm check:three
+cd verification
+npm ci
+npm run check
 ```
 
-The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations that carry postconditions. The [verification report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
+The command discovers tagged JavaScript files throughout Three.js `src`, reports math and non-math counts separately, and compares verified names with the declarations that carry postconditions. The [verification report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) records the counterexamples, fixes, proof assumptions and open issues.
 
 To check a single file and follow its method calls, run
 
 ```sh
-pnpm vsc check --isolated submodules/three.js/src/math/Vector3.js
+npm run vsc -- check --isolated ../src/math/Vector3.js
 ```
 
 A passing declaration establishes only its stated contracts under the documented assumptions. For example, `Vector3.lengthSq` excludes NaN coordinates, checks the binary64 sum of squares and guarantees a nonnegative result, and overflow to infinity is allowed. `Vector3.crossVectors` specifies each component using the original inputs, even when an input is the destination. None of these guarantees a general error bound against real arithmetic.
 
-For a comparison by declaration, open `coverage/three/changes.md` after `pnpm check:three`. CI also publishes the `three-coverage` artifact. Its `results.json` records the fork revision, counts by file and directory, and the status of each inventoried declaration.
+For a comparison by declaration, open `coverage/three/changes.md` after `npm run check`. The fork’s study workflow also publishes the `three-coverage` artifact. Its `results.json` records the fork revision, counts by file and directory, and the status of each inventoried declaration.
 
 **Limits.**
 

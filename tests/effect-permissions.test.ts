@@ -1,8 +1,6 @@
-/* oxlint-disable no-underscore-dangle -- Three.js notification and backing fields */
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { test, expect, afterAll } from 'vitest';
 import { verifyWithAssumptions, createVerificationSession } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'permissions-'));
@@ -78,31 +76,6 @@ test('a permission change rechecks its method, and a body change also the caller
   expect((await session.verify(write(source.replace('@reads none', '@reads this.x')), options)).checked).toBe(1);
   await session.verify(write(source), options);
   expect((await session.verify(write(source.replace('this.x=n;', 'this.x=n; this.x=n;')), options)).checked).toBe(2);
-});
-test('fork Quaternion replacement may preserve or invalidate the set postcondition', async () => {
-  const file = resolve('submodules/three.js/src/math/Quaternion.js');
-  const js = readFileSync(file, 'utf8');
-  const start = js.indexOf('set( x, y, z, w ) {');
-  const method = js.slice(js.lastIndexOf('/**', start), js.indexOf('}', start) + 1);
-  const adapted =
-    'class Quaternion {\n' +
-    method.replace('preservesState( this._onChangeCallback )', 'writesOnly(this._onChangeCallback, this.count)') +
-    ' _onChangeCallback(){const q=this; q.count=1;} }';
-  expect((await check(adapted)).diagnostics).toEqual([]);
-  expect((await check(adapted.replace('q.count=1', 'q._x=9'))).diagnostics[0].message).toContain('Undeclared callback');
-  const { Quaternion } = await import(pathToFileURL(file).href);
-  const q = new Quaternion();
-  q._onChange(() => {
-    q.count = 1;
-  });
-  q.set(1, 2, 3, 4);
-  expect(q._x).toBe(1);
-  expect(q.count).toBe(1);
-  q._onChange(() => {
-    q._x = 9;
-  });
-  q.set(1, 2, 3, 4);
-  expect(q._x).toBe(9);
 });
 // The direct lowering checks the class in float64 mode and the rewriter in safe-integer mode.
 test.each(['float64', 'safe-integer'] as const)(

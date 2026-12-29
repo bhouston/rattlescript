@@ -9,12 +9,9 @@ Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 ```sh
 git clone https://github.com/bhouston/verifyscript.git
 cd verifyscript
-git submodule update --init --depth 1
 pnpm install --frozen-lockfile
 pnpm build
 ```
-
-The submodule is a fork of Three.js that some tests read. You can skip it if you only change documentation.
 
 Check that the verifier runs, first on a correct program and then on one with a bug:
 
@@ -76,7 +73,7 @@ Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
 Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts), and the [coverage workflow](.github/workflows/coverage.yml) does so every week. To run it on a branch, use `gh workflow run coverage.yml --ref <branch>`.
 
-Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite, `pnpm check:core` and `pnpm check:three`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
+Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
 What to test depends on the change:
 

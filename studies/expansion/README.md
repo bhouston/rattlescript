@@ -4,4 +4,4 @@ Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/
 
 Each job uploads both JSON reports. It requires all original proof names and each additional entry in `added`, including repeated names. A contract can also strengthen an existing proof without adding a function. The study counts explicitly contracted functions once. CLI output can include unannotated dependencies. PixiJS has a known diagnostic for replacement of `Rectangle.containsRect` in `init.ts`, which the job accepts only if it also occurs on the unpatched checkout.
 
-Three.js uses isolated checks over the files listed in the manifest. An unannotated file can produce a missing-contract diagnostic before patching. The repository's separate `check:three` job tracks the full fork inventory. VerifyScript checks its own helpers through `check:core` in regular CI.
+The [Three.js study](https://github.com/bhouston/three.js/tree/proofscript-math/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.

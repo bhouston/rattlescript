@@ -115,34 +115,6 @@
     "args": ["-p", "tsconfig.json"],
     "added": ["makeDomainFinite"]
   },
-  "three.js": {
-    "ref": "650b3e08f09077d0a05f60740b59ab108bc0f779",
-    "manager": "npm",
-    "args": [
-      "--isolated",
-      "--float64",
-      "src/extras/lib/earcut.js",
-      "src/loaders/LoaderUtils.js",
-      "src/math/Ray.js",
-      "src/math/SphericalHarmonics3.js",
-      "src/math/Vector3.js",
-      "src/nodes/core/InputNode.js",
-      "src/renderers/webgl/WebGLPrograms.js"
-    ],
-    "added": [
-      "area",
-      "equals",
-      "onSegment",
-      "LoaderUtils.extractUrlBase",
-      "Ray.distanceSqToPoint",
-      "SphericalHarmonics3.add",
-      "SphericalHarmonics3.addScaledSH",
-      "SphericalHarmonics3.lerp",
-      "Vector3.projectOnPlane",
-      "InputNode.setPrecision",
-      "isPackedRGFormat"
-    ]
-  },
   "vitest-gpu": {
     "ref": "5de69e8404c1ab07b880d69bbc192fce8adec37b",
     "manager": "pnpm@12.16.1",

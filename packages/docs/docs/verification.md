@@ -79,7 +79,7 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 
 ## An example from Three.js
 
-A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. See the [Three.js coverage report](classes/recipes.md#check-threejs-contracts) for the methods covered.
+A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. See the [Three.js coverage report](classes/recipes.md#check-threejs-contracts) for the methods covered.
 
 ## How it compares with Rattle
 
@@ -103,7 +103,7 @@ vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
 node --test regression.mjs
 ```
 
-The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. A passing run covers only the exercised inputs. Keep the fixture alongside its generated tests. See `packages/three/scripts/box3-aliases.mjs` for a complete example.
+The JSON report records concrete runtime checks, independently of abstract witnesses from `check`. Exit 1 indicates a failed predicate. A passing run covers only the exercised inputs. Keep the fixture alongside its generated tests. See [`box3-aliases.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/box3-aliases.mjs) for a complete example.
 
 A fixture exports synchronous functions:
 

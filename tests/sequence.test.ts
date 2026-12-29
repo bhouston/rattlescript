@@ -71,15 +71,11 @@ test.each([
   });
 });
 
-test('checks the fork’s real push twice and rejects a reordered suffix', async () => {
-  const source = readFileSync('submodules/three.js/src/core/InterleavedBuffer.js', 'utf8');
-  const start = source.indexOf('addUpdateRange( start, count ) {');
-  const body = source.slice(start, source.indexOf('}', source.indexOf(';', start)) + 1);
-  expect(body).toContain('this.updateRanges.push');
-  const paired = body.replace(
-    'start, count ) {',
-    'start, count ) { this.updateRanges.push({start:count,count:start});',
-  );
+test('checks two successive pushes and rejects a reordered suffix', async () => {
+  const paired = `addUpdateRange(start,count){
+   this.updateRanges.push({start:count,count:start});
+   this.updateRanges.push({start,count});
+  }`;
   const fixture = `class Buffer {
     /** @param {number} start
      * @param {number} count

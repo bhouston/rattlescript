@@ -16,7 +16,7 @@ VerifyScript found:
 - 27 cases that mostly take extreme numbers;
 - parameters that the documentation wrongly marks as optional, a correction that is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) lists the cases and includes examples. The sections below show five of them.
+The [full report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) lists the cases and includes examples. The sections below show five of them.
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
@@ -51,7 +51,7 @@ return this.delta(target).multiplyScalar(t).add(this.start);
 ```
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:160:14  Postcondition failed
   160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
       | 	            ^
@@ -97,7 +97,7 @@ this.end.copy(end);
 ```
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:55:14  Postcondition failed
   55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
      | 	            ^
@@ -150,7 +150,7 @@ console.log(m.elements[0], m.determinant()); // undefined NaN
 **The error.** VerifyScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Matrix3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Matrix3.js
 build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
   114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
       | 		          ^
@@ -236,9 +236,9 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 ## Where the contracts and fixes are
 
-The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The study applies [additional JSDoc contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/three.js) to that branch. These comments live in VerifyScript and leave the fork’s implementation unchanged.
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The [expanded contracts](https://github.com/bhouston/three.js/pull/449) are part of the branch and leave the implementation unchanged.
 
-- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
+- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
@@ -246,11 +246,11 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 
 ## How it was integrated
 
-Three.js is plain JavaScript. The study uses JSDoc for types and contracts.
+[PR #447](https://github.com/bhouston/three.js/pull/447) shows the contracts, fixes and regression tests together. Three.js is plain JavaScript. The study uses JSDoc for types and contracts.
 
-- **Contracts.** The fork's `src` has 3,170 `@ensures` and 569 `@requires` lines, next to the existing JSDoc of each method.
+- **Contracts.** The fork's `src` has 3,268 `@ensures` and 689 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
-- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
+- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `npm run check` in the fork’s `verification` directory checks the whole study.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
@@ -271,18 +271,16 @@ The separate check of the static method `LoaderUtils.extractUrlBase` verifies th
 
 On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`.
 
-To check the bundled fork, run these commands in a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main).
+For the full study, run these commands from the root of the [fork](https://github.com/bhouston/three.js/tree/proofscript-math).
 
 ```sh
-git submodule update --init --depth 1 submodules/three.js
-pnpm install --frozen-lockfile
-pnpm build
-pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
+cd verification
+npm ci
+npm test
+npm run check
 ```
 
-It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
-
-`pnpm check:three` checks the bundled fork. The additional contracts require the study patch and the same isolated check on the patched files.
+The example verifies twelve methods of `Line3`. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body above or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
 
 ## Limits to further coverage
 

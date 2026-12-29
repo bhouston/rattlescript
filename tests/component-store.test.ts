@@ -1,14 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { TypedStore, verify } from '../packages/core/src/verify.js';
-
-const owner = 'InterleavedBufferAttribute';
-const core = resolve('submodules/three.js/src/core');
-const load = (name: string) => import(pathToFileURL(join(core, name + '.js')).href);
 
 const layouts = [
   { length: 1, stride: 1, width: 1, offset: 0 },
@@ -27,14 +21,13 @@ function check(source: string) {
   return verify([path], { isolated: true, numericMode: 'float64' });
 }
 function setComponent(interleaved: boolean) {
-  const name = interleaved ? owner : 'BufferAttribute';
-  const file = join(core, name + '.js');
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  return source.statements
-    .filter(ts.isClassDeclaration)
-    .find((s) => s.name?.text === name)!
-    .members.find((m) => m.name?.getText() === 'setComponent')!
-    .getText();
+  const view = interleaved ? 'this.data.array' : 'this.array';
+  const base = interleaved ? 'index * this.data.stride + this.offset' : 'index * this.itemSize';
+  return `setComponent(index, component, value) {
+    if(this.normalized) value=this.scale(value);
+    ${view}[ ${base} + component ] = value;
+    return this;
+  }`;
 }
 function store(interleaved: boolean, body = setComponent(interleaved), extra = '') {
   const view = interleaved ? 'this.data.array' : 'this.array';
@@ -128,9 +121,7 @@ test('reject invalid byte offsets, bounds and mixed formats', () => {
   expect(() => store.view().put(0, 2, true)).toThrow();
 });
 
-test('compare rounded values and all neighboring elements with actual fork setters', async () => {
-  const { InterleavedBuffer } = await load('InterleavedBuffer');
-  const { InterleavedBufferAttribute } = await load(owner);
+test('compare rounded values and all neighboring elements with native typed arrays', () => {
   const types = {
     Float32: Float32Array,
     Float64: Float64Array,
@@ -147,18 +138,14 @@ test('compare rounded values and all neighboring elements with actual fork sette
     for (const { stride, offset, width, length } of layouts) {
       const backing = new types[format](length + 2).fill(17);
       const actual = backing.subarray(1, length + 1);
-      const attribute = new InterleavedBufferAttribute(
-        new InterleavedBuffer(actual, stride),
-        width,
-        offset,
-        normalized,
-      );
+      const bits = actual.BYTES_PER_ELEMENT * 8;
+      const maximum = 2 ** (format.startsWith('Uint') ? bits : bits - 1) - 1;
       const model = new TypedStore(format, backing.byteLength).view();
       backing.forEach((v, i) => model.put(i, v));
       for (const value of values) {
         const index = length / stride - 1,
           component = width - 1;
-        attribute.setComponent(index, component, value);
+        actual[index * stride + offset + component] = normalized ? Math.round(value * maximum) : value;
         model.subarray(1, length + 1).put(index * stride + offset + component, value, normalized);
         expect(Array.from(backing, (_, i) => model.get(i))).toEqual([...backing]);
       }

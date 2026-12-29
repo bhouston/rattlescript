@@ -15,13 +15,10 @@ function run(command, params) {
   if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
 }
 
-// Isolated JavaScript checks do not need the Three.js toolchain.
-if (name !== 'three.js') {
-  if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
-  else if (manager.startsWith('yarn@'))
-    run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
-  else run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
-}
+if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+else if (manager.startsWith('yarn@'))
+  run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
+else run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
 
 mkdirSync('study-results', { recursive: true });
 function verify(label) {

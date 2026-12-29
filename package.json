@@ -15,7 +15,6 @@
     "vsc": "tsx packages/cli/src/cli.ts",
     "check:core": "pnpm build && tsx scripts/check-core.ts",
     "check:sound": "tsx scripts/false-proofs.ts",
-    "check:three": "pnpm --filter @verifyscript/three check:three",
     "format": "oxfmt .",
     "lint": "oxlint --type-aware --type-check .",
     "lint:fix": "oxlint --type-aware --type-check --fix .",

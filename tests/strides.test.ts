@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { verify, compile } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'strides-'));
@@ -57,7 +56,7 @@ test('reduces a prefix with a quantified maximum and rejects a lost earlier elem
     counterexample: expect.any(Object),
   });
 });
-test('checks a quantified prefix and all early returns in a projection of Interpolant.evaluate', async () => {
+test('checks a quantified prefix and all early returns in an upper-bound search', async () => {
   const source = `export function upper(pp: readonly int[],t:int):int
  ensures result>=0 && result<=pp.length;
  ensures forall(0,result,k=>pp[k]<=t);
@@ -76,13 +75,10 @@ test('checks a quantified prefix and all early returns in a projection of Interp
   const result = await compile(fixture(source));
   expect(result.diagnostics).toEqual([]);
   const { upper } = await import('data:text/javascript,' + encodeURIComponent(result.outputs[0]!.javascript));
-  const path = resolve('submodules/three.js/src/math/interpolants/DiscreteInterpolant.js');
-  const { DiscreteInterpolant } = await import(/* @vite-ignore */ pathToFileURL(path).href);
   const pp = [0, 2, 4, 6, 8, 10, 12, 14];
-  const interpolant = new DiscreteInterpolant(new Float64Array(pp), new Float64Array(pp.map((_, i) => i)), 1);
   for (const t of [-1, 0, 1, 12, 14, 15, 4, 5, 2, 13, 0]) {
     const bound = upper(pp, t);
-    expect(interpolant.evaluate(t)[0]).toBe(Math.max(0, bound - 1));
+    expect(bound).toBe(pp.filter((value) => value <= t).length);
   }
   expect((await verify(fixture(source.replace('return i;', 'return i+1;')))).diagnostics[0]?.message).toMatch(
     /Postcondition failed/,

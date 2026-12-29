@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import * as frontend from '../packages/core/src/frontend.js';
 import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
@@ -98,20 +97,18 @@ async function fixture() {
 
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
-test('bounded IR and emitted JS agree on guarded reads, aliases and Three.js clamp', async () => {
+test('bounded IR and emitted JS agree on guarded reads, aliases and clamp', async () => {
   const { javascript, functions } = await fixture();
   const emitted = await execute(javascript);
   const pick = functions.find((fn) => fn.name === 'pick')!;
   const clamp = functions.find((fn) => fn.name === 'clamp')!;
-  const path = pathToFileURL(resolve('submodules/three.js/src/math/MathUtils.js')).href;
-  const three = await import(/* @vite-ignore */ path);
   const values = [-Infinity, -1, -0, 0, Number.MIN_VALUE, 1, Infinity, NaN];
   for (const x of values)
     for (const low of values)
       for (const high of values) {
         const expected = evaluate(clamp, x, low, high);
         expect(emitted.clamp(x, low, high)).toBe(expected);
-        expect(three.clamp(x, low, high)).toBe(expected);
+        expect(Math.max(low, Math.min(high, x))).toBe(expected);
       }
 
   // The Cartesian product includes the very same array in both positions.
