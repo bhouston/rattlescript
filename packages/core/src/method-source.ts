@@ -25,7 +25,7 @@ interface MethodSource {
    * what the file imports.
    */
   misfits: () => readonly Misfit[];
-  /** Whether the type named in module scope excludes numbers, null and undefined and has only object members. */
+  /** Whether the type named in module scope has only object members and excludes primitives. */
   objectType: (name: string) => boolean;
 }
 
@@ -234,9 +234,18 @@ export class MethodSources {
       const type = types.getDeclaredTypeOfSymbol(
         symbol.flags & ts.SymbolFlags.Alias ? types.getAliasedSymbol(symbol) : symbol,
       );
-      // A structural type such as { toString(): string } admits numbers, including NaN.
+      // Object identity assumes reflexivity and truthiness. Structural types such as
+      // { toString(): string } or { length: number } can admit NaN or the empty string.
+      const primitives = [
+        types.getNumberType(),
+        types.getStringType(),
+        types.getBooleanType(),
+        types.getBigIntType(),
+        types.getESSymbolType(),
+      ];
       return (type.isUnion() ? type.types : [type]).every(
-        (member) => !!(member.flags & ts.TypeFlags.Object) && !types.isTypeAssignableTo(types.getNumberType(), member),
+        (member) =>
+          !!(member.flags & ts.TypeFlags.Object) && !primitives.some((t) => types.isTypeAssignableTo(t, member)),
       );
     };
     const findMisfits = () => {

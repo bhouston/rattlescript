@@ -729,3 +729,8 @@ test.each(['', '/** @type {string} */'])(
     ).toBe('Postcondition failed');
   },
 );
+
+test('a structural alias also admitting the empty string is not necessarily truthy', async () => {
+  const source = identity('TextLike', '/** @typedef {{length: number}} TextLike */', '!!result');
+  expect((await check(source)).verified).toEqual([]);
+});
