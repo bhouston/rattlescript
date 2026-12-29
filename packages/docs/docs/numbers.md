@@ -306,9 +306,33 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 
 ## Limits
 
-- The model supplies no trigonometric identities or accuracy bounds, and counterexamples that involve the trigonometric functions can be abstract.
+- By default the model supplies no trigonometric identities or accuracy bounds, and counterexamples that involve the trigonometric functions can be abstract.
 - For unannotated functions, `--float64` rejects remainder outside the [supported cases](#remainder), unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
 - If the solver gives no answer on a possible violation, the checker retries in a fresh solver, and then with floating-point arguments fixed to values that satisfy the preconditions, which can only find a counterexample. Otherwise the diagnostic remains inconclusive.
 - Proofs about bits have no linear certificates, so `--require-certificates` rejects them.
 - Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
 - Complex conversions between numeric types can reach the solver limit. Proofs about `Number(x)` and `BigInt(x)` are fastest for an `int` and after `Number.isSafeInteger(x)`.
+
+## Small angles on a known runtime
+
+Set `smallAngleTrigImplementation` in the core API only if you have independent evidence that **both** sine and cosine on the named runtime differ from their real values by at most 2⁻⁵² in absolute value for inputs in `[−2⁻¹⁰, 2⁻¹⁰]` radians. Give the runtime and version as a string. The verifier trusts this claim. It does not test the runtime. The assumption appears as `smallAngleTrig` in proof evidence.
+
+```js
+const report = await verifyWithEvidence(['angles.ts'], {
+  smallAngleTrigImplementation: 'example runtime v1',
+});
+```
+
+For example, with that assumption the following contract verifies. Raising the lower bound to `0.9999999` fails at the edge of the interval.
+
+```ts
+/**
+ * @requires -0.0009765625 <= x && x <= 0.0009765625
+ * @ensures result >= 0.9999990463256836
+ */
+export function near(x: number): number {
+  return Math.cos(x);
+}
+```
+
+The real cosine differs from one by at most `x²/2`. Allowing for implementation error gives a conservative lower bound of `1 − 2⁻²⁰`. For sine, the real error from replacing sine by its argument is at most `|x|³/6`, so the verifier uses the binary64 endpoints `x ± 2 ** -32`. Executable calls outside the interval retain their ordinary abstract ranges. Nonfinite inputs still fail the call precondition. No identity between rounded sine and cosine is assumed.

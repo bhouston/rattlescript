@@ -74,3 +74,9 @@ npm run verify
 ## Limits to further coverage
 
 The study covers helpers and selectors. Functions that return JSX account for many of the [remaining components](https://github.com/bhouston/verifyscript/issues/813).
+
+### Component checks
+
+The [JSX check](../supported/files.md#jsx) covers the empty-input branch of a reduced [CurveImpl](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Curve.tsx) and the conditional circle in a reduced [DotImpl](https://github.com/recharts/recharts/blob/v3.11.3/src/shape/Dot.tsx). The tests use a plain array and path for the first, and pass the visibility decision and a coordinate to the second.
+
+The original components still spread SVG props and event handlers. CurveImpl also calls a layout hook and passes a ref. DotImpl uses a class name helper and tests several optional coordinates. The exported wrappers render another component and can pass a function as a child. The study count above excludes these reductions.

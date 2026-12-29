@@ -89,8 +89,22 @@ export default function unit(x: number): number {
 
 Functions with contracts are checked in `.tsx` and `.jsx` files as in other files, and imports such as `import React from 'react'` are accepted.
 
+In a `.tsx` file a synchronous function or arrow can return either `null` or an intrinsic JSX element. You can check which branch it takes:
+
+```tsx
+/** @ensures (result === null) === (points.length === 0 && path === '') */
+export function CurveImpl(points: readonly number[], path: string) {
+  if (points.length === 0 && path === '') return null;
+  return <path d={path} />;
+}
+```
+
+VerifyScript evaluates scalar prop and child expressions in order, including the preconditions of checked calls. It assumes that the React factory can throw and that on normal return it gives a non-null element without changing program values. This assumption appears in the trusted declarations. The contract describes normal returns. It says nothing about rendering the element.
+
 **Limits.**
 
-- JSX itself is not modelled. A function with a contract that contains JSX is an error, reported at the JSX expression. Move the calculation to its own function.
+- Use `react-jsx`, `react-jsxdev` or `react` with React imported from `react`. The runtime must have its ordinary behavior. Custom factories, other import sources and JSX pragmas are unsupported.
+- Use separate return statements. Compare the result directly to `null` with `===` or `!==`. Checked callers cannot use the element.
+- Spreads, `ref`, `key`, nested elements, component tags and catching factory exceptions are unsupported.
 - A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
 - In default mode, a function without JSX that calls a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.

@@ -37,4 +37,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The three helper contracts do not prove cleanup on exceptional exits. The getter checks cover the dimensions independently of the device limits. The DOM and `@webgpu/types` disagree about `maxStorageBuffersInVertexStage`, and VerifyScript [isolates that declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) from these getters.
+The three helper contracts do not prove cleanup on exceptional exits.

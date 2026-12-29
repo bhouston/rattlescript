@@ -110,6 +110,4 @@ npm run verify
 - Each proof covers every input that satisfies its types and preconditions. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 - The functions come from trying candidates, not from a complete search, so more may verify.
 - For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
-- The branch uses the build with one function per file. The single file `lodash.js` cannot be checked, because all its functions are inside another function.
-
-See [callback and closure support](https://github.com/bhouston/verifyscript/issues/491).
+- The branch uses the build with one function per file. In the single-file build, the functions sit inside a wrapper. VerifyScript cannot check [independent contracts on those nested functions](https://github.com/bhouston/verifyscript/issues/491).
