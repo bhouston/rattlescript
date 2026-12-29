@@ -25,6 +25,8 @@ interface MethodSource {
    * what the file imports.
    */
   misfits: () => readonly Misfit[];
+  /** Whether the type named in module scope has only object members and excludes primitives. */
+  objectType: (name: string) => boolean;
 }
 
 /** A type error that says that a value does not fit, at a place in the file without the contracts. */
@@ -216,9 +218,42 @@ export class MethodSources {
       });
     const program = programOf(false);
     const checker = program.getTypeChecker();
-    const findMisfits = () => {
+    // Each file has its own program. Avoid keeping the entire dependency graph alive for every file.
+    let imported: WeakRef<ts.Program> | undefined;
+    const linkedProgram = () => {
       const { imports: modules } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
-      const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
+      if (!modules.some(({ text }) => text !== core)) return program;
+      const resolved = imported?.deref() ?? programOf(true);
+      imported = new WeakRef(resolved);
+      return resolved;
+    };
+    const objectType = (name: string) => {
+      const types = linkedProgram().getTypeChecker();
+      const symbol = types.resolveName(name, source, ts.SymbolFlags.Type, false);
+      if (!symbol) return false;
+      const type = types.getDeclaredTypeOfSymbol(
+        symbol.flags & ts.SymbolFlags.Alias ? types.getAliasedSymbol(symbol) : symbol,
+      );
+      // Object identity assumes reflexivity and truthiness. Structural types such as
+      // { toString(): string } or { length: number } can admit NaN or the empty string.
+      const primitives = [
+        types.getNumberType(),
+        types.getStringType(),
+        types.getBooleanType(),
+        types.getBigIntType(),
+        types.getESSymbolType(),
+      ];
+      return (type.isUnion() ? type.types : [type]).every(
+        (member) =>
+          !!(member.flags & ts.TypeFlags.Object) &&
+          // Ordinary arrays need their own element and alias checks, including through a nullable alias.
+          !types.isArrayType(member) &&
+          !types.isTupleType(member) &&
+          !primitives.some((t) => types.isTypeAssignableTo(t, member)),
+      );
+    };
+    const findMisfits = () => {
+      const linked = linkedProgram();
       const types = linked.getTypeChecker();
       const line = (offset: number) => this.line(file, origin(offset));
       const unset: UnsetField = (...field) => this.unsetField?.(...field);
@@ -230,7 +265,7 @@ export class MethodSources {
       }));
     };
     let misfits: Misfit[] | undefined;
-    const found = { source, checker, misfits: () => (misfits ??= findMisfits()) };
+    const found = { source, checker, objectType, misfits: () => (misfits ??= findMisfits()) };
     this.files.set(file, found);
     this.copies.set(source, found);
     return found;
