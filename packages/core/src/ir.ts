@@ -714,6 +714,7 @@ export interface Fn {
   // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
   /** The returned arrays stand for the entries of a Map or the values of a Set. */
+  buckets?: true;
   collectionResult?: 'Map' | 'Set';
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
