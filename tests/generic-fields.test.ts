@@ -272,7 +272,11 @@ test.each([
   ['a computed key', "const { ['id']: id } = x;", plainNames],
   ['a nested pattern', 'const { next: { id } } = x;', plainNames],
   ['a let', "let { id = '' } = x;", 'Names for the fields of an object must be const'],
-  ['a default that is no literal', 'const { id = String(1) } = x;', 'Use a literal default for a scalar field'],
+  [
+    'a default that is no literal',
+    'const { id = String(1) } = x;',
+    'Use a literal or a constant as the default of a scalar field',
+  ],
   [
     'a declared type',
     'const { id }: { id?: string } = x;',

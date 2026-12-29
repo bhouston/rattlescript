@@ -30,6 +30,7 @@ import {
   presenceOf,
   sortParts,
   sourceNames,
+  unionOf,
   withIndexes,
 } from './ir.js';
 import { isPair } from './records.js';
@@ -174,6 +175,20 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
+/** The calls of abstract functions such as Math.tan that give a float64. */
+function applications(formula: Z3Expr): Z3Expr[] {
+  const found: Z3Expr[] = [];
+  const seen = new Set<number>();
+  const visit = (t: Z3Expr) => {
+    if (seen.has(t.id()) || !t.ctx.isApp(t)) return;
+    seen.add(t.id());
+    if (t.ctx.isFP(t) && t.children().length && t.decl().kind() === Op.Z3_OP_UNINTERPRETED) found.push(t);
+    t.children().forEach(visit);
+  };
+  visit(formula);
+  return found;
+}
+
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   if (term.sort === 'unknown') {
     const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
@@ -251,6 +266,8 @@ export interface Problem {
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
   relaxFacts: Bool[];
+  /** Quotients of integers, each with its exact value where that needs no rounding and a free constant elsewhere. */
+  ratios: [FP, FP][];
   /** Tests of a calculated float64 for zero, each with a test of its operands, and these. See `zeroTest`. */
   zeroTests: { tests: [Bool, Bool][]; inputs: FP[] };
   limits: Limit[];
@@ -275,6 +292,9 @@ export interface Problem {
   /** Calls that can enter a catch or finally block for lack of stack. */
   guardedCalls: { dateSetter: string; literalArguments: boolean; loc: Location; interrupted: Bool }[];
 }
+
+/** The name of an array in a counterexample. An array in a union with scalars has the name of its parameter. */
+const shownArray = (name: string) => unionOf(arrayName(name)) ?? arrayName(name);
 
 // Entry values and possible aliases take part in models like parameters.
 function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
@@ -502,7 +522,9 @@ export class Answering {
           !q.expectSat &&
           problem.hasExpensiveMath &&
           (await attempt('boolean', resourceLimits.boolean, async () =>
-            (await fp.booleanContradiction(q.formula, timeoutMs)) ? 'unsat' : 'fallback',
+            (await fp.booleanContradiction(this.ctx.substitute(q.formula, ...problem.ratios) as Bool, timeoutMs))
+              ? 'unsat'
+              : 'fallback',
           )) === 'unsat'
         ) {
           if (goals || q.coverage) await record(q);
@@ -640,8 +662,22 @@ export class Answering {
             operands.release();
           }
         };
+        // A quotient of integers next to a square root can be too expensive for a counterexample. Equal ones need no rounding.
+        const equal = async () => {
+          if (!problem.ratios.length || !problem.hasExpensiveMath || tape || requireCertificates || q.expectSat)
+            return false;
+          const chosen = args.flatMap((arg): [Z3Expr, Z3Expr][] =>
+            arg.sort === 'number' && this.ctx.isConst(arg.z) ? [[arg.z, this.ctx.Int.val(1)]] : [],
+          );
+          if (!chosen.length) return false;
+          const originalLimit = limit;
+          const facts = [...solver.assertions(), q.formula].map((f) => this.ctx.substitute(f, ...chosen) as Bool);
+          const found = await search([...facts, ...chosen.map(([a, b]) => a.eq(b) as Bool)], resourceLimits.fresh);
+          limit = originalLimit;
+          return found === 'sat';
+        };
         const { eager, limits } = problem;
-        let first = (await sample(false)) ? 'sat' : await zeros();
+        let first = (await sample(false)) || (await equal()) ? 'sat' : await zeros();
         if (first === 'unknown' && (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat)
           first = await relax(eager ? limits : []);
         if (first === 'unsat') {
@@ -732,6 +768,14 @@ export class Answering {
           }
           if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
+          // The solver can choose the value of an abstract function, and 1 spares it a rounded operation on that value.
+          if (units && problem.hasExpensiveMath) {
+            const applied = applications(this.ctx.substitute(premises, ...values)).map((z): [Z3Expr, Z3Expr] => [
+              z,
+              one,
+            ]);
+            if (applied.length) attempts.push([[...values, ...applied], []]);
+          }
           for (const [given, extra] of attempts) {
             const chosen = [...given, ...(alike?.elements ?? [])];
             const sample = new this.ctx.Solver();
@@ -977,7 +1021,7 @@ export class Answering {
                   : [
                       [
                         problem.arrays.has(name)
-                          ? arrayName(name) +
+                          ? shownArray(name) +
                             (set || fn.records?.some((r) => r.map && r.name === arrayName(name)) ? '.size' : '.length')
                           : isCollection(sort)
                             ? name + '.size'
@@ -1012,15 +1056,18 @@ export class Answering {
             }
             // An array that is missing has no elements. One that is there shows them, so it needs no other line.
             const without = new Set<string>();
-            for (const { name, sort } of fn.params) {
+            for (const { name, sort, when } of fn.params) {
               const array = arrayName(name);
               const nil = isArray(sort) ? counterexample[presenceOf(array)] : undefined;
-              if (nil === 'null' || nil === 'undefined') without.add(array);
+              // Another value of a union with an array is shown under the name of the parameter already.
+              const other = when?.sort === 'unknown' && !!nil && !shows(when, nil);
+              if (nil === 'null' || nil === 'undefined' || other) without.add(array);
             }
             for (const array of without) {
-              counterexample[array] = counterexample[presenceOf(array)]!;
-              delete counterexample[array + '.length'];
-              delete counterexample[array + '.size'];
+              const name = shownArray(array);
+              counterexample[name] = counterexample[presenceOf(array)]!;
+              delete counterexample[name + '.length'];
+              delete counterexample[name + '.size'];
             }
             for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)
@@ -1057,7 +1104,8 @@ export class Answering {
               }
               if (length <= CELLS) {
                 const values = [...cells].map(cell);
-                const [root, path] = name.split('[].') as [string, string?];
+                const [own, path] = name.split('[].') as [string, string?];
+                const root = shownArray(own);
                 // Each field of an array of records is an array of its own.
                 if (path && !records.has(root))
                   records.set(
@@ -1083,8 +1131,8 @@ export class Answering {
                 continue;
               }
               for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
-                counterexample[elementName(name, String(k))] = cell(k);
-              if (cells.size > CELLS) counterexample[elementName(name, '…')] = '…';
+                counterexample[elementName(unionOf(name) ?? name, String(k))] = cell(k);
+              if (cells.size > CELLS) counterexample[elementName(unionOf(name) ?? name, '…')] = '…';
             }
             // Elements are different objects unless a line says otherwise.
             type Element = (typeof objects)[number];
@@ -1134,7 +1182,7 @@ export class Answering {
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(
               (array) =>
-                !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
+                !problem.inputs.has(array) || !Object.hasOwn(counterexample, shownArray(problem.inputs.get(array)!)),
             );
             const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
             const witness =
@@ -1160,7 +1208,7 @@ export class Answering {
             let left: number = resourceLimits.simplest;
             const deadline = performance.now() + Math.min(timeoutMs, simplerTimeoutMs);
             const arrays = [...problem.inputs];
-            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, arrayName(name)));
+            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, shownArray(name)));
             const long = (m: Model) => arrays.some(([array]) => !this.ctx.isTrue(m.eval(array.length.le(CELLS), true)));
             const irrelevant = await this.irrelevant(violation);
             const { model, special } = await simplestModel(

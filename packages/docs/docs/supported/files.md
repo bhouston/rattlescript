@@ -105,6 +105,7 @@ VerifyScript evaluates scalar prop and child expressions in order, including the
 
 - Use `react-jsx`, `react-jsxdev` or `react` with React imported from `react`. The runtime must have its ordinary behavior. Custom factories, other import sources and JSX pragmas are unsupported.
 - Use separate return statements. Compare the result directly to `null` with `===` or `!==`. Checked callers cannot use the element.
-- Spreads, `ref`, `key`, nested elements, component tags and catching factory exceptions are unsupported.
+- A spread must be an object literal with plain properties, such as `{...{ cx, 'aria-label': label }}`. Every value in it is evaluated, even one that a later prop replaces. Spreads of a variable or a call result, and getters, methods, computed names and spreads inside the literal, are unsupported.
+- `ref`, `key`, also in a spread, nested elements, component tags and catching factory exceptions are unsupported.
 - A top-level function or class that contains JSX and has no contract is skipped. The report counts it as not checked, and checked functions cannot call it.
 - In default mode, a function without JSX that calls a hook is reported, as in any other file. For a `.jsx` file with such code, use `--isolated`. In TypeScript, move the calculation to its own `.ts` file.

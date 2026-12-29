@@ -67,7 +67,7 @@ const maxPart = 8;
 const separatorForm =
   'split needs a string literal or a regular expression as the separator, without a limit. Take the first parts with slice, as in const parts = s.split(","); const some = parts.slice(0, 2)';
 const splitForm = `To use the array of a split in a loop, a callback or with a variable index, give it a name, as in const parts = s.split(','). Without a name, only [index], .length, .at(index), .pop() and .shift() are supported. The index is a literal from 0 to ${maxPart}, or -1 in .at(-1)`;
-const namedForm = `The named array of a split cannot change, so .pop() and .shift() need a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
+const namedForm = `Only shift() can change the named array of a split, so .pop() needs a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
 const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
@@ -108,8 +108,13 @@ function separatorOf(lowering: Lowering, node: ts.CallExpression): Pattern {
   return pattern;
 }
 
-/** The split that a const local holds, whose string is in a local of its own. */
-function splitOfLocal({ checker }: Lowering, node: ts.Expression): ts.CallExpression | undefined {
+/** The split that a const local holds, whose string is in a local of its own. One that `shift` changes has only the array. */
+function splitOfLocal({ checker, shifted }: Lowering, node: ts.Expression): ts.CallExpression | undefined {
+  const symbol = ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  return symbol && shifted.has(symbol) ? undefined : splitOf(checker, node);
+}
+
+function splitOf(checker: ts.TypeChecker, node: ts.Expression): ts.CallExpression | undefined {
   const d = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
   if (!d || !ts.isVariableDeclaration(d) || !d.initializer) return;
   const value = unwrap(d.initializer);
@@ -124,17 +129,27 @@ export function splitLocal(
   name: string,
   scope: Scope,
 ): Stmt[] | undefined {
-  const split = splitOfLocal(lowering, d.name as ts.Identifier);
+  const split = splitOf(lowering.checker, d.name as ts.Identifier);
   if (!split) return;
   if (!(d.parent.flags & ts.NodeFlags.Const)) fail(d, 'Array locals must be const');
   separatorOf(lowering, split);
   const { expression: source } = split.expression as ts.PropertyAccessExpression;
   const expr = lowering.expected(source, scope, executable, 'string');
   const loc = location(d);
+  const symbol = lowering.checker.getSymbolAtLocation(d.name);
+  if (symbol && lowering.shifted.has(symbol)) {
+    const parts = partsOf(lowering, split, expr);
+    const first = '#parts' + d.pos;
+    scope.set(name, parts.sort);
+    lowering.mutable.add(name);
+    return [
+      { loc, kind: 'const', name: first, expr: parts.expr },
+      { loc, kind: 'let', name, expr: { kind: 'array', name: first, loc } },
+    ];
+  }
   const kept = splitSource(name);
   scope.set(kept, 'string');
   const made: Stmt[] = [{ loc, kind: 'const', name: kept, expr }];
-  const symbol = lowering.checker.getSymbolAtLocation(d.name);
   const uses = namesOf(d.getSourceFile()).get((d.name as ts.Identifier).text)!;
   if (uses.some((use) => use !== d.name && valueSymbol(use, lowering.checker) === symbol && !readsPart(use))) {
     const parts = partsOf(lowering, split, { kind: 'var', name: kept, loc });
@@ -146,6 +161,11 @@ export function splitLocal(
 
 function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr): { sort: ArraySort; expr: Expr } {
   const { text: separator, regex } = separatorOf(lowering, split);
+  if (operand.kind === 'literal' && typeof operand.value === 'string' && regex === undefined) {
+    const values = operand.value.split(separator).map((value): Expr => ({ kind: 'literal', loc: operand.loc, value }));
+    if (values.length <= maxPart)
+      return { sort: 'string[]', expr: { kind: 'elements', values, sort: 'string[]', loc: location(split) } };
+  }
   return {
     sort: 'string[]',
     expr: { kind: 'parts', loc: location(split), operand, separator, ...(regex && { regex }) },

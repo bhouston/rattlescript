@@ -206,16 +206,22 @@ const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
- * `dates` are allowed, `Date` is a kind, also alone.
+ * `dates` are allowed, `Date` is a kind, also alone. With `arrays`, the type needs an array beside a scalar, which has
+ * the kind `Array`.
  */
-export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): string | undefined {
+export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arrays = false): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
   const found = new Set<string>();
   const kinds = new Set<number>();
   const dated = dates && hasDate(type);
+  const isArray = (t: ts.Type) => {
+    const { name = '', declarations } = t.getSymbol() ?? {};
+    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.every(builtIn);
+  };
+  const array = arrays && type.isUnion() && type.types.some(isArray);
   for (const t of type.isUnion() ? type.types : [type]) {
-    if (t.flags & (Null | Undefined | Void) || (dated && isDate(t))) continue;
+    if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
     const kind = [NumberLike, StringLike, BigIntLike, BooleanLike, ESSymbol].find((flags) => t.flags & flags);
     const whole = [Number, String, BigInt, ESSymbol].findIndex((flag) => t.flags & flag);
@@ -224,7 +230,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
     kinds.add(kind);
     found.add(text);
   }
-  if (kinds.size < 2 && !dated) return;
+  if (arrays ? !array || !kinds.size : kinds.size < 2 && !dated) return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
   if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
@@ -232,6 +238,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
   return [
     ...scalarKinds.filter((kind) => found.has(kind)),
     ...(dated ? ['Date'] : []),
+    ...(array ? ['Array'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),

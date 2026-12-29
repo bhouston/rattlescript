@@ -7,8 +7,8 @@ import { compile, verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-remainder-regressions-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
-function source(text: string) {
-  const file = join(directory, `input${++id}.js`);
+function source(text: string, extension = 'js') {
+  const file = join(directory, `input${++id}.${extension}`);
   writeFileSync(file, text);
   return file;
 }
@@ -467,17 +467,23 @@ const distance = (ensures: string, requires: string) => `
 export function f(ax, ay, bx, by) { return Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2); }`;
 const finite = ['ax', 'ay', 'bx', 'by'].map((name) => `Number.isFinite(${name})`).join(' && ');
 
-test('checks a distance with squares', async () => {
-  for (const ensures of ['result >= 0', 'implies(ax === bx && ay === by, Object.is(result, 0))'])
-    expect(await verify([source(distance(ensures, finite))]), ensures).toEqual({ verified: ['f'], diagnostics: [] });
-  for (const ensures of ['Number.isFinite(result)', 'result > 0']) {
-    const report = await verify([source(distance(ensures, finite))]);
-    expect(
-      report.diagnostics.map((d) => d.message),
-      ensures,
-    ).toEqual(['Postcondition failed']);
-  }
-  const { ax, ay, bx, by } = (await verify([source(distance('result > 0', finite))])).diagnostics[0]!.counterexample!;
+test.each(['result >= 0', 'implies(ax === bx && ay === by, Object.is(result, 0))'])(
+  'proves for a distance with squares: %s',
+  async (ensures) => {
+    expect(await verify([source(distance(ensures, finite))])).toEqual({ verified: ['f'], diagnostics: [] });
+  },
+  60_000,
+);
+
+test('does not prove that a distance with squares is finite', async () => {
+  const { diagnostics } = await verify([source(distance('Number.isFinite(result)', finite))]);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+}, 60_000);
+
+test('gives a counterexample for a distance with squares that is 0', async () => {
+  const { diagnostics } = await verify([source(distance('result > 0', finite))]);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  const { ax, ay, bx, by } = diagnostics[0]!.counterexample!;
   expect(Math.sqrt((Number(ax) - Number(bx)) ** 2 + (Number(ay) - Number(by)) ** 2)).toBe(0);
 }, 60_000);
 
@@ -499,3 +505,76 @@ test('checks the remainder of a scaled value', async () => {
   expect(await messages('result < 3')).toEqual([]);
   expect(await messages('result < 2')).toEqual(['Postcondition failed']);
 });
+
+const isLeap = 'year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0)';
+// The year of a date that a call returns has the sign of a float64, which takes many steps to find.
+const leapYear = (body: string) => `import type { int } from '@verifyscript/core';
+/**
+ * @trusted
+ * @fresh
+ * @ensures implies(argument instanceof Date, Object.is(+result, +argument))
+ */
+function toDate(argument: Date | number | string): Date { return new Date(argument); }
+/** @requires date instanceof Date && Number.isFinite(+date) */
+export function isLeapYear(date: Date | number | string): boolean {
+  const year: int = toDate(date).getFullYear();
+  /** @assert (${body}) === (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) */
+  return ${body};
+}
+/** @ensures Number.isNaN(result) || result === 365 || result === 366 */
+export function getDaysInYear(date: Date | number | string): number {
+  const copy = toDate(date);
+  if (Number.isNaN(+copy)) return NaN;
+  return isLeapYear(copy) ? 366 : 365;
+}
+`;
+
+test('proves that two leap-year predicates agree on the year of a date', async () => {
+  const file = source(leapYear(isLeap), 'ts');
+  const steps: number[] = [];
+  const report = await verify([file], {
+    onQuery: ({ message, resources }) => message === 'Assertion failed' && steps.push(resources),
+  });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(expect.arrayContaining(['isLeapYear', 'getDaysInYear']));
+  expect(steps).not.toEqual([]);
+  expect(Math.max(...steps)).toBeLessThan(1_000_000);
+}, 60000);
+
+test('rejects a leap-year predicate that accepts every multiple of four', async () => {
+  const wrong = await verify([source(leapYear('year % 4 === 0'), 'ts')]);
+  expect(wrong.verified).not.toContain('isLeapYear');
+  expect(wrong.diagnostics[0]).toMatchObject({ line: 11, message: expect.stringMatching(/^Assertion failed/) });
+
+  const file = source(`
+/** @param {int} year
+ * @requires year === 1900
+ * @ensures target: result === (${isLeap})
+ */
+export function leap(year) { return year % 4 === 0; }
+`);
+  const report = await verify([file]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toMatchObject([{ line: 4, clause: 'target', counterexample: { year: '1900' } }]);
+}, 60000);
+
+test('a zero remainder does not depend on the sign, which the result keeps', async () => {
+  const years = [0, -0, 4, -4, 100, -100, 400, -400, 1900, -1900, 2000, 2023, -2023];
+  const file = source(
+    years
+      .map((year, i) => {
+        const leap = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+        return `/** @param {int} year
+ * @requires Object.is(year, ${literal(year)})
+ * @ensures result === ${leap}
+ * @ensures (year % 4 === 0) === ${year % 4 === 0} && (0 !== year % 100) === ${year % 100 !== 0}
+ * @ensures Object.is(year % 4, ${literal(year % 4)}) && Object.is(year % 4, 0) === ${Object.is(year % 4, 0)}
+ */
+export function case${i}(year) { return ${isLeap}; }`;
+      })
+      .join('\n'),
+  );
+  const report = await verify([file]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(years.length);
+}, 60000);

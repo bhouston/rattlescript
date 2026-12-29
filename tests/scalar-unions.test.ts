@@ -936,3 +936,131 @@ export function bad(value: any): boolean { return hasKey(value); }`;
   expect(report.verified).not.toContain('bad');
   expect(report.messages.join()).toContain('Precondition failed calling hasKey');
 });
+
+const first = (index: number) => `
+/** @ensures none: command === undefined || command === '' ? result === '' : true
+ * @ensures text: typeof command === 'string' ? result === command : true
+ * @ensures empty: Array.isArray(command) && command.length === 0 ? result === '' : true
+ * @ensures entry: Array.isArray(command) && command.length > 0 ? result === command[0] : true */
+export function first(command: string | readonly string[] | undefined): string {
+  if (!command) return '';
+  const cmd = Array.isArray(command) ? command[${index}] : command;
+  return typeof cmd === 'string' ? cmd : '';
+}`;
+
+test('reads a scalar or an array from one parameter', async () => {
+  const { diagnostics, outputs } = await compile([fixture(first(0))], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const m = await load(outputs[0]!.javascript);
+  const cases: [unknown, string][] = [
+    [undefined, ''],
+    ['', ''],
+    [[], ''],
+    [[''], ''],
+    ['create <id>', 'create <id>'],
+    [['create <id>', 'delete <id>'], 'create <id>'],
+  ];
+  for (const [command, result] of cases) expect(m.first!(command)).toBe(result);
+  // The guard checks the kind of the value and each element.
+  for (const wrong of [1, null, {}, ['a', 1], [undefined]]) expect(() => m.first!(wrong)).toThrow(TypeError);
+});
+
+test('the index of the first entry matters', async () => {
+  const { verified, diagnostics } = await verify([fixture(first(1))]);
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ line: 5, clause: 'entry', message: 'Postcondition failed' }]);
+  const { counterexample } = diagnostics[0]!;
+  expect(counterexample!.command).toMatch(/^\["/);
+  expect(counterexample!['command.length']).not.toBe('0');
+});
+
+test('reads the array of a union like any other array', async () => {
+  const { verified, messages } = await check(`
+    /** @ensures typeof c === 'string' ? result === 1 : result === c.length */
+    export function count(c: string | string[]): number { return typeof c === 'string' ? 1 : c.length; }
+    /** @ensures typeof c === 'string' ? result === (c === x) : result === c.includes(x) */
+    export function has(c: string | readonly string[], x: string): boolean {
+      return typeof c === 'string' ? c === x : c.includes(x);
+    }
+    /** @ensures result >= 0 */
+    export function largest(c?: number | readonly number[] | null): number {
+      if (c == null) return 0;
+      if (typeof c === 'number') return c > 0 ? c : 0;
+      let n = 0;
+      for (const x of c) if (x > n) n = x;
+      return n;
+    }
+    /** @ensures typeof c === 'string' ? result.length === 1 : result.length === c.length */
+    export function list(c: string | readonly string[]): readonly string[] { return typeof c === 'string' ? [c] : c; }
+    /** @ensures c === 'auto' ? result === -1 : result >= 0 */
+    export function literal(c: 'auto' | readonly number[]): number { return c === 'auto' ? -1 : c.length; }
+    /** @ensures result === 1 */
+    export function call(): number { return count('abc'); }
+    /** @ensures typeof c === 'string' ? result === 1 : result === c.length */
+    export function forward(c: string | string[]): number { return count(c); }`);
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['count', 'has', 'largest', 'list', 'literal', 'call', 'forward']);
+});
+
+test.each([
+  ['string | string[]', "typeof c === 'string' ? 0 : c[0].length", 'Array index out of bounds', '[]'],
+  ['string | string[]', "typeof c === 'string' ? 0 : c.length", 'Postcondition failed', '[""]'],
+  // An empty array is true, and an empty string is false.
+  ['string | readonly string[]', "c ? (typeof c === 'string' ? 0 : 1) : 0", 'Postcondition failed', '[]'],
+  ['number | readonly number[]', "typeof c === 'number' && c !== c ? 1 : 0", 'Postcondition failed', 'NaN'],
+])('finds the value of %s that breaks %s', async (type, body, message, value) => {
+  const { verified, diagnostics } = await verify([
+    fixture(`/** @ensures result === 0 */\nexport function f(c: ${type}): number { return ${body}; }`),
+  ]);
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message }]);
+  const shown = diagnostics[0]!.counterexample!.c!;
+  if (value === '[""]') expect(shown).toMatch(/^\[.+\]$/);
+  else expect(shown).toBe(value);
+});
+
+test('a type predicate does not prove that the value is the array', async () => {
+  const { verified, messages } = await check(`
+    function claims(x: unknown): x is string[] { return true; }
+    /** @ensures result >= 0 */
+    export function f(c: string | string[]): number { return claims(c) ? c.length : 0; }`);
+  expect(verified).not.toContain('f');
+  expect(messages).toEqual(['c can be a value that is not an array']);
+});
+
+const strings = 'string | string[]';
+test.each([
+  [strings, "if (typeof c === 'string') c = [c, c]; return c.length;", 'cannot be assigned'],
+  [strings, "if (Array.isArray(c)) c.push('x'); return 0;", 'push is supported only on a local array'],
+  [strings, "if (Array.isArray(c) && c.length > 0) c[0] = 'x'; return 0;", 'Index assignment is supported only'],
+  [strings, 'return (c as string[]).length;', 'something other than number'],
+  ['string | readonly string[] | readonly number[]', 'return 0;', 'found an array'],
+  ['string | readonly string[][]', 'return 0;', 'found an array'],
+  ['string | readonly { a: number }[]', 'return 0;', 'found an array'],
+  ['string | readonly unknown[]', 'return 0;', 'found an array'],
+  ["string | readonly ('a' | 'b')[]", 'return 0;', 'found an array'],
+  ['string | ReadonlySet<string>', 'return 0;', 'found ReadonlySet'],
+])('rejects a parameter %s in %s', async (type, body, message) => {
+  const { verified, messages } = await check(`export function f(c: ${type}): number { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages[0]).toContain(message);
+});
+
+test('rejects a default, a wait and an array argument for a scalar or an array', async () => {
+  const { verified, messages } = await check(`
+    export function first(c: ${strings} = 'x'): number { return 0; }
+    export async function waits(c: ${strings}, p: Promise<number>): Promise<number> { return await p; }
+    export function count(c: string | readonly string[]): number { return typeof c === 'string' ? 1 : c.length; }
+    export function literal(): number { return count(['a']); }
+    export function named(xs: readonly string[]): number { return count(xs); }
+    export function any(x: any): number { return count(x); }`);
+  expect(verified).toEqual(['count']);
+  const argument = expect.stringContaining('A checked function can pass only a value of one scalar type');
+  expect(messages).toEqual([
+    expect.stringContaining('cannot have a default'),
+    expect.stringContaining('unsupported in an async function'),
+    argument,
+    argument,
+    argument,
+  ]);
+});

@@ -1006,8 +1006,10 @@ export async function booleanContradiction(
         break;
       default:
         // The comparison of an integer constant with a literal costs nothing and decides the paths of an unrolled loop.
+        // Neither does the equality of two of them.
         result =
-          (op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))
+          ((op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))) ||
+          (op === Op.Z3_OP_EQ && t.children().every((x) => ctx.isIntVal(x) || (ctx.isInt(x) && ctx.isConst(x))))
             ? (t as Bool)
             : op === Op.Z3_OP_EQ && name(t.arg(0)) === name(t.arg(1))
               ? ctx.Bool.val(true)
@@ -1031,7 +1033,8 @@ export async function booleanContradiction(
     const choice = splits && innerTest(simple);
     if (!choice) return false;
     for (const value of [true, false]) {
-      const arm = ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool;
+      // Keep the test itself, which can exclude another one, as x === 0 and x === y do for a positive y.
+      const arm = ctx.And(value ? choice : choice.not(), ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool);
       if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from))) return false;
     }
     return true;

@@ -14,6 +14,7 @@ import {
   holdsArray,
   inputsOf,
   objectLeaves,
+  arrayUnion,
   whenThere,
   classFieldTypes,
   packageRecord,
@@ -271,6 +272,7 @@ import {
   isMixed,
   isNullable,
   presenceOf,
+  arrayIn,
   nullable,
   sortParts,
   statements,
@@ -306,6 +308,7 @@ import {
   fulfilled,
   givesPromise,
   isAsync,
+  isGenerator,
   promiseAll,
   promiseType,
   resultAnnotation,
@@ -456,6 +459,9 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
     return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isConditionalExpression(parent))
+    return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
+  if (ts.isTypeOfExpression(parent)) return true;
   if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
@@ -900,7 +906,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         sort: 'float64',
         expr: { kind: 'literal', loc, floating: true, value: node.text === 'NaN' ? NaN : Infinity },
       };
-    const name = lowering.irName(node);
+    const name = lowering.unionArray(node) ? lowering.nameOf(node) : lowering.irName(node);
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
@@ -1121,6 +1127,34 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
+/**
+ * Lower `yield e;` and `return;` in an async generator. Undefined for any other statement. The consumer can go on with
+ * the next value, stop the generator, which runs each `finally` around it, or throw there.
+ */
+function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
+  const loc = location(node);
+  if (ts.isReturnStatement(node)) {
+    if (node.expression) fail(node, 'A checked async generator can only give values with yield. Write return;');
+    return [complete(loc)];
+  }
+  const given = ts.isExpressionStatement(node) ? unwrap(node.expression) : undefined;
+  if (!given || !ts.isYieldExpression(given)) return;
+  if (given.asteriskToken || !given.expression)
+    return fail(node, 'Yield one value, as in yield x;. For the values of another generator, write a for await loop');
+  const choose = (name: string, yes: Stmt): Stmt => ({
+    kind: 'if',
+    test: { kind: 'apply', name: `#${name}${node.pos}`, sort: 'boolean', args: [], fresh: true, loc },
+    yes: [yes],
+    else: [],
+    loc,
+  });
+  return [
+    { kind: 'yield', expr: lowering.expected(given.expression, scope, executable, lowering.fn.sort), loc },
+    choose('throw', { kind: 'throw', values: [], loc }),
+    choose('stop', complete(loc)),
+  ];
+}
+
 /** `return e` in a function that returns nothing. Only a promise can be `e`, and the function waits for it like `await e;`. */
 function returnedNothing(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { checker, declaration } = lowering;
@@ -1288,7 +1322,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   // The result is the array itself, so it would change with it.
   if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
-      if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
+      if (methods || (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store'].includes(s.expr.kind))))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
   return {
     loc: location(node),
@@ -1338,6 +1372,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       node,
       'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
     );
+  const given = lowering.fn.generator && yields(lowering, node, scope);
+  if (given) return given;
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
@@ -2092,7 +2128,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (!lowering.outer && !fn.trusted) unreadComments(lowering);
-  if (returnsVoid) fn.body.push(complete(fn.loc));
+  if (returnsVoid || fn.generator) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
   // Leave out the strings and booleans that nothing mentions. Every string input brings its length
@@ -2330,6 +2366,7 @@ export function lower(
   // Any other value is an error only where a function uses it. In a .vts file every declaration has to be supported.
   const constants: Constants = new Set();
   const files = new Set(sources);
+  const running = [...sources, ...loaded, ...elsewhere];
   let skipped = 0;
   // Files with code that this check does not read.
   const unread = new Set<ts.SourceFile>();
@@ -2353,6 +2390,7 @@ export function lower(
             });
           },
           files,
+          running,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
@@ -2427,7 +2465,7 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
         if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
-          fail(node, moduleValue(node.text, d, false, checker, constants));
+          fail(node, moduleValue(node.text, d, false, checker, constants, running));
       return;
     }
     if (use.module?.text === '@verifyscript/core')
@@ -2478,7 +2516,7 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
         ? undefined
-        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
+        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants, running));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   // Isolated functions keep objects that they only read.
@@ -2659,7 +2697,7 @@ export function lower(
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
-          node.asteriskToken ||
+          (node.asteriskToken && (!isAsync(node) || isNative(file) || !!external)) ||
           (!external &&
             node.modifiers?.some(
               (m) =>
@@ -2678,7 +2716,7 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -2703,7 +2741,10 @@ export function lower(
           const type = presentType(written, checker);
           return (
             !!arraySort(type, checker, float64Policy, plain) ||
-            (!!plain && !!elementsShape(type, checker, float64Policy))
+            (!!plain && !!elementsShape(type, checker, float64Policy)) ||
+            (!!plain &&
+              !!written &&
+              !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
         const general = numericDefaults(
@@ -2937,6 +2978,29 @@ export function lower(
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
+            const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);
+            if (either) {
+              const what = 'A parameter that can be a scalar or an array';
+              firstOrder(param, 'Parameters that can be a scalar or an array');
+              if (param.initializer)
+                fail(param, what + ' cannot have a default. Compare it with undefined in the body');
+              if (isAsync(node))
+                fail(
+                  param,
+                  what + ' is unsupported in an async function, which can wait while other code changes the array',
+                );
+              if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
+              const symbol = checker.getSymbolAtLocation(param.name);
+              assignments(node, (name) => {
+                if (checker.getSymbolAtLocation(name) === symbol && name !== param.name)
+                  fail(name, what + ' cannot be assigned. Store the new value in a local');
+              });
+              params.push(
+                { name: id, sort: 'unknown', refinement: either.kinds },
+                { name: arrayIn(id), sort: either.sort, when: whenThere(id, 'unknown') },
+              );
+              continue;
+            }
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);
             const annotated = rangedInput?.sort ?? optionalSort ?? parameterSort(param, checker, general, true);
             if (omitted && !optionalSort && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
@@ -2976,7 +3040,9 @@ export function lower(
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const declared = returnType(node, checker);
-        const result = (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
+        const result = isGenerator(node)
+          ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
+          : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
@@ -3121,7 +3187,8 @@ export function lower(
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
             ...(trusted && { trusted: true }),
-            ...(givesPromise(node) && { promise: true as const }),
+            ...((isAsync(node) || givesPromise(node)) && { promise: true as const }),
+            ...(isGenerator(node) && { generator: true as const }),
             ...(fresh && { fresh: true as const }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),

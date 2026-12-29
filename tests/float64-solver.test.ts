@@ -29,6 +29,22 @@ test('propositional relaxation keeps comparisons of an integer with a literal', 
   expect(await booleanContradiction(n.mul(n).lt(0))).toBe(false);
 });
 
+test('propositional relaxation keeps the equality of two integers and the test of each arm', async () => {
+  const ctx = await getContext();
+  const [m, n] = [ctx.Int.const('m'), ctx.Int.const('n')];
+  expect(await booleanContradiction(m.eq(n).and(m.eq(0)).and(n.gt(0)))).toBe(true);
+  expect(await booleanContradiction(m.eq(n).and(m.ge(0)).and(n.gt(0)))).toBe(false);
+  // Both arms are 1 where the test holds, which excludes the other test.
+  const x = ctx.Float.const('x', ctx.Float.sort64());
+  const one = ctx.Float.val(1, ctx.Float.sort64());
+  const rounding = ctx.FloatRM.RNE();
+  const root = (value: FP) => value.sqrt(rounding);
+  const value = root(ctx.If(m.eq(0), x, ctx.If(m.eq(n), one, x)));
+  const differs = ctx.Distinct(value, root(one)) as Bool;
+  expect(await booleanContradiction(m.eq(n).and(n.gt(0)).and(differs))).toBe(true);
+  expect(await booleanContradiction(m.eq(n).and(n.ge(0)).and(differs))).toBe(false);
+});
+
 test('compares equal branches arm by arm', async () => {
   const ctx = await getContext();
   const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, ctx.Float.sort64())) as [FP, FP];

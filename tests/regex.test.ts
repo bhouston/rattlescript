@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { getContext } from '../packages/core/src/engine.js';
 import { parseMatch, parseRegex, regexTerm } from '../packages/core/src/regex.js';
 import { stringLiteral } from '../packages/core/src/terms.js';
@@ -387,6 +387,11 @@ test.each([
   ['a property', 'const re = /\\s/;', 'export const o = { re };'],
   ['an export', 'export const re = /\\s/;', ''],
   ['a later export', 'const re = /\\s/;', 'export { re };'],
+  ['a frozen one with a state', 'export const re = Object.freeze(/\\s/g);', ''],
+  ['another Object', 'const Object = { freeze: () => /x*/ };\nexport const re = Object.freeze(/\\s/);', ''],
+  ['compile of a frozen one', 'export const re = Object.freeze(/\\s/);', "re.compile('x*');"],
+  ['another name of a frozen one', 'const re = Object.freeze(/\\s/);', 'export const other = re;'],
+  ['eval next to a frozen one', 'export const re = Object.freeze(/\\s/);', 'eval("re.compile(\'x*\')");'],
   ['eval', 'const re = /\\s/;', "eval('re.test = () => true');"],
 ])('a regular expression that can change is no constant: %s', async (_, declaration, rest) => {
   expect(await verified(named(declaration, rest))).toEqual([]);
@@ -439,4 +444,55 @@ test('a constant RegExp assembled from earlier literals remains subject to mutat
   expect((await check(code(''))).verified).toEqual(['digits']);
   expect((await check(code('export { re };'))).verified).toEqual([]);
   expect((await check(code('', 'g'))).verified).toEqual([]);
+});
+
+describe('a string type that hides another object', () => {
+  const head = `const re = /^ok$/;
+/** @ensures s !== 'ok' || result */
+export function test(s: string): boolean { return re.test(s); }
+`;
+  const liar = (change: string, method = 'search') =>
+    `const liar: any = { ${method}: (r: any) => { ${change} } };\nconst text: string = liar;\n`;
+  const compiles = liar("r.compile('no');");
+  const contract = '/** @ensures true */\nexport function f';
+  const messages = async (code: string) => (await verify([fixture(head + code)])).diagnostics.map((d) => d.message);
+  const changed = expect.stringMatching(/^re is a regular expression that other code could change/);
+
+  test.each([
+    ['a constant', compiles + 'text.search(re);'],
+    ['a cast', compiles + '(liar as string).search(re);'],
+    ['a replacement', liar("r.compile('no');", 'replace') + "text.replace(re, '');"],
+    ['another prototype', liar('Object.setPrototypeOf(r, { test: () => false });') + 'text.search(re);'],
+    ['a symbol', liar('r[Symbol.search] = () => 0;') + 'text.search(re);'],
+    ['other flags', liar("Object.defineProperty(r, 'flags', { value: '' });") + 'text.search(re);'],
+    ['a parameter without a contract', compiles + 'function g(s: string) { return s.search(re); }\ng(liar);'],
+    ['a parameter that is assigned', compiles + contract + '(s: string): number { s = liar; return s.search(re); }'],
+    ['a default value', compiles + contract + '(s: string = liar): number { return s.search(re); }'],
+    ['a let', compiles + "let t = 'a';\nt = liar;\nt.search(re);"],
+    ['a pattern', compiles + "let t = 'a';\n[t] = [liar];\nt.search(re);"],
+    ['a loop', compiles + 'for (const t of [liar] as string[]) t.search(re);'],
+    ['the result of its own method', compiles + 'text.slice(1).search(re);'],
+  ])('can change a private pattern: %s', async (_, code) => {
+    expect(await messages(code)).toContainEqual(changed);
+  });
+
+  test('does not matter where the code shows a string', async () => {
+    const engine = 'export interface Engine { compile(schema: string): string }\n';
+    const code = (claim: string) => `${engine}/** @ensures ${claim} */
+export function f(s: string): string { return s.replace(re, ''); }
+/** @ensures ${claim} */
+export const g = (s: string): string => { const t = s + ''; return t.slice(0).replace(re, ''); };
+export const found = 'x'.search(re);`;
+    const { verified, diagnostics } = await verify([fixture(head + code("s !== 'ok' || result === ''"))]);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(expect.arrayContaining(['test', 'f', 'g']));
+    expect(await messages(code("s !== 'ok' || result === 'ok'"))).toEqual([
+      'Postcondition failed',
+      'Postcondition failed',
+    ]);
+  });
+
+  test('does not matter where no code can change a pattern', async () => {
+    expect(await messages('export function g(s: string) { return s.search(re); }')).toEqual([]);
+  });
 });

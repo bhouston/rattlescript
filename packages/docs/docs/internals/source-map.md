@@ -58,7 +58,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `lower-loops`                    | Loops                                                                                |
 | `lower-switch`                   | `switch`                                                                             |
 | `lower-locals`                   | Declarations and assignments                                                         |
-| `lower-updates`                  | `++`, `--` and assignments used as values, which run before or after their statement |
+| `lower-updates`                  | `++`, `--`, `shift` and assignments as values, which run before or after a statement |
 | `lower-arrays`                   | Arrays and their callbacks                                                           |
 | `lower-collections`              | `Map` and `Set`                                                                      |
 | `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                                     |
@@ -66,7 +66,7 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `lower-matches`                  | The iterator of `matchAll`, as the text that it has not searched yet                 |
 | `lower-dates`                    | `Date`                                                                               |
 | `lower-calls`                    | Calls                                                                                |
-| `lower-await`                    | Async functions. A promise parameter is a function without arguments in the IR       |
+| `lower-await`                    | Async functions and generators. A promise parameter is a function in the IR          |
 | `lower-unknown`                  | `typeof`, `instanceof` and casts                                                     |
 | `local-functions`                | A function inside a function, or one that a call passes                              |
 

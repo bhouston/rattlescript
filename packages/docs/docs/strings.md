@@ -145,6 +145,27 @@ Of a part at a variable index, VerifyScript knows that:
 - it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
 - it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
 
+### Take parts off with shift
+
+`parts.shift()` removes the first part of a split that a `const` holds, and moves the others down by one:
+
+```ts
+/**
+ * @ensures implies(path === '', result.length === 0)
+ * @ensures implies(!path.includes('/') && path !== '', result.length === 1 && result[0] === path)
+ */
+export function splitPath(path: string): string[] {
+  const paths = path.split('/');
+  if (paths[0] === '') paths.shift();
+  return paths;
+}
+```
+
+- The value of `parts.shift()` is `undefined` if no part is left, and the array then stays empty. Handle that case, as in `parts.shift() ?? ''`.
+- To use the value, call `shift` where the statement always evaluates it first, as in `const first = parts.shift()` or `if (parts.shift() === '')`. In a class method, `shift` on a named split works only as a statement.
+- The array cannot get a second name, be stored in an object or be changed in a closure. Copy it with `[...parts]` or `parts.slice()`. No other method can change it.
+- A loop that calls `shift` needs an invariant and `@decreases parts.length`.
+
 ### Join the parts of a split
 
 `join` with the separator of the split gives a part of the string back, and the result is exact:
@@ -225,6 +246,8 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 
 - Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`.
 - A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own.
+- The type of `s` in `s.search(slug)` can hide another object, as in `const s: string = liar` with `liar` of type `any`, whose method `search` changes the pattern. So if a file that the check reads has the name `compile`, `setPrototypeOf`, `__proto__`, `defineProperties` or a symbol such as `Symbol.replace`, or the text `'flags'`, the code has to show that `s` is a string. It does for a string literal, a template, a sum with `+`, a parameter with the type `string` of a function with a contract, a local variable that only gets such values, and the result of a method such as `trim` or `slice` on one of these.
+- To export it, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it, also under another name, through a re-export or as `m.slug`. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`, pass on the module as a whole, load it with `import('./slug.js')` or use `eval`.
 - With the `g` or `y` flag, `test` depends on earlier calls and is rejected.
 - Class methods and `--isolated` functions need the literal.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.

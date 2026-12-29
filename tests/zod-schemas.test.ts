@@ -998,7 +998,6 @@ export function short(input: unknown, b: boolean): number { return b && Age.pars
 export function pattern({ x }: Point): number { return x; }
 export function input(order: z.input<typeof Order>): number { return order.total; }
 export function options(input: unknown): number { return Age.parse(input, {}); }
-export function list(input: unknown): number { const r = Cart.safeParse(input); return r.success ? r.data.items.length : 0; }
 export function pushed(exam: z.infer<typeof Exam>): number { exam.scores.push(-1); return 1; }
 export function stored(exam: z.infer<typeof Exam>): number { exam.scores[0] = -1; return 1; }
 export function sorted(exam: z.infer<typeof Exam>): number { exam.scores.sort(); return 1; }
@@ -1011,7 +1010,6 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
     expect.stringContaining('A parameter with the type of a schema cannot be a pattern'),
     'z.input is the type of a value before the parse, so no rule holds. Use z.infer',
     'Expected Schema.parse(value) with one argument',
-    expect.stringContaining('Read an array of a parse result through a name for its data'),
     expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
     expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
     expect.stringContaining('Unsupported array method sort'),
@@ -1737,8 +1735,7 @@ export function guarded(x: unknown): boolean {
 export function field(x: unknown): boolean {
   const r = Holder.safeParse(x);
   if (!r.success) return true;
-  const data = r.data;
-  return data.items[0] === null || data.items[0].id.length >= 2;
+  return r.data.items[0] === null || r.data.items[0].id.length >= 2;
 }
 /** @ensures result */
 export function wrong(x: unknown): boolean {
@@ -1747,4 +1744,93 @@ export function wrong(x: unknown): boolean {
 }`);
   expect(verified.toSorted(), messages.join('\n')).toEqual(['field', 'guarded']);
   expect(messages).toEqual(['Postcondition failed']);
+});
+
+const holder = `import { z } from 'zod';
+const Holder = z.object({
+  items: z.array(z.object({ id: z.string().min(2) }).nullable()).min(1),
+  ns: z.array(z.number().min(1)).min(1),
+  maybe: z.array(z.number().min(1)).nullable(),
+});
+const List = z.array(z.number().min(1)).min(1);`;
+
+test('an array in the data of safeParse is read directly where success is proved', async () => {
+  const forms = {
+    early: 'if (!r.success) return true; return r.data.items[0] === null || r.data.items[0].id.length >= 2;',
+    local:
+      'if (!r.success) return true; const data = r.data; return data.items[0] === null || data.items[0].id.length >= 2;',
+    short: 'return !r.success || r.data.items[0] === null || r.data.items[0].id.length >= 2;',
+    chosen: 'return r.success ? r.data.items.length >= 1 : true;',
+    both: 'if (!r.success) return true; const { items } = r.data; return items.length === r.data.items.length;',
+    every: 'return !r.success || r.data.items.every((i) => i === null || i.id.length >= 2);',
+    nullable: 'return !r.success || r.data.maybe === null || r.data.maybe.every((n) => n >= 1);',
+  };
+  const wrong = {
+    notNull: 'return !r.success || r.data.items[0] !== null;',
+    notNullEarly: 'if (!r.success) return true; return r.data.items[0] !== null;',
+    longer: 'return !r.success || r.data.items.length >= 2;',
+    longerId: 'return !r.success || r.data.items[0] === null || r.data.items[0].id.length >= 3;',
+    larger: 'return !r.success || r.data.ns.every((n) => n > 1);',
+  };
+  const { verified, diagnostics } = await check(
+    [
+      holder,
+      ...Object.entries({ ...forms, ...wrong }).map(
+        ([name, body]) => `/** @ensures result */
+export function ${name}(x: unknown): boolean { const r = Holder.safeParse(x); ${body} }`,
+      ),
+    ].join('\n'),
+  );
+  expect(verified.toSorted(), JSON.stringify(diagnostics)).toEqual(Object.keys(forms).toSorted());
+  expect(diagnostics.map((d) => d.message)).toEqual(Object.keys(wrong).map(() => 'Postcondition failed'));
+
+  const loops = await check(`${holder}
+/** @ensures result >= 1 */
+export function index(x: unknown): number { const r = Holder.safeParse(x); if (!r.success) return 1; let n = 1; for (let i = 0; i < r.data.ns.length; i++) { n = r.data.ns[i]!; } return n; }
+/** @ensures result >= 1 */
+export function inside(x: unknown): number { const r = Holder.safeParse(x); let n = 1; for (let i = 0; i < 3; i++) { if (r.success) n = r.data.ns[0]!; } return n; }
+/** @ensures result >= 2 */
+export function wrongIndex(x: unknown): number { const r = Holder.safeParse(x); if (!r.success) return 2; let n = 2; for (let i = 0; i < r.data.ns.length; i++) { n = r.data.ns[i]!; } return n; }`);
+  expect(loops.verified, loops.messages.join('\n')).toEqual(['index', 'inside']);
+  expect(loops.messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+
+  const Holder = zod4.object({ items: zod4.array(zod4.object({ id: zod4.string().min(2) }).nullable()).min(1) });
+  const field = (x: unknown, last: (first: { id: string } | null) => boolean) => {
+    const r = Holder.safeParse(x);
+    return !r.success || last(r.data.items[0]!);
+  };
+  for (const items of [[], [null], [{ id: 'ok' }], [{ id: 'x' }]])
+    expect(field({ items }, (first) => first === null || first.id.length >= 2)).toBe(true);
+  // The claims that must fail, for an input that the schema accepts.
+  expect(field({ items: [null] }, (first) => first !== null)).toBe(false);
+  expect(field({ items: [{ id: 'ok' }] }, (first) => first!.id.length >= 3)).toBe(false);
+});
+
+test('an array in the data of safeParse needs a check of success of the same result', async () => {
+  const cases: [body: string, field: string, tag?: string][] = [
+    ['return r.data!.ns.length;', 'r.data.ns'],
+    ['return r.data!.items[0] === null ? 1 : 0;', 'r.data.items'],
+    ['return r.data!.maybe === null ? 1 : 0;', 'r.data.maybe'],
+    ['return r.data!.maybe ? 1 : 0;', 'r.data.maybe'],
+    ['let t = 0; for (const n of r.data!.ns) { t = n; } return t;', 'r.data.ns'],
+    ['let t = 0; for (let i = 0; i < r.data!.ns.length; i++) { t = i; } return t;', 'r.data.ns'],
+    ['const c = r.data!.ns.slice(1); return c.length;', 'r.data.ns'],
+    ['return r.data!.ns.length > 0 && r.success ? 1 : 0;', 'r.data.ns'],
+    ['const g = (): number => r.data!.ns.length; return r.success ? 1 : g();', 'r.data.ns'],
+    ['const s = Holder.safeParse(1); return r.success ? s.data!.ns.length : 0;', 's.data.ns', 's.success'],
+    ['const { data } = Holder.safeParse(x); return data!.ns.length;', 'data.ns', 'success'],
+    ['const { data } = List.safeParse(x); return data!.length;', 'data', 'success'],
+  ];
+  const { verified, diagnostics } = await check(
+    [
+      holder,
+      ...cases.map(
+        ([body], i) => `export function f${i}(x: unknown): number { const r = Holder.safeParse(x); ${body} }`,
+      ),
+    ].join('\n'),
+  );
+  expect(verified).toEqual([]);
+  expect(diagnostics.toSorted((a, b) => a.line - b.line).map((d) => d.message)).toEqual(
+    cases.map(([, field, tag = 'r.success']) => `${field} can be read only if ${tag} is true`),
+  );
 });

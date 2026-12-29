@@ -625,6 +625,9 @@ function select(
     return {
       ...fp.floating(ctx.If(test, a.z, b.z)),
       ...fp.unitBounds(ctx, 'select', [a, b]),
+      ...((a.nanCondition ?? b.nanCondition) && {
+        nanCondition: ctx.If(test, fp.classify('isNaN', a), fp.classify('isNaN', b)),
+      }),
       bits: m && n && Math.max(m, n),
       ...(integer
         ? { integer }
@@ -717,9 +720,12 @@ class Execution {
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
+  /** For each remainder by a constant, by the id of its term, whether it is zero. That does not depend on its sign. */
+  private readonly remainders = new Map<number, { z: Arith; zero: Bool }>();
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly ratios: Problem['ratios'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -756,6 +762,8 @@ class Execution {
   private quantifierDepth = 0;
   /** Set for a call that `Promise.all` starts. In a callback, `made` has the results, of which the facts hold. */
   private starting?: { name?: string; made?: ArrayValue; facts: Bool[] };
+  /** The values that the generator being checked gives. No `finally` runs before its consumer has one. */
+  private readonly yielded: Exit[] = [];
   /** The variables of the quantifiers and callbacks around the expression. */
   private bounds: Arith[] = [];
   private quantifiers = 0;
@@ -1423,6 +1431,17 @@ class Execution {
     return comparison && valid.and(comparison);
   }
 
+  /**
+   * Whether a remainder is zero, without its sign. The sign of a converted float64 takes many steps to find, and then
+   * the solver no longer sees that a multiple of 400 is a multiple of 4.
+   */
+  private compareRemainder(op: string, a: Arith, b: Arith): Bool | undefined {
+    if (op !== '===' && op !== '!==') return;
+    const isZero = (z: Arith) => this.ctx.isIntVal(z) && z.value() === 0n;
+    const zero = isZero(b) ? this.remainders.get(a.id())?.zero : isZero(a) && this.remainders.get(b.id())?.zero;
+    if (zero) return op === '===' ? zero : zero.not();
+  }
+
   /** An argument of a setter as an integer, whether it is finite, and whether it is small enough to calculate with. */
   private dateArgument(x: fp.FloatTerm, most: number): { finite: Bool; small?: Bool; z: Arith } {
     const { ctx } = this;
@@ -1741,6 +1760,15 @@ class Execution {
       z,
       negativeZero: sort === 'number' ? z.eq(0).and(this.ctx.Bool.const(name + 'MinusZero')) : undefined,
     };
+  }
+
+  /** A quotient of two integers without its rounding, which is only needed where they are not equal and neither is 0. */
+  private ratio(a: IntegerTerm, b: IntegerTerm, quotient: FP): FP {
+    const { Float } = this.ctx;
+    const sort = Float.sort64();
+    const zero = this.ctx.If(minusZero(a).xor(b.z.lt(0)), Float.zero(sort, true), Float.zero(sort));
+    const other = this.ctx.If(a.z.eq(b.z), Float.val(1, sort), Float.const('#ratio' + quotient.id(), sort));
+    return this.ctx.If(b.z.eq(0), quotient, this.ctx.If(a.z.eq(0), zero, other));
   }
 
   // Totalize the projection outside the guarded safe range. The conversion
@@ -3456,7 +3484,11 @@ class Execution {
               const shift = Math.min(left[1], right[1]);
               const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
               const op = e.op === 'is' ? '===' : e.op;
-              const words = !left[1] && !right[1] ? compareWords(op, left[0], right[0], this.words) : undefined;
+              const words =
+                !left[1] && !right[1]
+                  ? (this.compareRemainder(op, left[0].z, right[0].z) ??
+                    compareWords(op, left[0], right[0], this.words))
+                  : undefined;
               const comparison = words ?? compareIntegers(op, lift(left), lift(right));
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
@@ -3618,6 +3650,7 @@ class Execution {
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+            if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
           }
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };
@@ -3657,7 +3690,10 @@ class Execution {
           throw new Unsupported(loc, 'Expected integers');
         if (a.sort === 'object' || b.sort === 'object' || a.sort === 'generic' || b.sort === 'generic')
           throw new Unsupported(loc, 'Objects support only === and !==');
-        const comparison = compareWords(e.op, a, b, this.words) ?? compareIntegers(e.op, a.z, b.z);
+        const comparison =
+          this.compareRemainder(e.op, a.z, b.z) ??
+          compareWords(e.op, a, b, this.words) ??
+          compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
           case '+':
@@ -3706,7 +3742,10 @@ class Execution {
               // float for its sign without expanding its projection to Int.
               const negative = a.original ? a.original.lt(0) : a.z.lt(0);
               const z = this.ctx.If(negative, a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
-              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+              const zero = a.z.mod(divisor).eq(0);
+              // The entry keeps the term, so that no other one gets its id.
+              this.remainders.set(z.id(), { z, zero });
+              return { sort: 'number', z, negativeZero: zero.and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {
               this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
@@ -4763,6 +4802,13 @@ class Execution {
       const value = erased ? this.unexecuted(evaluate) : evaluate();
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
+      if (stmt.kind === 'yield') {
+        // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
+        const given = this.ctx.Bool.const('yield' + this.fresh++);
+        this.yielded.push({ path: path.and(given), result: value, env: new Map(env), loc: stmt.loc });
+        path = path.and(given.not());
+        continue;
+      }
       if (stmt.kind === 'return') {
         const [arrays, fields] = [true, false].map((array) =>
           stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
@@ -5137,6 +5183,7 @@ class Execution {
     const inline =
       call &&
       !fn.expanded &&
+      !fn.generator &&
       (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
@@ -5144,7 +5191,10 @@ class Execution {
     // An expanded trusted method has the same field effects as a call through an override contract.
     const methodContract = fn.relies ?? (fn.expanded && fn.trusted);
     const summary =
-      call && (methodContract || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
+      call &&
+      (methodContract ||
+        fn.generator ||
+        (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -5280,6 +5330,8 @@ class Execution {
       ? undefined
       : new Map(fn.body.flatMap((s) => (s.early ? [[s, reached.get(s.early.after!) ?? entry]] : [])));
     const fallthrough = this.executingIn(fn, () => this.block(fn.body, inner, path, exits));
+    // The contract of a generator says nothing about its end. A call never runs its body.
+    if (fn.generator) exits.splice(0, exits.length, ...this.yielded.splice(0));
     this.early = early;
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
@@ -5336,7 +5388,9 @@ class Execution {
     if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
-        message: 'Every permitted input throws, so the postconditions say nothing',
+        message: fn.generator
+          ? 'No permitted input yields a value, so the postconditions say nothing'
+          : 'Every permitted input throws, so the postconditions say nothing',
         formula: path,
         expectSat: true,
         optional: true,
@@ -5747,6 +5801,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
       zeroTests,
       universals,
       free,
@@ -5767,6 +5822,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
       zeroTests,
       relaxFacts: this.relaxFacts,
       limits,

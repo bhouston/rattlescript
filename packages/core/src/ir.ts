@@ -20,6 +20,8 @@ export function isGeneric(sort: string | undefined): sort is Generic {
 export function excluded(sort: Generic): string[] {
   return / without (.*)>$/.exec(sort)?.[1]!.split(', ') ?? [];
 }
+/** The sort of the input that says whether there is an array. Of any value, `Array.isArray` says so. */
+export type Presence = Nullable | 'unknown';
 type Nil = 'null' | 'undefined' | 'null|undefined';
 /** A scalar that can also be null or undefined, such as `number|null`. An expression without a scalar, such as `null`, has no base. */
 export type Nullable = Nil | `${Scalar | Generic}|${Nil}`;
@@ -161,7 +163,8 @@ export interface ProofDiagnostic extends Diagnostic {
 }
 /**
  * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
- * a field of an object that can be null or undefined. The tag is then the input that says whether there is one.
+ * a field of an object that can be null or undefined. The tag is then the input that says whether there is one. Of an
+ * array in a union with scalars, the tag is the parameter itself, and the values are `Array`.
  */
 export interface When {
   tag: string;
@@ -550,6 +553,9 @@ export type Stmt = {
   | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
+  // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
+  // before the consumer has it. The statements after it say what the consumer can do.
+  | { kind: 'yield'; expr: Expr }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -583,6 +589,8 @@ export function expressions(s: Stmt): Expr[] {
       return s.facts;
     case 'external':
       return [s];
+    case 'yield':
+      return [s.expr];
     case 'return':
     case 'assert':
       return [s.expr, ...(s.fields ?? [])];
@@ -666,8 +674,13 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
+/** The input for the array that a parameter such as `x: string | readonly string[]` can be. `x` itself has any value. */
+export const arrayIn = (parameter: string) => parameter + '#00';
+/** The parameter that can be this array, for a name from `arrayIn`. */
+export const unionOf = (array: string) => (array.endsWith('#00') ? array.slice(0, -3) : undefined);
+
 /** The input that says whether the array parameter with this name is there. */
-export const presenceOf = (array: string) => array + '#0';
+export const presenceOf = (array: string) => unionOf(array) ?? array + '#0';
 
 /** The name of a field of a result, or of the value that says whether there is an array. See `Fn.missing`. */
 export const resultField = (result: string, field: string) => result + (field.startsWith('#') ? '' : '.') + field;
@@ -736,6 +749,11 @@ export interface Fn {
   sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
+  /**
+   * An async generator. It has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
+   * consumer has a call where it gets one, and a return of the generator only ends its body.
+   */
+  generator?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.

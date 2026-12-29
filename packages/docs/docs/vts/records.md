@@ -240,7 +240,8 @@ Every read is proved to happen only where there is an object. `view!.width` with
 - In JavaScript, write `{?View}`, `{View | null}` or `[view]` in a `@param` tag.
 - To use the object as a condition, as in `if (view)` or `view && view.width`, its type needs a required field that strings and numbers do not have. Compare an object of a type such as `{ length: number }` or `{ width?: bigint }` with `null` instead.
 - A `const` can give the object another name, as in `const margin = view?.margin`. Test the new name before a read.
-- Comparing the object with another object, `typeof view`, `view ?? other` outside an argument and storing it in a `let` are rejected.
+- `const { width = 0n } = view ?? DEFAULTS` reads the fields of a [constant object](../supported/arrays.md#lookup-tables) where the record is missing.
+- Comparing the object with another object, `typeof view`, any other `view ?? other` outside an argument and storing it in a `let` are rejected.
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`.
 - The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
 - An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. To the left of `??` it needs the name of an object or an element of an array.
