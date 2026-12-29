@@ -1,0 +1,46 @@
+name: Study coverage
+on:
+  push:
+    branches: [study/coverage-1401]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.projects.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: projects
+        run: |
+          echo "targets=$(jq -c 'to_entries | map({name: .key, ref: .value.ref})' studies/coverage/projects.json)" >> "$GITHUB_OUTPUT"
+  study:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.targets) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/checkout@v7
+        with:
+          repository: bhouston/${{ matrix.name }}
+          ref: ${{ matrix.ref }}
+          path: target
+          persist-credentials: false
+      - run: node studies/coverage/compare.mjs "${{ matrix.name }}" target
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: study-results/
+          if-no-files-found: ignore
