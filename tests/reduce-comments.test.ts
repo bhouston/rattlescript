@@ -176,7 +176,8 @@ test('a callback in the condition of a do loop leaves the text in order', async 
   return k;
 }`);
   expect(verified).toEqual([]);
-  expect(problems).toEqual(['5:3 Unsupported statement: DoStatement']);
+  // An element can be negative.
+  expect(problems).toEqual(['7:40 Reduce invariant not preserved']);
 });
 
 test('a comment and a call are both invariants', async () => {

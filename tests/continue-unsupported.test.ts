@@ -197,7 +197,7 @@ const callee = `import { requires, ensures } from '@verifyscript/core';
 function broken(n: bigint): bigint {
   ensures((r: bigint) => r > 0n);
   let s = 0n;
-  do { s = n; } while (false);
+  once: { s = n; }
   return s;
 }
 function caller(n: bigint): bigint {
@@ -215,7 +215,7 @@ test('never trusts the contract of an unsupported callee', async () => {
   const report = await verify([write('callee.ts', callee)]);
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining('Unsupported statement: DoStatement'),
+    expect.stringContaining('Labels are unsupported'),
     'Unverified callee broken',
   ]);
   expect(report.diagnostics[0].line).toBe(5);
