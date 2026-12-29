@@ -156,3 +156,33 @@ export async function deposit(a: { balance: bigint }, p: Promise<bigint>): Promi
 - A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` or a `return Promise.all(...)` follows in its scope. Write `const x = items[i].x`.
 - In a function that gets an object, `await` is a statement of its own: `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
 - After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
+
+## Test promise order
+
+A search box can show an old result when the older request finishes last. Test this in Node with `@verifyscript/core`. Save the following as `search.mjs` and run `node search.mjs`.
+
+```js
+import { findPromiseCounterexample, replayPromises } from '@verifyscript/core';
+
+const search = async (schedule) => {
+  let displayed;
+  const load = (id) =>
+    schedule(id, Promise.resolve(id)).then((value) => {
+      displayed = value;
+    });
+  await Promise.all([load('old'), load('new')]);
+  return displayed === 'new';
+};
+
+const result = await findPromiseCounterexample(search);
+if (result.status === 'failed') {
+  console.log(result.trace);
+  console.log(await replayPromises(search, result.trace));
+}
+```
+
+Delivery in registration order passes. The reverse order `['new', 'old']` fails. To fix it, remember the latest request ID when starting each request and assign `displayed` only if its ID is still current. Replay the recorded order against the fix and check that both orders pass.
+
+Use trusted callbacks and create fresh state for each attempt. Register a single batch with distinct labels before the first `await`. Await the returned wrappers. The scheduler delays delivery of fulfilled values and rejections. Underlying operations, external I/O, timers and other promises still run independently.
+
+With more than two tasks the search tries seeded permutations after the first two orders. The defaults are seed 114, at most 100 runs, 32 tasks per attempt and 5 seconds for the whole search. `timeout` reports only the labels delivered so far. It cannot cancel external work or interrupt synchronous code. A false return produces `failed`, and exceptions propagate. A passing run covers only the tested orders. Ordinary `vsc check` never runs these callbacks.

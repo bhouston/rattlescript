@@ -34,6 +34,43 @@ A failed check can have a `counterexample`, which maps each name to its value as
 
 The file names on this page are from the [example gallery](https://github.com/bhouston/verifyscript/blob/main/examples/README.md). The `vsc` commands need the [CLI](tutorial.md#1-install).
 
+## Test command sequences
+
+Use `findCommandCounterexample` to test a stateful implementation against a simple model. The example below has a faulty withdrawal. It debits the model and leaves the real account unchanged. Save it as `account.mjs` and run `node account.mjs`.
+
+```js
+import { findCommandCounterexample, replayCommands } from '@verifyscript/core';
+
+const account = {
+  setup: () => ({ model: { balance: 0 }, real: { balance: 0 } }),
+  commands: {
+    deposit: {
+      run(model, real) {
+        model.balance++;
+        real.balance++;
+      },
+    },
+    withdraw: {
+      enabled: (model) => model.balance > 0,
+      run(model, real) {
+        model.balance--;
+        // Missing real.balance--
+      },
+    },
+  },
+  matches: (model, real) => model.balance === real.balance,
+};
+
+console.log(findCommandCounterexample(account));
+console.log(replayCommands(account, ['deposit', 'withdraw']));
+```
+
+The default seed of 114 finds `['deposit', 'withdraw']`. Replay reports `{ status: 'diverged', step: 2 }`. Add `real.balance--` after `model.balance--` and replay the same trace. Both balances now return to zero and the status is `matched`. Replaying only `withdraw` reports `illegal` at step 1 without calling it.
+
+The search tries up to 100 runs of at most 16 commands each, then tries up to 100 deletions to shorten the shortest failure it found. Each attempt starts from `setup()` and checks command preconditions again. Save the returned `trace` for replay. The first mismatch ends that run. Step numbers start at 1. An `undefined` result means no generated run found a mismatch. A bounded test cannot prove that every sequence works.
+
+These helpers execute trusted synchronous callbacks in your process. Create fresh state in `setup`, keep `enabled` and `matches` free of side effects and keep commands deterministic. Exceptions propagate to the caller.
+
 ## Load a project
 
 `verify` and `compile` do not search for a `tsconfig.json`. Use `loadProject` to read one as the CLI does:

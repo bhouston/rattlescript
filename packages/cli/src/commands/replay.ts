@@ -4,7 +4,7 @@ import { leftOut, nullChecks, printReport, projectOf, sourceOptions, verificatio
 
 export const command = defineCommand({
   command: 'replay [files..]',
-  describe: 'Check contracts and execute scalar postcondition counterexamples in Node. Use only on trusted code',
+  describe: 'Check contracts and execute postcondition counterexamples in Node. Use only on trusted code',
   builder: (parser) =>
     sourceOptions(parser, 'Trusted JavaScript or TypeScript files').options({
       json: { type: 'boolean', describe: 'Print verification diagnostics and replay observations as JSON' },
@@ -12,7 +12,7 @@ export const command = defineCommand({
         type: 'number',
         requiresArg: true,
         default: 5000,
-        describe: 'Limit in milliseconds per replay process',
+        describe: 'Limit in milliseconds per diagnostic including shrink attempts',
       },
     } as const),
   async handler(args) {
@@ -28,6 +28,8 @@ export const command = defineCommand({
         const detail =
           'actual' in replay ? '  result = ' + replay.actual : 'reason' in replay ? '  ' + replay.reason : '';
         console.error(`Replay ${d.file}:${d.line}:${d.column}  ${replay.status}${detail}`);
+        if ('shrink' in replay && replay.shrink)
+          console.error(`  Reduced  ${replay.shrink.reduced}  result = ${replay.shrink.actual}`);
       }
   },
 });
