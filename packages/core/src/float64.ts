@@ -37,6 +37,8 @@ export interface FloatTerm {
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
+  /** The exact condition under which rounding this value to binary32 changes it. */
+  binary32Loss?: Bool;
   /** A product of a floating factor and a safe-integer term. */
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
@@ -370,8 +372,21 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       return floating(ctx.If(condition, scaled, a));
     }
   }
+  // Doubling a binary32 value is exact in binary64, even for subnormals.
+  // The only finite values whose doubles do not fit binary32 have exponent
+  // 127. Infinities and NaN are unchanged by rounding.
+  function doubled(value: FP, input: FP): FloatTerm {
+    return {
+      ...floating(value),
+      binary32Loss: input
+        .abs()
+        .ge(2 ** 127)
+        .and(input.isInf().not()),
+    };
+  }
   switch (op) {
     case '+':
+      if (left.binary32 && a.eqIdentity(b)) return doubled(a.add(rounding, b), a);
       // Two nonnegative values cannot produce opposite infinities. This
       // preserves an exact NaN test even if a sum of squares overflows.
       if (left.nonnegativeOrNaN && right.nonnegativeOrNaN)
@@ -400,7 +415,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
           .or(b.isNaN())
           .or(a.isInf().and(a.eq(b))),
       };
-    case '*':
+    case '*': {
       if (a.eqIdentity(b))
         return {
           ...floating(a.mul(rounding, b)),
@@ -410,7 +425,11 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       // Binary64 multiplication is commutative even for signed zero and
       // infinities. SMT has one NaN. Canonicalize operands, never regroup.
-      return floating(a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a));
+      const product = a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a);
+      if (left.binary32 && constant(b) === 2) return doubled(product, a);
+      if (right.binary32 && constant(a) === 2) return doubled(product, b);
+      return floating(product);
+    }
     case '/':
       // Classifying a quotient does not require solving a 53-bit division.
       // Keep the actual rounded quotient for every value-dependent query.
@@ -543,7 +562,10 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // The JS binding has no high-level constructor for these SMT conversions.
 // Parse only fixed templates once per context and substitute typed ASTs.
 // A signed 54-bit vector represents the entire safe integer interval.
-const templates = new WeakMap<Context, Record<'promote' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>>();
+const templates = new WeakMap<
+  Context,
+  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>
+>();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
   if (!result) {
@@ -560,6 +582,7 @@ function conversions(ctx: Context) {
       ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),
       trunc: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTZ value)'),
       round: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RNA value)'),
+      widen: parse('(_ FloatingPoint 8 24)', '((_ to_fp 11 53) RNE value)'),
       fround: parse('(_ FloatingPoint 11 53)', '((_ to_fp 11 53) RNE ((_ to_fp 8 24) RNE value))'),
     };
     templates.set(ctx, result);
@@ -588,6 +611,14 @@ export function timeClip(x: FP): FP {
   const whole = math(ctx, 'trunc', [x])!;
   const zero = ctx.Float.val(0, ctx.Float.sort64());
   return ctx.If(x.abs().le(maxTime), ctx.If(whole.isZero(), zero, whole), ctx.Float.NaN(ctx.Float.sort64()));
+}
+
+/** Every value of a float32 heap cell is a binary32 input widened exactly
+ * to binary64. This avoids solving a symbolic round-trip constraint. */
+export function singleInput(ctx: Context, name: string): FloatTerm {
+  const sort = ctx.Float.sort32();
+  const z = ctx.substitute(conversions(ctx).widen, [ctx.Float.const('value', sort), ctx.Float.const(name, sort)]) as FP;
+  return { ...floating(z), binary32: true };
 }
 
 export function fround(x: FP): FP {
