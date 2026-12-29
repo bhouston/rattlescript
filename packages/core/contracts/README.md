@@ -111,6 +111,12 @@ subset of the [WebGPU limits](https://www.w3.org/TR/webgpu/#limits).
 These checks cover the declared arguments. The caller must still provide the
 right GPU state, pipelines, vertex data, alignment and live resources.
 
+## Functions of Node modules
+
+The Node pack has a contract for [`existsSync`](https://nodejs.org/api/fs.html#fsexistssyncpath), which checked code can import from `node:fs`. The pack
+declares it in `declare module 'verifyscript:fs'`, a module that no code imports, so the types of `node:fs` stay those of
+`@types/node`. See the [Node guide](node/README.md#functions-that-you-import).
+
 ## Node buffers
 
 See the [Node guide](node/README.md) for more examples and supported interfaces.

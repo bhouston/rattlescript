@@ -2343,6 +2343,9 @@ export function lower(
             names.set(declaration, trusted.name);
             files.add(declaration.getSourceFile());
           }
+          // A pack can declare the contract beside the function that the name means.
+          const named = use.symbol?.valueDeclaration;
+          if (named) names.set(named, names.get(declaration)!);
         }
       } catch (e) {
         fail(use.node, (e as Error).message);

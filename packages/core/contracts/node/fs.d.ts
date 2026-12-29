@@ -1,3 +1,12 @@
+// The functions of node:fs that checked code can import. Any other name of the module gives an error at its call.
+declare module 'verifyscript:fs' {
+  // https://nodejs.org/api/fs.html#fsexistssyncpath
+  // Either result is possible for every path. Another process can create or remove the file at any time, so two calls
+  // are unrelated, and a call of statSync after it can still throw.
+  /** @ensures true */
+  export function existsSync(path: string): boolean;
+}
+
 interface Stats {
   // 64-bit identifiers, rounded to the nearest number.
   readonly dev: FiniteNumber;

@@ -6,6 +6,7 @@ import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
   ambientContracts,
+  ambientModule,
   approvals,
   contractFiles,
   type Libraries,
@@ -394,9 +395,10 @@ function rewriteProgram(
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () =>
-          packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
-        );
+        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () => {
+          const pack = packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary)));
+          return pack.statements.some(ambientModule) ? annotateDeclarations(pack, format) : pack;
+        });
       }
       if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
         spelling.set(path, tagWarnings(loaded));
