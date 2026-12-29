@@ -1277,8 +1277,8 @@ class Execution {
   private comparesDateCalls = false;
   private usesDates = false;
   private readonly utcLiterals = new Map<string, number>();
-  /** A bounded set of integer thresholds to try for truncated setter arguments. */
-  private readonly dateBounds = new Set<number>([0]);
+  /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
+  private readonly comparisonBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
@@ -1423,7 +1423,7 @@ class Execution {
       // strict bound stays strict on the side away from zero. These
       // facts hold for any threshold, even from an unrelated guard.
       this.relaxed.push([holds, ctx.Bool.const('#truncated' + n.id())]);
-      const bounds = [...this.dateBounds].flatMap((k) => [
+      const bounds = [...this.comparisonBounds].flatMap((k) => [
         x.z.ge(k).implies(n.ge(k)),
         x.z.le(k).implies(n.le(k)),
         ...(k > 0 ? [x.z.lt(k).implies(n.lt(k))] : k < 0 ? [x.z.gt(k).implies(n.gt(k))] : []),
@@ -5089,6 +5089,20 @@ class Execution {
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.clause(post.expr, scope, exit.path));
         const test = predicate(value, post.expr.loc);
+        if (
+          exit.result.sort === 'float64' &&
+          !this.usesExp &&
+          !this.quantifierDepth &&
+          fn.requires.length &&
+          !post.refinement
+        ) {
+          const z = exit.result.z;
+          const facts = fp.rangeFacts(z, this.comparisonBounds);
+          if (facts.length) {
+            this.relaxed.push([z, this.ctx.Float.const('#range' + z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...facts);
+          }
+        }
         const forgotten =
           this.loopFields.size &&
           !fn.params.some((p) => p.name === 'this') &&
@@ -5241,9 +5255,9 @@ class Execution {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);
       }
-      if (e.kind === 'binary' && this.dateBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
+      if (e.kind === 'binary' && this.comparisonBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
         const k = integerLiteral(e.left) ?? integerLiteral(e.right);
-        if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);
+        if (k !== undefined && Math.abs(k) <= maxArgument.other) this.comparisonBounds.add(k);
       }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && (e.of === 'own' || e.of === 'get')) this.wholeTimes = true;
