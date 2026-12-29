@@ -57,7 +57,7 @@
     "@clidoc/yargs": "^1.1.3",
     "@verifyscript/core": "workspace:*",
     "yargs": "^18.0.0",
-    "yargs-file-commands": "^2.1.1"
+    "yargs-file-commands": "^2.1.2"
   },
   "devDependencies": {
     "@types/yargs": "^17.0.33"
