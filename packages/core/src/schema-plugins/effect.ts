@@ -1,9 +1,11 @@
-import { validSchemaLength } from './verified-es.js';
+import type { SchemaProvider } from '../schema-providers.js';
+import { validSchemaLength } from '../verified-es.js';
 import ts from 'typescript';
-import { schemaConst } from './schema-calls.js';
-import { resolveSymbol } from './module-scope.js';
-import { fail } from './unsupported.js';
+import { schemaConst } from '../schema-calls.js';
+import { resolveSymbol } from '../module-scope.js';
+import { fail } from '../unsupported.js';
 import {
+  short,
   compare,
   conditionForm,
   conditionOf,
@@ -20,7 +22,7 @@ import {
   type Read,
   type Schema,
   type Test,
-} from './schema-parts.js';
+} from '../schema-parts.js';
 
 // The source of an Effect schema, read as the same `Schema` as one of Zod. A rule becomes a fact only if each compared
 // version of Effect 3 enforces it:
@@ -52,7 +54,7 @@ function exported(node: ts.Node, checker: ts.TypeChecker): string | undefined {
 }
 
 /** What is read of the schema module. */
-export const effectParts =
+const effectParts =
   'Struct, Array, NonEmptyArray, Union, NullOr, Literal, optional, String, Number, Int, Positive and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems, maxItems and filter';
 const unread = (name: string) => `Schema.${name} is unsupported in a schema. Only ${effectParts} are read`;
 
@@ -167,12 +169,12 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
 const kinds = { Number: 'float64', String: 'string', Boolean: 'boolean' } as const;
 
 /** The schema that an expression makes with the package effect. Undefined for an expression of something else. */
-export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: Read): Schema | undefined {
+function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: Read): Schema | undefined {
   const call = ts.isCallExpression(node) ? node : undefined;
   const at = call ? call.expression : node;
   const symbol = effectSymbol(at, checker);
   if (!symbol) return;
-  packageOf(symbol, at);
+  packageOf(symbol, at, effect);
   const name = exported(at, checker);
   const given = call?.arguments ?? [];
   if (call && (call.typeArguments || call.questionDotToken || given.some(ts.isSpreadElement)))
@@ -244,7 +246,7 @@ const decoder = 'decodeUnknownSync';
 const decoders = /^(?:decode|validate|encode|is$|asserts$)/;
 
 /** The call in `Schema.decodeUnknownSync(Order)(input)`, with the expression for the schema. */
-export function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
+function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
   if (!ts.isCallExpression(node)) return;
   const alias = ts.isIdentifier(node.expression) && schemaConst(node.expression, checker);
   // Follow only a local, immutable binding to the package factory itself.
@@ -263,9 +265,9 @@ export function decodeCall(node: ts.Node, checker: ts.TypeChecker) {
  * The function if a name is a part of `Schema.decodeUnknownSync`, or the schema that it gets. A use of another function
  * for the values of a schema has a message.
  */
-export function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
+function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
   if (ts.isCallExpression(id.parent) && id.parent.expression === id && decodeCall(id.parent, checker))
-    return { from: 'effect', method: decoder, callee: true };
+    return { method: decoder, callee: true };
   let at: ts.Node = id;
   while (ts.isPropertyAccessExpression(at.parent) && at.parent.name === at) at = at.parent;
   // `Schema` in `Schema.decodeUnknownSync`
@@ -279,5 +281,33 @@ export function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
     fail(made, `Schema.${name} is unsupported. Only Schema.${decoder}(S)(value) gives the facts of a schema`);
   if (!ts.isCallExpression(made.parent) || made.parent.expression !== made)
     fail(made, `Call the decoder where it is made, as in Schema.${decoder}(S)(value)`);
-  return { from: 'effect', method: name, callee: at === made.expression };
+  return { method: name, callee: at === made.expression };
 }
+
+export const effect: SchemaProvider = {
+  name: 'effect',
+  title: 'Effect',
+  versions: { 3: { from: 10, to: [22, 6] } },
+  typeNames: ['Type'],
+  queryMember: 'Type',
+  supported: effectParts,
+  read: readEffect,
+  use: decodesWith,
+  output: { member: 'Type', call: false },
+  parse(node, checker, awaited) {
+    if (!awaited) return decodeCall(node, checker);
+  },
+  label: (name, method) => 'Schema.' + method + '(' + name + ')',
+  refuse(symbol, at) {
+    const declarations = symbol?.declarations ?? [];
+    if (declarations.some((d) => /[\\/]node_modules[\\/]@effect[\\/]schema[\\/]/.test(d.getSourceFile().fileName)))
+      fail(at, 'The package @effect/schema is unsupported. Use Schema of the package effect, 3.10 or later');
+    if (declarations.some((d) => /[\\/]node_modules[\\/]effect[\\/]/.test(d.getSourceFile().fileName)))
+      fail(
+        at,
+        `${short(at)} of the package effect is unsupported as a type. Use typeof S.Type or Schema.Schema.Type<typeof S>, where S is a schema in a top-level const`,
+      );
+  },
+  // Referenced by unrelated declarations even in projects without DOM types.
+  missingPlatformNames: ['URL', 'AbortSignal', 'ReadableStream', 'QueuingStrategy'],
+};

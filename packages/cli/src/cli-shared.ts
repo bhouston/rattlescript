@@ -38,6 +38,11 @@ export function sourceOptions(parser: Argv, describe: string) {
       conflicts: ['mixed', 'float64'],
       describe: 'Use legacy safe-integer semantics for unannotated functions',
     },
+    'schema-plugins': {
+      type: 'string',
+      requiresArg: true,
+      describe: 'Enable comma-separated schema plugins (zod,effect by default) or none',
+    },
     'approved-contracts': {
       type: 'string',
       requiresArg: true,
@@ -86,6 +91,12 @@ export function verificationOptions(args: SourceArguments) {
     requirePostconditions: args.requirePostconditions,
     onSummary: (summary) => summaries.push(summary),
     numericMode: args.safeInteger ? 'safe-integer' : args.mixed ? 'mixed' : args.float64 ? 'float64' : undefined,
+    schemaPlugins:
+      args.schemaPlugins === undefined
+        ? undefined
+        : args.schemaPlugins === 'none'
+          ? []
+          : (packs(args.schemaPlugins) as Options['schemaPlugins']),
     approvedContracts:
       args.approvedContracts === undefined
         ? undefined

@@ -464,10 +464,6 @@ function usesOverload(
   });
 }
 
-const zodFile = /[\\/]node_modules[\\/]zod[\\/]/;
-const effectFile = /[\\/]node_modules[\\/]effect[\\/]/;
-const platformName = /^Cannot find name '(?:URL|AbortSignal|ReadableStream|QueuingStrategy)'/;
-
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
 export const contractErrors = [1183, 2394, 2463, 2667, 18048];
 
@@ -841,6 +837,7 @@ export function untrustedStatements(
   inputs: readonly string[],
   overloads: ReadonlySet<ts.Declaration>,
   classes: ReadonlyMap<ts.Node, Diagnostic>,
+  schemaDeclarationException: (checker: ts.TypeChecker, source: ts.SourceFile, error: ts.Diagnostic) => boolean,
   indexed?: ts.TypeChecker,
 ): { untrusted: Untrusted; errorsBehind: ErrorsBehind } {
   const checker = program.getTypeChecker();
@@ -980,12 +977,7 @@ export function untrustedStatements(
       // Only a contract stands in a body here. `libraryImports` reports its errors.
       const inBody = (node: ts.Node): boolean => around(node) && (ts.isBlock(node) || !!ts.forEachChild(node, inBody));
       if (inBody(statement)) continue;
-      // Zod marks the variance of its schema types more strictly than TypeScript finds it. The annotation only decides
-      // which schema is assignable to which. `agrees` in zod-schemas.ts compares the type of each value that is read.
-      if (code === 2636 && external && zodFile.test(source.fileName)) continue;
-      // Effect names these for types beside its schemas, also where no library declares them. `agrees` applies here too.
-      const message = ts.flattenDiagnosticMessageText(error.messageText, ' ');
-      if (external && effectFile.test(source.fileName) && platformName.test(message)) continue;
+      if (external && schemaDeclarationException(checker, source, error)) continue;
       // No type is missing here. The declarations of packages and of the platform are trusted, also if they differ, as `@webgpu/types` and the
       // DOM library do. One of the project can be the wrong one.
       if (

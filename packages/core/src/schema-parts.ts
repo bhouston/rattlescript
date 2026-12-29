@@ -2,7 +2,7 @@ import ts from 'typescript';
 import type { Expr, Location, Scalar } from './ir.js';
 import { fail, Unsupported } from './unsupported.js';
 
-// What the readers of Zod and Effect schemas share: the schema that they give, its facts, and the installed package.
+// What schema readers share: the schema that they give, its facts, and the installed package.
 
 export type Test = (value: Expr) => Expr;
 /** One kind of values that a scalar schema gives, with what is known of them. */
@@ -16,7 +16,7 @@ export interface Schema {
   node: ts.Node;
   /** Which of null and undefined it gives beside its other values. */
   nil: { null: boolean; undefined: boolean };
-  /** A schema such as `z.number().int()`, to which a method such as `.min` can still add a rule. */
+  /** Whether another method can still add a rule to the schema. */
   open?: true;
   scalars?: Alternative[];
   /** The fields of an object, or why one cannot be read. */
@@ -35,26 +35,22 @@ export interface Size {
 }
 export const none = { null: false, undefined: false };
 
-const inPackage = /^(.*[\\/]node_modules[\\/](zod|effect)[\\/])/;
+const inPackage = /^(.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/])/;
+export const packageName = (file: string) => inPackage.exec(file)?.[2]?.replace('\\', '/');
 /** The package of schemas that declares a symbol. */
 export function schemaPackage(symbol: ts.Symbol | undefined): string | undefined {
-  const names = new Set(symbol?.declarations?.map((d) => inPackage.exec(d.getSourceFile().fileName)?.[2]));
+  const names = new Set(symbol?.declarations?.map((d) => packageName(d.getSourceFile().fileName)));
   return names.size === 1 ? [...names][0] : undefined;
 }
 interface Range {
   from: number;
   to: readonly [minor: number, patch: number];
 }
-/**
- * For each major version, the first minor version whose values all meet the facts, and the newest version that
- * scripts/compare-zod.ts or scripts/compare-effect.ts has compared. Zod 3.9 and earlier accept an array with a hole, and
- * Zod 3.10.0 gives values that a rule before `.refine` rejects. Effect has schemas since 3.10, and Effect 4 has others.
- */
-export const compared: { [name: string]: { [major: string]: Range } } = {
-  zod: { 3: { from: 11, to: [25, 76] }, 4: { from: 0, to: [6, 7] } },
-  effect: { 3: { from: 10, to: [22, 6] } },
-};
-const titles: { [name: string]: string } = { zod: 'Zod', effect: 'Effect' };
+export interface SchemaPackage {
+  name: string;
+  title: string;
+  versions: Record<string, Range>;
+}
 
 /** The file of the package that declares a symbol, and what its package.json says. */
 export function installed(symbol: ts.Symbol): { file: string; name?: unknown; version?: unknown } {
@@ -70,20 +66,20 @@ export function installed(symbol: ts.Symbol): { file: string; name?: unknown; ve
   }
 }
 
-/** The installed package, as in `zod@4.1.0`. Only the versions whose rules were compared are read. */
-export function packageOf(symbol: ts.Symbol, at: ts.Node): string {
+/** The installed package, including its version. Only the versions whose rules were compared are read. */
+export function packageOf(symbol: ts.Symbol, at: ts.Node, provider: SchemaPackage): string {
   const own = schemaPackage(symbol)!;
   const { name, version } = installed(symbol);
-  // Another package can be installed under the name zod, as with `"zod": "npm:other@3.0.0"`.
-  if (name !== own || typeof version !== 'string')
+  // Another package can be installed under the same name via an npm alias.
+  if (provider.name !== own || name !== own || typeof version !== 'string')
     return fail(at, `Expected the package ${own}. The installed package is ${String(name)}@${String(version)}`);
   const [, major, minor, patch] = /^(\d+)\.(\d+)\.(\d+)$/.exec(version) ?? [];
-  const range = compared[own]![major!];
+  const range = provider.versions[major!];
   if (!range || Number(minor) < range.from || Number(minor) > range.to[0]) {
-    const versions = Object.entries(compared[own]!).map(([of, { from, to }]) => `${of}.${from} to ${of}.${to[0]}`);
+    const versions = Object.entries(provider.versions).map(([of, { from, to }]) => `${of}.${from} to ${of}.${to[0]}`);
     return fail(
       at,
-      `The rules of ${own}@${version} are untested. Only schemas of ${titles[own]} ${versions.join(' and ')} are read`,
+      `The rules of ${own}@${version} are untested. Only schemas of ${provider.title} ${versions.join(' and ')} are read`,
     );
   }
   const newer = Number(minor) === range.to[0] && Number(patch) > range.to[1];
@@ -212,3 +208,9 @@ export function attempt<T>(read: () => T): T | Unsupported {
 
 const truth = (node: ts.Expression) =>
   node.kind === ts.SyntaxKind.TrueKeyword ? true : node.kind === ts.SyntaxKind.FalseKeyword ? false : undefined;
+
+/** Whether a schema gives a Date. */
+export const holdsDate = ({ scalars, element, fields }: Schema): boolean =>
+  !!scalars?.some(({ kind }) => kind === 'Date') ||
+  (!!element && holdsDate(element)) ||
+  [...(fields?.values() ?? [])].some((field) => !(field instanceof Unsupported) && holdsDate(field));

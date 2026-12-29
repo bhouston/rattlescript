@@ -4,13 +4,13 @@
 //   pnpm exec tsx scripts/compare-zod.ts 4.6.8 4.7  versions that start with one of these
 //
 // It downloads each version from npm, also compares entry points such as `zod/v4`, and exits with 1 if a
-// version gives a value against a fact. The minor versions in packages/core/src/schema-parts.ts are those without one.
+// version gives a value against a fact. The minor versions in packages/core/src/schema-plugins/zod.ts are those without one.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { losesRules, sharesDefaults } from '../packages/core/src/zod-schemas.js';
+import { losesRules, sharesDefaults } from '../packages/core/src/schema-plugins/zod.js';
 import { differences, forms, outputs, rules, waitingDifferences, type Library } from '../tests/zod-rules.js';
 
 const wanted = process.argv.slice(2);
