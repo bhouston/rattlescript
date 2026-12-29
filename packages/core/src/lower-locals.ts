@@ -272,12 +272,12 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
   const logical =
     ts.isBinaryExpression(update) &&
     ts.isIdentifier(update.left) &&
-    lowering.unset.has(lowering.irName(update.left)) &&
     [
       ts.SyntaxKind.QuestionQuestionEqualsToken,
       ts.SyntaxKind.BarBarEqualsToken,
       ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-    ].includes(update.operatorToken.kind);
+    ].includes(update.operatorToken.kind) &&
+    lowering.unset.has(lowering.nameOf(update.left));
   const assignment =
     ts.isBinaryExpression(update) &&
     (logical || update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
