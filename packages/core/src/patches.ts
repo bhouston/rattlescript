@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, isAccess, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -425,6 +425,154 @@ export function mayDerive(
   // A class that derives from itself is an error, which TypeScript reports.
   if (!classes || above.includes(cls)) return true;
   return classes.some((c) => c !== 'other' && (c === from || mayDerive(c, from, checker, [...above, cls])));
+}
+
+const isStaticMember = (member: ts.ClassElement) =>
+  ts.isClassStaticBlockDeclaration(member) || !!(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static);
+
+/** Whether code uses `this` other than as `this.member` or `new this()`, so that any code can get the object. */
+const passesThis = (node: ts.Node): boolean =>
+  ((node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) &&
+    !ts.isPropertyAccessExpression(node.parent) &&
+    !ts.isNewExpression(node.parent)) ||
+  !!ts.forEachChild(node, (child) => passesThis(child) || undefined);
+
+/** Whether a use of the name of a class gives the class to no other code, and to no other name. */
+function keepsClass(name: ts.Expression): boolean {
+  const { parent } = name;
+  if (ts.isPropertyAccessExpression(parent)) return parent.expression === name || keepsClass(parent);
+  return (
+    (ts.isClassDeclaration(parent) &&
+      !(ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Default) &&
+      parent.name === name) ||
+    (ts.isNewExpression(parent) && parent.expression === name) ||
+    ts.isExpressionWithTypeArguments(parent) ||
+    (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) ||
+    ((ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) && !parent.propertyName)
+  );
+}
+
+/**
+ * Every value that the program gives a static field, or undefined if the code does not show them all. Every store under
+ * the name of the field counts, on any object. Code that gets the class as a value could store under a calculated key.
+ */
+function staticValues(field: ts.PropertyDeclaration, files: readonly ts.SourceFile[], checker: ts.TypeChecker) {
+  const key = memberKey(field.name);
+  const owner = field.parent;
+  if (key === undefined || !ts.isClassDeclaration(owner) || !owner.name) return;
+  const { text } = owner.name;
+  const chain: ts.ClassLikeDeclaration[] = [owner];
+  for (const cls of chain) {
+    const hides = (member: ts.ClassElement) => {
+      const name = member.name && memberKey(member.name);
+      const other = ts.isAccessor(member) || decorated(member);
+      return (member.name && (name === undefined || (name === key && other))) || passesThis(member);
+    };
+    if (cls.members.some((member) => isStaticMember(member) && hides(member))) return;
+    const base = baseOf(cls);
+    const classes = base ? classesIn(base.expression, checker) : [];
+    if (!classes) return;
+    for (const c of classes) if (c !== 'other' && !chain.includes(c)) chain.push(c);
+  }
+  const values: ts.Expression[] = [];
+  /** Whether a part of a file leaves every value of the field known. */
+  const known = (node: ts.Node): boolean => {
+    if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return true;
+    if (ts.isIdentifier(node) && node.text === text && !keepsClass(node)) return false;
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+      if (node.argumentExpression.text === text) return false;
+    if (ts.isPropertyDeclaration(node) && isStaticMember(node) && node.initializer)
+      if (memberKey(node.name) === key) values.push(node.initializer);
+    return !ts.forEachChild(node, (child) => !known(child) || undefined);
+  };
+  /** Whether a store is a statement such as `Texture.EMPTY = value`. */
+  const plain = ({ parent: access }: ts.Expression) => {
+    const store = access.parent;
+    if (!isAccess(access) || !ts.isBinaryExpression(store) || !ts.isExpressionStatement(store.parent)) return false;
+    if (store.left !== access || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    values.push(store.right);
+    return true;
+  };
+  try {
+    return files.every((file) => known(file) && (foreignWrites(file).foreign.get(key) ?? []).every(plain))
+      ? values
+      : undefined;
+  } catch {
+    // The file replaces a built-in or runs a text, which can do anything.
+    return;
+  }
+}
+
+/** Whether the code of a class is not there, as in `declare class Counter`. */
+const declared = (cls: ts.ClassLikeDeclaration) =>
+  cls.getSourceFile().isDeclarationFile ||
+  !!ts.findAncestor(cls, (at) => ts.canHaveModifiers(at) && !!at.modifiers?.some(isDeclare));
+const isDeclare = ({ kind }: ts.ModifierLike) => kind === ts.SyntaxKind.DeclareKeyword;
+
+/**
+ * Whether no base class of a package gets a value, which it could return in place of a new object. The code shows every
+ * other base class.
+ */
+function makesItsObjects(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
+  if (declared(cls)) return false;
+  const base = baseOf(cls)?.expression;
+  if (!base) return true;
+  const withoutArguments = (node: ts.Node): boolean =>
+    !(ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword && node.arguments.length) &&
+    !ts.forEachChild(node, (child) => !withoutArguments(child) || undefined);
+  const own = constructorOf(cls);
+  return !!classesIn(base, checker)?.every((c) =>
+    c === 'other' || declared(c)
+      ? !!own && !ts.isCallExpression(unwrap(base)) && withoutArguments(own)
+      : makesItsObjects(c, checker),
+  );
+}
+
+/**
+ * Finds the objects that `new` of a class makes, if that class is unrelated to a given one: `this` in its constructor, a
+ * constant and a static field. The type of an object shows nothing, because a cast, a type predicate, `any` or the shape
+ * of an object can give it the type of another class.
+ */
+export function unrelatedObjects(files: readonly ts.SourceFile[], checker: ts.TypeChecker) {
+  const fields = new Map<ts.PropertyDeclaration, ts.Expression[] | undefined>();
+  const valuesOf = (field: ts.PropertyDeclaration) => {
+    if (!fields.has(field)) fields.set(field, staticValues(field, files, checker));
+    return fields.get(field);
+  };
+  // The search for a base class also refuses one whose constructor returns a value.
+  const unrelated = (made: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) =>
+    made !== cls &&
+    !replaced(made) &&
+    !mayDerive(made, cls, checker) &&
+    !mayDerive(cls, made, checker) &&
+    makesItsObjects(made, checker);
+  return (object: ts.Expression, cls: ts.ClassDeclaration): boolean => {
+    const node = unwrap(object);
+    if (node.kind === ts.SyntaxKind.ThisKeyword) {
+      const scope = ts.findAncestor(
+        node,
+        (at) => ts.isClassElement(at) || (ts.isFunctionLike(at) && !ts.isArrowFunction(at)),
+      );
+      return !!scope && ts.isConstructorDeclaration(scope) && unrelated(scope.parent, cls);
+    }
+    if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return false;
+    const d = resolveSymbol(node, checker)?.valueDeclaration;
+    let values: readonly ts.Expression[] | undefined;
+    if (ts.isIdentifier(node)) {
+      if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer)
+        values = ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const ? [d.initializer] : undefined;
+    } else if (d && ts.isPropertyDeclaration(d) && isStaticMember(d)) {
+      // The type of another object can be the one of the class.
+      const holders = classesIn(node.expression, checker);
+      if (holders?.length === 1 && holders[0] === d.parent) values = valuesOf(d);
+    }
+    if (!values?.length) return false;
+    return values.every((value) => {
+      const made = unwrap(value);
+      const classes = ts.isNewExpression(made) ? classesIn(made.expression, checker) : undefined;
+      return !!classes?.every((c) => c !== 'other' && unrelated(c, cls));
+    });
+  };
 }
 
 /** Whether every object of a class is one of another class, which the values of the base classes show. */

@@ -1406,7 +1406,12 @@ export class Methods {
   // What replaces the member `key` of a class, which is given with its base classes.
   private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
     for (const { file, ...writes } of this.writers(chain)) {
-      if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
+      if (
+        writes[kind].has(key) &&
+        (chain.some((c) => c.getSourceFile() === file) ||
+          (this.checked?.mayWrite?.(file, chain[0]!, key, kind === 'properties' ? 'foreign' : kind) ?? true))
+      )
+        return `${shortName(file)} writes a property ${key}`;
       const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
       if (changed?.key) return `${shortName(file)} writes a property ${key}`;
       if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;

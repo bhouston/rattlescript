@@ -6,6 +6,7 @@ import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
   ambientContracts,
+  ambientModule,
   approvals,
   contractFiles,
   type Libraries,
@@ -63,6 +64,13 @@ export interface ClassInputs {
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
+  mayWrite: (
+    file: ts.SourceFile,
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: 'foreign' | 'accessors' | 'redefined',
+  ) => boolean;
   /** The classes in other files that override a member of a class. */
   overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, as the names in the program say. */
@@ -363,6 +371,7 @@ function rewriteProgram(
     classes?.overridden,
     classes?.mayDerive,
     classes?.indirectStores,
+    classes?.mayWrite,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -399,9 +408,10 @@ function rewriteProgram(
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () =>
-          packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
-        );
+        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () => {
+          const pack = packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary)));
+          return pack.statements.some(ambientModule) ? annotateDeclarations(pack, format) : pack;
+        });
       }
       if (loaded && !classes && !loaded.isDeclarationFile && implementationFile(path) && inputs.files.includes(path))
         spelling.set(path, tagWarnings(loaded));

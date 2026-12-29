@@ -112,6 +112,12 @@ export const ambientModule = (node: ts.Node): node is ts.ModuleDeclaration & { b
   ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
 
 /**
+ * The module of a pack with the contracts for a module of @types/node, which declares it as `fs` or as `node:fs`. The
+ * name is another one, so that a pack never changes the types of a program.
+ */
+export const platformModule = (name: string) => 'verifyscript:' + name.replace(/^node:/, '');
+
+/**
  * A block with contracts that neither `ambientContracts` nor an import can read: `declare global`, a module
  * augmentation, or anything but a function in an ambient module.
  */
@@ -307,6 +313,11 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         unbound.add(scanner.getTokenStart() + match.index);
     }
     for (const node of source.statements) {
+      // An import reads the functions of a module. See `platformModule`.
+      if (ambientModule(node)) {
+        for (const at of unbound) if (node.pos <= at && at < node.end) unbound.delete(at);
+        continue;
+      }
       if (
         !ts.isInterfaceDeclaration(node) ||
         node.typeParameters ||

@@ -2188,7 +2188,7 @@ export function lower(
   elsewhere: ReadonlySet<ts.SourceFile> = new Set(),
   // The bodies with `@trusted` in those of them that this run checks.
   trustedElsewhere: readonly ts.Node[] = [],
-  // Whether an expression in those files can have an object of a class as its value.
+  // Whether an expression in any file can have an object of a class as its value.
   mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean = () => true,
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
@@ -2418,6 +2418,9 @@ export function lower(
             names.set(declaration, trusted.name);
             files.add(declaration.getSourceFile());
           }
+          // A pack can declare the contract beside the function that the name means.
+          const named = use.symbol?.valueDeclaration;
+          if (named) names.set(named, names.get(declaration)!);
         }
       } catch (e) {
         fail(use.node, (e as Error).message);
@@ -3337,8 +3340,8 @@ export function lower(
       )
     );
   };
-  // Whether what a file writes can replace a member of a class, or of one derived from it. In a file that no import
-  // leads to, that takes an object which can be one of the class.
+  // Whether what a file writes can replace a member of a class, or of one derived from it. That takes an object which can
+  // be one of the class.
   const replaces = (
     file: ts.SourceFile,
     writes: ModuleWrites,
@@ -3346,7 +3349,7 @@ export function lower(
     key: string,
     kind: 'foreign' | 'redefined' | 'accessors',
   ) =>
-    (writes[kind].has(key) && (!elsewhere.has(file) || writes[kind].get(key)!.some((object) => mayBe(object, cls)))) ||
+    writes[kind].get(key)?.some((object) => mayBe(object, cls)) ||
     writes.classes.some((change) => {
       if (!changes(change, key, kind)) return false;
       if (change.source && elsewhere.has(file) && !mayGive(change.source, key)) return false;
