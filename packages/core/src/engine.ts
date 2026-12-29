@@ -110,6 +110,7 @@ import {
   isMixed,
   isNullable,
   nullable,
+  numberFormats,
   sortParts,
   sourceNames,
   withIndexes,
@@ -148,7 +149,14 @@ import {
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
-import { exactReplacement, joinedText, splitParts, stringOperation, type StringTerm } from './strings.js';
+import {
+  constant as constantText,
+  exactReplacement,
+  joinedText,
+  splitParts,
+  stringOperation,
+  type StringTerm,
+} from './strings.js';
 import {
   dayOf,
   madeFrom,
@@ -1946,9 +1954,32 @@ class Execution {
     return !!this.executing && e.kind === 'var' && !!this.converting.get(this.executing.name)?.has(e.name);
   }
 
+  /** The text of a number that is not finite, or `text` for any other. */
+  private special(x: FP, text: Seq): Seq {
+    const { ctx } = this;
+    const infinite = ctx.If(x.isNegative(), ctx.String.val('-Infinity'), ctx.String.val('Infinity'));
+    return ctx.If(x.isNaN(), ctx.String.val('NaN'), ctx.If(x.isInf(), infinite, text)) as Seq;
+  }
+
+  /** The text of `Number(s)`. A constant has the text that the host gives it, and any other finite number some text. */
+  private parsedText(x: FP): StringTerm {
+    const { ctx } = this;
+    const value = fp.constant(x);
+    if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
+    this.fresh++;
+    const any = ctx.Function.declare('#text', x.sort, ctx.String.sort()).call(x) as Seq;
+    const zero = ctx.String.val('0');
+    return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
+  }
+
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
   private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
-    const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
+    const operand = this.anyExpr(e.operand, env, path);
+    const text = e.text && operand.sort === 'string' ? constantText(operand.z) : undefined;
+    // An engine can round a number with more than 20 significant digits in two ways.
+    if (text !== undefined && text.replace(/\D/g, '').length <= 20)
+      return { ...fp.floating(this.ctx.Float.val(Number(text), this.ctx.Float.sort64())), parsed: true };
+    const value = this.untyped(operand, e.loc);
     const refuse = (message: string, ...names: string[]) =>
       this.queries.push({ loc: e.loc, message, formula: path.and(hasTag(value, ...names)) });
     const code = `${named(e.operand)} can be an object, whose own code runs in this conversion and can change what the check relies on. ${testFirst}`;
@@ -1963,7 +1994,7 @@ class Execution {
     else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
-    return result;
+    return result.sort === 'float64' && e.text ? { ...result, parsed: true } : result;
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -3820,14 +3851,25 @@ class Execution {
         return { sort: 'number', z, negativeZero };
       }
       case 'string': {
-        if (e.method === 'toFixed') {
+        const format = numberFormats.find((method) => method === e.method);
+        if (format) {
           const x = evaluate(e.args[0]!);
-          const digits = evaluate(e.args[1]!);
-          if ((x.sort !== 'number' && x.sort !== 'float64') || (digits.sort !== 'number' && digits.sort !== 'float64'))
-            throw new Unsupported(loc, 'Expected numbers in toFixed');
-          // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
-          const invalid = digits.z.le(-1).or(digits.z.ge(101));
-          this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
+          const digits = e.args[1] && evaluate(e.args[1]);
+          if (
+            (x.sort !== 'number' && x.sort !== 'float64') ||
+            (digits && digits.sort !== 'number' && digits.sort !== 'float64')
+          )
+            throw new Unsupported(loc, `Expected numbers in ${format}`);
+          if (digits) {
+            // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
+            const invalid =
+              format === 'toPrecision'
+                ? digits.z.ge(1).and(digits.z.lt(101)).not()
+                : digits.z.le(-1).or(digits.z.ge(101));
+            // Only toFixed looks at the digits before it returns the text of NaN or an infinity.
+            const reached = format === 'toFixed' || x.sort !== 'float64' ? path : path.and(fp.classify('isFinite', x));
+            this.queries.push({ loc, message: `${format} precision out of range`, formula: reached.and(invalid) });
+          }
           // Use the host's binary64 formatting, including ties, signed zero and nonfinite values.
           // Keep the range obligation above even when both arguments are constants.
           const literal = (expr: Expr): number | undefined => {
@@ -3844,21 +3886,33 @@ class Execution {
                 ? Number(term.z.value())
                 : undefined;
           const value = literal(e.args[0]!) ?? known(x);
-          const precision = literal(e.args[1]!) ?? known(digits);
-          if (
-            value !== undefined &&
-            precision !== undefined &&
-            (Number.isNaN(precision) || (precision > -1 && precision < 101))
-          )
-            return { sort: 'string', z: stringLiteral(this.ctx, value.toFixed(precision)) };
+          const precision = digits && (literal(e.args[1]!) ?? known(digits));
+          if (value !== undefined && (!digits || precision !== undefined))
+            try {
+              return { sort: 'string', z: stringLiteral(this.ctx, value[format](precision)) };
+            } catch {
+              // A RangeError. The query above fails too.
+            }
           // Keep equal symbolic calls consistent, but leave the actual digits unspecified.
           const { ctx } = this;
-          const z = ctx.Function.declare('#toFixed', x.z.sort, digits.z.sort, ctx.String.sort()).call(
-            x.z,
-            digits.z,
+          const given = digits ? [x.z, digits.z] : [x.z];
+          const z = ctx.Function.declare('#' + format, ...given.map((arg) => arg.sort), ctx.String.sort()).call(
+            ...given,
           ) as Seq;
           this.fresh++;
-          return { sort: 'string', z: ctx.If(z.length().gt(0), z, ctx.String.val('0')) };
+          const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
+          return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
+        }
+        const [number] = e.args;
+        if (e.method === 'String' && number?.kind === 'convert' && number.target === 'number') {
+          const { operand } = number;
+          const source =
+            operand.kind === 'var'
+              ? env.get(operand.name)
+              : operand.kind === 'coerce' && operand.text
+                ? this.coerce(operand, env, path)
+                : undefined;
+          if (source?.sort === 'float64' && source.parsed) return this.parsedText(source.z);
         }
         // The frontend fixes each argument to a string or a safe integer.
         const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });

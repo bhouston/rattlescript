@@ -93,7 +93,7 @@ A negative base has no guarantee, because a fractional exponent gives NaN. A zer
 
 ### Numbers from text
 
-`parseFloat(s)`, `parseInt(s)`, `parseInt(s, radix)`, their forms on `Number`, and `Number(s)` take a string in executable code, in float64 and mixed mode. The result can be any number: `NaN` for `''` or `'px'`, an infinity for `'Infinity'`, a negative zero for `'-0'`, and a value past the safe integers for long digits. Two calls with the same text give unrelated values in a proof. Test the result before use:
+`parseFloat(s)`, `parseInt(s)`, `parseInt(s, radix)`, their forms on `Number`, and `Number(s)` take a string in executable code, in float64 and mixed mode. The result can be any number: `NaN` for `''` or `'px'`, an infinity for `'Infinity'`, a negative zero for `'-0'`, and a value past the safe integers for long digits. `Number(s)` of a constant with at most 20 digits is exact. Otherwise two calls with the same text give unrelated values in a proof. Test the result before use:
 
 ```ts
 /** @ensures result >= 0 */

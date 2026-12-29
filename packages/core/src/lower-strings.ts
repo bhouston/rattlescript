@@ -4,6 +4,7 @@ import ts from 'typescript';
 import {
   isArray,
   nullable,
+  numberFormats,
   sortParts,
   type ArraySort,
   type Expr,
@@ -391,11 +392,13 @@ function stringType(type: ts.Type): boolean {
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
 }
 
+const formatOf = ({ name }: ts.PropertyAccessExpression) => numberFormats.find((method) => method === name.text);
+
 // Allow only methods declared exclusively in the standard library.
 export function builtInText({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(callee)) return false;
   if (
-    callee.name.text !== 'toFixed' &&
+    !formatOf(callee) &&
     (callee.name.text !== 'toString' || args.length) &&
     !(Object.hasOwn(stringMethods, callee.name.text) && stringType(checker.getTypeAtLocation(callee.expression)))
   )
@@ -567,28 +570,24 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
     return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
   }
-  if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toFixed' && builtInText(call, checker)) {
+  const format = call && ts.isPropertyAccessExpression(access) ? formatOf(access) : undefined;
+  if (call && format && builtInText(call, checker)) {
     if (
       ts.isOptionalChain(call) ||
       call.typeArguments ||
       call.arguments.length > 1 ||
       call.arguments.some(ts.isSpreadElement)
     )
-      fail(node, 'Expected number.toFixed() or number.toFixed(digits)');
+      fail(node, `Expected number.${format}() or number.${format}(digits)`);
     const receiver = lowering.expression(access.expression, scope, mode);
     const precision = call.arguments.at(0);
     const digits = precision && lowering.expression(precision, scope, mode);
     if (!numeric(receiver.sort) || (digits && !numeric(digits.sort)))
-      fail(node, 'toFixed requires a numeric receiver and numeric precision');
-    return {
-      sort: 'string',
-      expr: {
-        loc,
-        kind: 'string',
-        method: 'toFixed',
-        args: [receiver.expr, digits?.expr ?? { kind: 'literal', loc, value: 0 }],
-      },
-    };
+      fail(node, `${format} requires a numeric receiver and numeric precision`);
+    // Without an argument, toFixed uses 0 digits, and the others use as many as the number needs.
+    const none: Expr[] = format === 'toFixed' ? [{ kind: 'literal', loc, value: 0 }] : [];
+    const args = [receiver.expr, ...(digits ? [digits.expr] : none)];
+    return { sort: 'string', expr: { loc, kind: 'string', method: format, args } };
   }
   if (call && ts.isPropertyAccessExpression(access) && access.name.text === 'toString') {
     if (ts.isOptionalChain(call))

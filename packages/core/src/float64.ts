@@ -55,6 +55,8 @@ export interface FloatTerm {
   floor?: Whole;
   /** The value is `dividend % divisor`. `rest` is the size of the remainder where the dividend is not smaller. */
   remainder?: { dividend: FP; divisor: number; rest: FP };
+  /** The value is `Number(s)` of a string, so its text can be any number. */
+  parsed?: boolean;
   /** The value is this one % 1. */
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */

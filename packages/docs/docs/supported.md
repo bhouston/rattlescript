@@ -38,30 +38,30 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 
 ### Values and types
 
-| Feature                      | Status      | Notes                                                                                                                                                                 |
-| ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                     | Supported   | [Real JavaScript numbers](supported/values.md), with fractions, NaN and infinities                                                                                    |
-| `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts                                                                                                                               |
-| `bigint`                     | Supported   | [Exact](supported/values.md). Division needs a divisor that is not zero.                                                                                              |
-| `boolean`                    | Supported   | [Values and types](supported/values.md)                                                                                                                               |
-| `string`                     | Partial     | [Supported operations](strings.md#supported-operations)                                                                                                               |
-| `encodeURIComponent`         | Partial     | [Length, safe characters, single ASCII characters and possible errors](strings.md#encode-a-uri-component).                                                            |
-| `toFixed`                    | Partial     | [Precision bounds and nonempty text](strings.md#convert-integers-to-strings). Exact digits for constants.                                                             |
-| Regular expressions          | Partial     | A [subset of patterns](strings.md#regular-expressions)                                                                                                                |
-| `null` and `undefined`       | Partial     | [Beside a scalar](supported/values.md#values-that-can-be-null-or-undefined), and for [arrays and objects](supported/values.md#arrays-and-objects-that-can-be-missing) |
-| Optional parameters          | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](vts/records.md#pass-a-record-that-can-be-missing)                                        |
-| Records                      | Partial     | [Object parameters](vts/records.md#pass-a-record) and [instances of a class](classes/instances-in-functions.md#read-an-instance-in-a-function)                        |
-| Changing an object parameter | Partial     | [Assign to fields](vts/records.md#change-a-record) in a top-level function                                                                                            |
-| Unions of object types       | Partial     | [Parameters, elements and fields with a tag](vts/records.md#pass-a-tagged-union) such as `kind`                                                                       |
-| Literal unions               | Partial     | [Literal types](supported/values.md#literal-types)                                                                                                                    |
-| `string \| number`           | Partial     | [Unions of scalar types](supported/values.md#unions-of-scalar-types)                                                                                                  |
-| Generic functions            | Partial     | [Type parameters](supported/generics.md)                                                                                                                              |
-| `unknown` and `any`          | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
-| `Date`                       | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
-| Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
-| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
-| `as` casts                   | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
-| Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
+| Feature                                   | Status      | Notes                                                                                                                                                                 |
+| ----------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                                  | Supported   | [Real JavaScript numbers](supported/values.md), with fractions, NaN and infinities                                                                                    |
+| `int` (safe integers)                     | Supported   | A [type name](numbers.md) for contracts                                                                                                                               |
+| `bigint`                                  | Supported   | [Exact](supported/values.md). Division needs a divisor that is not zero.                                                                                              |
+| `boolean`                                 | Supported   | [Values and types](supported/values.md)                                                                                                                               |
+| `string`                                  | Partial     | [Supported operations](strings.md#supported-operations)                                                                                                               |
+| `encodeURIComponent`                      | Partial     | [Length, safe characters, single ASCII characters and possible errors](strings.md#encode-a-uri-component).                                                            |
+| `toFixed`, `toExponential`, `toPrecision` | Partial     | [Precision bounds and nonempty text](strings.md#convert-integers-to-strings). Exact digits for constants.                                                             |
+| Regular expressions                       | Partial     | A [subset of patterns](strings.md#regular-expressions)                                                                                                                |
+| `null` and `undefined`                    | Partial     | [Beside a scalar](supported/values.md#values-that-can-be-null-or-undefined), and for [arrays and objects](supported/values.md#arrays-and-objects-that-can-be-missing) |
+| Optional parameters                       | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](vts/records.md#pass-a-record-that-can-be-missing)                                        |
+| Records                                   | Partial     | [Object parameters](vts/records.md#pass-a-record) and [instances of a class](classes/instances-in-functions.md#read-an-instance-in-a-function)                        |
+| Changing an object parameter              | Partial     | [Assign to fields](vts/records.md#change-a-record) in a top-level function                                                                                            |
+| Unions of object types                    | Partial     | [Parameters, elements and fields with a tag](vts/records.md#pass-a-tagged-union) such as `kind`                                                                       |
+| Literal unions                            | Partial     | [Literal types](supported/values.md#literal-types)                                                                                                                    |
+| `string \| number`                        | Partial     | [Unions of scalar types](supported/values.md#unions-of-scalar-types)                                                                                                  |
+| Generic functions                         | Partial     | [Type parameters](supported/generics.md)                                                                                                                              |
+| `unknown` and `any`                       | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
+| `Date`                                    | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
+| Zod schemas                               | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
+| Effect 3 schemas                          | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
+| `as` casts                                | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
+| Enums                                     | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 
 ### Arrays and collections
 

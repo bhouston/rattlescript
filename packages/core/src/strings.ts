@@ -68,7 +68,7 @@ function apart(pattern: string, value: string): boolean {
 }
 
 /** The text of a constant, or undefined for another term. */
-function constant(z: Seq): string | undefined {
+export function constant(z: Seq): string | undefined {
   try {
     // Z3 writes some characters as escapes, and a backslash always.
     return z.asString().replaceAll(/\\u\{([0-9a-f]+)\}/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
@@ -332,6 +332,8 @@ export function stringOperation(
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
     case 'toFixed':
+    case 'toExponential':
+    case 'toPrecision':
       throw new Error('The engine evaluates numeric formatting');
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
