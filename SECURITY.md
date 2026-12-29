@@ -4,7 +4,7 @@
 
 Please report vulnerabilities privately through [GitHub security advisories](https://github.com/bhouston/verifyscript/security/advisories/new). Do not open a public issue for them. Include the version, the smallest input that shows the problem, and what an attacker could do with it.
 
-Examples are code execution or file access caused by running `vsc check` or `vsc build` on an untrusted source file. Run `vsc replay`, `vsc explore-aliases` and `vsc explore-numerics` only on trusted code. These commands execute project modules or fixtures and their dependencies with your permissions.
+Examples are code execution or file access caused by running `vsc check` or `vsc build` on an untrusted source file. Run `vsc replay` and `vsc explore-aliases` only on trusted code. These commands execute project modules or fixtures and their dependencies with your permissions.
 
 Fixes go into the latest release. Older versions are not maintained.
 

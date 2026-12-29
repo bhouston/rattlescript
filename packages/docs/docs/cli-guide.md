@@ -4,16 +4,15 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-The `vsc` command has six subcommands; this page shows the usual call of each, starting with `check`, and links to the generated list of flags.
+The `vsc` command has five subcommands. This page shows the usual call of each, starting with `check`, and links to the generated list of flags.
 
-| Command                                               | What it does                                                               | Runs your code |
-| ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
-| [`vsc check`](cli/vsc-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
-| [`vsc build`](cli/vsc-build.md)                       | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
-| [`vsc replay`](cli/vsc-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
-| [`vsc suggest`](cli/vsc-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
-| [`vsc explore-aliases`](cli/vsc-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
-| [`vsc explore-numerics`](cli/vsc-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
+| Command                                             | What it does                                                               | Runs your code |
+| --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
+| [`vsc check`](cli/vsc-check.md)                     | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
+| [`vsc build`](cli/vsc-build.md)                     | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
+| [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
+| [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 
 [Install the CLI](tutorial.md#1-install) first.
 
@@ -109,11 +108,15 @@ Details:
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
 - A verifier diagnostic gives exit code 1 for every replay outcome.
 
-## Run a fixture
+## Numeric counterexamples
 
-`explore-aliases` and `explore-numerics` import a JavaScript file that you write and run it in Node. **Use them only on code that you trust.** They test concrete inputs at run time and prove nothing. Both print a JSON report, exit with 1 if a case fails, and can save the failures as a Node test with `--gen-tests`.
+With `vsc check`, simple single-return float64 arithmetic contracts get boundary inputs automatically. If the solver is inconclusive, the checker can also try a reproducible sample of inputs. It checks candidates against the original proof obligation without executing your code. Missing a counterexample proves nothing.
 
-### Explore aliases
+For custom generators, shrinking and runtime properties, see [fast-check](comparisons/fast-check.md) and the [Three.js numeric tests](https://github.com/bhouston/three.js/blob/proofscript-math/verification/tests/numeric-properties.test.mjs).
+
+## Explore aliases
+
+`vsc explore-aliases` imports a JavaScript fixture and runs it in Node. **Use it only with code you trust.** It prints a JSON report, exits with 1 on failure and can save failures with `--gen-tests`.
 
 `vsc explore-aliases` calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output.
 
@@ -123,24 +126,6 @@ node --test regression.mjs
 ```
 
 The Three.js study has a complete fixture in [`box3-aliases.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/box3-aliases.mjs). [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
-
-### Explore numerics
-
-`vsc explore-numerics` tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
-
-```sh
-vsc explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
-node --test repro.mjs
-```
-
-The Three.js study has a complete fixture in [`three-numerics.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/three-numerics.mjs). A fixture follows these rules:
-
-- It exports a `properties` array. Each property has a unique `name` and two synchronous functions of one number: `accepts(x)` says whether the input is allowed, and `holds(x)` says whether the property holds for it.
-- One number can stand for several related inputs, such as two opposite endpoints.
-- Only a property with `nonfinite: true` gets NaN and the infinities.
-- `symbolic: { source, parameter }` is optional. It gives one isolated JavaScript contract and the name of its number parameter, and the checker looks for an input that breaks it.
-- `--budget` counts the inputs tried for each property, including the ones that `accepts` turns down. `--seed` is a `uint32`, and the same seed gives the same inputs.
-- Only a failure at run time becomes a test. Each test keeps one failing value for each property.
 
 ## Exit codes
 

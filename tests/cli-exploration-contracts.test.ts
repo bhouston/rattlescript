@@ -1,18 +1,17 @@
 import { verifyWithEvidence } from '@verifyscript/core';
 import { expect, test } from 'vitest';
-import {
-  canShrink,
-  nextState,
-  smallerMagnitude,
-  validBudget,
-  validSeed,
-} from '../packages/cli/src/verified-exploration.js';
+import { canShrink, smallerMagnitude, validBudget } from '../packages/cli/src/verified-exploration.js';
 
-test('the explorers prove their contracts using ES intrinsics', async () => {
-  const report = await verifyWithEvidence(['packages/cli/src/verified-exploration.js'], {
-    approvedContracts: ['es'],
-    numericMode: 'mixed',
-  });
+import { nextState, validSeed } from '../packages/core/src/verified-sampling.js';
+
+test('sampling and alias exploration prove their contracts using ES intrinsics', async () => {
+  const report = await verifyWithEvidence(
+    ['packages/cli/src/verified-exploration.js', 'packages/core/src/verified-sampling.js'],
+    {
+      approvedContracts: ['es'],
+      numericMode: 'mixed',
+    },
+  );
   expect(report.diagnostics).toEqual([]);
   const clauses = report.evidence.map(({ name, goals }) => {
     const named = goals.filter((g) => g.clause);

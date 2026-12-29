@@ -532,21 +532,7 @@
     }
   },
   {
-    "key": "cli/src/verified-exploration.js",
-    "name": "validBudget",
-    "clauses": ["bounded", "complete", "integral"],
-    "requires": [],
-    "mode": "mixed",
-    "trusted": ["NumberConstructor.MAX_SAFE_INTEGER", "NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "cli/src/verified-exploration.js",
+    "key": "core/src/verified-sampling.js",
     "name": "validSeed",
     "clauses": ["complete", "word"],
     "requires": [],
@@ -560,7 +546,7 @@
     }
   },
   {
-    "key": "cli/src/verified-exploration.js",
+    "key": "core/src/verified-sampling.js",
     "name": "nextState",
     "clauses": ["congruent", "first", "word"],
     "requires": [],
@@ -571,6 +557,20 @@
       "linear": 0,
       "replayedSat": 0,
       "solverOnly": 11
+    }
+  },
+  {
+    "key": "cli/src/verified-exploration.js",
+    "name": "validBudget",
+    "clauses": ["bounded", "complete", "integral"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NumberConstructor.MAX_SAFE_INTEGER", "NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
     }
   },
   {
