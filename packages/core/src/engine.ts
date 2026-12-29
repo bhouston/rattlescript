@@ -4749,7 +4749,7 @@ class Execution {
     if (!facts.length) return;
     this.queries.push({
       loc,
-      message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+      message: 'No result can satisfy the contract of ' + declaredName(fn.name) + ' for this call',
       formula: this.ctx.And(path, ...facts),
       expectSat: true,
       library: path,
@@ -4859,8 +4859,10 @@ class Execution {
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
+    // An expanded trusted method has the same field effects as a call through an override contract.
+    const methodContract = fn.relies ?? (fn.expanded && fn.trusted);
     const summary =
-      call && (!!fn.relies || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
+      call && (methodContract || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -4899,7 +4901,7 @@ class Execution {
     // only after the precondition and termination obligations above.
     if (previous || summary) {
       const outer = this.before;
-      const given = fn.relies && this.anyOverride(fn, env, path, loc);
+      const given = methodContract ? this.anyOverride(fn, env, path, loc) : undefined;
       // The first proof that a call to any override relies on is the one of the method itself.
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);

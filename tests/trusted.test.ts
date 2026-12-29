@@ -533,7 +533,7 @@ export function f(): number { return n(1); }
 
 test('the tag needs a contract, a result type and a function that supports it', async () => {
   const elsewhere =
-    '@trusted is supported only in the last JSDoc comment before a top-level function with a body or a const with an arrow function, in a TypeScript or JavaScript file';
+    '@trusted is supported only in the last JSDoc comment before a top-level function or method with a body, or a const with an arrow function, in a TypeScript or JavaScript file';
   const cases: [string, string][] = [
     [
       '/** @trusted */\nexport function f(): number { return 1; }',
@@ -564,7 +564,7 @@ test('the tag needs a contract, a result type and a function that supports it', 
       '1 Contract tag @trusted is ignored in an ordinary comment. Use a JSDoc comment that starts with /**',
     ],
     [
-      'export class C {\n  /** @trusted\n   * @ensures result === 1 */\n  m(): number { return 1; }\n}',
+      'export class C {\n  /** @trusted\n   * @ensures result === 1 */\n  get m(): number { return 1; }\n}',
       '2 ' + elsewhere,
     ],
     ['/** @trusted */\n/** @ensures result === 1 */\nexport function f(): number { return 1; }', '1 ' + elsewhere],
@@ -1573,5 +1573,73 @@ export function start(o?: Options): number {
     const unsupported = await check(code.replace(/return o\?.*;/, 'return ' + read + ';'));
     expect(unsupported.verified, read).toEqual([]);
     expect(unsupported.problems, read).toHaveLength(1);
+  }
+});
+
+test('trusted instance method contracts are reported and used at calls', async () => {
+  const code = `export class Store {
+    /** @trusted
+     * @ensures result >= 0 */
+    size(): number { return Number('1'); }
+    /** @ensures result >= 0 */
+    count(): number { return this.size(); }
+  }`;
+  for (const isolated of [false, true]) {
+    const paths = project(
+      isolated
+        ? { 'a.js': code.replaceAll('(): number', '()').replaceAll('@ensures', '@returns {number} @ensures') }
+        : { 'a.ts': code },
+    );
+    const report = await verifyWithAssumptions(paths, { isolated, approvedContracts: paths });
+    expect(report).toMatchObject({ verified: ['Store.count'], trusted: ['Store.size'], diagnostics: [] });
+    expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'Store.size', line: 4, file: paths[0] }]);
+    const denied = await verify(paths, { isolated, approvedContracts: ['es'] });
+    expect(denied.verified).toEqual([]);
+    expect(denied.trusted).toBeUndefined();
+    expect(denied.diagnostics[0]?.message).toContain('not approved');
+  }
+});
+
+test('trusted instance method writes change just the named fields', async () => {
+  const code = `export class Store {
+    x: number = 0;
+    y: number = 0;
+    /** @trusted
+     * @reads none
+     * @writes this.x
+     * @preserves this.y
+     * @ensures this.x >= 0 */
+    reset(): void { this.x = Number('1'); }
+    /** @ensures this.x >= 0 && Object.is(this.y, old(this.y)) */
+    clear(): void { this.reset(); }
+  }`;
+  const report = await check(code);
+  expect(report).toMatchObject({ verified: ['Store.clear'], trusted: ['Store.reset'], problems: [] });
+});
+
+test('trusted instance method calls check requirements, invariants and satisfiability', async () => {
+  const code = `/** @invariant this.x >= 0 */
+  export class C {
+    x: number = 0;
+    /** @trusted
+     * @writes this.x
+     * @requires n >= 0
+     * @ensures result >= 0 */
+    set(n: number): number { this.x = n; return Number('1'); }
+    /** @ensures this.x >= 0 */
+    reset(): number { return this.set(0); }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['C.constructor', 'C.reset'], trusted: ['C.set'], problems: [] });
+  for (const [source, message] of [
+    [code.replace('set(0)', 'set(-1)'), 'Precondition failed calling C.set'],
+    [code.replace('return this.set', 'this.x = -1; return this.set'), 'invariant at call'],
+    [code.replace('result >= 0', 'result !== result && result === result'), 'No result can satisfy'],
+    [code.replace('@ensures this.x >= 0', '@ensures Object.is(this.x, old(this.x))'), 'Postcondition failed'],
+    [code.replace('@writes this.x', '@writes this.x\n     * @preserves this.x'), 'both write and preserve'],
+    [code.replace('return this.set(0);', 'try { return this.set(0); } catch { return -1; }'), 'unsupported with try'],
+  ] as const) {
+    const report = await check(source);
+    expect(report.verified).not.toContain('C.reset');
+    expect(report.problems.join(' ')).toContain(message);
   }
 });

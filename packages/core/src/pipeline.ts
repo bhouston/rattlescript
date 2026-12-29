@@ -608,7 +608,16 @@ async function checkGroup(
       ...(fn.relies && { relies: fn.relies.map((name) => named.get(name) ?? name) }),
       ...(fn.overrides && { overrides: named.get(fn.overrides)! }),
     });
-    for (const { declaration, key, functions: found, returnsVoid, policy, wider, trustedHelpers } of methods) {
+    for (const {
+      declaration,
+      key,
+      functions: found,
+      callees: declarations,
+      returnsVoid,
+      policy,
+      wider,
+      trustedHelpers,
+    } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
       // Only an approved, unambiguous declaration in the same file may discharge this call.
@@ -645,8 +654,49 @@ async function checkGroup(
         });
         continue;
       }
-      for (const each of [fn, ...callees])
-        signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
+      const all = [fn, ...callees];
+      // Each expanded method has its own heap, but shares the source contract and approval of its declaration.
+      const contracts = all.map((each, i) => {
+        if (!each.trusted) return;
+        const node = declarations[i] as ts.MethodDeclaration;
+        const file = node.getSourceFile();
+        const generated = loaded.generatedClasses?.get(resolve(file.fileName));
+        const source = generated?.source ?? file;
+        const original = (offset: number) => generated?.origin(offset) ?? offset;
+        const pos = source.getLineAndCharacterOfPosition(original(node.getStart()));
+        return {
+          file: source.fileName,
+          line: pos.line + 1,
+          column: pos.character + 1,
+          name: (node.parent as ts.ClassDeclaration).name!.text + '.' + node.name.getText(),
+          declaration: source.text.slice(original(node.pos), original(node.body!.getStart())).trim(),
+        };
+      });
+      const denied = contracts.find((item) => item && !library.approves(item.file));
+      if (denied) {
+        unsupported.add(fn.name);
+        diagnostics.push({
+          ...fn.loc,
+          message:
+            'Cannot trust ' +
+            denied.name +
+            ': the contracts of ' +
+            relative(process.cwd(), denied.file) +
+            ' are not approved',
+        });
+        continue;
+      }
+      for (const [i, each] of all.entries()) {
+        const trusted = contracts[i];
+        signatures.set(each.name, {
+          fn: each,
+          policy,
+          returnsVoid,
+          preconditions: 0,
+          objects: new Map(),
+          ...(trusted && { trusted }),
+        });
+      }
       functions.push(fn);
       expanded.push(...callees);
       lowered.wider.set(fn, () =>
@@ -711,7 +761,13 @@ async function checkGroup(
     signatures,
     verified,
     trusted: functions
-      .filter(({ name }) => !unsupported.has(name) && ownTrusted(signatures.get(name)))
+      .filter(
+        ({ name, expanded, loc }) =>
+          (!config.classesOnly || sourceOfMethod(loc.file)) &&
+          !expanded &&
+          !unsupported.has(name) &&
+          ownTrusted(signatures.get(name)),
+      )
       .map(({ name }) => name),
     throws: mayThrow(functions),
     patchedClasses,
@@ -750,9 +806,10 @@ function describeProofs(
       name: displayName(item.name, config),
       callees: item.callees.map((name) => displayName(name, config)),
       trusted: item.trusted.map((declaration) => {
-        // Only the source of a function with `@trusted` is rewritten.
+        // Method declarations already point to the original source. Only top-level functions
+        // in the first pass need their positions mapped out of the rewritten text.
         const at =
-          config.classesOnly && !declaration.package
+          !declaration.package && (config.classesOnly || declaration.name.includes('.'))
             ? declaration
             : (parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration);
         return { ...declaration, file: at.file, line: at.line, column: at.column };
@@ -1519,6 +1576,7 @@ export async function analyze(
       diagnostics.push(issue);
     }
     verified.push(...methods.verified);
+    trusted.push(...methods.trusted);
     throws.push(...methods.mayThrow);
     total += methods.unchecked;
     for (const type of methods.unmodeled) unmodeled.add(type);

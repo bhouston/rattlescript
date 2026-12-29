@@ -251,7 +251,32 @@ VerifyScript still proves each `@requires` at every call, and reports a call for
 - On a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file.
 - The function needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
-- A method cannot have the tag. Trusting the body would need a contract for its effects on the receiver, including what happens on a throw.
+- A synchronous instance method can have the tag. The field permissions below describe its effects.
+
+**Trusted methods**
+
+```ts
+export class Counter {
+  count: number = 0;
+
+  /** @trusted
+   * @reads none
+   * @writes this.count
+   * @ensures this.count === 0 */
+  reset(): void {
+    this.count = Number('0');
+  }
+
+  /** @ensures this.count === 0 */
+  clear(): void {
+    this.reset();
+  }
+}
+```
+
+VerifyScript lists `Counter.reset` as trusted and checks `Counter.clear`. At a call it checks the preconditions and class invariants, forgets the previous values of the fields listed in `@writes`, and assumes the invariants and postconditions on return. Use `old(this.count)` for an entry value. The implementation must respect its permissions and maintain invariants even if it throws.
+
+Omitting `@writes` promises no visible writes. Omitting `@reads` allows any read. A field named in `@preserves` cannot also appear in `@writes`. Only direct scalar fields of `this` can change. Use required scalar parameters and a scalar or `void` result. Calls across files, calls through overrides and calls in methods with `try` are unsupported.
 
 **Parameters and results**
 
