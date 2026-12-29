@@ -27,7 +27,7 @@ import {
 import ts from 'typescript';
 import { lemmaTag } from './syntax.js';
 import { typescriptFile } from './extensions.js';
-import { declaredNames, entryDeclaration } from './entry-value.js';
+import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -49,6 +49,12 @@ const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
 const prefix = '__verifyscript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
+const isSnapshot = (tag: ts.JSDocTag) => tag.tagName.text === 'snapshot';
+/** The clauses of a top-level function. Without a postcondition nothing reads a snapshot, and other tools have the tag. */
+function contractOf(node: ts.Node) {
+  const tags = ts.getJSDocTags(node).filter((tag) => markers.has(tag.tagName.text) || isSnapshot(tag));
+  return tags.some(({ tagName }) => tagName.text === 'ensures') ? tags : tags.filter((tag) => !isSnapshot(tag));
+}
 /** A function or method with a contract, and the node that has its comment. */
 interface Contracted {
   node: ts.Node;
@@ -106,7 +112,11 @@ function contractNames(node: ts.Node, own: string) {
 /** Whether a local of the body hides one of the names. A local that repeats a parameter stays an error. */
 function hides(body: ts.Block, params: Set<string>, names: Set<string>) {
   const locals = body.statements.flatMap((s) =>
-    ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : [],
+    ts.isVariableStatement(s)
+      ? s.declarationList.declarations.flatMap((d) => boundNames(d.name).map(({ text }) => text))
+      : (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name
+        ? [s.name.text]
+        : [],
   );
   return locals.some((name) => names.has(name)) && !locals.some((name) => params.has(name));
 }
@@ -375,16 +385,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     const tags = cls
       ? classInvariants(cls)
       : (comment?.tags ??
-        ts
-          .getJSDocTags(node)
-          .filter(
-            (tag) => (method ? methodMarkers : markers).has(tag.tagName.text) && !(method && notificationTag(tag)),
-          ));
+        (method
+          ? ts.getJSDocTags(node).filter((tag) => methodMarkers.has(tag.tagName.text) && !notificationTag(tag))
+          : contractOf(node)));
     // Postconditions can use any snapshot. Keep the order of the entry clauses.
-    if (method || loop) {
+    if (method || loop || tags.some(isSnapshot)) {
       const order = loop ? loopMarkers : [...methodMarkers];
       const rank = (tag: ts.JSDocTag) =>
-        method ? Number(tag.tagName.text === 'ensures') : order.indexOf(tag.tagName.text);
+        loop ? order.indexOf(tag.tagName.text) : Number(tag.tagName.text === 'ensures');
       tags.sort((a, b) => rank(a) - rank(b));
     }
     for (const tag of tags) {
@@ -783,11 +791,7 @@ export function annotate(
     if (stated && !ts.getTextOfJSDocComment(stated.comment)?.trim()) unbound.delete(stated.getStart());
   }
   for (const { node } of functions)
-    for (const tag of [
-      ...ts.getJSDocTags(node).filter(({ tagName }) => markers.has(tagName.text)),
-      ...(findJsx(node) ? [] : bodyTags(node)),
-    ])
-      unbound.delete(tag.getStart());
+    for (const tag of [...contractOf(node), ...(findJsx(node) ? [] : bodyTags(node))]) unbound.delete(tag.getStart());
   for (const node of source.statements) {
     if (!ts.isTypeAliasDeclaration(node)) continue;
     const tags = callbackTags(node);
@@ -818,6 +822,7 @@ export function annotate(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
     " } from '@verifyscript/core';\n" +
+    (inserted.text.includes(snapshotCall) ? entryDeclaration(file, snapshotCall) : '') +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
     (!/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''

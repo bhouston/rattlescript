@@ -568,7 +568,7 @@ describe('contract tags that a comment only shows', () => {
     ['a fence of tildes', '/**\n * @example\n * ~~~~\n * ~~~\n * @lemma name(a, b)\n * ~~~~\n */'],
     ['a misspelled tag', '/**\n * ```\n * @ensure result > 0\n * ```\n */'],
   ];
-  const modes = [{}, { isolated: true }, { mixed: true }] as const;
+  const modes = [{}, { isolated: true }, { numericMode: 'mixed' }] as const;
 
   test.each(shown)('%s is no contract', async (_, comment) => {
     const before = comment + '\nexport function example() {}\n';

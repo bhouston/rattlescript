@@ -111,7 +111,7 @@ test.each([
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
     'Names and comments in an isolated function cannot contain $ or an escape',
   ],
-  ['/** @snapshot before */ function f(){return 0}', 'Snapshots require an instance method'],
+  ['/** @snapshot before */ function f(){return 0}', 'Expected a JSDoc contract in isolated mode'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
   ['class A {\n/** @writes none */ get(){return 0}}', 'Field permissions require a method contract'],
 ])('fails closed when isolation cannot safely project %s', async (source, message) => {

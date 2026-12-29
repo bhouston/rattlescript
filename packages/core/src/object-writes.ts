@@ -37,7 +37,8 @@ import {
 import { builtIn } from './extensions.js';
 import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
-import { isEntryCall } from './entry-value.js';
+import { isScalar } from './local-functions.js';
+import { isEntryCall, scalarSnapshot } from './entry-value.js';
 import { handedOver } from './read-keys.js';
 import { isLemma, proofOnly } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
@@ -849,6 +850,12 @@ export class ObjectWrites {
         if (entry) {
           if (!mode.post) fail(node, 'old() is available only in @ensures');
           return lowering.expression(entry, scope, { ...mode, entry: true });
+        }
+        if (ts.isCallExpression(node) && marker(checker, node) === 'snapshot') {
+          // It stands before the body, so the fields still have their values at entry.
+          const value = lowering.expression(node.arguments[0]!, scope, mode);
+          if (!isScalar(value.sort)) fail(node.arguments[0]!, scalarSnapshot);
+          return value;
         }
         if (ts.isCallExpression(node)) return call(lowering, node, scope, mode);
         const target = written(node);

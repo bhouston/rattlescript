@@ -493,18 +493,25 @@ function repeatableArgument(expr: Expr): boolean {
   }
 }
 
+/** Whether a declaration is the constant of a `@snapshot` tag. */
+export const isSnapshot = (d: ts.Node, checker: ts.TypeChecker): d is ts.VariableDeclaration =>
+  ts.isVariableDeclaration(d) &&
+  !!d.initializer &&
+  ts.isCallExpression(d.initializer) &&
+  marker(checker, d.initializer) === 'snapshot';
+
 /**
- * The first name in `old(e)` that is no scalar parameter of the function. A postcondition reads such a parameter as it is
- * at entry, also if the body assigns it. An object or a collection is read as it is at the return.
+ * The first name in `old(e)` or a snapshot that is no scalar parameter of the function and no snapshot. A postcondition
+ * reads such a parameter as it is at entry, also if the body assigns it. An object or a collection is read as it is at
+ * the return.
  */
-function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts.Node | undefined {
+export function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts.Node | undefined {
   const { checker, declaration } = lowering;
   if (ts.isIdentifier(node)) {
     const own = valueSymbol(node, checker)?.valueDeclaration;
     if (!own || !ts.findAncestor(own, (at) => at === declaration)) return;
-    return ts.isParameter(own) && own.parent === declaration && isScalar(scope.get(lowering.irName(node)))
-      ? undefined
-      : node;
+    const entry = isSnapshot(own, checker) || (ts.isParameter(own) && own.parent === declaration);
+    return entry && isScalar(scope.get(lowering.irName(node))) ? undefined : node;
   }
   return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
 }
