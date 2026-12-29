@@ -2548,6 +2548,7 @@ export function lower(
         const result = (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
+        if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
         if (
           lemma &&
