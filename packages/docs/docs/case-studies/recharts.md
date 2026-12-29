@@ -5,24 +5,42 @@ sidebar_label: Recharts
 
 # Verifying Recharts with VerifyScript
 
-[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components such as axes, lines and tooltips. Its layout helpers turn chart data into screen coordinates.
+[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **172 of 1,167 functions and methods** and found that interpolation can miss its endpoint and a zoom window can fall just below its minimum width.
 
-We verified **172 of 1,167 functions and methods**. We found that interpolation can miss its endpoint and a zoom window can fall just below its minimum width.
+## Bugs found
 
-## How it was integrated
+### Interpolation can miss the final value
 
-We checked [the study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) with the project's `tsconfig.json`. The fork adds contracts and number types and changes 24 functions. Run the following from the branch root.
+**The contract.** The [interpolation helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/DataUtils.ts#L137-L175) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/round.ts#L1-L11).
 
-```sh
-npm ci
-npm run verify
+**The error.** The helper itself gives the same result in Node.
+
+```ts
+import { interpolate } from './src/util/DataUtils';
+
+interpolate(0, 1, 1); // 1
+interpolate(1e16, 1, 1); // 0
 ```
 
-The [earlier fork revision](https://github.com/bhouston/recharts/tree/8d3e66c7143fd510895045e9ad1713b9b1c19c36) verified 163 functions and methods. We [added contracts to eight more helpers](https://github.com/bhouston/recharts/pull/3), changing only comments. They cover axis direction, viewport and domain endpoints, pie label alignment, stroke widths, corner radii and size parsing. With [VerifyScript 0.0.20](https://github.com/bhouston/recharts/pull/4) we also checked the length of the array returned by `cubicBezierFactor` and its first two coefficients. The check reports 172 verified functions and methods with no diagnostics.
+The calculation uses `start + t * (end - start)`. With these inputs, `1 - 1e16` rounds to `-1e16`. Adding the start value cancels it exactly, and the final rounding step receives zero.
 
-The denominator counts top-level functions and arrow functions and class methods in `src`, excluding constructors, test files and declarations without a body.
+**The correct behavior.** The second call returns 1. Returning the endpoint directly at time 1 would avoid the subtraction.
 
-We made a deliberate implementation error in each of the nine newly checked functions in a temporary copy. All nine produced failed postconditions. For example, swapping the endpoints returned by `applyViewportToRange` broke the requirement that the full viewport preserve both coordinates exactly.
+### A zoom window can be narrower than its minimum
+
+**The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/zoom/viewport.ts#L112-L142) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
+
+**The error.** The helper gives the same result in Node.
+
+```ts
+import { clampViewport, getViewportWidth, MIN_VIEWPORT_WIDTH } from './src/util/zoom/viewport';
+
+const windowAtEnd = clampViewport({ startRatio: 1, endRatio: 1 });
+getViewportWidth(windowAtEnd); // 0.00009999999999998899
+getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
+```
+
+The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/test/util/zoom/viewport.spec.ts#L74-L89) compare widths approximately, so this small difference passes them.
 
 ## Example contract
 
@@ -36,34 +54,22 @@ We made a deliberate implementation error in each of the nine newly checked func
 
 The selector must preserve each margin independently. If the left margin is 12 and the right is 8, swapping them violates the contract.
 
-## Bugs found
+## How it was integrated
 
-### Interpolation can miss the final value
+[The study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) adds contracts and number types and changes 24 functions. The check uses the project's `tsconfig.json` and reports 172 verified functions and methods with no diagnostics.
 
-The [interpolation helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/DataUtils.ts#L137-L175) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/round.ts#L1-L11). We reproduced it by running the actual helper in Node.
+The contracts also cover axis direction, viewport and domain endpoints, pie label alignment, stroke widths, corner radii, size parsing, and the length and first two coefficients of the array returned by `cubicBezierFactor`. For example, swapping the endpoints returned by `applyViewportToRange` breaks the requirement that the full viewport preserve both coordinates exactly.
 
-```ts
-import { interpolate } from './src/util/DataUtils';
+The denominator counts top-level functions and arrow functions and class methods in `src`, excluding constructors, test files and declarations without a body.
 
-interpolate(0, 1, 1); // 1
-interpolate(1e16, 1, 1); // 0
+## Run it yourself
+
+From the root of the study branch:
+
+```sh
+npm ci
+npm run verify
 ```
-
-The calculation uses `start + t * (end - start)`. With these inputs, `1 - 1e16` rounds to `-1e16`. Adding the start value cancels it exactly. The final rounding step receives zero. Returning the endpoint directly at time 1 would avoid that subtraction.
-
-### A zoom window can be narrower than its minimum
-
-The [viewport helper](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/src/util/zoom/viewport.ts#L112-L142) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`. We confirmed the result in Node.
-
-```ts
-import { clampViewport, getViewportWidth, MIN_VIEWPORT_WIDTH } from './src/util/zoom/viewport';
-
-const windowAtEnd = clampViewport({ startRatio: 1, endRatio: 1 });
-getViewportWidth(windowAtEnd); // 0.00009999999999998899
-getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
-```
-
-The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/8d3e66c7143fd510895045e9ad1713b9b1c19c36/test/util/zoom/viewport.spec.ts#L74-L89) compare widths approximately, so this small difference passes them.
 
 ## Limits to further coverage
 

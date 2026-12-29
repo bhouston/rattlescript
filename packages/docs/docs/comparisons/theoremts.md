@@ -4,13 +4,13 @@ sidebar_label: Theorem
 
 # VerifyScript versus Theorem
 
-[Theorem](https://github.com/theoremts/theorem) checks TypeScript contracts with Z3. It can suggest predicates and [turn a counterexample into a regression test](https://github.com/theoremts/theorem#counterexamples-as-regression-tests).
+[Theorem](https://github.com/theoremts/theorem) checks TypeScript contracts with Z3 and can [turn a counterexample into a regression test](https://github.com/theoremts/theorem#counterexamples-as-regression-tests), and this page suggests a contract and saves a failing input in both tools.
 
 ## Save a failing input
 
 ### Theorem
 
-Use [`theorem suggest`](https://github.com/theoremts/theorem#zero-annotation-analysis-scan-suggest-infer) to propose contracts. After reviewing the suggested conditions, use `theorem verify --gen-tests` to save failing inputs.
+[`theorem suggest`](https://github.com/theoremts/theorem#zero-annotation-analysis-scan-suggest-infer) proposes contracts, and `theorem verify --gen-tests` saves failing inputs.
 
 ```sh
 theorem suggest src/
@@ -39,4 +39,8 @@ vsc check --gen-tests subtract.test.mjs subtract.ts
 node --test subtract.test.mjs
 ```
 
-The solver can choose a different failing pair. If the intended result has a floor of zero, use `return Math.max(0, a - b);` for finite inputs and rerun the test. Review [suggestions](../diagnostics.md#suggest-a-first-contract) carefully. Requiring `a >= b` would exclude the very case you wanted to handle.
+The solver can choose a different failing pair. If the intended result has a floor of zero, use `return Math.max(0, a - b);` for finite inputs and rerun the test.
+
+## What carries over
+
+Review [suggestions](../diagnostics.md#suggest-a-first-contract) in either tool: requiring `a >= b` would exclude the very case you wanted to handle.

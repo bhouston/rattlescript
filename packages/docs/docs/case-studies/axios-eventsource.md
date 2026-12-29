@@ -5,22 +5,7 @@ sidebar_label: axios-eventsource
 
 # Verifying axios-eventsource with VerifyScript
 
-[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. It tracks the last event ID and decides how long to wait before reconnecting.
-
-We added and verified contracts on **7 of 30 functions**.
-
-## How it was integrated
-
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-See the [contract changes](https://github.com/bhouston/axios-eventsource/pull/108/files) for the implementation.
-
-The [reconnect configuration contract](https://github.com/bhouston/axios-eventsource/pull/115/files) checks the final object for both finite and unlimited retry policies. It orders the delays between zero and the timer limit and preserves a supplied retry count, including zero.
+[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners, stream locks and authentication were mishandled.
 
 ## Bugs found
 
@@ -39,9 +24,9 @@ for await (const event of parseSseStream(stream, {}, undefined, '7')) {
 }
 ```
 
-The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b4207a3af42d2c1219378a397c0c918c752/packages/axios-eventsource/src/parseSseStream.ts) updates the saved ID only when the parser delivers a message. The first block contains no data, so `toParsedEvent` never sees `42`. An empty `id:` in a block of its own likewise fails to clear the saved ID.
+The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b4207a3af42d2c1219378a397c0c918c752/packages/axios-eventsource/src/parseSseStream.ts) updates the saved ID only when the parser delivers a message. The first block contains no data, so `toParsedEvent` never sees `42`. An empty `id:` in a block of its own likewise fails to clear the saved ID. The contract on event conversion only covers messages the parser delivers.
 
-**The correct behavior.** Deliver just one message, `hello`, with ID `42`. On reconnect, send `Last-Event-ID: 42`. The client instead sent no ID header.
+**The correct behavior.** Deliver just one message, `hello`, with ID `42`. On reconnect, send `Last-Event-ID: 42`. The client instead sent no ID header. [Issue 113](https://github.com/bhouston/axios-eventsource/issues/113) tracks this.
 
 ### A 100 ms maximum becomes one second
 
@@ -59,7 +44,7 @@ The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b420
 
 ### A five-second wait with a 100 ms maximum
 
-**The contract.** The backoff helper assumes the current delay is already within the maximum. Where does the first delay come from?
+**The contract.** The backoff helper assumes the current delay is already within the maximum.
 
 **The error.** A server sent `retry: 5000`. The client copied 5,000 ms into both the next wait and the base delay it restored after a successful connection. A 100 ms maximum still allowed a five-second wait.
 
@@ -90,6 +75,12 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 **The correct behavior.** [PR #96](https://github.com/bhouston/axios-eventsource/pull/96) starts each parser with the saved ID. An event without an ID keeps `42`, then an explicit `id:` clears it for the fourth request.
 
+### A malformed ID erased a valid ID
+
+**The error.** Starting with event ID `42`, we split a block containing `id: 7`, a second ID containing U+0000 and a data line across chunks. The event inherited `42` instead of `7`. The invalid field also undid an explicit reset.
+
+**The correct behavior.** The event gets ID `7`. The [regression test and parser upgrade](https://github.com/bhouston/axios-eventsource/pull/112/files) cover both cases.
+
 ### Each completed wait leaves an abort listener behind
 
 **The contract.** After a retry wait finishes, the signal should have no listener left from that wait.
@@ -100,19 +91,28 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 ### An invalid encoding locks the stream
 
-**Error.** An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader.
+**The error.** An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader.
 
-**Correction.** [Construct the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and release the reader in a `finally` block.
+**The correct behavior.** The client [constructs the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and releases the reader in a `finally` block.
 
 ### Credentials differed across runtimes
 
-[Basic authentication](https://github.com/bhouston/axios-eventsource/pull/105/files) failed for Unicode credentials. Passing `demo:⚡` directly to `btoa` threw, and `démo:secret` produced different bytes depending on which encoder ran. The client now encodes credentials as UTF-8 before Base64 conversion.
+**The error.** [Basic authentication](https://github.com/bhouston/axios-eventsource/pull/105/files) failed for Unicode credentials. Passing `demo:⚡` directly to `btoa` threw, and `démo:secret` produced different bytes depending on which encoder ran.
 
-### A malformed ID erased a valid ID
+**The correct behavior.** The client encodes credentials as UTF-8 before Base64 conversion.
 
-Starting with event ID `42`, we split a block containing `id: 7`, a second ID containing U+0000 and a data line across chunks. The event inherited `42` instead of `7`. The invalid field also undid an explicit reset. The [regression test and parser upgrade](https://github.com/bhouston/axios-eventsource/pull/112/files) cover both cases.
+## How it was integrated
 
-We also reproduced a [separate issue with ID-only blocks](https://github.com/bhouston/axios-eventsource/issues/113). With the same initial ID, `id: 7\n\ndata: next\n\n` still gives the message ID `42`. The parser does not report the first block to the message callback. The contract on event conversion only covers messages the parser delivers.
+We wrote the [contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
+
+The [reconnect configuration contract](https://github.com/bhouston/axios-eventsource/pull/115/files) checks the final object for both finite and unlimited retry policies. It orders the delays between zero and the timer limit and preserves a supplied retry count, including zero.
+
+## Run it yourself
+
+```sh
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
 ## Limits to further coverage
 

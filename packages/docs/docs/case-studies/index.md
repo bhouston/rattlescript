@@ -4,9 +4,9 @@ title: Case studies
 
 # Case studies
 
-The 20 studies below cover **1,764 verified functions and methods**, up from [1,712 in the previous table](https://github.com/bhouston/verifyscript/blob/9d27becb3ff257f4353772da68c83d1d7a12b98e/packages/docs/docs/case-studies/index.md). Seventeen projects gained coverage, and three kept their previous counts. Each study describes the contracts, the bugs we reproduced and the remaining limits.
+The 20 studies below cover **1,764 verified functions and methods**, and each one describes the bugs found, the contracts and the remaining limits.
 
-**Upstream CI** means the project checks contracts on pull requests. A **study branch** lives on our fork. Follow a project link for the contracts, examples and coverage limits.
+**Upstream CI** means the project checks contracts on pull requests. A **study branch** lives on our fork.
 
 | Project                                       | Integration                                                                        | Verified functions and methods | Bugs found                                                                                     |
 | --------------------------------------------- | ---------------------------------------------------------------------------------- | -----------------------------: | ---------------------------------------------------------------------------------------------- |
@@ -31,6 +31,6 @@ The 20 studies below cover **1,764 verified functions and methods**, up from [1,
 | [yargs-file-commands](yargs-file-commands.md) | [Upstream CI](https://github.com/bhouston/yargs-file-commands)                     |                        5 of 25 | Hidden commands and test fixtures were discovered, and array exports lost handlers.            |
 | [zstdify](zstdify.md)                         | [Upstream CI](https://github.com/bhouston/zstdify)                                 |                       9 of 172 | A 64-byte dictionary limit allowed 256 bytes.                                                  |
 
-Each function counts once, even if it has several contracts. The figures cover each study as a whole. Current CI counts can differ. A proof covers the stated properties for inputs that meet the preconditions.
+Each function counts once, even if it has several contracts. Current CI counts can differ. A proof covers the stated properties for inputs that meet the preconditions.
 
-Across date-fns, es-toolkit, Hono, PixiJS and Recharts, we verified 612 of 5,500 functions, up from 588 in the earlier study. The earlier study counted 436 that needed only comments or numeric types.
+Across date-fns, es-toolkit, Hono, PixiJS and Recharts, we verified 612 of 5,500 functions.

@@ -5,22 +5,11 @@ sidebar_label: clidoc
 
 # Verifying clidoc with VerifyScript
 
-[clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation from command definitions. It can publish the same options and subcommands users see in `--help` to Docusaurus.
+[clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **11 of 49 functions** and found no bugs.
 
-We added and verified contracts on **11 of 49 functions**. VerifyScript checks that usage text keeps the flag name and that readable route names stay within the length and character limits.
+## Bugs found
 
-## How it was integrated
-
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-See the [contract changes](https://github.com/bhouston/clidoc/pull/246/files) for the implementation.
-
-The [additional contract for `unscopedName`](https://github.com/bhouston/clidoc/pull/250/files) checks that the default executable name is a suffix of the package name. A name without a slash must survive unchanged.
+We found no bugs.
 
 ## Example contract
 
@@ -35,9 +24,18 @@ The [additional contract for `unscopedName`](https://github.com/bhouston/clidoc/
 
 The usage text must contain the long flag name. A required flag starts with `--`, so a required `verbose` flag cannot appear inside optional brackets.
 
-## Bugs found
+## How it was integrated
 
-We found no bugs while adding these contracts.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
+
+The [contracts](https://github.com/bhouston/clidoc/pull/246/files) check that usage text keeps the flag name and that readable route names stay within the length and character limits. The [contract for `unscopedName`](https://github.com/bhouston/clidoc/pull/250/files) checks that the default executable name is a suffix of the package name and that a name without a slash survives unchanged.
+
+## Run it yourself
+
+```sh
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
 ## Limits to further coverage
 

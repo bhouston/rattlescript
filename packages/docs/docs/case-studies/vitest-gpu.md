@@ -5,22 +5,11 @@ sidebar_label: vitest-gpu
 
 # Verifying vitest-gpu with VerifyScript
 
-[vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest. Its screenshot matcher lets tests compare rendered pixels with a reference image.
+[vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **5 of 25 functions and accessors** and found no bugs.
 
-We added and verified contracts on **5 of 25 functions and accessors**.
+## Bugs found
 
-The [canvas getter contracts](https://github.com/bhouston/vitest-gpu/pull/128/files) bring the count from three to five. VerifyScript 0.0.19 reported a WebGPU type conflict on the getters. Version 0.0.20 checks both and retains the three original proofs.
-
-## How it was integrated
-
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/vitest-environment-webgpu-node`. GitHub Actions checks pull requests.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm verify
-```
-
-See the [contract changes](https://github.com/bhouston/vitest-gpu/pull/124/files) for the implementation.
+We found no bugs.
 
 ## Example contract
 
@@ -38,10 +27,19 @@ See the [contract changes](https://github.com/bhouston/vitest-gpu/pull/124/files
 
 A 65-pixel row needs 260 bytes. WebGPU requires a multiple of 256, so the smallest permitted stride is 512 bytes. The contract rules out both 256 and 768.
 
-## Bugs found
+## How it was integrated
 
-We found no bugs while adding these contracts.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/vitest-environment-webgpu-node`. GitHub Actions checks pull requests.
+
+The [helper contracts](https://github.com/bhouston/vitest-gpu/pull/124/files) cover three functions. The [canvas getter contracts](https://github.com/bhouston/vitest-gpu/pull/128/files) require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. When we changed the width getter to return the height, VerifyScript found a canvas with width 1 and height 0.
+
+## Run it yourself
+
+```sh
+pnpm install --frozen-lockfile
+pnpm verify
+```
 
 ## Limits to further coverage
 
-The two new checks require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. The DOM and `@webgpu/types` disagree about `maxStorageBuffersInVertexStage`. VerifyScript now [isolates that declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) from these getters. When we changed the width getter to return the height, [the verifier](https://github.com/bhouston/verifyscript/pull/1384) found a canvas with width 1 and height 0. These checks cover the dimensions independently of the device limits.
+The getter checks cover the dimensions independently of the device limits. The DOM and `@webgpu/types` disagree about `maxStorageBuffersInVertexStage`, and VerifyScript [isolates that declaration conflict](https://github.com/bhouston/verifyscript/issues/1304) from these getters.

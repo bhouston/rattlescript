@@ -4,7 +4,7 @@ sidebar_label: RefScript
 
 # VerifyScript versus RefScript
 
-[RefScript](https://github.com/UCSD-PL/refscript) adds predicates to TypeScript types. It can express that an index belongs to a particular array and [infer bounds inside a loop](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4).
+[RefScript](https://github.com/UCSD-PL/refscript) adds predicates to TypeScript types and can [infer bounds inside a loop](https://ranjitjhala.github.io/static/refinement_types_for_typescript.pdf#page=4), and this page ties an index to its array in both tools.
 
 ## Tie an index to an array
 
@@ -21,7 +21,7 @@ For an array of length two, only 0 and 1 inhabit `idx<a>`. A caller must establi
 
 ### VerifyScript
 
-In VerifyScript, put the relationship between the arguments on the function. The [lookup example](https://github.com/bhouston/verifyscript/blob/main/examples/lookup.js) uses `int` for safe integers and specifies which element the caller gets back.
+Put the relationship between the arguments on the function. The [lookup example](https://github.com/bhouston/verifyscript/blob/main/examples/lookup.js) uses `int` for safe integers and specifies which element the caller gets back.
 
 ```js
 /**
@@ -36,10 +36,8 @@ export function lookup(samples, index) {
 }
 ```
 
-For a range independent of other arguments, define a [scalar refinement](../vts/proofs.md#give-a-scalar-type-an-invariant) such as a byte between 0 and 255.
+## What carries over
 
-## Check a scan
-
-Start with a [counted loop](../loop-invariants.md#start-without-one). VerifyScript can infer `0 <= i && i <= samples.length`. The guard `i < samples.length` supplies the stricter bound for a read. Equality is valid at the end of the scan, including when the array is empty.
-
-RefScript distinguishes immutable arrays from read-only views. VerifyScript assumes a dense, stable array during the scan. A TypeScript `readonly` annotation alone cannot keep another reference from shortening it.
+- A range independent of other arguments carries over as a [scalar refinement](../vts/proofs.md#give-a-scalar-type-an-invariant), such as a byte between 0 and 255.
+- Inferred loop bounds carry over for a [counted loop](../loop-invariants.md#start-without-one): VerifyScript infers `0 <= i && i <= samples.length`, and the guard `i < samples.length` supplies the stricter bound for a read.
+- Array immutability does not. RefScript distinguishes immutable arrays from read-only views. VerifyScript assumes a dense, stable array during the scan. A TypeScript `readonly` annotation alone cannot keep another reference from shortening it.

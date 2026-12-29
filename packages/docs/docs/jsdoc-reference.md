@@ -5,6 +5,8 @@ description: Look up VerifyScript JSDoc tags by purpose, with syntax, placement 
 
 # JSDoc Reference
 
+This page lists every VerifyScript JSDoc tag by purpose, with its syntax, where it goes and an example.
+
 Use `@requires` for what callers must provide and `@ensures` for what a function promises on a normal return. Write each clause on its own line in a `/** ... */` comment immediately above the code it describes.
 
 ```js
@@ -172,3 +174,10 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
 
 You may see `@structural` in generated code. VerifyScript adds it internally when translating TypeScript object shapes for the class checker. In source, declare the interface or object type directly.
+
+## Tag syntax
+
+- Write one contract expression per tag. An expression can span several lines.
+- Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon directly after the tag produces a warning.
+- A named clause has a colon after its name, as in `@ensures positive: result > 0`. A failure then prints [`Postcondition failed [positive]`](diagnostics.md#name-individual-guarantees).
+- A likely misspelling at the start of a JSDoc line, such as `@ensure`, `@Requires` or `@invariants`, is an error. Unrelated custom tags remain available.

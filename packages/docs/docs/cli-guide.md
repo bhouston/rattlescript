@@ -4,9 +4,7 @@ description: Use the vsc command to verify JavaScript and TypeScript contracts, 
 
 # CLI guide
 
-Run `vsc checkout.js` to check a file. This is shorthand for `vsc check checkout.js`. Run `vsc` with no files to check the nearest TypeScript project.
-
-Three `vsc` commands read your code without running it. The others run a counterexample or a fixture that you write.
+The `vsc` command has six subcommands; this page shows the usual call of each, starting with `check`, and links to the generated list of flags.
 
 | Command                                               | What it does                                                               | Runs your code |
 | ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
@@ -17,13 +15,11 @@ Three `vsc` commands read your code without running it. The others run a counter
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 | [`vsc explore-numerics`](cli/vsc-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
 
-Each link opens the full list of flags, which is generated from the program. [Install the CLI](tutorial.md#1-install) first.
+[Install the CLI](tutorial.md#1-install) first.
 
-## Commands that read your code
+## Check contracts
 
-### check
-
-Checks contracts and built-in rules. A failure can include a concrete input or an abstract model. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) for the status of each clause, including any the checker could not reach.
+`vsc check` checks contracts and built-in rules. `vsc checkout.js` is shorthand for `vsc check checkout.js`.
 
 ```sh
 vsc check search.js
@@ -35,14 +31,14 @@ vsc check search.js
 - Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
+- [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
+- `--init-proof` and `--proof` keep [loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file).
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
-To add a loop invariant without editing a TypeScript function, use `vsc check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `vsc check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
+## Build `.vts` modules
 
-### build
-
-Checks `.vts` modules and writes a `.js` and a `.d.ts` file for each one.
+`vsc build` checks `.vts` modules and writes a `.js` and a `.d.ts` file for each one.
 
 ```sh
 vsc build samples.vts
@@ -56,9 +52,9 @@ vsc build samples.vts
 
 See [VerifyScript modules](vts.md).
 
-### suggest
+## Suggest a contract
 
-By default, checks functions that have no contract as they are. For each built-in check that can fail, such as a division by zero or an array index out of bounds, it prints the input and a `@requires` that rules it out, if a simple one exists.
+`vsc suggest` checks functions that have no contract as they are. For each built-in check that can fail, such as a division by zero or an array index out of bounds, it prints the input and a `@requires` that rules it out, if a simple one exists.
 
 ```ts title="average.ts"
 export function average(total: bigint, count: bigint): bigint {
@@ -76,21 +72,14 @@ average.ts:2:10  average: Division by zero
 1 suggestions, 0 not checked
 ```
 
-Use `vsc suggest --ensures bounds.ts` for independently checked postconditions or `vsc suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
+A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
 
-`suggest` needs at least one file. It writes nothing to disk. A later `vsc check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
-
-### Exit codes
-
-| Code | Meaning                                                       |
-| ---- | ------------------------------------------------------------- |
-| 0    | Success.                                                      |
-| 1    | `check`, `replay` or `build` printed at least one diagnostic. |
-| 2    | The command line or the configuration is wrong.               |
+- `vsc suggest --ensures bounds.ts` suggests checked postconditions, and `vsc suggest --loops scan.ts` proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
+- `suggest` needs at least one file and writes nothing to disk.
 
 ## Replay a counterexample
 
-**Use `vsc replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `vsc check` never runs it.
+`vsc replay` checks a file, then runs each scalar counterexample on the real export in Node.
 
 ```ts title="next.ts"
 /** @ensures grows: result > x */
@@ -101,20 +90,32 @@ export function next(x: bigint): bigint {
 
 Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
 
+**Use `vsc replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state, but does not sandbox the code.
+
+| Outcome               | Meaning                                                              |
+| --------------------- | -------------------------------------------------------------------- |
+| `confirmed`           | The same clause failed at run time                                   |
+| `not-reproduced`      | The result met that clause                                           |
+| `precondition-failed` | The inputs break a precondition, so the call is skipped              |
+| `skipped`             | An unsupported case, such as an incomplete model, with a reason      |
+| `threw`               | The function threw                                                   |
+| `error`               | A loading error, a missing name or a failure evaluating the contract |
+| `timeout`             | The child exceeded `--timeout` (default 5000 milliseconds)           |
+
+Details:
+
+- Replay supports synchronous named JavaScript or TypeScript function exports with scalar arguments and predicates the checker can reconstruct. TypeScript must run under Node's built-in type stripping.
+- An abstract model can supply concrete input values even if its intermediate state is unreachable.
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
-- `confirmed` means the same clause failed at runtime. `not-reproduced` means the result met that clause. An abstract model can supply concrete input values even if its intermediate state is unreachable.
-- `precondition-failed` skips the call. `skipped` gives a reason for an unsupported case, such as an incomplete model. Replay supports synchronous named JavaScript or TypeScript function exports with scalar arguments and predicates the checker can reconstruct. TypeScript must run under Node's built-in type stripping.
-- `threw` means the function threw. `error` covers loading errors, missing names and failures evaluating the contract. `timeout` means the child exceeded `--timeout` (default 5000 milliseconds).
+- A verifier diagnostic gives exit code 1 for every replay outcome.
 
-A verifier diagnostic still gives exit code 1 for every replay outcome. A successful verification runs no counterexamples.
+## Run a fixture
 
-## Commands that run a fixture
+`explore-aliases` and `explore-numerics` import a JavaScript file that you write and run it in Node. **Use them only on code that you trust.** They test concrete inputs at run time and prove nothing. Both print a JSON report, exit with 1 if a case fails, and can save the failures as a Node test with `--gen-tests`.
 
-`explore-aliases` and `explore-numerics` import a JavaScript file and run it in Node. **Use them only on code that you trust.** They test concrete inputs at run time and prove nothing: a run that passes covers only the inputs that it tried. Both print a JSON report, exit with 1 if a case fails, and can save the failures as a Node test with `--gen-tests`.
+### Explore aliases
 
-### explore-aliases
-
-Calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output, which goes wrong if both are one object.
+`vsc explore-aliases` calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output.
 
 ```sh
 vsc explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
@@ -123,9 +124,9 @@ node --test regression.mjs
 
 The repository has a complete fixture in `packages/three/scripts/box3-aliases.mjs`. [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
 
-### explore-numerics
+### Explore numerics
 
-Tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
+`vsc explore-numerics` tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
 
 ```sh
 vsc explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
@@ -140,3 +141,11 @@ The repository has a complete fixture in `packages/three/scripts/three-numerics.
 - `symbolic: { source, parameter }` is optional. It gives one isolated JavaScript contract and the name of its number parameter, and the checker looks for an input that breaks it.
 - `--budget` counts the inputs tried for each property, including the ones that `accepts` turns down. `--seed` is a `uint32`, and the same seed gives the same inputs.
 - Only a failure at run time becomes a test. Each test keeps one failing value for each property.
+
+## Exit codes
+
+| Code | Meaning                                                       |
+| ---- | ------------------------------------------------------------- |
+| 0    | Success.                                                      |
+| 1    | `check`, `replay` or `build` printed at least one diagnostic. |
+| 2    | The command line or the configuration is wrong.               |

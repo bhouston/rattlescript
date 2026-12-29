@@ -1,42 +1,18 @@
 # Will it work on my code?
 
-VerifyScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset. The usual approach is to put the logic you care about in its own function and check that.
+This page says which code VerifyScript checks best, lists every feature with its status, and explains the default and the isolated mode of `vsc check`.
 
-See [common functions](common-functions.md) for complete examples that verify as written. A few features, such as enums and `arguments`, are [left out on purpose](unsupported.md), and that page says what to write instead.
+## What works best
 
-- **Which command do I run?** Read on.
-- **Is my feature supported?** Look it up in the [feature index](#feature-index).
-- **Did a check reject your code?** Find the message under [common rejections](supported/rejections.md).
+VerifyScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset, so put the logic you care about in its own function and check that.
 
-## Default and isolated mode
-
-- **For an existing JavaScript file,** start with `vsc check --isolated file.js`. It ignores functions without contracts.
-- **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
-
-The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
-
-|                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                         |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Files                                    | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.vts`                                                                           | `.js`, `.mjs`, `.cjs`, `.jsx`                                                                                                                        |
-| What is checked                          | Every function in the file, except [components](supported/files.md#jsx)                                                                        | Only functions and methods with contracts                                                                                                            |
-| Unsupported or untyped code elsewhere    | [Depends on the code](supported/files.md#code-that-is-not-checked)                                                                             | Ignored                                                                                                                                              |
-| Calling helpers in the same file         | Yes                                                                                                                                            | Yes for [class arguments and imported bodies](classes/isolated.md#check-a-function-with-a-class-argument). Other functions require helper contracts. |
-| Calling imported helpers                 | Yes, with [every form of import](supported/files.md#imports-and-exports)                                                                       | A named helper from a relative JavaScript module can run in a function or method.                                                                    |
-| Calling functions of a package           | Yes, if they have [contracts](contracts.md#contracts-of-packages)                                                                              | No                                                                                                                                                   |
-| Array parameters                         | Yes                                                                                                                                            | Only in functions, and not with `--float64`                                                                                                          |
-| Loop invariants                          | In comments, as calls of `invariant(...)`, or in [a separate file for TypeScript](loop-invariants.md#keep-loop-annotations-in-a-separate-file) | In [comments](jsdoc.md#loop-invariants-and-assertions)                                                                                               |
-| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                                                                                                       | In comments of functions, for the lemmas of the same file                                                                                            |
-| `--gen-tests`                            | Exported functions                                                                                                                             | Exported class methods                                                                                                                               |
-| Solver time per query                    | 3 seconds                                                                                                                                      | 10 seconds                                                                                                                                           |
-
-Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
-
-A file can hold code that VerifyScript does not read, and the functions beside it are still checked. [Code that is not checked](supported/files.md#code-that-is-not-checked) says which code that is, and when it makes the command fail.
+- [Common functions](common-functions.md) has complete examples that verify as written.
+- [Common rejections](supported/rejections.md) explains the message of a failed check.
+- [Left out on purpose](unsupported.md) says what to write for the few features, such as enums and `arguments`, that are left out on purpose.
 
 ## Feature index
 
-Each row links to the rules and a runnable example. **Supported** means that the feature works as written. **Partial** means that some forms are rejected, and the linked page says which. An **Unsupported** row names what to write instead.
+**Supported** means that the feature works as written. **Partial** means that some forms are rejected, and the linked page says which. An **Unsupported** row names what to write instead.
 
 | Topic                                                                 | Page                                                        |
 | --------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -52,7 +28,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ### Files and modules
 
-| Feature                                                | Status      | Details                                                                                  |
+| Feature                                                | Status      | Notes                                                                                    |
 | ------------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------------- |
 | `import` and `export` with a name                      | Supported   | [Every form](supported/files.md#imports-and-exports), in default mode                    |
 | `import './setup.js'`, `export default` without a name | Unsupported | [Give it a name](supported/files.md#imports-and-exports).                                |
@@ -62,7 +38,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ### Values and types
 
-| Feature                      | Status      | Details                                                                                                                                                               |
+| Feature                      | Status      | Notes                                                                                                                                                                 |
 | ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `number`                     | Supported   | [Real JavaScript numbers](supported/values.md), with fractions, NaN and infinities                                                                                    |
 | `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts                                                                                                                               |
@@ -89,7 +65,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ### Arrays and collections
 
-| Feature                                                                            | Status      | Details                                                                                                                                    |
+| Feature                                                                            | Status      | Notes                                                                                                                                      |
 | ---------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Reading `xs[i]`                                                                    | Supported   | The index must be [provably valid](supported/arrays.md).                                                                                   |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](vts/collections.md#check-array-callbacks)                                                                    |
@@ -109,7 +85,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ### Statements and functions
 
-| Feature                             | Status      | Details                                                                                                                                                   |
+| Feature                             | Status      | Notes                                                                                                                                                     |
 | ----------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](supported/statements.md#values-as-conditions).                                                                            |
 | `for`, `for...of`, `while`          | Partial     | Some need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                               |
@@ -133,7 +109,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | Parameter defaults                  | Partial     | [Constant expressions](supported/functions.md#parameter-defaults)                                                                                         |
 | Overload signatures                 | Partial     | The [implementation](supported/functions.md#overloads) is checked.                                                                                        |
 | Rest parameters                     | Partial     | [Arrays of scalars](supported/functions.md#rest-parameters) in top-level functions                                                                        |
-| Function parameters                 | Partial     | With [`@pure`](supported/functions.md#function-parameters). A call can [pass one](supported/functions.md#pass-a-function).                                |
+| Function parameters                 | Partial     | With [`@pure`](supported/functions.md#function-parameters). A call can [pass one](supported/functions.md#functions-as-arguments).                         |
 | Closures and nested functions       | Partial     | [Functions inside functions](supported/functions.md#functions-inside-functions)                                                                           |
 | `Math`                              | Partial     | [`min`, `max`, `abs`, `floor` and others](supported/functions.md)                                                                                         |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages)                                                                     |
@@ -154,6 +130,30 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | Private `#fields` and `#methods`           | Supported   | [Like other members](classes/rules.md#private-fields-and-methods). `#x in obj` is rejected.                                                                                               |
 | Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                                                              |
 | `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes/rules.md#throw-in-a-method), as they do where it returns.                                                                                 |
+
+## Default and isolated mode
+
+- **For an existing JavaScript file,** start with `vsc check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
+
+A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
+
+|                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files                                    | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.vts`                                                                           | `.js`, `.mjs`, `.cjs`, `.jsx`                                                                                                                        |
+| What is checked                          | Every function in the file, except [components](supported/files.md#jsx)                                                                        | Only functions and methods with contracts                                                                                                            |
+| Unsupported or untyped code elsewhere    | [Depends on the code](supported/files.md#code-that-is-not-checked)                                                                             | Ignored                                                                                                                                              |
+| Calling helpers in the same file         | Yes                                                                                                                                            | Yes for [class arguments and imported bodies](classes/isolated.md#check-a-function-with-a-class-argument). Other functions require helper contracts. |
+| Calling imported helpers                 | Yes, with [every form of import](supported/files.md#imports-and-exports)                                                                       | A named helper from a relative JavaScript module can run in a function or method.                                                                    |
+| Calling functions of a package           | Yes, if they have [contracts](contracts.md#contracts-of-packages)                                                                              | No                                                                                                                                                   |
+| Array parameters                         | Yes                                                                                                                                            | Only in functions, and not with `--float64`                                                                                                          |
+| Loop invariants                          | In comments, as calls of `invariant(...)`, or in [a separate file for TypeScript](loop-invariants.md#keep-loop-annotations-in-a-separate-file) | In [comments](jsdoc.md#loop-invariants-and-assertions)                                                                                               |
+| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                                                                                                       | In comments of functions, for the lemmas of the same file                                                                                            |
+| `--gen-tests`                            | Exported functions                                                                                                                             | Exported class methods                                                                                                                               |
+| Solver time per query                    | 3 seconds                                                                                                                                      | 10 seconds                                                                                                                                           |
+
+Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
 
 ## How much code verifies
 

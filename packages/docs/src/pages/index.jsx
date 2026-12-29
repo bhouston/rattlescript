@@ -34,6 +34,36 @@ function Terminal({ label, command, children }) {
   );
 }
 
+// Project, page under /docs/case-studies/, verified count and headline bug.
+const studies = [
+  [
+    'Three.js',
+    'threejs',
+    '898 of 3,909',
+    'Storing the midpoint of a line in its own start point gave the wrong point. Aliasing broke 41 methods.',
+  ],
+  ['lodash', 'lodash', '108 of 478', 'lastIndexOf returned an index outside the array.'],
+  [
+    'date-fns',
+    'date-fns',
+    '139 of 360',
+    'A calendar day skipped by a time zone broke 14 functions, and duration formatting lost weeks.',
+  ],
+  [
+    'PixiJS',
+    'pixijs',
+    '103 of 2,763',
+    'An empty rectangle passed containment checks, and a dot in a query string changed the asset format.',
+  ],
+  [
+    'Recharts',
+    'recharts',
+    '172 of 1,167',
+    'Interpolation missed its endpoint, and a zoom window could fall below its minimum width.',
+  ],
+  ['zstdify', 'zstdify', '9 of 172', 'A request for a dictionary of at most 64 bytes could return 256.'],
+];
+
 const comparedTools = [
   ['VerifyScript', '/docs/supported'],
   ['LemmaScript', '/docs/comparisons/lemmascript'],
@@ -211,71 +241,32 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="case-studies">
-          <h2 id="case-studies">Case studies</h2>
-          <div className={styles.columns}>
-            <div>
-              <h3>
-                <Link to="/docs/case-studies/threejs">Verifying Three.js</Link>
-              </h3>
-              <p>
-                Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
-                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. VerifyScript found it when we wrote a
-                contract for the method.
-              </p>
-            </div>
-            <div>
-              <h3>
-                <Link to="/docs/case-studies/zstdify">Verifying zstdify</Link>
-              </h3>
-              <p>
-                Ask for a compression dictionary of at most 64 bytes and zstdify could return 256. We verified that the
-                corrected size calculation respects the limit.
-              </p>
-            </div>
-          </div>
+          <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            <Link to="/docs/case-studies/lodash">Verifying lodash</Link> ·{' '}
-            <Link to="/docs/case-studies/axios-eventsource">Verifying axios-eventsource</Link>
+            We added contracts to 20 projects and verified 1,764 functions and methods. Writing the contracts exposed
+            bugs in code that is tested and widely used.
           </p>
-          <Link to="/docs/case-studies">See all 20 studies and 1,764 verified functions and methods</Link>
-        </section>
-
-        <section aria-labelledby="entry-points">
-          <h2 id="entry-points">Two ways to write a contract</h2>
-          <p>
-            The example above uses JSDoc, on the code you have: add <code>@requires</code> and <code>@ensures</code> to
-            an existing function. Some loops also need an invariant, which can be a comment too.{' '}
-            <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
-          </p>
-          <p>
-            For new code, a <code>.vts</code> module makes the contract part of the function signature.{' '}
-            <code>vsc build checkout.vts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code> file.{' '}
-            <Link to="/docs/vts">Write a VerifyScript module</Link>
-          </p>
-        </section>
-
-        <section aria-labelledby="limits">
-          <h2 id="limits">What it does not do</h2>
-          <ul className={styles.limits}>
-            <li>
-              <strong>It does not prove your program correct.</strong> It checks the contracts you wrote and built-in
-              safety rules such as array bounds. A weak contract can pass on wrong code.
-            </li>
-            <li>
-              <strong>It does not cover all of JavaScript.</strong> Async methods can update fields, but other code can
-              change shared objects during an <code>await</code>. The checker drops facts about those fields when it
-              resumes. <Link to="/docs/supported">See what is supported</Link>
-            </li>
-            <li>
-              <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
-              outside input yourself.
-            </li>
-            <li>
-              <strong>It does not verify itself.</strong> You trust the translator, the solver, the JavaScript emitter
-              and the runtime.{' '}
-              <Link to="/docs/verification#what-you-still-have-to-trust">Read the trust assumptions</Link>
-            </li>
-          </ul>
+          <table className={styles.studies}>
+            <thead>
+              <tr>
+                <th scope="col">Project</th>
+                <th scope="col">Bug found</th>
+                <th scope="col">Verified</th>
+              </tr>
+            </thead>
+            <tbody>
+              {studies.map(([name, slug, verified, bug]) => (
+                <tr key={slug}>
+                  <th scope="row">
+                    <Link to={`/docs/case-studies/${slug}`}>{name}</Link>
+                  </th>
+                  <td>{bug}</td>
+                  <td>{verified}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <Link to="/docs/case-studies">See all 20 case studies</Link>
         </section>
 
         <section aria-labelledby="comparison">

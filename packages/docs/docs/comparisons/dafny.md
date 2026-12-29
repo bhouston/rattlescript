@@ -4,15 +4,15 @@ sidebar_label: Dafny
 
 # VerifyScript versus Dafny
 
-[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks. Its [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) uses a quantified invariant to show that an unsuccessful search examined every element.
+[Dafny](https://dafny.org/) is a language with built-in contracts, loop invariants and termination checks, and this page proves its [linear search example](https://dafny.org/dafny/OnlineTutorial/guide#arrays) in both tools.
 
 ## Prove a search found the first match
 
-Suppose you want the first nonzero element of `[0n, 3n, 5n]`. A contract that only promises a nonzero element allows either index 1 or index 2. To require index 1, describe the elements the search passed over.
+For `[0n, 3n, 5n]`, a contract that only promises a nonzero element allows index 1 or index 2. To require index 1, describe the elements the search passed over.
 
 ### Dafny
 
-Use a [quantified invariant](https://dafny.org/dafny/OnlineTutorial/guide#arrays) to describe the prefix before the current position. This loop starts with `i` equal to zero.
+A quantified invariant describes the prefix before the current position. This loop starts with `i` equal to zero.
 
 ```text
 while i < a.Length && a[i] == 0
@@ -52,4 +52,6 @@ export function firstNonzero(items: readonly bigint[]): int
 }
 ```
 
-Both loops measure progress by the number of elements left. Each iteration decreases it by one. See [loop invariants](../loop-invariants.md) for the equivalent JSDoc syntax.
+## What carries over
+
+Both loops use a quantified invariant for the prefix and measure progress by the number of elements left. See [loop invariants](../loop-invariants.md) for the equivalent JSDoc syntax.

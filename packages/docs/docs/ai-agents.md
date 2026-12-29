@@ -1,89 +1,10 @@
 # Use it with AI agents
 
-When an agent writes a function, someone has to decide whether it is right. A contract is usually shorter than the code and says what the function is for, so it is easier to review. The checker then looks for inputs that break it and gives the agent something concrete to fix.
+A contract gives a person something short to review and gives an agent a concrete failure to fix; this page covers the workflow, the skill file, the JSON report, the ways an agent can cheat and contract patterns to copy.
 
-An agent can raise verified coverage while preserving a bug. To avoid [test theater](https://ben3d.ca/blog/the-rise-of-test-theater), ask which plausible mistake each guarantee would catch. Review contract changes as carefully as code changes.
+## Follow the workflow
 
 The contracts on this page are JSDoc comments. [Common functions](common-functions.md) has whole functions for an agent to start from.
-
-## Do not weaken the contract to pass
-
-An agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @requires items % perPage === 0
- * @ensures everyItemFits: result * perPage >= items
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies, and the bug is still there. The body did not change. A reviewer who reads the contract sees the one line that did:
-
-```text
-  * @requires 1 <= perPage && perPage <= 100
-+ * @requires items % perPage === 0
-  * @ensures everyItemFits: result * perPage >= items
-```
-
-The new `@requires` excludes the inputs that fail. No caller of a page count promises that the items fill every page, so the reviewer rejects the change and asks for a fix of the code.
-
-In the edit that makes a failing check pass, be suspicious of a change that:
-
-- adds a `@requires`,
-- removes or loosens an `@ensures`,
-- narrows a type.
-
-Ask where each caller guarantees the new precondition. An unchecked caller can [bypass a verified helper](jsdoc.md#avoid-test-theater) entirely.
-
-## Do not repeat the implementation
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @ensures result === Math.floor(items / perPage)
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies too. The contract copies the mistake, so it cannot catch it. `--review` does not flag it either. Describe what a caller can rely on: every item fits, and no page is empty.
-
-## Review the contract
-
-```sh
-vsc check --isolated --review pages.js
-```
-
-`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
-
-For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
-
-## What to ask an agent to report
-
-- Confirmed bugs, with a reproducer, expected and actual results, and any regression test
-- How each bug surfaced, whether through a solver counterexample, caller review or runtime testing
-- Surprising behavior that still needs a decision, separately from confirmed bugs
-- The contract, in plain words
-- New or changed `@requires` clauses, and who guarantees them
-- Functions that were unsupported, inconclusive or unchecked
-- Whether the check verified the final version of the code
-
-"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust). It does not replace running the tests.
-
-## The workflow
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
@@ -101,7 +22,7 @@ mkdir -p .claude/skills/verifyscript
 curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md
 ```
 
-For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `vsc` command [installed](tutorial.md#1-install).
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs `vsc` [installed](tutorial.md#1-install).
 
 ## Read the JSON report
 
@@ -109,7 +30,7 @@ For other agents, put its text in the instructions file they read, such as `AGEN
 vsc check --isolated --json pages.js
 ```
 
-`--isolated` checks only functions with contracts, which is what you want in [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
+`--isolated` checks only functions with contracts, which suits [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
 
 ```json
 {
@@ -132,7 +53,7 @@ vsc check --isolated --json pages.js
 }
 ```
 
-The exit code is 0 when everything verifies, 1 when a check fails and 2 for a usage error. Counterexample values are strings and can differ between runs.
+Counterexample values are strings and can differ between runs. The [exit code](cli-guide.md#exit-codes) is 1 when a check fails.
 
 | In the report                            | What it means                                                                     | What to do                                                                       |
 | ---------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -149,9 +70,88 @@ The exit code is 0 when everything verifies, 1 when a check fails and 2 for a us
 | `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
 | `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
 
+## Do not weaken the contract to pass
+
+An agent can raise verified coverage while preserving a bug, which is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Here an agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @requires items % perPage === 0
+ * @ensures everyItemFits: result * perPage >= items
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies, and the bug is still there. The body did not change. The contract did:
+
+```text
+  * @requires 1 <= perPage && perPage <= 100
++ * @requires items % perPage === 0
+  * @ensures everyItemFits: result * perPage >= items
+```
+
+The new `@requires` excludes the inputs that fail. No caller of a page count promises that the items fill every page, so reject the change and ask for a fix of the code.
+
+In the edit that makes a failing check pass, be suspicious of a change that:
+
+- adds a `@requires`,
+- removes or loosens an `@ensures`,
+- narrows a type.
+
+Ask where each caller guarantees the new precondition, and which plausible mistake each guarantee would catch. An unchecked caller can [bypass a verified helper](jsdoc.md#avoid-test-theater) entirely.
+
+## Do not repeat the implementation
+
+A contract that restates the body proves nothing about it.
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @ensures result === Math.floor(items / perPage)
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies too. The contract copies the mistake, so it cannot catch it, and `--review` does not flag it. Describe what a caller can rely on: every item fits, and no page is empty.
+
+## Review the contract
+
+```sh
+vsc check --isolated --review pages.js
+```
+
+`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string, and misses many weak contracts, including the restated formula above.
+
+For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
+
+## Ask the agent for a report
+
+- Confirmed bugs, with a reproducer, expected and actual results, and any regression test
+- How each bug surfaced, whether through a solver counterexample, caller review or runtime testing
+- Surprising behavior that still needs a decision, separately from confirmed bugs
+- The contract, in plain words
+- New or changed `@requires` clauses, and who guarantees them
+- Functions that were unsupported, inconclusive or unchecked
+- Whether the check verified the final version of the code
+
+"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust).
+
 ## Contract patterns
 
-Each function below verifies, and the change described after it makes the check fail. [Common functions](common-functions.md) has more to copy: totals, paging, a clamp that accepts NaN, retry delays and masking.
+Each function below verifies, and the change described after it makes the check fail. [Common functions](common-functions.md) has more to copy.
 
 ### Stay in range, and leave good input alone
 

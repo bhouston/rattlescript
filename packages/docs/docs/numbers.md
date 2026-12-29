@@ -1,5 +1,9 @@
 # Numeric modes
 
+This page shows how VerifyScript checks numbers: a plain `number` is a float64 unless a type narrows it, and the sections cover the numeric types, integer and bit arithmetic, `bigint` and floating-point checks.
+
+## Narrow your numbers
+
 In JavaScript, `x + 1 > x` is not always true. Save this as `next.js` and run `vsc check next.js`. The check fails.
 
 ```js
@@ -19,11 +23,9 @@ A plain `number` is an IEEE 754 binary64 value, and three kinds of input break t
 - `Infinity`. `Infinity + 1` is `Infinity`, which is not greater than itself.
 - A large number. `2 ** 53 + 1` rounds back to `2 ** 53`.
 
-Say what the number is, and the guarantee can hold. With `@param {int} x`, the parameter is a safe integer, and the checker asks for a limit so that `x + 1` stays in the safe range, such as `@requires x < Number.MAX_SAFE_INTEGER`. The table below helps you to pick the type. [Common functions](common-functions.md) has complete examples that add up fractions and clamp a number that might be NaN.
+With `@param {int} x`, the parameter is a safe integer, and the checker asks for a limit so that `x + 1` stays in the safe range, such as `@requires x < Number.MAX_SAFE_INTEGER`.
 
-## Narrow your numbers
-
-A plain `number` can also be a fraction, NaN or an infinity, and the checker considers all of them. Give each number the narrowest type that is true for it. Your contracts get shorter and more code verifies. For example, `a % b` needs integers.
+Give each number the narrowest type that is true for it. Your contracts get shorter and more code verifies. For example, `a % b` needs integers.
 
 | Value                                               | Type                                                                               |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -36,7 +38,7 @@ A plain `number` can also be a fraction, NaN or an infinity, and the checker con
 | A value from a `Float32Array` or for a GPU          | `float32`                                                                          |
 | Any other number                                    | `float64`, which means the same as a plain `number` but says that it is on purpose |
 
-In TypeScript, import the types. They are only names for `number`, so TypeScript itself treats them alike:
+In TypeScript, import the types. They are only names for `number`, so TypeScript itself treats them alike. In JSDoc, use the names directly, as in `@param {uint8} a`.
 
 ```ts
 import type { uint8 } from '@verifyscript/core';
@@ -46,58 +48,25 @@ export function average(a: uint8, b: uint8): uint8 {
 }
 ```
 
-In JSDoc, use the names directly:
-
-```js
-/**
- * @param {uint8} a
- * @param {uint8} b
- * @returns {uint8}
- */
-export function average(a, b) {
-  return Math.floor((a + b) / 2);
-}
-```
-
-Both check that the result is a byte, without a contract. With `number`, you have to write the same facts yourself:
-
-```ts
-/**
- * @requires Number.isInteger(a) && 0 <= a && a <= 255
- * @requires Number.isInteger(b) && 0 <= b && b <= 255
- * @ensures Number.isInteger(result) && 0 <= result && result <= 255
- */
-export function average(a: number, b: number): number {
-  return Math.floor((a + b) / 2);
-}
-```
+The checker proves that the result is a byte, without a contract. With `number`, you write `Number.isInteger(a) && 0 <= a && a <= 255` for each parameter and for the result yourself.
 
 A narrow type is a promise that callers have to keep:
 
 - A call in checked code must show that each argument fits. Pass a value of the same type, or test it first, as in `if (Number.isSafeInteger(x))`.
 - Code that is not checked can still pass any number, because the types do nothing at run time. Test input from users, files and the network.
-- Integer arithmetic must stay in the safe range, so `x + 1` for an `int` needs a limit on `x`.
 
-If a parameter with the type `number` is the reason that a check fails, the report suggests a type:
+[Common functions](common-functions.md) has complete examples that add up fractions and clamp a number that might be NaN.
 
-```text
-pick.ts:6:13  Conversion to int requires a safe integer
-  6 |   return xs[i]!;
-    |             ^
-  Solver model (may be abstract)  xs.length = 268435456, i = 1.0936683029334596e-303, xs[0] = NaN
-  Declare i as int if it is always whole
-```
+### Find numbers without a numeric type
 
-If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
-
-To find the numbers that have no numeric type yet, run `vsc check --warn-number-types`:
+Run `vsc check --warn-number-types`:
 
 ```text
 pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
 1 declaration without a numeric type
 ```
 
-Look at what the number stands for, and take its type from the table above. A count is whole and never negative, so `count: number` becomes:
+Take the type from the table above. A count is whole and never negative, so `count: number` becomes:
 
 ```ts
 import type { int, NonNegativeInteger } from '@verifyscript/core';
@@ -108,127 +77,30 @@ export function pages(count: NonNegativeInteger): int {
 }
 ```
 
-In short: `int` for a whole number, `uint32` for a mask or a hash, `float32` for a value from a `Float32Array`, and `float64` if every number is fine, also a fraction or NaN.
+A failed check also suggests a type if a parameter with the type `number` is the reason, as in `Declare i as int if it is always whole`. If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
 
-- It lists the parameters, results, fields and typed variables of functions, methods and classes with a contract, and of the types and constants that they use. `float64` counts as a numeric type.
-- A variable without a type, such as `let total = 0`, is listed if it gets other values later. A counter such as `i` in `for (let i = 0; i < n; i++)` is not, and neither is `const n = xs.length`: their types follow from their values.
-- It leaves out functions without a contract, even if checked code calls them, functions with `@numeric` or `@trusted`, and the types of packages.
+**Details of the warning**
+
+- It covers the parameters, results, fields and typed variables of functions, methods and classes with a contract, and the types and constants that they use. `float64` counts as a numeric type.
+- A variable without a type, such as `let total = 0`, is listed if it gets other values later. A loop counter such as `i` and `const n = xs.length` are not: their types follow from their values.
+- It leaves out functions without a contract, functions with `@numeric` or `@trusted`, and the types of packages.
 - A warning changes neither the results nor the exit code. With `--json`, `warnings` lists them, so a CI job can fail if the list is not empty.
-
-[All numeric types](#numeric-types-in-javascript) lists the exact ranges.
-
-## Mix integers and floats
-
-Use `int` for an index and `float64` for data that can include fractions, NaN or infinities. You can use both in one function without a CLI flag. This example reads a sample and rounds the scaled result once.
-
-```ts
-export function sample(values: readonly float64[], index: int, gain: float32): float32
-  requires 0 <= index && index < values.length;
-  ensures Object.is(result, Math.fround(values[index] * gain));
-{
-  return Math.fround(values[index] * gain);
-}
-```
-
-Save it as `samples.vts` and run `vsc build samples.vts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) sums binary64 values using an integer loop counter and termination measure.
-
-| Declaration | What VerifyScript checks                                                                                                            |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `int`       | A JavaScript safe integer, including either sign of zero. Integer addition, subtraction and multiplication must each stay in range. |
-| `float64`   | A JavaScript number with IEEE 754 binary64 rounding and special values.                                                             |
-| `float32`   | A number representable in binary32. Use `Math.fround(x)` to request rounding.                                                       |
-| `bigint`    | An arbitrary-precision integer. Implicit arithmetic with the other types is rejected.                                               |
-
-The first three types emit as `number` in declarations. They introduce no runtime casts. External callers must satisfy the declared input types. For example, `0.1` needs rounding before it can be passed as a `float32`. The verifier checks arguments at verified call sites, annotated local writes and return values.
-
-### Arithmetic and conversions
-
-- In mixed functions, a safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
-- In mixed mode, integer division with `/` produces binary64, except inside rounding (see [below](#integer-division)). Mixing `int` and a float promotes the integer exactly. JavaScript evaluates arithmetic on two `float32` values in binary64 too. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
-- An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
-- An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
-- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats. See [remainder after rounding](#integer-division). Complex conversions can reach the solver limit.
-
-### Integer division
-
-In safe-integer mode, a function body can divide by a positive integer literal when the dividend is an exact multiple. For example, both divisions in `u % 2 === 0 ? u / 2 : -(u + 1) / 2` are exact. As usual, `u + 1` must stay in range. Each division must pass a divisibility check on every path that reaches it. Use explicit rounding for fractional quotients. This form is unavailable in contracts and array callbacks.
-
-Every numeric mode checks `Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers as exact integer division. In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`. The divisor must be nonzero. `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor. Other rounding falls back to binary64 in mixed functions and is rejected otherwise. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
-
-For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode; it does not model the NaN produced by a zero divisor.
-
-The rounded binary64 quotient always equals the rounded real quotient here. An integer quotient is representable. A non-integer quotient lies at least 1/|b| from every integer, while rounding moves it by less than |a|/|b| × 2⁻⁵³ < 1/|b|. For `Math.round`, a non-power-of-two divisor can move a quotient across a half integer once |a| ≥ 2⁵².
-
-For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other. The divisor must be the literal `1` or a constant equal to it.
-For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer. It then uses integer remainder, preserving negative zero. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
-
-[Normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts) shows how to keep a parameter typed as `number`. With `Number.isSafeInteger(angle)` and bounds of −360 through 360, the checker proves that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. A positive safe integer literal divisor works here because the checker proves each dividend is a safe integer, including sums and differences. The bounds keep `angle - result` safe in the contract. Fractional angles are outside that proof.
-
-Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
-
-The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) you can download and check with `vsc check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
-
-### 32-bit operators
-
-`&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` and their compound assignments, such as `flags |= mask`, accept any number, including fractions, NaN and infinities. They follow JavaScript exactly:
-
-- Each operand is truncated toward zero and wraps modulo 2³². NaN, the infinities and both zeros count as 0.
-- A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
-- The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
-
-```js
-/**
- * @param {number} flags
- * @param {number} mask
- * @ensures (result & mask) === 0
- * @ensures ((result ^ flags) & ~mask) === 0
- */
-export function clear(flags, mask) {
-  return flags & ~mask;
-}
-```
-
-The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
-
-A `bigint` has [shifts of its own](#bigint-shifts-and-conversions). Use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
-
-### BigInt shifts and conversions
-
-| Code        | Result                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `x << 16n`  | `x` times 2¹⁶, exactly.                                                                                                                                                              |
-| `x >> 16n`  | `x` divided by 2¹⁶ and rounded down. `-1n >> 1n` is `-1n`, while `-1n / 2n` is `0n`.                                                                                                 |
-| `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
-| `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
-
-```js
-/**
- * @param {bigint} address
- * @requires 0n <= address && address < 1n << 48n
- * @ensures 0 <= result && result < 65536
- */
-export function high(address) {
-  return Number(address >> 32n);
-}
-```
-
-The count of a shift must be a literal or a module constant from `0n` to `1024n`. `>>>` throws a `TypeError` for a `bigint` and is rejected. `<<=` and `>>=` follow the same rules.
-
-JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call. For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`. Proofs are fastest for an `int` and after `Number.isSafeInteger(x)`. Those that need the size of a larger number can reach the solver limit.
-
-`Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`. `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`. `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
-
-### Select a default for each function
-
-Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`.
-
-The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
-
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@verifyscript/core'`. Ordinary modules use mixed checking by default.
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Save this as `sample.js` and run `vsc check sample.js`.
+| Type                 | Allowed values                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `int`                | JavaScript safe integers. Integer addition, subtraction and multiplication must each stay in range. |
+| `float64`            | Every JavaScript number, with IEEE 754 binary64 rounding and special values                         |
+| `float32`            | Numbers representable in binary32. Use `Math.fround(x)` to request rounding.                        |
+| `bigint`             | Arbitrary-precision integers. Implicit arithmetic with the other types is rejected.                 |
+| `uint8`              | Safe integers from 0 to 255                                                                         |
+| `uint32`             | Safe integers from 0 to 4,294,967,295                                                               |
+| `NonNegativeInteger` | Safe integers from 0 to `Number.MAX_SAFE_INTEGER`                                                   |
+| `FiniteNumber`       | Binary64 numbers excluding NaN and infinities                                                       |
+| `NormalizedFloat`    | Binary64 numbers from 0 to 1, inclusive                                                             |
+
+Every type of number allows both signs of zero. Use the names directly in JSDoc, and import them from `@verifyscript/core` in TypeScript. Native modules have `int`, `float32` and `float64` in scope. Save this as `sample.js` and run `vsc check sample.js`.
 
 ```js
 /**
@@ -248,25 +120,20 @@ export function sample(values, index, gain) {
 
 The index type supplies the lower bound. The explicit precondition supplies the upper bound. If you remove `Math.fround` from the return statement, the product may fall between two binary32 values.
 
-In addition to `int`, `float32` and `float64`, the verifier recognizes these narrower domains in JSDoc and as type imports from `@verifyscript/core` in TypeScript.
+The checker tests each type at verified call sites, annotated local writes and return values. The types emit as `number` in declarations, and nothing wraps, clamps or rounds at run time. Increasing a byte that holds 255 by one and storing it back into a byte fails, and `0.1` needs rounding before it can be passed as a `float32`.
 
-| Type                 | Allowed values                                    |
-| -------------------- | ------------------------------------------------- |
-| `uint8`              | Safe integers from 0 to 255                       |
-| `uint32`             | Safe integers from 0 to 4,294,967,295             |
-| `NonNegativeInteger` | Safe integers from 0 to `Number.MAX_SAFE_INTEGER` |
-| `FiniteNumber`       | Binary64 numbers excluding NaN and infinities     |
-| `NormalizedFloat`    | Binary64 numbers from 0 to 1, inclusive           |
+**Locals, constants and collections**
 
-Both signs of zero are allowed. An input type is an assumption at entry and an obligation at verified calls. A return type is a guarantee the implementation must prove. Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there. It also rejects these types where no check covers them: in a cast such as `/** @type {uint8} */ (x)`, in `@satisfies`, in a JSDoc comment before the last one, unless the last one replaces the type, and on a getter that has no contract, unless it returns a field of the same type. A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out. For example, increasing a byte holding 255 by one fails verification when stored back into a byte. JavaScript does no automatic wrapping, clamping or rounding for these annotations.
-
-Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions. When the checker cannot enforce a range on a local array or object, it rejects the annotation. Examples include `const xs: uint8[] = []` and an alias such as `const color: { readonly r: uint8 } = input`. Use `int[]` or `{ r: int }` and check the range where you need it. The verifier still checks a range declared on a parameter or result.
-
-A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry. Checked exports also test the entries at run time. For mutable collections, declare `int` or `number` and test the value where the range matters.
+- Annotate a local with `/** @type {uint8} */` on the preceding line to check its initializer and later writes. The comment must start on its own line, or stand directly before the name as in `for (let /** @type {uint8} */ i = 0; ...)`. TypeScript ignores a comment that follows `{` or `;` on the same line, so the checker rejects a type there.
+- The checker rejects these types where no check covers them: in a cast such as `/** @type {uint8} */ (x)`, in `@satisfies`, in a JSDoc comment before the last one, unless the last one replaces the type, and on a getter that has no contract, unless it returns a field of the same type.
+- A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out.
+- Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
+- When the checker cannot enforce a range on a local array or object, it rejects the annotation, as in `const xs: uint8[] = []` and an alias such as `const color: { readonly r: uint8 } = input`. Use `int[]` or `{ r: int }` and check the range where you need it. A range declared on a parameter or result is still checked.
+- A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry, and checked exports also test the entries at run time. For mutable collections, declare `int` or `number` and test the value where the range matters.
 
 ### Class methods and editors
 
-In isolated mode, put an explicit contract such as `@ensures` on each method you want checked. On supported scalar methods, use `@type` on a class field or its constructor assignment. The verifier assumes the field type on entry and checks writes within the method. Constructors without a contract and arbitrary external writes remain outside the proof.
+In isolated mode, put an explicit contract such as `@ensures` on each method you want checked. On supported scalar methods, use `@type` on a class field or its constructor assignment. The verifier assumes the field type on entry and checks writes within the method.
 
 ```js
 class Palette {
@@ -285,29 +152,102 @@ class Palette {
 }
 ```
 
-Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment. Simple read-only methods can take readonly arrays. Fixed buffer checks require known safe values for integer offsets. Specialized checks reject annotations they cannot enforce. Strided Float64Array stores accept `NonNegativeInteger` indices with the existing layout requirements.
+Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment.
 
-To enable the short names in TypeScript-aware editors, add `"@verifyscript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, preserving any other entries. Alternatively use qualified types such as `@param {import('@verifyscript/core').uint8} value`. Editors see aliases of `number`. Run VerifyScript to check the ranges. Avoid declaring competing typedefs with these names.
+- Constructors without a contract and arbitrary external writes remain outside the proof.
+- Simple read-only methods can take readonly arrays. Fixed buffer checks require known safe values for integer offsets. Strided Float64Array stores accept `NonNegativeInteger` indices.
+- Specialized checks reject annotations they cannot enforce.
+
+To enable the short names in TypeScript-aware editors, add `"@verifyscript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, or use qualified types such as `@param {import('@verifyscript/core').uint8} value`. Editors see aliases of `number`, so run VerifyScript to check the ranges. Do not declare typedefs of your own with these names.
+
+## Mix integers and floats
+
+Use `int` for an index and `float64` for data that can include fractions, NaN or infinities. You can use both in one function without a CLI flag, as `sample` above does. The [native example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.vts) sums binary64 values using an integer loop counter and termination measure. These rules apply:
+
+- A safe integer literal such as `2` starts as an `int`. A decimal point or exponent selects binary64, so `2.0` forces floating-point arithmetic. An integer token like `9007199254740993` that would silently round is rejected.
+- Integer division with `/` produces binary64, except [inside rounding](#integer-division). Mixing `int` and a float promotes the integer exactly.
+- JavaScript evaluates arithmetic on two `float32` values in binary64. A `float32` destination requires a representable result, or explicit rounding with `Math.fround`.
+- An `int` destination requires proof that the value is a safe integer. A guard or precondition such as `Number.isSafeInteger(x)` can establish this. Neither widening nor narrowing changes the sign of zero.
+- An integer overflow fails even when a later operation would bring the value back into range. For instance, `(9007199254740991 + 2) - 9007199254740991` fails at the addition.
+- Readonly arrays support these scalar element types. Indices, bounded quantifier limits and loop measures can stay integer-valued while the data uses floats.
+
+## Integer division
+
+`Math.floor(a / b)`, `Math.ceil(a / b)` and `Math.trunc(a / b)` on two safe integers are exact integer division in every numeric mode. The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) that uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. Download it and run `vsc check search.js`. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+
+- The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
+- In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
+- `Math.round(a / b)` qualifies only for a positive power-of-two literal divisor, because another divisor can move a quotient across a half integer once |a| ≥ 2⁵². Other rounding falls back to binary64 in mixed functions and is rejected otherwise.
+
+### Remainder
+
+For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode. It does not model the NaN produced by a zero divisor.
+
+- For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other. The divisor must be the literal `1` or a constant equal to it.
+- For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer, and then uses integer remainder. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
+- A parameter can stay typed as `number`. In [normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts), `Number.isSafeInteger(angle)` and bounds of −360 through 360 prove that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. Fractional angles are outside that proof.
+
+### Exact division
+
+- In safe-integer mode, a function body can divide by a positive integer literal when the dividend is an exact multiple. For example, both divisions in `u % 2 === 0 ? u / 2 : -(u + 1) / 2` are exact. Each division must pass a divisibility check on every path that reaches it. This form is unavailable in contracts and array callbacks. Use explicit rounding for fractional quotients.
+- Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round.
+- Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
+
+## 32-bit operators
+
+`&`, `|`, `^`, `~`, `<<`, `>>` and `>>>` and their compound assignments, such as `flags |= mask`, accept any number, including fractions, NaN and infinities, and follow JavaScript exactly.
+
+```js
+/**
+ * @param {number} flags
+ * @param {number} mask
+ * @ensures (result & mask) === 0
+ * @ensures ((result ^ flags) & ~mask) === 0
+ */
+export function clear(flags, mask) {
+  return flags & ~mask;
+}
+```
+
+- Each operand is truncated toward zero and wraps modulo 2³². NaN, the infinities and both zeros count as 0.
+- A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
+- The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
+- The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
+
+On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
+
+## BigInt shifts and conversions
+
+A `bigint` shifts by a literal count, and converts to and from a number where the conversion is exact.
+
+```js
+/**
+ * @param {bigint} address
+ * @requires 0n <= address && address < 1n << 48n
+ * @ensures 0 <= result && result < 65536
+ */
+export function high(address) {
+  return Number(address >> 32n);
+}
+```
+
+| Code        | Result                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `x << 16n`  | `x` times 2¹⁶, exactly.                                                                                                                                                              |
+| `x >> 16n`  | `x` divided by 2¹⁶ and rounded down. `-1n >> 1n` is `-1n`, while `-1n / 2n` is `0n`.                                                                                                 |
+| `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
+| `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
+
+- The count of a shift must be a literal or a module constant from `0n` to `1024n`. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
+- For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
+- `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
+- `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
+- `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
 
 ## Check floating-point code
 
-JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI or API.
-
-| Mode                                                                                                   | Input domain                                                              | Arithmetic                                                                   |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `--safe-integer`                                                                                       | Safe integers                                                             | Checks that intermediate results stay in range                               |
-| Default for isolated checks (`--float64`), except functions with readonly arrays, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even                |
-| Default for modules (`--mixed`)                                                                        | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](numbers.md#mix-integers-and-floats) |
-
-### Migrating integer proofs
-
-A plain `number` parameter can be fractional or NaN. For example, `0 <= x && x <= 1` permits `0.1`, which breaks `(x + 1) - 1 === x`. Use `int` for indices, counters and values whose arithmetic must stay within the safe integer range. Existing integer-only projects can select `--safe-integer` or `{ numericMode: 'safe-integer' }` during migration. Explicit numeric annotations still take precedence.
-
-The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript. Use `bigint` for arbitrary-precision integer arithmetic.
-
-Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
-
-Save the next example as `clamp-unit.vts` and run `vsc check clamp-unit.vts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails. Save the next example as `clamp-unit.vts` and run `vsc check clamp-unit.vts`. It permits infinities, excludes NaN, and requires a finite result in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.
@@ -321,16 +261,41 @@ export function clampUnit(x: number): number
 }
 ```
 
-In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/verifyscript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
+`1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite, and `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/verifyscript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
 
-- Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. The ES pack is always loaded. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
-- The global `isNaN(x)` and `isFinite(x)` are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
-- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. VerifyScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
-- Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints. For example, `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`. Later arithmetic with constants and rounding by `Math.floor`, `Math.ceil`, `Math.trunc` or `Math.round` keep the bounds.
+JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI, or with the API as in `{ numericMode: 'float64' }` passed to `verify` or `compile`. Explicit numeric annotations take precedence.
+
+| Mode                                                                                                   | Input domain                                                              | Arithmetic                                                         |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `--safe-integer`                                                                                       | Safe integers                                                             | Checks that intermediate results stay in range                     |
+| Default for isolated checks (`--float64`), except functions with readonly arrays, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
+| Default for modules (`--mixed`)                                                                        | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
+
+The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript.
+
+### Supported operations
+
+- `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.
+- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
+- Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.
+- `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2`, as deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack, which is always loaded, for domain checks and range guarantees.
+
+Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints:
+
+- `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`. Later arithmetic with constants and rounding by `Math.floor`, `Math.ceil`, `Math.trunc` or `Math.round` keep the bounds.
 - `Math.floor(t * n)` with `0 <= t && t < 1` and a safe integer `n >= 1` is a whole number from 0 to `n - 1`. So `xs[Math.floor(Math.random() * xs.length)]` is in bounds if `xs` is not empty.
-- `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
-- For unannotated functions, `--float64` currently rejects remainder outside the [supported cases](#integer-division), unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. If the solver gives no answer on a possible violation, the checker retries once in a fresh, non-incremental solver, which can prove the goal or find a counterexample. It then retries with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
-- With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.
+
+### Select a default for each function
+
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`.
+
+The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
+
+### Migrate integer proofs
+
+A plain `number` parameter can be fractional or NaN. For example, `0 <= x && x <= 1` permits `0.1`, which breaks `(x + 1) - 1 === x`. Declare such parameters as `int`. An integer-only project can select `--safe-integer` or `{ numericMode: 'safe-integer' }` during migration.
 
 ## Intervals and error budgets
 
@@ -338,3 +303,12 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 
 - [`verifyBounds`](numbers-advanced.md#binary64-intervals-and-error-budgets) checks one arithmetic expression against a range for each input.
 - [Error predicates](numbers-advanced.md#error-guarantees-on-methods) such as `withinMidpoint` go in the contract of a function or method.
+
+## Limits
+
+- The model supplies no trigonometric identities or accuracy bounds, and counterexamples that involve the trigonometric functions can be abstract.
+- For unannotated functions, `--float64` rejects remainder outside the [supported cases](#remainder), unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`.
+- If the solver gives no answer on a possible violation, the checker retries in a fresh solver, and then with floating-point arguments fixed to values that satisfy the preconditions, which can only find a counterexample. Otherwise the diagnostic remains inconclusive.
+- Proofs about bits have no linear certificates, so `--require-certificates` rejects them.
+- Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
+- Complex conversions between numeric types can reach the solver limit. Proofs about `Number(x)` and `BigInt(x)` are fastest for an `int` and after `Number.isSafeInteger(x)`.

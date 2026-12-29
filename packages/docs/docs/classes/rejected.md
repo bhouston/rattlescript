@@ -5,17 +5,25 @@ sidebar_label: 'Rejected methods'
 
 # Rejected methods and trusted fields
 
-VerifyScript reports a method that it cannot check and still checks the others. This page says when one problem stops other methods too, which values it takes to fit a field or a class type, and what it does not find.
-
-This page belongs to the guide to [class methods](../classes.md), which starts with a first example.
+This page says what to do when VerifyScript rejects a method, which stores and values make it reject the methods that rely on a field or a class, and what it does not find.
 
 ## When a method is rejected
 
-A method or accessor that VerifyScript cannot check is reported, and the others in the file are still checked. With `--isolated`, this holds for functions too, also after a TypeScript error in one of them. A method that calls a rejected one, directly or through other methods, is rejected with `Unverified callee`. The same goes for reading a rejected getter, creating an object with a rejected constructor and calling a function whose code VerifyScript cannot check.
+VerifyScript reports a method or accessor that it cannot check, and still checks the others in the file. The message names the problem. Fix or remove every reported problem before you rely on a verified method of the same class, because a verified method is only as good as the rest of its class.
 
-The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it stores a value of another type in a field, as in `this.count = 'a'`, so are the methods that read the field. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](recipes.md#check-interleaved-views-and-update-ranges).
+A rejected method stops other code in these cases:
 
-The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. VerifyScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field. The code has to show that the object is of that class: a store through a `@typedef` of the class, a type parameter or an element of an array is not found. It looks at all code of the files that it checks, such as functions, top-level code and other classes, also where a comment such as `@ts-ignore` hides the error. VerifyScript also rejects a method if code that is not checked can break an invariant that it uses, by the rules of a [project check](../tsconfig.md#which-files-are-checked). With `--isolated`, VerifyScript looks only in the checked file and the files that declare its classes. For a field that holds a number, it also looks in the files that these import by a relative path, but there it finds only plain assignments, such as `b.n = 'abc'`, and no patterns, such as `[b.n] = ['abc']`:
+- A method that calls it, directly or through other methods, is rejected with `Unverified callee`. The same goes for reading a rejected getter, creating an object with a rejected constructor and calling a function whose code VerifyScript cannot check.
+- If its code may replace a method, the methods that use that one are rejected.
+- If its code stores a value of another type in a field, as in `this.count = 'a'`, the methods that read the field are rejected.
+
+With `--isolated`, one rejected function does not stop the other functions either, also after a TypeScript error in one of them.
+
+These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](recipes.md#check-interleaved-views-and-update-ranges).
+
+### Stores that do not fit the type of a field
+
+A checked method assumes that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. VerifyScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field:
 
 ```js
 class Point {}
@@ -34,23 +42,44 @@ export class Node {
 }
 ```
 
-If `clear` may store `null`, declare the field as `{Point | null}`. In a method with a contract, the solver proves that a value that can be `null`, or that has to be one of several literals, fits the field.
+If `clear` may store `null`, declare the field as `{Point | null}`. Fix each type error. With `--isolated`, run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
-These count too: `mode += 'x'` for a field of type `'on' | 'off'`, and a store under a key of type `K extends keyof T`. A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
+VerifyScript looks at all code of the files that it checks, also where a comment such as `@ts-ignore` or a cast such as `(p as any).x = null` hides the error. It follows a value through variables, patterns, object literals, `Object.assign`, the arguments and results of calls, and stores through an interface that an object of the class fits. It also rejects a method if code that is not checked can break an invariant that the method uses, by the rules of a [project check](../tsconfig.md#which-files-are-checked).
 
-The error has to stand at the store, or where a variable that the value comes from gets its own value, as in `const o: { n: number } = { n: 'a' }; const { n } = o; p.x = n;`. In the constructor of a derived class in JavaScript, the value has to fit the type that the base class gives the field. If the value is the result of a function or a getter, as in `this.x = size()`, each `return` of that function has to fit its declared type, and so does the result of a function that it returns. With overloads, each `return` has to fit the overload that the call uses, also one that only a call by another overload reaches, as after `typeof a === 'string'`. A function for each type avoids this. A field with `!` that the constructor does not set, as in `size!: number`, may not be copied to another field: give it an initializer. VerifyScript follows such a value through variables, patterns, object literals, `Object.assign` and the arguments of a call. It also checks a literal index in a local array or rest parameter, an array literal spread into a call and the first parameter of an inline `forEach` callback on a literal array. Other callbacks and indices computed at run time can still hide the missing value. The properties that `Object.assign(this, patch)` copies have to fit too, so `patch: Partial<Shape>` counts as a value that can be `undefined`. An array that a constant takes from a field, as in `const list = p.list; list[0] = 'a'`, counts as the field, except that a caller is trusted if the value is a parameter with several types and one of them fits: `list[0] = n` is accepted with `@param {number} [n]` and with `@param {number | Point} n`. VerifyScript also checks a call in an object literal when the code reads the property back, as in `const o = { n: size() }; p.x = o.n`, `const { n } = { n: size() }; p.x = n` or `p.x = make().n` with `function make() { return { n: size() }; }`. A field read from an object literal passed to a parameter has to fit the declared field type. VerifyScript also checks results from callbacks passed directly to a function, overrides in derived classes and calls in field initializers. A wrong value passed through a parameter, as in `set(p, 'a')` with `function set(p, v) { p.x = v; }`, can still escape the check. So can a store through a setter that keeps the value in another field, or a store in a file outside the run, such as one that only `await import('./store.js')` loads. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
+**Limits.**
 
-A store through an interface or a type such as `{ size: number | null }` counts as well, if an object of the class or of a subclass fits that type and the value does not fit the field.
+- The code has to show that the object is of that class. A store through a `@typedef` of the class, a type parameter or an element of an array is not found.
+- A wrong value passed through a parameter, as in `set(p, 'a')` with `function set(p, v) { p.x = v; }`, can escape the check. So can a store through a setter that keeps the value in another field, an index computed at run time, and a store in a file outside the run, such as one that only `await import('./store.js')` loads.
+- The checks trust untyped parameters, values from packages without type declarations, reads past the end of an array and some assertions.
+- A primitive in a field of type `Object`, or of a class without members of its own such as `class Box {}`, is found directly, through a variable and as the result of a function. It is not found as an element of an array, as a default or through `Object.assign(this, …)`.
+- A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
+- A field with `!` that the constructor does not set, as in `size!: number`, may not be copied to another field. Give it an initializer.
+- With overloads, each `return` has to fit the overload that the call uses. A function for each type avoids this.
+- `Object.assign(this, patch)` with `patch: Partial<Shape>` counts as a store of a value that can be `undefined`.
+- A write to `Point.prototype` counts only if the code calls a method on the prototype itself.
+- With `--isolated`, VerifyScript looks only in the checked file and the files that declare its classes. For a field that holds a number, it also looks in the files that these import by a relative path, but there it finds only plain assignments such as `b.n = 'abc'`.
+- A function that reads a field of a class, as in `function area(s: Shape) { return s.width; }`, is treated like a method. Under an interface or a type such as `{ width: number }`, VerifyScript does not look for stores in every class of the same shape, so a caller outside the project must check the value that it passes.
 
-VerifyScript also checks the type before a direct cast on the receiver or value of a store, as in `(p as any).x = null` and `p.x = null as unknown as number`. It checks the string index type of a dictionary copied with `Object.assign`. A write to `Point.prototype` leaves the own fields of new points alone, but counts if the code calls a method on the prototype itself. For a function that reads a field through a named interface, stores through that same interface count too.
+### Stores outside the range of a numeric type
 
-The checks still trust untyped parameters, values from packages without type declarations, reads past the end of an array and some assertions. VerifyScript also reports a number, a string or another primitive in a field of type `Object`, or of a class without members of its own, such as `class Box {}`. It finds the value directly, through a variable and as the result of a function, but not, among others, as an element of an array, as a default or through `Object.assign(this, …)`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
+For a field with a numeric type other than `float64`, such as `count: uint8`, TypeScript accepts every `number`. A method with a contract has to prove that each value it stores is in the range. Any other code that can store a value outside it stops the methods and functions that read the field, with a message such as `Field count is changed in line 9 of main.ts by code that is not checked, which can break the range of its type`.
 
-The same holds for a function that reads a field of a class, as in `function area(s: Shape) { return s.width; }`. Under an interface or a type such as `{ width: number }`, VerifyScript does not look for such stores in every class of the same shape. A caller outside the project must check the value it passes. For example, if `shape.clear()` sets `shape.width` to `null`, that object no longer meets the requirements of `area(s: { width: number })`, even if TypeScript accepts the call.
+In a class with contracts, a method without one can store a constant in the range, the length of an array, the result of a function with a contract, or a parameter, a field or a `const` variable whose declared type fits, as in `this.count = other.count`.
 
-For a field with a numeric type other than `float64`, such as `count: uint8`, TypeScript accepts every `number`. A method with a contract has to prove that each value it stores is in the range. Any other code that can store a value outside it stops the methods and functions that read the field. For example, the check can report `Field count is changed in line 9 of main.ts by code that is not checked, which can break the range of its type`. In a class with contracts, a method without one can store a constant in the range, the length of an array, the result of a function with a contract, or a parameter, a field or a `const` variable whose declared type fits, as in `this.count = other.count`. Every other value counts, such as `this.count++` or a parameter of type `number`. Outside these classes, each store counts, except one of `0` or `1`. If a method with a contract stores a wrong value, that method is the error, and the methods that read the field can still be reported as verified. VerifyScript still assumes that a caller that is not checked passes a value of the declared type. With `--isolated`, it does not look for these stores and assumes that every field is in the range of its type.
+**Limits.**
 
-TypeScript also accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects a store like this one if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`. It finds only a value that the function itself stores, and not one that it returns or passes on after such a call.
+- Every other value counts, such as `this.count++` or a parameter of type `number`. Outside classes with contracts, each store counts, except one of `0` or `1`.
+- If a method with a contract stores a wrong value, that method is the error, and the methods that read the field can still be reported as verified.
+- A caller that is not checked is assumed to pass a value of the declared type.
+- With `--isolated`, VerifyScript does not look for these stores and assumes that every field is in the range of its type.
+
+### A test that a call undoes
+
+TypeScript accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects such a store if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`.
+
+**Limits.**
+
+- Only a value that the function itself stores is found, and not one that it returns or passes on after such a call.
 
 ## Objects of a class
 
@@ -72,28 +101,23 @@ class Cart {
 const total = new Cart().read({ get: () => 3 }); // Error: Rate is a class
 ```
 
-VerifyScript reports such a literal for a parameter, a field, a variable, an element of an array or a result, also with `as Rate` or in one arm of a conditional. `Readonly<Rate>` and an interface that extends `Rate` count as the class too. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. Use `new Rate()`, or declare an `interface` or a record type if plain objects are meant.
+VerifyScript reports such a literal, and a value of another type such as an interface or an unrelated class, wherever it stands for a `Rate`. It then checks no class in the file of `Cart`, because `Cart.read` relies on `Rate.get`. To fix it:
 
-It reports a value of another type in the same way, such as one of an interface or of an unrelated class, also in an array, a `Map` or another generic type:
+- Use `new Rate()`.
+- Declare an `interface` or a record type if plain objects are meant.
+- If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`.
 
-```ts
-interface Priced {
-  get(): number;
-}
-function total(cart: Cart, priced: Priced) {
-  return cart.read(priced); // Error: Rate is a class
-}
-```
+A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`.
 
-The code has to show the class that a subclass extends, because the type of `Base` in `const Base: typeof Rate = Other` can be wrong. An object of `class Fast extends Base` is then no `Rate`, and neither is one of a class that extends `registry.Rate` or `make()`. `new Base()` is no `Rate` either, also where the code gives `Other` to a parameter or a field of type `typeof Rate`. An object of a class with a class decorator does not count as one of its base class, because the decorator can replace the class.
+**Limits.**
 
-If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`. VerifyScript usually trusts such a cast. For a cast of a caught value, it also checks what the corresponding `try` block explicitly throws. For a type predicate such as `isRate(x)`, it compares the type of the argument or its initializer with the asserted type.
-
-A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file of the check, and a project check also at [the other project files](../tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
-
-VerifyScript also finds an object inside another value, as in `const line: { rate: Rate } = other`, a function that returns the other type, and a field that a subclass declares again with another class. A second choice such as `object` in `{ rate: Rate } | object` does not prevent a check of `rate`. The check includes properties copied with `Object.assign` or set by a value descriptor with `Object.defineProperty`. If a static method returns `new this()`, the class that calls the method matters even when it copied the method from another class.
-
-VerifyScript follows a chain of types from a scene to its layers and their groups. A generic type can also make a new type from its own argument in each step, as in `interface Page<T> { pages: Page<T[]> }`. At the second such step VerifyScript compares the arguments of matching generic types and stops expanding their members. This also checks a builder whose last step alone returns the type argument. For a very large type it looks only at the first 2000 pairs of members and at 100 levels, and it stops earlier if TypeScript has to make more than 200,000 types for it. A value of type `any`, as from `JSON.parse`, and `Reflect.construct` are not found, and neither is a cast of a larger value, as in `other as { rate: Rate }`. See [what you still have to trust](../verification.md#what-you-still-have-to-trust).
+- `Readonly<Rate>` and an interface that extends `Rate` count as the class. `Partial<Rate>` and a `Pick` that leaves out a member accept plain objects, so a checked method cannot take a parameter of such a type.
+- The code has to show the class that a subclass extends. An object of a class that extends `registry.Rate`, `make()` or a constant typed `typeof Rate` is no `Rate`, and neither is an object of a class with a class decorator, because the decorator can replace the class.
+- VerifyScript usually trusts a cast. For a cast of a caught value, it also checks what the `try` block explicitly throws. For a type predicate such as `isRate(x)`, it compares the type of the argument with the asserted type.
+- An object inside another value is found, as in `const line: { rate: Rate } = other`, and so is a property copied with `Object.assign` or set with `Object.defineProperty`.
+- A value of type `any`, as from `JSON.parse`, `Reflect.construct` and a cast of a larger value, as in `other as { rate: Rate }`, are not found. See [what you still have to trust](../verification.md#what-you-still-have-to-trust).
+- For a very large type, VerifyScript looks only at the first 2000 pairs of members and at 100 levels, and it stops earlier if TypeScript has to make more than 200,000 types for it.
+- A default check looks at every file of the check, a project check also at [the other project files](../tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
 
 ## Set a field before you read it
 
@@ -110,20 +134,7 @@ export class Span {
 }
 ```
 
-VerifyScript looks for the common forms of this mistake. It follows the code that `new` runs, in its order:
-
-- base classes, class fields and the constructor
-- the methods, getters and setters that they use through `this`, `super` or a local name for `this`
-- functions that get `this` or an object that holds it, also through `import * as`, an object, a list, another name, a default or a rest parameter
-- local functions and classes, other constructors, and callbacks of built-in methods such as `forEach` and `reduce`, including their receiver or initial value
-- `this` in a list, a `Map`, a static field or a variable of the module, and a local name that is `this` only in some cases
-- arguments supplied by `bind`, a list literal passed to `apply` or `Reflect.apply`, and reads through `arguments[0]`
-- calls after a captured variable or a field has changed, and recursive calls that pass the object to a different parameter
-- setters that `Object.assign` runs, and implicit calls such as `toString` in `'' + this`
-
-If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
-
-A field also counts as set if a function that runs before the read sets it. The call has to certainly run that function. So the code calls it by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to. After `Object.assign(this, options)` with a parameter, even an extra property that the type of `options` omits can replace a method. An argument of type `any` also gives no assurance that a particular field was set.
+VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
 A method can also read a field that the constructor leaves without a value:
 
@@ -140,28 +151,26 @@ export class Timer {
 }
 ```
 
-VerifyScript rejects a method if its code or its contract reads a field that some path through the constructor may not set, as here, with an assignment only in an `if`, or in a subclass that declares the field again: `start can be undefined in a new Timer`. This includes a `@requires` about the field. The same holds for a field in a JavaScript file that has no `@type` and gets a number that can be `undefined`, such as an optional parameter. The other methods are checked, also one that only sets it, such as `begin`. If a statement of a method outside of `if` and loops stores the field, its `@ensures` and the code below that statement can read it. A postcondition can also use a field set by a direct, unconditional call such as `this.set(0)`. The same class must declare the callee, its body must assign the field unconditionally, and subclasses must leave the callee in place. An `old(...)` read still needs an entry value. Give the field an initial value, or set it on every path, for example in each arm of an `if` or of `?:`. A setter can also skip a store after `if (this._y === value) return` when the constructor supplies a required numeric parameter or a numeric literal. Comparing two fields that may both be unset cannot establish that either holds a value. The same holds for a field that only an interface with the name of the class declares. If its type is `any` or a union such as `number | undefined`, or if it comes from an index signature, the class must declare the field itself. VerifyScript follows statements of the constructor, `super(...)`, and methods and setters called on `this`. A parameterless helper with only `@ensures true` can start with `if (this.field === undefined) return;` without making unrelated methods fail the early-read check. This exception requires an unchecked caller and a class without invariants. It does not count a value that a callback, a helper function or a pattern such as `[this.x] = pair` stores. If you add `undefined` to its type instead, a method can store the field and [compare it with `undefined`](fields.md#clear-a-cache-or-reset-an-optional-field), but not calculate with it.
+VerifyScript rejects a method if its code or its contract reads a field that some path through the constructor may not set: `start can be undefined in a new Timer`. The other methods are checked, also one that only sets the field, such as `begin`. Give the field an initial value, or set it on every path of the constructor, for example in each arm of an `if`. If you add `undefined` to its type instead, a method can store the field and [compare it with `undefined`](fields.md#clear-a-cache-or-reset-an-optional-field), but not calculate with it.
 
-In a constructor, a read that only tests the value is accepted, as in `if (this.cache === undefined)`. The same holds in a method that the constructor calls, but not in one with a contract, in a method of a class with an `@invariant`, or in one that such a method calls: a proof takes the field as set there. With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
+**Limits.**
 
-**Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
+- A field counts as set if a function that certainly runs before the read sets it. The code has to call that function by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to. A value that a callback, a helper function or a pattern such as `[this.x] = pair` stores does not count.
+- In a method, the `@ensures` and the code below an unconditional store of the field can read it. So can a postcondition after a direct, unconditional call such as `this.set(0)` to a method of the same class that subclasses leave in place. An `old(...)` read still needs an entry value.
+- A read that only tests the value, as in `if (this.cache === undefined)`, is accepted in a constructor and in a method that it calls. It is not accepted in a method with a contract, in a class with an `@invariant`, or in a method that these call.
+- A field in a JavaScript file that has no `@type` and gets a number that can be `undefined`, such as an optional parameter, counts as a field that may not be set.
+- A field that only an interface with the name of the class declares has to be declared in the class itself if its type is `any` or a union such as `number | undefined`, or if it comes from an index signature.
+- `undefined!`, `null as any` and the like count as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#stores-that-do-not-fit-the-type-of-a-field).
+- With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. VerifyScript rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
+- With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
+
+**Not found.** A proof can rely on a field that is `undefined` if the early read takes one of these forms, so set each field at the top of the constructor, before `this` goes to other code:
 
 - a function that gets `this` through an argument list built at run time, or through `call` if the function comes from a list
-- a function or an object whose type is `any` that code accesses through several aliases
+- a function or an object of type `any` that code accesses through several aliases
 - a callback that another object keeps under a dynamic key and calls before the constructor ends
-- recursion that changes a value inside another object or passes callbacks through several nested calls
 - a key that is only known at run time
-- code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
-
-Set each field at the top of the constructor, before `this` goes to other code.
-
-**A value can hide that it is missing.** VerifyScript treats `undefined!`, `null as any` and the like as no value where a class field or a constructor stores them, including through a local constant. In a method they count as a [value of another type](#when-a-method-is-rejected).
-
-**An interface can stand for such an object.** With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. VerifyScript looks for the places where the code uses an object of a class as an interface or as a type such as `{ start: number }`: arguments, results, stores, casts, and elements of an array. It rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
-
-VerifyScript assumes that a constructor does none of these:
-
-- call a method that other code replaces, in a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, or in a subclass of another object that it passes `this` to
-- write a field through a setter that `Object.defineProperty` hides on the object
-- copy `undefined` from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
-- set a field that the class does not declare only with `this.start ??= value` in JavaScript
+- a constructor of a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, that calls a method that other code replaces
+- a setter that `Object.defineProperty` hides on the object
+- `undefined` copied from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
+- code without a source, such as a package with only a `.d.ts` file, whose classes are trusted to set their fields
