@@ -1365,3 +1365,53 @@ export function same(items: readonly Item[]): boolean { const id = items[0]!.id;
     expect(verified, module + code).toEqual(target ? [] : ['same']);
   }
 });
+
+test.each([
+  'interface Options { readonly start?: bigint | undefined }',
+  'type Options = { readonly start?: bigint | undefined }',
+])('trusted calls can return %s', async (type) => {
+  const source = `${type}
+let options: Options = {};
+/** @trusted
+ * @ensures result.start === undefined || result.start >= 0n */
+export function getOptions(): Options { return options; }
+/** @ensures result >= 0n */
+export function start(): bigint { return getOptions().start ?? 0n; }
+/** @ensures result */
+export function same(): boolean {
+  const a = getOptions();
+  const b = getOptions();
+  return a.start === b.start;
+}`;
+  const report = await check(source);
+  expect(report.problems).toEqual([expect.stringContaining('Postcondition failed')]);
+  expect(report.verified).toEqual(['start']);
+});
+
+test('a trusted result read checks the precondition on its branch only', async () => {
+  const report = await check(`
+interface Options { readonly start?: number | undefined }
+let options: Options = {};
+/** @trusted
+ * @requires allow */
+export function getOptions(allow: boolean): Options { return options; }
+/** @ensures true */
+export function safe(allow: boolean): number {
+  return allow ? getOptions(allow).start ?? 0 : 0;
+}
+/** @ensures true */
+export function unsafe(allow: boolean): number {
+  return getOptions(allow).start ?? 0;
+}`);
+  expect(report.problems).toEqual([expect.stringContaining('Precondition failed')]);
+  expect(report.verified).toEqual(['safe']);
+});
+
+test('a named trusted result still requires readonly fields', async () => {
+  const report = await check(`
+interface Options { start?: number | undefined }
+/** @trusted
+ * @ensures true */
+export function getOptions(): Options { return {}; }`);
+  expect(report.problems).toEqual([expect.stringContaining('readonly data field')]);
+});

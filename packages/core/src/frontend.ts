@@ -728,6 +728,33 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return ofParameter;
+  // Read one scalar from a trusted result in place. Keep the call on its original path,
+  // including the right of ??, so neither throws nor preconditions are hoisted.
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isCallExpression(node.expression)) {
+    const call = node.expression;
+    const target = lowering.signatureOf(call.expression);
+    const fields = target?.fn.fields;
+    if (
+      target?.fn.trusted &&
+      !target.fn.promise &&
+      !target.declaration.getSourceFile().isDeclarationFile &&
+      fields &&
+      !fields.some((field) => field.payload)
+    ) {
+      const field = fields.find((f) => f.name === node.name.text);
+      if (field) {
+        const name = lowering.freshCallbackBinding();
+        const value = lowering.expression(call, scope, mode, { bind: name });
+        const body: Expr = { kind: 'var', loc, name: name + '.' + field.name };
+        return narrowed(
+          lowering,
+          node,
+          { sort: field.sort, expr: { kind: 'binding', loc, name, value: value.expr, body } },
+          mode,
+        );
+      }
+    }
+  }
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
@@ -2602,7 +2629,7 @@ export function lower(
             ? resultFields(object)
             : missing
               ? [{ name: presenceOf(''), sort: missing }]
-              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail);
+              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
