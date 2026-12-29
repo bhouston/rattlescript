@@ -2,23 +2,41 @@
 sidebar_label: Theorem
 ---
 
-# VerifyScript and Theorem
+# VerifyScript versus Theorem
 
 [Theorem](https://github.com/theoremts/theorem) checks TypeScript contracts with Z3. It can suggest predicates and [turn a counterexample into a regression test](https://github.com/theoremts/theorem#counterexamples-as-regression-tests).
 
-## Find a contract
-
-In VerifyScript, use `vsc suggest file.ts` for input requirements or `vsc suggest --ensures file.ts` for guarantees about the result. Review each [suggestion](../diagnostics.md#suggest-a-first-contract) against the intended API. Requiring a nonzero divisor, for example, would exclude zero even if the function should handle it.
-
 ## Save a failing input
 
-The [broken clamp](https://github.com/bhouston/verifyscript/blob/main/examples/failing/clamp.ts) promises a result between `low` and `high`. For `(9n, 0n, 5n)` it returns `9n`. From the repository root, generate a test and run it against the exported function.
+### Theorem
+
+Use [`theorem suggest`](https://github.com/theoremts/theorem#zero-annotation-analysis-scan-suggest-infer) to propose contracts. After reviewing the suggested conditions, use `theorem verify --gen-tests` to save failing inputs.
 
 ```sh
-vsc check --gen-tests clamp.test.mjs examples/failing/clamp.ts
-node --test clamp.test.mjs
+theorem suggest src/
+theorem verify --gen-tests src/
 ```
 
-The check exits with status 1. The test checks the promised range using a failing input chosen by the solver. Change the upper branch to `return high;` and run the same test again.
+For example, a subtraction function that promises a nonnegative result can fail for `0.25 - 0.5`. Theorem writes a `node:test` case to `.theorem/regressions/` that calls the function and checks the guarantee.
 
-Generating the test leaves the module unexecuted. Running it executes the module, so use trusted code. [Test generation](../diagnostics.md#turn-counterexamples-into-regression-tests) skips cases such as abstract counterexamples that lack a concrete input.
+### VerifyScript
+
+Use `vsc suggest` for input requirements and `--ensures` for output guarantees. Pass an explicit test filename to `--gen-tests`. For the same subtraction example, save this as `subtract.ts`.
+
+```ts
+/**
+ * @requires Number.isFinite(a) && Number.isFinite(b)
+ * @ensures result >= 0
+ */
+export function subtract(a: number, b: number): number {
+  return a - b;
+}
+```
+
+```sh
+vsc suggest --ensures subtract.ts
+vsc check --gen-tests subtract.test.mjs subtract.ts
+node --test subtract.test.mjs
+```
+
+The solver can choose a different failing pair. If the intended result has a floor of zero, use `return Math.max(0, a - b);` for finite inputs and rerun the test. Review [suggestions](../diagnostics.md#suggest-a-first-contract) carefully. Requiring `a >= b` would exclude the very case you wanted to handle.

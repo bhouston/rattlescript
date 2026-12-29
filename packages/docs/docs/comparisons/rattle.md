@@ -2,13 +2,26 @@
 sidebar_label: Rattle
 ---
 
-# VerifyScript and Rattle
+# VerifyScript versus Rattle
 
 [Anthropic’s Rattle](https://github.com/anthropics/rattle) is a Rust-like language with contracts and proofs written in AnTT. Rattle inspired VerifyScript’s approach to keeping contracts beside the code they describe.
 
 ## Give callers more than one guarantee
 
-Rattle’s [`halves` example](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/by_hand/clauses/src/lib.rt) returns two values. One guarantee says they add up to the input. Another says they are in order.
+Split an integer into two ordered parts that add up to the input.
+
+### Rattle
+
+In [Rattle’s example](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/programs/by_hand/clauses/src/lib.rt), `result.0` and `result.1` select the tuple’s two elements. Here are the two postconditions.
+
+```text
+ensures sum { result.0 + result.1 ≡ n }
+ensures ordered { result.0 ≤ result.1 }
+```
+
+The function takes a `u8` below 100. For 7 it returns `(3, 4)`. Both promises hold because 3 + 4 is 7 and 3 ≤ 4.
+
+### VerifyScript
 
 In [VerifyScript’s version](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts), return a record and give each guarantee a name.
 

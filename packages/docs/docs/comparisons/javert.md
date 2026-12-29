@@ -2,11 +2,24 @@
 sidebar_label: JaVerT
 ---
 
-# VerifyScript and JaVerT
+# VerifyScript versus JaVerT
 
 [JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects. Its specifications can describe property descriptors, prototype lookup and whether an object permits new properties.
 
 ## Check a property write
+
+### JaVerT
+
+The [JaVerT paper](https://web.ist.utl.pt/jose.fragoso/papers/javert.pdf#page=9) uses `DataProp` to describe an own data property with all three descriptor flags set. For `target.x = source.x` on distinct objects, the relevant parts of the heap assertions look like this.
+
+```text
+Before   DataProp(target, "x", 1) * DataProp(source, "x", 7)
+After    DataProp(target, "x", 7) * DataProp(source, "x", 7)
+```
+
+The `*` separates the two pieces of the heap. The first assertion gives the assignment a writable property to update. An inherited `x` would fail that precondition even if reading it returned 1.
+
+### VerifyScript
 
 For a method that assigns `this.x = other.x`, there are two questions.
 

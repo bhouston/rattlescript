@@ -2,22 +2,52 @@
 sidebar_label: formver-ts
 ---
 
-# VerifyScript and formver-ts
+# VerifyScript versus formver-ts
 
 [formver-ts](https://github.com/n3m6/formver-ts) is a Bun plugin that verifies TypeScript functions and can [keep checks at public entry points](https://github.com/n3m6/formver-ts/blob/a76c4eb/docs/INJECT_NOTES.md). Its `@pre` and `@post` tags correspond to VerifyScript’s `@requires` and `@ensures`.
 
 ## Protect a library export
 
-The [lookup example](https://github.com/bhouston/verifyscript/blob/main/examples/lookup.js) requires `0 <= index && index < samples.length`. Static verification checks calls it can see. To enforce that condition for callers outside your project, build a [checked copy](../jsdoc.md#check-calls-at-run-time) from the repository root.
+### formver-ts
 
-```sh
-vsc build --checked-exports --outDir checked examples/lookup.js
+Consider a public function that clamps a value to an ordered interval. The [formver-ts example](https://github.com/n3m6/formver-ts#readme) uses `@pre` for the input order and `@post` for the result range.
+
+```ts
+/**
+ * @pre low <= high
+ * @post low <= result && result <= high
+ */
+export function clamp(x: number, low: number, high: number): number {
+  if (x > high) return high;
+  return x < low ? low : x;
+}
 ```
 
-Import `lookup` from `checked/lookup.js`. The call `lookup([10, 20], 1)` returns `20`. With index `2`, the checked export throws a `TypeError` before the read. The original JavaScript still returns `undefined`.
+The Bun plugin keeps the exported precondition in production. Calling `clamp(3, 10, 5)` fails at the boundary because 10 exceeds 5. The standalone `bun run verify` command checks the source without injecting guards.
 
-The guard checks every array element on each call. For a loop over a large array, consider putting the whole loop in one checked export.
+### VerifyScript
 
-## Check the proof
+Save the equivalent function as `clamp.js`. Use safe integer inputs here so every pair of bounds can be ordered.
 
-The formver-ts kernel checks the translated function against its specification. VerifyScript’s [`--require-certificates`](../api.md#require-checked-certificates) independently checks supported linear arithmetic proofs. You still trust the translation from source to proof obligations.
+```js
+/**
+ * @param {int} x
+ * @param {int} low
+ * @param {int} high
+ * @returns {int}
+ * @requires low <= high
+ * @ensures low <= result && result <= high
+ */
+export function clamp(x, low, high) {
+  if (x > high) return high;
+  return x < low ? low : x;
+}
+```
+
+Build a [checked export](../jsdoc.md#check-calls-at-run-time) for use by callers outside the verified project.
+
+```sh
+vsc build --checked-exports --outDir checked clamp.js
+```
+
+Import `clamp` from `checked/clamp.js`. Now `clamp(3, 10, 5)` throws a `TypeError` before the function body runs. With ordered bounds, `clamp(3, 5, 10)` returns 5.

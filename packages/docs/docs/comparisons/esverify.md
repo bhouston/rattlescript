@@ -2,11 +2,32 @@
 sidebar_label: esverify
 ---
 
-# VerifyScript and esverify
+# VerifyScript versus esverify
 
 [esverify](https://github.com/levjj/esverify) can use a `spec` predicate to describe what a JavaScript callback accepts and returns. Its [`twice` example](https://github.com/levjj/esverify/blob/183b077/tests/higher-order.ts#L39-L68) applies the same callback twice.
 
 ## Check a callback contract
+
+### esverify
+
+The first predicate in `spec` describes an input the callback must accept. The second relates that input to the callback’s result. Requiring an integer result means it can go straight back into the next call.
+
+```js
+function twice(step, start) {
+  requires(Number.isInteger(start));
+  requires(
+    spec(
+      step,
+      (a) => Number.isInteger(a),
+      (a, b) => Number.isInteger(b) && b > a,
+    ),
+  );
+  ensures((end) => end >= start + 2);
+  return step(step(start));
+}
+```
+
+### VerifyScript
 
 In VerifyScript, put the contract on a TypeScript function type. Use `bigint` here so each strict increase adds at least one.
 

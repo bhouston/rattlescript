@@ -4,7 +4,7 @@ sidebar_label: Overview
 
 # Compare VerifyScript with other verifiers
 
-Choose a tool you know or a task you want to perform. Each guide shows the corresponding VerifyScript code and explains which guarantees carry over.
+Choose a tool you know or a task you want to perform. Each guide shows how to do the same task in both tools and explains which guarantees carry over.
 
 ## How the JavaScript and TypeScript tools compare
 

@@ -2,11 +2,26 @@
 sidebar_label: LemmaScript
 ---
 
-# VerifyScript and LemmaScript
+# VerifyScript versus LemmaScript
 
 [LemmaScript](https://github.com/midspiral/LemmaScript) reads [specifications in TypeScript comments](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md) and generates code for Dafny or Lean. VerifyScript reads JSDoc comments in TypeScript and JavaScript and checks the function with Z3.
 
 ## Translate a function contract
+
+### LemmaScript
+
+In [LemmaScript’s specification syntax](https://github.com/midspiral/LemmaScript/blob/main/SPEC.md), `//@` introduces a clause and `\result` stands for the return value. Here a coupon can reduce the price to zero.
+
+```ts
+//@ requires price >= 0n && coupon >= 0n
+//@ ensures \result >= 0n
+//@ ensures coupon >= price ==> \result === 0n
+export function discount(price: bigint, coupon: bigint): bigint {
+  return coupon >= price ? 0n : price - coupon;
+}
+```
+
+### VerifyScript
 
 For a function that subtracts a coupon from a price, put the input requirements and the promised result in one comment.
 
