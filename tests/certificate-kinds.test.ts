@@ -350,6 +350,10 @@ test('array instantiation preserves ranges, quantifier polarity and the identity
   const [k, i, j] = ['k', 'i', 'j'].map((x) => ctx.Int.const(x));
   const at = xs.select(k).ge(0);
   const all = ctx.ForAll([k], k.ge(0).implies(at));
+  const contradiction = [i.lt(0), i.ge(0)];
+  expect(certifyUnsat([...contradiction, all])).toBe(true);
+  const rounded = ctx.ToInt(ctx.Real.const('unsupported')).eq(xs.select(k));
+  expect(certifyUnsat([...contradiction, ctx.ForAll([k], rounded)])).toBe(false);
   expect(certifyUnsat([all, i.ge(0), j.ge(0), xs.select(i).add(xs.select(j)).lt(0)])).toBe(true);
   expect(certifyUnsat([all, i.ge(0), xs.select(i).add(xs.select(j)).lt(0)])).toBe(false);
   expect(certifyUnsat([all.not(), i.ge(0), xs.select(i).ge(0)])).toBe(false);
