@@ -222,7 +222,14 @@ export function optionalPath(
   if (pair && ts.isPropertyAccessExpression(node) && node.name.text === 'length') return;
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
-  const index = literalIndex(node);
+  // A canonical decimal string names the same element as the numeric index.
+  const index =
+    pair &&
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteral(node.argumentExpression) &&
+    /^(0|[1-9]\d*)$/.test(node.argumentExpression.text)
+      ? node.argumentExpression.text
+      : literalIndex(node);
   const key = lowering.isMap(parent) ? ['key', 'value'][Number(index)] : pair ? index : literalKey(node);
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
