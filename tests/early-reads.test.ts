@@ -2025,3 +2025,57 @@ export class B {
   ])
     expect((await check(bad, { ext: 'ts' })).verified).not.toContain('B.get');
 });
+
+test('a caller can state a postcondition about a field its callee assigns', async () => {
+  const source = `export class A {
+    y!: number;
+    /** @param {number} v
+     * @ensures Object.is(this.y, v) */
+    set(v: number): void { this.y = v; }
+    /** @ensures Object.is(this.y, 0) */
+    reset(): void { this.set(0); }
+  }`;
+  expect(await check(source, { ext: 'ts' })).toMatchObject({ verified: ['A.set', 'A.reset'], diagnostics: [] });
+  for (const bad of [
+    source.replace('this.set(0);', 'this.set(1);'),
+    source.replace('this.set(0);', 'if (false) this.set(0);'),
+    source.replace('this.set(0);', 'return; this.set(0);'),
+    source.replace('this.y = v;', 'if (v > 0) this.y = v;'),
+    source.replace('Object.is(this.y, 0)', 'Object.is(old(this.y), 0)'),
+    source + ' class Derived extends A { override set(v: number) {} }',
+  ])
+    expect((await check(bad, { ext: 'ts' })).verified).not.toContain('A.reset');
+});
+
+test('a contract on a constructor helper that tests an unset field spares an unrelated method', async () => {
+  const source = `export class Emitter {
+  /** @ensures true */
+  emit() {
+    if (this._names === undefined) return;
+    this._names = undefined;
+  }
+}
+export class Group extends Emitter {
+  constructor() {
+    super();
+    /** @type {number} */
+    this.count = 0;
+    this.emit();
+  }
+  /**
+   * @ensures result === 1
+   * @returns {number}
+   */
+  one() { return 1; }
+}`;
+  const result = await check(source, { isolated: true });
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Group.one');
+  const wrong = await check(source.replace('return 1;', 'return 2;'), { isolated: true });
+  expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  for (const bad of [
+    source.replace('@ensures true', '@ensures this.count === 2'),
+    source.replace('=== undefined) return;', '=== undefined) this.count = this._names;'),
+    source.replace('=== undefined) return;', '=== undefined) return this._names;'),
+  ])
+    expect((await check(bad, { isolated: true })).diagnostics.map((d) => d.message).join()).toMatch(early);
+});

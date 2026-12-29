@@ -473,3 +473,55 @@ test('a derived geometry sees the replacement made by its base class', async () 
   expect(tested.verified).toContain('Derived.copy');
   expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
 });
+
+test('a nested void call preserves all six input coordinates unless a source aliases an earlier destination', async () => {
+  const coordinates = ['x', 'y', 'z'];
+  const claims = ['origin', 'direction'].flatMap((name) =>
+    coordinates.map((key) => `@ensures Object.is(this.ray.${name}.${key},old(${name}.${key}))`),
+  );
+  const source = `
+class Vector {
+  constructor() { this.x = 0; this.y = 0; this.z = 0; }
+  /** @param {Vector} p */
+  copy(p) { this.x = p.x; this.y = p.y; this.z = p.z; return this; }
+}
+class Ray {
+  constructor() {
+    /** @type {Vector} */
+    this.origin = new Vector();
+    /** @type {Vector} */
+    this.direction = new Vector();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @requires this.origin !== this.direction */
+  set(origin,direction) {
+    this.origin.copy(origin);
+    this.direction.copy(direction);
+    return this;
+  }
+}
+export class Raycaster {
+  constructor() {
+    /** @type {Ray} */
+    this.ray = new Ray();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @returns {void}
+   * @requires this.ray.origin !== this.ray.direction
+   * @requires this.ray.origin !== direction
+   * ${claims.join('\n   * ')} */
+  set(origin,direction) { this.ray.set(origin,direction); }
+}`;
+  const report = await check(source);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('Raycaster.set');
+  for (const bad of [
+    source.replace('@requires this.ray.origin !== direction', ''),
+    source.replace('this.z = p.z;', 'this.z = p.y;'),
+    source.replace('this.direction.copy(direction);', ''),
+    source.replace('this.ray.set(origin,direction)', 'this.ray.set(direction,origin)'),
+  ])
+    expect((await check(bad)).diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+});

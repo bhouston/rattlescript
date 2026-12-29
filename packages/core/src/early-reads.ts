@@ -10,6 +10,7 @@ import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
 import { isPattern, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
+import { isGlobal } from './scopes.js';
 import { location } from './unsupported.js';
 
 // A constructor can read a field before it sets it. The field is undefined then, although its type does not say so, and
@@ -141,6 +142,30 @@ function throws(node: ts.Node): boolean {
   const { parent } = node;
   if (wrapper(parent)) return throws(parent);
   return (isAccess(parent) || ts.isCallExpression(parent)) && parent.expression === node && !parent.questionDotToken;
+}
+
+/** A bare return on a missing field satisfies a trivial postcondition without a field assumption.
+ * The caller and class invariants must not rely on any effects of this method. */
+function emptyReturnGuard(code: Code) {
+  if (!ts.isMethodDeclaration(code) || !code.body || code.type || code.parameters.length) return;
+  const [tag, ...more] = ts.getJSDocTags(code);
+  if (more.length || tag?.tagName.text !== 'ensures' || tag.comment !== 'true') return;
+  const first = code.body.statements[0];
+  if (!first || !ts.isIfStatement(first)) return;
+  const { expression: test, thenStatement: exit } = first;
+  if (
+    !ts.isReturnStatement(exit) ||
+    exit.expression ||
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isPropertyAccessExpression(test.left) ||
+    test.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isIdentifier(test.right) ||
+    test.right.text !== 'undefined' ||
+    !isGlobal(test.right)
+  )
+    return;
+  return test.left;
 }
 
 /** Whether the code around an expression only tests it, so that a missing value goes no further. */
@@ -905,6 +930,7 @@ function walk(
   let body: ts.Node | undefined;
   /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
   let checked = false;
+  let emptyReturn: ts.Node | undefined;
   /** The unmodified parameter of a setter called with a value known to be present. */
   let setterValue: ts.Symbol | undefined;
   const invariant = chain.some((at) => ts.isClassDeclaration(at) && classInvariants(at).length > 0);
@@ -972,7 +998,7 @@ function walk(
 
   const missing = (key: Place) => !!set && !set.has(key) && (typeof key !== 'string' || fields.has(key));
   const read = (node: ts.Node, place: Place) => {
-    if (!missing(place)) return;
+    if (!missing(place) || node === emptyReturn) return;
     if (throws(node)) {
       set!.add(place);
       return;
@@ -1445,7 +1471,8 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue] as const;
+    const outer = [exits, breaks, body, checked, setterValue, emptyReturn] as const;
+    emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     setterValue = present;
     checked ||= isChecked(code);
     body = sure ? code.body : undefined;
@@ -1467,7 +1494,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn] = outer;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
     if (key === undefined) running.delete(code);
