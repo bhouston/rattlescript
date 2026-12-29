@@ -2,15 +2,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
+import { resourceLimits } from '../packages/core/src/solver-limits.js';
+import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-numeric-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let index = 0;
-function check(source: string) {
+function check(source: string, onQuery?: Options['onQuery']) {
   const path = join(directory, `case${++index}.js`);
   writeFileSync(path, source);
-  return verify([path], { isolated: true, numericMode: 'float64' });
+  return verify([path], { isolated: true, numericMode: 'float64', ...(onQuery && { onQuery }) });
 }
 test('isolated numeric input fields and parameters retain their declared domains', async () => {
   expect(
@@ -432,3 +433,151 @@ export function pair(a, b) { ${body} }`;
   // The square of a small difference is 0 too.
   expect((await check(pair('implies(result === 0, a === b)', 'return (b - a) * (b - a);'))).verified).toEqual([]);
 }, 120_000);
+
+/** The most solver steps of one attempt. */
+async function steps(source: string) {
+  let most = 0;
+  const report = await check(source, ({ resources }) => (most = Math.max(most, resources)));
+  return { report, most };
+}
+
+test('the square root of a call uses its postcondition where the callee returns on two paths', async () => {
+  // The shape of Ray.distanceToPoint in Three.js.
+  const source = `class Point {
+  constructor(x, y) {
+    /** @type {float64} */
+    this.x = x;
+    /** @type {float64} */
+    this.y = y;
+  }
+  /** @param {Point} p
+   * @returns {float64}
+   * @requires Number.isFinite(this.x) && Number.isFinite(this.y) && Number.isFinite(p.x) && Number.isFinite(p.y)
+   * @ensures result >= 0
+   */
+  squared(p) {
+    const dx = this.x - p.x, dy = this.y - p.y;
+    return dx * dx + dy * dy;
+  }
+}
+class Ray {
+  constructor(origin, direction) {
+    /** @type {Point} */
+    this.origin = origin;
+    /** @type {Point} */
+    this.direction = direction;
+  }
+  /** @param {Point} p
+   * @returns {float64}
+   * @requires Number.isFinite(this.origin.x) && Number.isFinite(this.origin.y) && Number.isFinite(p.x) && Number.isFinite(p.y)
+   * @ensures result >= 0
+   */
+  distance(p) { return Math.sqrt(this.squared(p)); }
+  /** @param {Point} p
+   * @returns {float64}
+   * @requires Number.isFinite(this.origin.x) && Number.isFinite(this.origin.y) && Number.isFinite(p.x) && Number.isFinite(p.y)
+   * @ensures result >= 0
+   */
+  squared(p) {
+    const t = (p.x - this.origin.x) * this.direction.x + (p.y - this.origin.y) * this.direction.y;
+    if (t < 0 || !(Number.isFinite(this.direction.x) && Number.isFinite(this.direction.y))) return this.origin.squared(p);
+    return this.direction.squared(p);
+  }
+}`;
+  const { report, most } = await steps(source);
+  expect(report).toEqual({ verified: ['Point.squared', 'Ray.distance', 'Ray.squared'], diagnostics: [] });
+  expect(most).toBeLessThan(100_000);
+  for (const wrong of ['-1', '-1 - this.squared(p)']) {
+    const { diagnostics } = await check(source.replace('Math.sqrt(this.squared(p))', `Math.sqrt(${wrong})`));
+    expect(diagnostics[0]?.message, wrong).toMatch(/^Precondition failed calling Math.sqrt/);
+  }
+});
+
+test('a finite call of an abstract function has an input', async () => {
+  // PerspectiveCamera.getEffectiveFOV in Three.js.
+  const source = `class Camera {
+    constructor() {
+      /** @type {float64} */
+      this.fov = 50;
+      /** @type {float64} */
+      this.zoom = 1;
+    }
+    /** @returns {float64}
+     * @requires Number.isFinite((Math.PI / 180) * 0.5 * this.fov)
+     * @requires Number.isFinite(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom)
+     * @snapshot slope = Math.tan((Math.PI / 180) * 0.5 * this.fov)
+     * @ensures Object.is(result, (180 / Math.PI) * 2 * Math.atan(slope / this.zoom))
+     */
+    effective() { return (180 / Math.PI) * 2 * Math.atan(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom); }
+  }`;
+  const { report, most } = await steps(source);
+  expect(report).toEqual({ verified: ['Camera.effective'], diagnostics: [] });
+  // One attempt at the unit inputs uses its whole limit.
+  expect(most).toBeLessThanOrEqual(resourceLimits.sample);
+  const finite = 'Number.isFinite(Math.tan((Math.PI / 180) * 0.5 * this.fov) / this.zoom)';
+  const contradictory = await check(source.replace(finite, `${finite} && !${finite}`));
+  expect(contradictory.verified).toEqual([]);
+  expect(contradictory.diagnostics[0]?.message).toMatch(/^Unsatisfiable preconditions/);
+});
+
+test('the square root of a quotient of integers is exact where they are equal or the first is 0', async () => {
+  // PMREMGenerator.lodToRoughness in Three.js.
+  const source = `class Generator {
+    /** @param {NonNegativeInteger} lod
+     * @param {NonNegativeInteger} maxLod
+     * @returns {float64}
+     * @requires lod <= maxLod
+     * @requires maxLod === 0 || 1 - lod / maxLod >= 0
+     * @ensures zero: implies(maxLod === 0 || lod === 0, result === 0)
+     * @ensures one: implies(maxLod > 0 && lod === maxLod, result === 1)
+     * @ensures all: Object.is(result, maxLod > 0 ? 1 - Math.sqrt(1 - lod / maxLod) : 0)
+     */
+    static roughness(lod, maxLod) { return maxLod > 0 ? 1 - Math.sqrt(1 - lod / maxLod) : 0; }
+  }`;
+  const { report, most } = await steps(source);
+  expect(report).toEqual({ verified: ['Generator.roughness'], diagnostics: [] });
+  expect(most).toBeLessThan(resourceLimits.sample);
+  const roughness = (lod: number, maxLod: number) => (maxLod > 0 ? 1 - Math.sqrt(1 - lod / maxLod) : 0);
+  expect([roughness(0, 0), roughness(0, 1), roughness(1, 1)]).toEqual([0, 0, 1]);
+
+  const body = '1 - Math.sqrt(1 - lod / maxLod) : 0; }';
+  const zero = await check(source.replace(body, 'lod === maxLod ? 0 : ' + body));
+  expect(zero.verified).toEqual([]);
+  expect(zero.diagnostics).toMatchObject([{ clause: 'one', counterexample: { lod: '1', maxLod: '1', $result: '0' } }]);
+  // Without the test, 0 / 0 is NaN.
+  const unguarded = await check(source.replace('maxLod > 0 ? ' + body, body.replace(' : 0', '')));
+  expect(unguarded.verified).toEqual([]);
+  expect(unguarded.diagnostics[0]?.message).toMatch(/^Precondition failed calling Math.sqrt/);
+});
+
+test('an exact quotient of integers has the sign of JavaScript', async () => {
+  const pairs = [
+    [0, 3],
+    [-0, 3],
+    [0, -3],
+    [-0, -3],
+    [3, 3],
+    [-3, -3],
+    [3, -3],
+  ] as const;
+  const text = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
+  const source = (expected: (x: number) => number) =>
+    `class Quotient {${pairs
+      .map(
+        ([a, b], i) => `
+    /** @param {int} a
+     * @param {int} b
+     * @returns {float64}
+     * @requires Object.is(a, ${text(a)}) && b === ${b}
+     * @ensures Object.is(result, ${text(expected(a / b))})
+     */
+    static case${i}(a, b) { return Math.sqrt(4) > 1 ? a / b : 7; }`,
+      )
+      .join('')}}`;
+  const report = await check(source((x) => x));
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(pairs.length);
+  const negated = await check(source((x) => -x));
+  expect(negated.verified).toEqual([]);
+  expect(negated.diagnostics).toHaveLength(pairs.length);
+});
