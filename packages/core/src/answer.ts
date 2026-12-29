@@ -175,6 +175,20 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
+/** The calls of abstract functions such as Math.tan that give a float64. */
+function applications(formula: Z3Expr): Z3Expr[] {
+  const found: Z3Expr[] = [];
+  const seen = new Set<number>();
+  const visit = (t: Z3Expr) => {
+    if (seen.has(t.id()) || !t.ctx.isApp(t)) return;
+    seen.add(t.id());
+    if (t.ctx.isFP(t) && t.children().length && t.decl().kind() === Op.Z3_OP_UNINTERPRETED) found.push(t);
+    t.children().forEach(visit);
+  };
+  visit(formula);
+  return found;
+}
+
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   if (term.sort === 'unknown') {
     const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
@@ -252,6 +266,8 @@ export interface Problem {
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
   relaxFacts: Bool[];
+  /** Quotients of integers, each with its exact value where that needs no rounding and a free constant elsewhere. */
+  ratios: [FP, FP][];
   /** Tests of a calculated float64 for zero, each with a test of its operands, and these. See `zeroTest`. */
   zeroTests: { tests: [Bool, Bool][]; inputs: FP[] };
   limits: Limit[];
@@ -506,7 +522,9 @@ export class Answering {
           !q.expectSat &&
           problem.hasExpensiveMath &&
           (await attempt('boolean', resourceLimits.boolean, async () =>
-            (await fp.booleanContradiction(q.formula, timeoutMs)) ? 'unsat' : 'fallback',
+            (await fp.booleanContradiction(this.ctx.substitute(q.formula, ...problem.ratios) as Bool, timeoutMs))
+              ? 'unsat'
+              : 'fallback',
           )) === 'unsat'
         ) {
           if (goals || q.coverage) await record(q);
@@ -644,8 +662,22 @@ export class Answering {
             operands.release();
           }
         };
+        // A quotient of integers next to a square root can be too expensive for a counterexample. Equal ones need no rounding.
+        const equal = async () => {
+          if (!problem.ratios.length || !problem.hasExpensiveMath || tape || requireCertificates || q.expectSat)
+            return false;
+          const chosen = args.flatMap((arg): [Z3Expr, Z3Expr][] =>
+            arg.sort === 'number' && this.ctx.isConst(arg.z) ? [[arg.z, this.ctx.Int.val(1)]] : [],
+          );
+          if (!chosen.length) return false;
+          const originalLimit = limit;
+          const facts = [...solver.assertions(), q.formula].map((f) => this.ctx.substitute(f, ...chosen) as Bool);
+          const found = await search([...facts, ...chosen.map(([a, b]) => a.eq(b) as Bool)], resourceLimits.fresh);
+          limit = originalLimit;
+          return found === 'sat';
+        };
         const { eager, limits } = problem;
-        let first = (await sample(false)) ? 'sat' : await zeros();
+        let first = (await sample(false)) || (await equal()) ? 'sat' : await zeros();
         if (first === 'unknown' && (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat)
           first = await relax(eager ? limits : []);
         if (first === 'unsat') {
@@ -736,6 +768,14 @@ export class Answering {
           }
           if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
+          // The solver can choose the value of an abstract function, and 1 spares it a rounded operation on that value.
+          if (units && problem.hasExpensiveMath) {
+            const applied = applications(this.ctx.substitute(premises, ...values)).map((z): [Z3Expr, Z3Expr] => [
+              z,
+              one,
+            ]);
+            if (applied.length) attempts.push([[...values, ...applied], []]);
+          }
           for (const [given, extra] of attempts) {
             const chosen = [...given, ...(alike?.elements ?? [])];
             const sample = new this.ctx.Solver();

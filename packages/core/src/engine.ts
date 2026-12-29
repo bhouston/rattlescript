@@ -625,6 +625,9 @@ function select(
     return {
       ...fp.floating(ctx.If(test, a.z, b.z)),
       ...fp.unitBounds(ctx, 'select', [a, b]),
+      ...((a.nanCondition ?? b.nanCondition) && {
+        nanCondition: ctx.If(test, fp.classify('isNaN', a), fp.classify('isNaN', b)),
+      }),
       bits: m && n && Math.max(m, n),
       ...(integer
         ? { integer }
@@ -722,6 +725,7 @@ class Execution {
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly ratios: Problem['ratios'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -1756,6 +1760,15 @@ class Execution {
       z,
       negativeZero: sort === 'number' ? z.eq(0).and(this.ctx.Bool.const(name + 'MinusZero')) : undefined,
     };
+  }
+
+  /** A quotient of two integers without its rounding, which is only needed where they are not equal and neither is 0. */
+  private ratio(a: IntegerTerm, b: IntegerTerm, quotient: FP): FP {
+    const { Float } = this.ctx;
+    const sort = Float.sort64();
+    const zero = this.ctx.If(minusZero(a).xor(b.z.lt(0)), Float.zero(sort, true), Float.zero(sort));
+    const other = this.ctx.If(a.z.eq(b.z), Float.val(1, sort), Float.const('#ratio' + quotient.id(), sort));
+    return this.ctx.If(b.z.eq(0), quotient, this.ctx.If(a.z.eq(0), zero, other));
   }
 
   // Totalize the projection outside the guarded safe range. The conversion
@@ -3637,6 +3650,7 @@ class Execution {
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+            if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
           }
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };
@@ -5787,6 +5801,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
       zeroTests,
       universals,
       free,
@@ -5807,6 +5822,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
       zeroTests,
       relaxFacts: this.relaxFacts,
       limits,
