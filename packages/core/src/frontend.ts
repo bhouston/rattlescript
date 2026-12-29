@@ -164,7 +164,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
+import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
 import { ranges } from './record-storage.js';
@@ -765,7 +765,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, lowering.isSet(node) ? setUses : 'Arrays support only .length and indexed reads');
     if (lowering.dates.has(name)) {
-      if (!isResult(lowering, node)) fail(node, dateUse(node.text));
+      if (!isResult(lowering, node) && !dateArgument(lowering, node)) fail(node, dateUse(node.text));
       return madeDate({ kind: 'date', of: 'own', operand: { kind: 'var', name, loc }, loc });
     }
     if (isCollection(sort))
