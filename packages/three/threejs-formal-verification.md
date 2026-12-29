@@ -1,6 +1,6 @@
 # Three.js verification with VerifyScript
 
-VerifyScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/3af40db7fc4c673ea8fd448b673def56d0de01ce) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
+VerifyScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/adad9d3893e75d645dc6fc202a828b9c26e7c83b) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
 
 ## Summary
 
@@ -180,7 +180,7 @@ The corrections of the first two rows are [merged into Three.js](https://github.
 
 ### Ellipse sampling can loop forever
 
-The [original loop](https://github.com/mrdoob/three.js/blob/66e8c9b1d96946332886b8d14f13aff911b8efc1/src/extras/curves/EllipseCurve.js) adds or subtracts one turn at a time. With start angle 0 and end angle `1e20` or `-1e20`, the update rounds back to its input. A child process running `getPoint(0.5)` timed out for each sign. The [fork correction](https://github.com/bhouston/three.js/pull/443) bounds the work and tests the distinction between a zero sweep and complete turns. This is a runtime regression test. Only the line curves gained proofs in this change.
+The [original loop](https://github.com/mrdoob/three.js/blob/66e8c9b1d96946332886b8d14f13aff911b8efc1/src/extras/curves/EllipseCurve.js) adds or subtracts one turn at a time. With start angle 0 and end angle `1e20` or `-1e20`, the update rounds back to its input. A child process running `getPoint(0.5)` timed out for each sign. The [fork correction](https://github.com/bhouston/three.js/pull/443) bounds the work and tests the distinction between a zero sweep and complete turns. After that change, 13 turns produced a tiny positive remainder. The [follow-up](https://github.com/bhouston/three.js/pull/444) checks for a safe integer multiple of a full turn before reducing the angle. This is a runtime regression test. Only the line curves gained proofs in this change.
 
 ### Observations that are not bugs
 
