@@ -42,7 +42,7 @@ import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Unt
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, type Overrider } from './patches.js';
+import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { Review } from './review.js';
 import {
@@ -1007,9 +1007,9 @@ async function checkProgram(
   const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
-  // An alias or a cast in any of the files can give an object the type of another class.
-  const stores = outsideStores([], loaded.checker, new Map(), all);
-  const mayBe: MayBe = (object, cls) => stores.mayBe(object, cls);
+  // A store in any of the files can give a static field another object.
+  const unrelated = unrelatedObjects(all, loaded.checker);
+  const mayBe: MayBe = (object, cls) => !unrelated(object, cls);
   for (const files of connected) {
     const others = sourcesOf(runs(files));
     const own = new Set([...sourcesOf(files), ...others]);

@@ -5,7 +5,7 @@ import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { classesIn, derivedClasses, mayDerive, replaced } from './patches.js';
+import { classesIn, derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
@@ -995,34 +995,6 @@ export function outsideStores(
       return !!value && valueFits(value, type);
     });
 
-  /**
-   * Whether the type of an object, also before a cast, is a class of the program that makes its own objects. The type of
-   * the class itself does not count: a static method such as `init` of a plugin often runs with an object as `this`.
-   */
-  const namesClass = (object: ts.Expression): boolean =>
-    partsOf(checker.getNonNullableType(typeOf(object))).every((type) => {
-      const cls = classOf(type);
-      return (
-        !!cls &&
-        ((type as ts.TypeReference).target ?? type).isClass() &&
-        !cls.getSourceFile().isDeclarationFile &&
-        !replaced(cls)
-      );
-    }) &&
-    (!wrapper(object) || namesClass(object.expression));
-
-  /** Whether a cast gives a class type to a value of a shape that an object of another class fits. */
-  const castTo = (type: ts.Type, owner: ts.Type) =>
-    Object.values(conversions()).some((found) =>
-      [...found].some(
-        ([from, to]) =>
-          !classOf(from) &&
-          // `Object.assign(job, { label })` has the type of both and gives neither object another class.
-          [...to].some((other) => names(type, other) && !(other.isIntersection() && other.types.includes(from))) &&
-          overlaps(from, owner),
-      ),
-    );
-
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
@@ -1033,13 +1005,6 @@ export function outsideStores(
     holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
       !(!ts.isClassLike(object) && literal(object)) &&
       (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
-    /**
-     * The same for a file that an import connects with the class. There a method can get any object whose type is not
-     * known, so only an object of another class of the program is out: a class type names the class that made the object.
-     */
-    mayBe(object: ts.Expression, cls: ts.ClassDeclaration): boolean {
-      return !namesClass(object) || this.holds(object, cls) || castTo(typeOf(object), checker.getTypeAtLocation(cls));
-    },
     rangeStore,
     replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>
       storeOf(read, cls, ignored, true),

@@ -30,6 +30,12 @@ const contract = `/** @ensures result === x */
 export function same(x: bigint): bigint { return x; }
 `;
 
+const texture = 'export class Texture { static EMPTY: Texture; destroy(): void {} }\n';
+const empty = texture + 'Texture.EMPTY = new Texture();\nTexture.EMPTY.destroy = () => {};\n';
+
+// The constructor of a package can return the object that it gets.
+const keep = 'export declare class Keep { constructor(o?: object) }\n';
+
 let runs = 0;
 async function check(writes: string, more: Record<string, string> = {}) {
   const dir = mkdtempSync(join(root, `${runs++}-`));
@@ -44,28 +50,32 @@ const all = ['Ticker.destroy', 'Ticker.restart', 'Ticker.start'];
 
 describe('a write to a method name of a class in another file', () => {
   test.each([
+    ['a static field', texture + 'Texture.EMPTY = new Texture();\nTexture.EMPTY.destroy = () => {};'],
     [
-      'a static field with an instance of another class',
-      'export class Texture { static EMPTY: Texture; destroy(): void {} }\nTexture.EMPTY = new Texture();\nTexture.EMPTY.destroy = () => {};',
+      'a static field of a class with a known base class',
+      `class Base {}\n${texture.replace('Texture {', 'Texture extends Base {')}Texture.EMPTY = new Texture();\nTexture.EMPTY.destroy = () => {};`,
     ],
     [
-      'this in the constructor of another class',
+      'a static field with the name of an accessor of another class',
+      `${empty}export class Shape { static get EMPTY(): Shape { return new Shape(); } }`,
+    ],
+    [
+      'this in the constructor of a class with a base class of a package',
+      `${keep}export class Fill extends Keep { start: () => void; constructor() { super(); this.start = () => {}; } }`,
+    ],
+    [
+      'a static field with an initializer',
+      'class Pool { static readonly first = new Job(); }\nPool.first.start = () => {};\nPool.first.destroy = () => {};',
+    ],
+    ['a constant', 'export const job = new Job();\njob.start = () => {};'],
+    [
+      'this in a constructor',
       'interface Paint { color?: string }\nexport class Fill implements Paint { start: number; constructor(options: { start: number }) { this.start = options.start; } }',
     ],
     [
-      'this in a method of another class',
-      'interface Paint { color?: string }\nexport class Fill implements Paint { start = 0; set(n: number): void { this.start = n; } }',
+      'this in an arrow function in a constructor',
+      'export class Slow extends Job { constructor() { super(); [1].forEach(() => { this.start = () => {}; }); } }',
     ],
-    ['a parameter of another class', 'export const stop = (job: Job | null) => { if (job) job.start = () => {}; };'],
-    [
-      'a type parameter with another class',
-      'export const stop = <T extends Job>(job: T) => { job.start = () => {}; };',
-    ],
-    [
-      'a cast from an unrelated shape',
-      'export const stop = (o: { size: number }) => { const job = o as unknown as Job; job.start = () => {}; };',
-    ],
-    ['Object.assign on another class', 'export const stop = (job: Job) => Object.assign(job, { start: () => {} });'],
   ])('through %s changes no proof', async (_, writes) => {
     expect(await check(writes)).toEqual({ verified: expect.arrayContaining(all), messages: [] });
   });
@@ -120,6 +130,58 @@ describe('a write to a method name of a class in another file', () => {
       'this in a mixin',
       'type Base = new (...args: any[]) => { start(): void };\nexport const mix = <B extends Base>(base: B) => class extends base { stop(): void { this.start = () => {}; } };\nexport class Mixed extends mix(Ticker) {}',
     ],
+    ['a parameter', 'export const stop = (job: Job | null) => { if (job) job.start = () => {}; };'],
+    ['a type parameter', 'export const stop = <T extends Job>(job: T) => { job.start = () => {}; };'],
+    [
+      'a cast from an unrelated shape',
+      'export const stop = (o: { size: number }) => { const job = o as unknown as Job; job.start = () => {}; };',
+    ],
+    ['Object.assign', 'export const stop = (job: Job) => Object.assign(job, { start: () => {} });'],
+    [
+      'this in a method',
+      'interface Paint { color?: string }\nexport class Fill implements Paint { start = 0; set(n: number): void { this.start = n; } }',
+    ],
+    [
+      'this in a function in a constructor',
+      'export class Slow extends Job { constructor(t: Ticker) { super(); (function (this: any) { this.start = () => {}; }).call(t); } }',
+    ],
+    [
+      'this in the constructor of a class with an unknown base class',
+      'export const mix = (Base: new () => Job) => class extends Base { constructor() { super(); this.start = () => {}; } };\nmix(Ticker);',
+    ],
+    [
+      'this after a package gets the object',
+      `${keep}export class Fill extends Keep { start: () => void; constructor(t: Ticker) { super(t); this.start = () => {}; } }`,
+    ],
+    [
+      'a constant that a package makes',
+      `declare class Own { constructor(o: object); start: () => void }\nconst own = new Own(new Ticker());\nown.start = () => {};`,
+    ],
+    ['a variable', 'let job = new Job();\njob = new Ticker();\njob.start = () => {};'],
+    ['a constant that a proxy gives', 'const job = new Proxy<Job>(new Ticker(), {});\njob.start = () => {};'],
+    ['a local value of type any', 'const t = new Ticker();\nconst a: any = t;\nconst j: Job = a;\nj.start = () => {};'],
+    ['a parameter of type any', 'const asJob = (x: any): Job => x;\nasJob(new Ticker()).start = () => {};'],
+    [
+      'a list of functions with type any',
+      'const hs: ((...a: any[]) => void)[] = [];\nhs.push((j: Job) => { j.start = () => {}; });\nhs[0]!(new Ticker());',
+    ],
+    [
+      'an assertion function',
+      'function mustJob(x: unknown): asserts x is Job {}\nconst f = (x: unknown) => { mustJob(x); x.start = () => {}; };\nf(new Ticker());',
+    ],
+    [
+      'a type predicate',
+      'const isJob = (x: unknown): x is Job => !!x;\nconst f = (x: unknown) => { if (isJob(x)) x.start = () => {}; };\nf(new Ticker());',
+    ],
+    ['a generic result', 'const get = <T>(x: object): T => x as T;\nget<Job>(new Ticker()).start = () => {};'],
+    [
+      'a generic result of an unknown value',
+      'const get = <T>(x: unknown): T => x as T;\nget<Job>(new Ticker()).start = () => {};',
+    ],
+    [
+      'a container',
+      "class Box { items: Record<string, object> = {}; get<T>(k: string): T { return this.items[k] as T; } }\nconst b = new Box();\nb.items['a'] = new Ticker();\nb.get<Job>('a').start = () => {};",
+    ],
     ['this in an object literal', 'export const mixin = { start() {}, stop() { this.start = () => {}; } };'],
     [
       'an object that a constructor returns',
@@ -136,13 +198,76 @@ describe('a write to a method name of a class in another file', () => {
     expect(messages.join('\n')).toMatch(/start may be replaced/);
   });
 
-  test('counts an alias that a third file makes', async () => {
-    const writes = 'export const stop = (job: Job) => { job.start = () => {}; };';
-    const alias = "import { stop, Ticker } from './writes.js';\nstop(new Ticker());\n";
-    expect((await check(writes, { 'main.ts': alias.replaceAll('Ticker', 'Job') })).messages).toEqual([]);
-    const { verified, messages } = await check(writes, { 'main.ts': alias });
-    expect(verified).not.toContain('Ticker.start');
-    expect(messages.join('\n')).toMatch(/start may be replaced/);
+  // Each of these can give the static field a Ticker, which has a method `destroy` too.
+  test.each([
+    ['another store', 'Texture.EMPTY = new Ticker() as any;'],
+    ['a store through another name', 'const T: any = {};\nT.EMPTY = new Ticker();'],
+    ['a literal key', "(Texture as any)['EMPTY'] = new Ticker();"],
+    ['a calculated key', 'const key: string = String("EMPTY");\n(Texture as any)[key] = new Ticker();'],
+    [
+      'a calculated key in a function',
+      'const put = (o: any, key: string) => { o[key] = new Ticker(); };\nput(Texture, "EMPTY");',
+    ],
+    [
+      'a calculated key of this',
+      'class Own extends Texture {}\nexport class Sub { static put(key: string): void { (this as any)[key] = new Ticker(); } }\nSub.put.call(Texture, "EMPTY");',
+    ],
+    ['Object.assign', 'Object.assign(Texture, { EMPTY: new Ticker() });'],
+    ['Object.assign with an unknown object', 'const o: object = { EMPTY: new Ticker() };\nObject.assign(Texture, o);'],
+    ['Object.defineProperty', 'Object.defineProperty(Texture, "EMPTY", { value: new Ticker() });'],
+    ['a list of targets', '[Texture.EMPTY] = [new Ticker() as any];'],
+    ['a list of targets with a default', '[Texture.EMPTY = new Texture()] = [new Ticker() as any];'],
+    ['an object of targets', '({ a: Texture.EMPTY } = { a: new Ticker() as any });'],
+    ['a loop', 'for (Texture.EMPTY of [new Ticker() as any]);'],
+    ['another operator', 'Texture.EMPTY &&= new Ticker() as any;'],
+  ])('counts a static field that gets a value from %s', async (_, store) => {
+    const { verified, messages } = await check(`${texture}Texture.EMPTY = new Texture();\n`, {
+      'more.ts': `import { Texture, Ticker } from './writes.js';\n${store}\nTexture.EMPTY.destroy = () => {};\n`,
+    });
+    expect(verified).not.toContain('Ticker.destroy');
+    expect(messages.join('\n')).toMatch(/destroy may be replaced/);
+  });
+
+  test.each([
+    [
+      'a static method',
+      texture.replace('destroy()', 'static put(k: string): void { (this as any)[k] = new Ticker(); } destroy()'),
+    ],
+    [
+      'a static block',
+      texture.replace('destroy()', 'static { Object.assign(this, { EMPTY: new Ticker() }); } destroy()'),
+    ],
+    [
+      'the base class',
+      `class Base { static EMPTY: any = new Ticker(); }\n${texture.replace('Texture {', 'Texture extends Base {')}`,
+    ],
+    [
+      'a member with a calculated name',
+      texture.replace('destroy()', 'static [String("EMPTY")]: any = new Ticker(); destroy()'),
+    ],
+    [
+      'an accessor',
+      texture.replace(
+        'static EMPTY: Texture;',
+        'static get EMPTY(): Texture { return new Ticker() as any; } static set EMPTY(x: Texture) {}',
+      ),
+    ],
+  ])('counts a static field that gets a value from %s', async (_, own) => {
+    const { verified, messages } = await check(empty.replace(texture, own));
+    expect(verified).not.toContain('Ticker.destroy');
+    expect(messages.join('\n')).toMatch(/destroy may be replaced/);
+  });
+
+  test('ignores a static field with one plain store in another file', async () => {
+    const more = "import { Texture } from './writes.js';\nTexture.EMPTY.destroy = () => {};\n";
+    expect((await check(`${texture}Texture.EMPTY = new Texture();\n`, { 'more.ts': more })).messages).toEqual([]);
+  });
+
+  test('counts a static field with the type of the class on another object', async () => {
+    const other =
+      'const stop = (T: typeof Texture) => { T.EMPTY.destroy = () => {}; };\nstop({ EMPTY: new Ticker() } as any);';
+    expect((await check(empty)).messages).toEqual([]);
+    expect((await check(empty + other)).verified).not.toContain('Ticker.destroy');
   });
 
   test('keeps the false claims of the class out', async () => {
