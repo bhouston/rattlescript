@@ -79,7 +79,7 @@ test.each([
   // Objects.
   ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: { a: any } = rs[0]; return record(r);', anyField],
   ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return record(r);', anyField],
-  ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return bit(r.a);', anyValue],
+  ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: any = rs[0]; return bit(r.a);', argument],
   // A wrong predicate leaves the type never, which also disappears from a union.
   ['n: number', 'return isNumber(n) ? 0 : bit(n);', argument],
   ['n: number, c: boolean', 'if (isNumber(n)) return 0; const y = c ? n : 0; return bit(y);', argument],

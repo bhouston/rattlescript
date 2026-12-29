@@ -1,10 +1,11 @@
 import ts from 'typescript';
-import { allKinds, knownSort, plain } from './declared-sorts.js';
-import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
+import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
+import { isGeneric, isNullable, sortParts, type Expr, type Stmt } from './ir.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { regexOf } from './module-scope.js';
+import { assignments } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
 import { tags } from './terms.js';
 import { fail, location } from './unsupported.js';
@@ -23,10 +24,57 @@ export function known(lowering: Lowering, node: ts.Expression, value: Typed): Ty
   // typeof has an answer for every value, so nothing has to be proved for it.
   if (ts.isTypeOfExpression(outer(node).parent)) return value;
   const type = lowering.checker.getTypeAtLocation(node);
-  const sort = knownSort(type);
+  const sort = knownSort(type) ?? equalSort(lowering, node);
   if (!sort) return value;
   const { loc } = value.expr;
   return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
+}
+
+/**
+ * The sort of a variable of type any where a test around it has found it equal to a value of one scalar type, as in
+ * `x === 0 ? x : 1`. TypeScript keeps the type any there. This only selects the sort that the engine has to prove.
+ */
+function equalSort(lowering: Lowering, node: ts.Expression) {
+  const { checker } = lowering;
+  const symbol = ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  // A place that wants more than the sort, such as a parameter of type 0 | 1, has to see that the value can be anything.
+  if (!symbol || !isAny(checker.getTypeAtLocation(node)) || reliedOn(node, checker, (at) => lowering.provesValue(at)))
+    return;
+  const names = (side: ts.Expression) => ts.isIdentifier(side) && checker.getSymbolAtLocation(side) === symbol;
+  const sortOf = (test: ts.Expression): ReturnType<typeof knownSort> => {
+    const at = inner(test);
+    if (!ts.isBinaryExpression(at)) return;
+    const [left, right] = [inner(at.left), inner(at.right)];
+    const op = at.operatorToken.getText();
+    if (op === '&&') return sortOf(left) ?? sortOf(right);
+    if (op === '||') {
+      const sort = sortOf(left);
+      return sort === sortOf(right) ? sort : undefined;
+    }
+    const other = op === '===' && (names(left) ? right : names(right) && left);
+    const sort = other ? knownSort(checker.getTypeAtLocation(other)) : undefined;
+    return sort && !isNullable(sort) ? sort : undefined;
+  };
+  let changed = false;
+  const change = (name: ts.Identifier) => (changed ||= names(name));
+  for (let at: ts.Node = node; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
+    const { parent } = at;
+    const test =
+      ts.isIfStatement(parent) && parent.thenStatement === at
+        ? parent.expression
+        : ts.isConditionalExpression(parent) && parent.whenTrue === at
+          ? parent.condition
+          : ts.isBinaryExpression(parent) &&
+              parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+              parent.right === at
+            ? parent.left
+            : undefined;
+    const sort = test && sortOf(test);
+    if (!sort) continue;
+    // The variable can have another value by then.
+    for (const part of [test, at]) assignments(part, change);
+    return changed ? undefined : sort;
+  }
 }
 
 /** `x.length` where x can be any value. */

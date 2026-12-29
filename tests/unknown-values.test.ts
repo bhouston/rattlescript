@@ -866,3 +866,106 @@ export function startOfYear(x: Date | number | string): Date {
   );
   expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { x: 'NaN' } }]);
 });
+
+const primitive = "@requires value === null || (typeof value !== 'object' && typeof value !== 'function')";
+const finite = "typeof value === 'number' && Number.isFinite(value)";
+const toFinite = `
+/** ${primitive}
+ * @ensures implies(typeof value === 'number', Object.is(result, value))
+ * @ensures implies(typeof value === 'symbol' || value === undefined, Number.isNaN(result))
+ * @ensures implies(value === null, Object.is(result, 0)) */
+export function toNumber(value: any): number {
+  if (typeof value === 'symbol') return NaN;
+  return Number(value);
+}
+/** ${primitive}
+ * @ensures Number.isFinite(result)
+ * @ensures implies(${finite}, Object.is(result, value))
+ * @ensures implies(value === null || value === undefined || Number.isNaN(value), Object.is(result, 0))
+ * @ensures implies(value === Infinity, result === Number.MAX_VALUE)
+ * @ensures implies(value === -Infinity, result === -Number.MAX_VALUE) */
+export function toFinite(value: any): number {
+  if (!value) {
+    return value === 0 ? value : 0;
+  }
+
+  value = toNumber(value);
+
+  if (value === Infinity || value === -Infinity) {
+    const sign = value < 0 ? -1 : 1;
+    return sign * Number.MAX_VALUE;
+  }
+
+  return value === value ? (value as number) : 0;
+}`;
+// An integer that is the value or the value without its fraction is the value truncated toward zero.
+const toInteger = (body = 'remainder ? finite - remainder : finite') => `
+/** ${primitive}
+ * @ensures Number.isInteger(result)
+ * @ensures implies(typeof value === 'number' && Number.isSafeInteger(value), result === value)
+ * @ensures implies(${finite}, Object.is(result, value) || Object.is(result, value - value % 1)) */
+export function toInteger(value: any): number {
+  const finite = toFinite(value);
+  const remainder = finite % 1;
+
+  return ${body};
+}`;
+
+test('toFinite and toInteger of es-toolkit keep the number of a value of type any', async () => {
+  await verifies(toFinite + toInteger());
+  const wrong = await check(toFinite + toInteger('finite'));
+  expect(wrong).toMatchObject({ verified: ['toNumber', 'toFinite'], messages: ['Postcondition failed'] });
+  const objects = await check(toFinite.replaceAll(primitive, ''));
+  expect(objects).toMatchObject({
+    verified: ['toNumber'],
+    messages: [expect.stringContaining('value can be an object, whose own code runs in toNumber')],
+  });
+  const positive = await check(toFinite.replace('value === 0 ? value : 0', '0'));
+  expect(positive).toMatchObject({ verified: ['toNumber'], messages: ['Postcondition failed'] });
+  expect(positive.diagnostics[0]!.counterexample).toMatchObject({ value: '-0', $result: '0' });
+});
+
+test('strict equality gives a value of type any the type of the other operand', async () => {
+  await verifies(`
+/** ${primitive}
+ * @ensures result === 0
+ * @ensures implies(value === 0, Object.is(result, value)) */
+export function fallback(value: any): number {
+  if (!value) return value === 0 ? value : 0;
+  return 0;
+}
+/** @ensures result === 'a' || result === 'b' */
+export function text(x: any): string { if ('a' === x || x === 'b') { return x; } return 'a'; }
+/** @ensures result === (x === n && n > 1) */
+export function same(x: any, n: number): boolean { return x === n && x > 1; }
+/** @ensures result === (x === 6n ? 7n : 0n) */
+export function big(x: any): bigint { return x === 6n && true ? x + 1n : 0n; }
+/** @ensures result === (x === 1) */
+export function kept(x: any): boolean { if (x === 1) { const y = x; return y + 1 === 2; } return false; }
+`);
+  const wrong = await check(`
+/** @ensures Object.is(result, 0) */
+export function sign(x: any): number { return x === 0 ? x : 0; }
+/** @ensures result === 'a' */
+export function either(x: any): string { return x === 'a' || x === 'b' ? x : 'a'; }`);
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { x: '-0', $result: '-0' } },
+    { message: 'Postcondition failed', counterexample: { x: '"b"', $result: '"b"' } },
+  ]);
+});
+
+test.each([
+  ['number', 'return x === 0 ? 0 : x;', expected('float64')],
+  ['number', 'return x !== 0 ? x : 0;', expected('float64')],
+  ['number', 'if (x === 0 || y) return x; return 0;', expected('float64')],
+  ['number', "if (x === 0 || x === 'a') return x; return 0;", expected('float64')],
+  ['number', "if (x === 0) { x = 'a'; return x; } return 0;", expected('float64')],
+  ['number', 'if (x === 0) return y; return 0;', expected('float64')],
+  ['number', 'if (x === y) return x; return 0;', expected('float64')],
+  ['number', 'if (x == 0) return x; return 0;', untested('==')],
+  ['0 | 1', 'if (x === 5) return x; return 0;', 'Return type invariant failed: 0|1'],
+])('does not take the type from another test: %s, %s', async (result, body, message) => {
+  const { verified, messages } = await check(`export function f(x: any, y: any): ${result} { ${body} }`);
+  expect({ verified, messages }).toEqual({ verified: [], messages: [expect.stringContaining(message)] });
+});

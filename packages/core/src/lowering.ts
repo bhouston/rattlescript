@@ -1042,7 +1042,8 @@ export class Lowering {
     const integer = sortParts(value.sort).base === 'number';
     refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope, true));
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown') return { sort: 'unknown', expr: convert(value, 'unknown', node) };
+    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+      return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }
 
