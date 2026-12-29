@@ -1,3 +1,7 @@
+---
+description: Learn how VerifyScript compares with TypeScript and testing, which guarantees it checks and how to interpret a failed proof.
+---
+
 # Frequently asked questions
 
 ## Doesn't TypeScript already do this?

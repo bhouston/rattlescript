@@ -1,3 +1,7 @@
+---
+description: Use the vsc command to verify JavaScript and TypeScript contracts, replay counterexamples, generate tests and compile .vts modules.
+---
+
 # CLI guide
 
 Run `vsc checkout.js` to check a file. This is shorthand for `vsc check checkout.js`. Run `vsc` with no files to check the nearest TypeScript project.

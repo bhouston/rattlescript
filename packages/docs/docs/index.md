@@ -1,4 +1,5 @@
 ---
+description: Install VerifyScript, add a JSDoc contract to a JavaScript or TypeScript function and use the vsc command to check it locally.
 slug: /
 ---
 

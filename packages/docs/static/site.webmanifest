@@ -1,0 +1,13 @@
+{
+  "name": "VerifyScript",
+  "short_name": "VerifyScript",
+  "description": "Check JavaScript and TypeScript contracts with VerifyScript.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#f9faff",
+  "theme_color": "#14162b",
+  "icons": [
+    { "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/img/logo.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

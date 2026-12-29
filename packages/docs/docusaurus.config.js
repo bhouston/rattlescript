@@ -12,11 +12,44 @@ function codeTheme(dark) {
   };
 }
 
+const url = 'https://verifyscript.org';
+const title = 'VerifyScript';
+const description =
+  'Write contracts in JSDoc and check them locally with VerifyScript. Find inputs that break JavaScript and TypeScript functions and turn them into regression tests.';
+const socialCardAlt =
+  'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.';
+
+// Raw tags preserve both colors when the metadata renderer deduplicates names.
+const themeColor = (scheme, content) => ({
+  tagName: 'meta',
+  attributes: { name: 'theme-color', media: `(prefers-color-scheme: ${scheme})`, content },
+});
+
 module.exports = {
-  title: 'VerifyScript',
+  title,
   tagline: 'Write a contract in a comment. Get an input that breaks it.',
   favicon: 'img/logo.svg',
-  url: 'https://verifyscript.org',
+  url,
+  trailingSlash: true,
+  customFields: { description },
+  headTags: [
+    { tagName: 'link', attributes: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/img/favicon-32x32.png' } },
+    { tagName: 'link', attributes: { rel: 'apple-touch-icon', sizes: '180x180', href: '/img/apple-touch-icon.png' } },
+    { tagName: 'link', attributes: { rel: 'manifest', href: '/site.webmanifest' } },
+    themeColor('light', '#f9faff'),
+    themeColor('dark', '#14162b'),
+    {
+      tagName: 'script',
+      attributes: { type: 'application/ld+json' },
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: title,
+        url: url + '/',
+        description,
+      }),
+    },
+  ],
   baseUrl: '/',
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
@@ -53,10 +86,10 @@ module.exports = {
     colorMode: { respectPrefersColorScheme: true },
     image: 'img/social-card.png',
     metadata: [
-      {
-        property: 'og:image:alt',
-        content: 'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.',
-      },
+      { property: 'og:site_name', content: title },
+      { property: 'og:image:alt', content: socialCardAlt },
+      { name: 'twitter:site', content: '@BenHouston3D' },
+      { name: 'twitter:image:alt', content: socialCardAlt },
     ],
     prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
     navbar: {

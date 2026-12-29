@@ -244,7 +244,10 @@ export default function Playground() {
   }
 
   return (
-    <Layout title="Playground" description="Edit a contract and check it with VerifyScript in your browser.">
+    <Layout
+      title="Contract playground"
+      description="Try VerifyScript in your browser. Edit a JavaScript or TypeScript function, check its contract and inspect a counterexample without installing the CLI."
+    >
       <main className={styles.main}>
         <h1>Playground</h1>
         <p>
