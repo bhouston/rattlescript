@@ -421,3 +421,74 @@ test.each([
 ])('refuses effects or observations outside the JSX model', async (code, message) => {
   expect((await check({ 'a.tsx': code })).problems.join()).toContain(message);
 });
+
+test('the internal JSX presence flag cannot become a scalar in another proof', async () => {
+  const use = `/** @ensures result === visible */
+export function rendered(visible: boolean): boolean {
+  return DotImpl(visible, 0) !== null;
+}`;
+  for (const files of [{ 'a.tsx': dot + use }, { 'a.tsx': dot, 'b.ts': "import { DotImpl } from './a.js';\n" + use }]) {
+    const report = await check(files);
+    expect(report.verified).not.toContain('rendered');
+    expect(report.problems.join()).toContain('Calls to JSX components are unsupported');
+  }
+});
+
+// Preserve the return paths from Recharts v3.11.3 src/shape/{Curve,Dot}.tsx.
+// Local declarations stand in for the dependencies. No React or chart code runs.
+const shapeHelpers = `
+declare function clsx(...args: unknown[]): string;
+declare function svgPropertiesNoEvents(props: unknown): object;
+declare function adaptEventHandlers(props: unknown): object;
+declare function useChartLayout(): string;
+declare function isNumber(x: unknown): x is number;
+`;
+const shapeCurve = `type Props = {
+  className: string; points?: readonly number[]; path?: string; pathRef: unknown;
+};
+/** @ensures true */
+export const CurveImpl = (props: Props) => {
+  const { className, points, path, pathRef } = props;
+  const layout = useChartLayout();
+  if ((!points || !points.length) && !path) {
+    return null;
+  }
+  const realPath = path;
+  return (
+    <path
+      {...svgPropertiesNoEvents(props)}
+      {...adaptEventHandlers(props)}
+      className={clsx('recharts-curve', className)}
+      d={realPath === null ? undefined : realPath}
+      ref={pathRef}
+    />
+  );
+};`;
+const shapeDot = `type Props = { cx?: number; cy?: number; r?: number | string; className?: string };
+/** @ensures true */
+export const DotImpl = (props: Props) => {
+  const { cx, cy, r, className } = props;
+  const layerClass = clsx('recharts-dot', className);
+  if (isNumber(cx) && isNumber(cy) && isNumber(r)) {
+    return (
+      <circle
+        {...svgPropertiesNoEvents(props)}
+        {...adaptEventHandlers(props)}
+        className={layerClass}
+        cx={cx}
+        cy={cy}
+        r={r}
+      />
+    );
+  }
+  return null;
+};`;
+
+test.each([
+  ['CurveImpl', shapeCurve],
+  ['DotImpl', shapeDot],
+])('Recharts %s still needs SVG prop and event handler spreads', async (_, code) => {
+  const report = await check({ 'a.tsx': shapeHelpers + code });
+  expect(report.verified).toEqual([]);
+  expect(report.problems.join()).toContain('JSX spreads');
+});

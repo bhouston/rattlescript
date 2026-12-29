@@ -19,7 +19,7 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
   )
     return fail(jsx, jsxUnsupported);
   let empty = false;
-  const elements: ts.Expression[] = [];
+  const elements: (ts.JsxElement | ts.JsxSelfClosingElement)[] = [];
   const visit = (part: ts.Node) => {
     if (ts.isFunctionLike(part)) return;
     if (ts.isTryStatement(part)) fail(part, 'Catching a JSX factory exception is unsupported');
@@ -34,6 +34,8 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
   };
   visit(node.body);
   if (!empty || !elements.length) fail(jsx, jsxUnsupported);
+  // Diagnose a spread or a component tag even if the enclosing component has an opaque props type.
+  for (const element of elements) jsxInputs(element);
   const unsupported = 'Use the React JSX runtime without custom factories, import sources or JSX pragmas';
   if (
     options.jsxFactory ||
@@ -64,8 +66,9 @@ export function jsxFactory(node: ts.Node, jsx: ts.Node, checker: ts.TypeChecker,
 /** The true used for a successful factory call is private to this proof. */
 export function checkJsxResult(body: ts.Expression, param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   const symbol = checker.getSymbolAtLocation(param.name);
+  if (!symbol || !ts.isIdentifier(param.name)) fail(param, 'Expected a named JSX result');
   const visit = (node: ts.Node) => {
-    if (ts.isIdentifier(node) && node.text === param.name.getText() && checker.getSymbolAtLocation(node) === symbol) {
+    if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
       const { parent } = node;
       if (
         !ts.isBinaryExpression(parent) ||
@@ -79,10 +82,7 @@ export function checkJsxResult(body: ts.Expression, param: ts.ParameterDeclarati
   visit(body);
 }
 
-/** Evaluate each expression once, in source order, before the possibly throwing factory call. */
-export function returnedJsx(lowering: Lowering, value: ts.Expression, scope: Scope, name: string): Stmt[] | undefined {
-  const node = ungroup(value);
-  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+function jsxInputs(node: ts.JsxElement | ts.JsxSelfClosingElement) {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   if (!ts.isIdentifier(opening.tagName) || !/^[a-z]/.test(opening.tagName.text))
     fail(opening, 'Use an intrinsic JSX element, such as <path />');
@@ -101,6 +101,14 @@ export function returnedJsx(lowering: Lowering, value: ts.Expression, scope: Sco
       if (!ts.isJsxExpression(child) || child.dotDotDotToken) fail(child, 'Expected text or a scalar JSX child');
       if (child.expression) inputs.push(child.expression);
     }
+  return inputs;
+}
+
+/** Evaluate each expression once, in source order, before the possibly throwing factory call. */
+export function returnedJsx(lowering: Lowering, value: ts.Expression, scope: Scope, name: string): Stmt[] | undefined {
+  const node = ungroup(value);
+  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+  const inputs = jsxInputs(node);
   const values = inputs.map((input) => {
     const value = lowering.expression(input, scope, executable);
     if (!['number', 'float64', 'float32', 'boolean', 'string', 'bigint', 'null', 'undefined'].includes(value.sort))
