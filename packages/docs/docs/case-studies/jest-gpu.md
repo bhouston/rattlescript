@@ -9,7 +9,7 @@ sidebar_label: jest-gpu
 
 We added and verified contracts on **5 of 26 functions and accessors**.
 
-The count includes two [canvas getter contracts](https://github.com/bhouston/jest-gpu/commit/47f23821ebc1ac8b1295a32f1c5ed7ba766c4d6f) checked with the [updated verifier](https://github.com/bhouston/verifyscript/pull/1384). The original three helpers still verify. Version 0.0.19 reports a WebGPU type conflict on the getters.
+The [canvas getter contracts](https://github.com/bhouston/jest-gpu/pull/88/files) bring the count from three to five. VerifyScript 0.0.19 reported a WebGPU type conflict on the getters. Version 0.0.20 checks both and retains the three original proofs.
 
 ## How it was integrated
 

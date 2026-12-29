@@ -7,24 +7,24 @@ sidebar_label: date-fns
 
 [date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates. It handles tasks such as adding a month, comparing two dates and finding the end of a quarter.
 
-We verified **135 of 360 functions and methods**, up from 133. A skipped calendar day broke 14 functions. Checking ISO date and duration helpers exposed more cases where the library accepts invalid input or loses information.
+We verified **139 of 360 functions and methods**, up from 133. A skipped calendar day broke 14 functions. Checking ISO date and duration helpers exposed more cases where the library accepts invalid input or loses information.
 
 ## How it was integrated
 
 The [original fork](https://github.com/bhouston/date-fns/tree/7a13c8517f1f4e3efc7e3573abb3b9d653ad3bcd) adds number types and contracts and replaces a call that returned a pair of dates with two calls to a helper that returns one date. The [follow-up](https://github.com/bhouston/date-fns/pull/2/files) adds contracts and types without changing the emitted JavaScript. It covers two more functions from the [original inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/date-fns.json). We checked that `getDecade` returns `NaN` for an invalid date. We also proved that `normalizeTwoDigitYear` preserves the era and, away from the era boundary, returns a year in a 100-year window.
 
-The full project run verified **147 functions** with zero diagnostics. All 134 previous proofs still pass. The total includes 12 helpers outside the original inventory. The verifier trusts `constructFrom` and `toDate`. It skipped 607 functions and found 31 more without contracts. It flagged 69 calls where unchecked code must meet a precondition.
+The [upgrade to VerifyScript 0.0.20](https://github.com/bhouston/date-fns/pull/3/files) adds four more proofs and strengthens the range check for `getDecade`. We proved that `setMonth` and `setQuarter` return invalid dates for an invalid date or a `NaN` month or quarter. We also checked the tokens that prevent `warnOrThrowProtectedError` from returning normally and the structure of the string returned by `formatISODuration`.
 
-The [fork checkout](https://github.com/bhouston/date-fns/tree/95545e029d98b747f3f8d9a66a5d4a4f072f472f) pins VerifyScript 0.0.19. Its `verify` script checks `pkgs/core/tsconfig.json`.
+The full project run verified **151 functions** with zero diagnostics. All 134 previous proofs still pass. The total includes 12 helpers outside the original inventory. The verifier trusts `constructFrom` and `toDate`. It skipped 604 functions and found 30 more without contracts. It flagged 82 calls where unchecked code must meet a precondition and warned about 124 existing `@typeParam` tags.
+
+The [fork checkout](https://github.com/bhouston/date-fns/tree/8bfbb9ca7e0e80b359c196a33465b0433cde47d2) pins VerifyScript 0.0.20. Its `verify` script checks `pkgs/core/tsconfig.json`.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-We changed each of the 13 newly checked functions in a temporary copy. Each change failed a postcondition, and we reproduced each failure in JavaScript. For example, a time validator that accepts 24:00:01 violates the midnight rule.
-
-In a separate experiment with a [newer verifier](https://github.com/bhouston/verifyscript/tree/34bd57da7cda1d018ffda10a1e7ae3932d64f3ef), we also checked `warnOrThrowProtectedError`, `formatISODuration`, `setMonth` and `setQuarter` and proved a tighter range for `getDecade`. This brings the experimental count to 139 of 360 and the project total to 151. We left those contracts out of the study branch because the pinned verifier cannot check them. On the merged code, both verifier versions checked the same 147 functions. The newer verifier also warned about 120 existing `@typeParam` tags.
+We changed each of the 17 newly checked functions in a temporary copy. Each change failed a postcondition, and we reproduced each failure in JavaScript. For example, a time validator that accepts 24:00:01 violates the midnight rule.
 
 ## Bugs found
 
@@ -74,7 +74,7 @@ setQuarter(new Date(1844, 8, 10), 4); // December 1, 1844
 
 ### parseISO accepts times after midnight and oversized offsets
 
-The [tests](https://github.com/bhouston/date-fns/blob/95545e029d98b747f3f8d9a66a5d4a4f072f472f/pkgs/core/src/parseISO/test.ts#L307) expect an invalid date for anything after 24:00. We tried to prove that accepted hours are at most 24 and that time zone hours are at most 23. VerifyScript refuted both claims for the [validation helpers](https://github.com/bhouston/date-fns/blob/95545e029d98b747f3f8d9a66a5d4a4f072f472f/pkgs/core/src/parseISO/index.ts). We then checked that the public parser can reach both cases.
+The [tests](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/parseISO/test.ts#L307) expect an invalid date for anything after 24:00. We tried to prove that accepted hours are at most 24 and that time zone hours are at most 23. VerifyScript refuted both claims for the [validation helpers](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/parseISO/index.ts). We then checked that the public parser can reach both cases.
 
 ```js
 import { parseISO } from './pkgs/core/src/parseISO/index.ts';
@@ -95,7 +95,7 @@ The verified week check accepts weeks 1 through 53 for every year. The library i
 
 ### formatISODuration drops weeks
 
-The `Duration` type accepts weeks. In the separate experiment, VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/95545e029d98b747f3f8d9a66a5d4a4f072f472f/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
+The `Duration` type accepts weeks. VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/8bfbb9ca7e0e80b359c196a33465b0433cde47d2/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
 
 ```js
 import { formatISODuration } from './pkgs/core/src/formatISODuration/index.ts';
@@ -105,7 +105,7 @@ formatISODuration({}); // 'P0Y0M0DT0H0M0S'
 formatISODuration({ days: 7 }); // 'P0Y0M7DT0H0M0S'
 ```
 
-The experimental contract checks the `P` prefix, the `DT` separator and the `S` suffix when the six fields are safe integers or omitted. Preserving the duration would require a stronger contract.
+The verified contract checks the `P` prefix, the `DT` separator and the `S` suffix when the six fields are safe integers or omitted. Preserving the duration would require a stronger contract.
 
 ## Limits to further coverage
 

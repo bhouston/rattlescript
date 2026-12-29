@@ -16,7 +16,7 @@ The five projects were chosen by kind and popularity before any of them was chec
 
 All five have the MIT license. The root `tsconfig.json` of date-fns and Hono only lists references, so the study uses the referenced project with the library source.
 
-The [PixiJS patch](pixijs.patch) records the earlier five-function experiment. Four of those contracts are now in the [study branch](https://github.com/bhouston/pixijs/pull/1). Use the branch directly to reproduce the current case study.
+The [PixiJS patch](pixijs.patch) records the earlier five-function experiment. All five now appear in the study branch through [the first eight additions](https://github.com/bhouston/pixijs/pull/1) and [the follow-up for `floatEqual`](https://github.com/bhouston/pixijs/pull/2). Use the branch directly to reproduce the current case study.
 
 ## Selection rule
 
