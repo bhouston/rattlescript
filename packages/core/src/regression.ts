@@ -1,4 +1,4 @@
-import { replayArrays } from './replay-arrays.js';
+import { replayArrays, replayWitnesses, type ReplayInput } from './replay-arrays.js';
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
 import { mayThrow } from './engine.js';
@@ -20,8 +20,8 @@ import {
 } from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
-function render(expr: Expr, bindings: Map<string, string>): string | undefined {
-  const print = (e: Expr) => render(e, bindings);
+function render(expr: Expr, bindings: Map<string, string>, depth?: number): string | undefined {
+  const print = (e: Expr) => render(e, bindings, depth);
   // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (expr.kind) {
     case 'literal':
@@ -35,6 +35,26 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (!operand) return;
       if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
       return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
+    }
+    case 'iterate': {
+      if (depth === undefined || (expr.method !== 'some' && expr.method !== 'every') || expr.key || expr.waits) return;
+      const array = bindings.get(expr.name);
+      if (!array) return;
+      const item = 'item' + depth;
+      const index = 'index' + depth;
+      const inner = new Map(bindings).set(expr.element, item);
+      if (expr.position) inner.set(expr.position, index);
+      const body = render(expr.body, inner, depth + 1);
+      return body && '(' + array + ').' + expr.method + '((' + item + ', ' + index + ') => ' + body + ')';
+    }
+    case 'length':
+    case 'index': {
+      if (depth === undefined) return;
+      const array = bindings.get(expr.name);
+      if (!array) return;
+      if (expr.kind === 'length') return '(' + array + ').length';
+      const index = print(expr.index);
+      return index && '(' + array + ')[' + index + ']';
     }
     case 'lengthOf': {
       const operand = print(expr.operand);
@@ -133,7 +153,7 @@ export function replayPath(file: string, source: string) {
   if (!isAbsolute(path)) return './' + path.split(sep).map(encodeURIComponent).join('/');
 }
 
-function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
+function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay = false) {
   if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
@@ -148,6 +168,15 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
     // The result is a promise, and the test reads the value at once.
     if (flags & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
+    const witness = replay && replayWitnesses.get(d.counterexample);
+    if (witness) {
+      if ('reason' in witness) return { reason: witness.reason };
+      if (witness.structured.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
+      const inputs = witness.bindings;
+      const check = render(post.expr, new Map(inputs).set(post.result, 'result'), 0);
+      if (!check) return { reason: 'unsupported-predicate' };
+      return { fn, name, args: '...inputs', check, inputs, witness };
+    }
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
@@ -169,20 +198,35 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
   return { reason: 'unsupported-declaration' };
 }
 
-/** Prepare only scalar calls. In particular, object identity cannot be recovered from printed values. */
-export function replayPlan(source: ts.SourceFile, functions: Fn[], d: Diagnostic) {
-  const target = subject(source, functions, d);
+type ReplayPlan =
+  | { reason: string }
+  | {
+      reason?: undefined;
+      name: string;
+      args: string;
+      check: string;
+      guard: string;
+      structured?: ReplayInput[];
+      shrinkable?: boolean;
+    };
+
+/** Keep source predicates tied to the same arguments used by the child. */
+export function replayPlan(source: ts.SourceFile, functions: Fn[], d: Diagnostic): ReplayPlan {
+  const target = subject(source, functions, d, true);
   if (target.reason !== undefined) return { reason: target.reason };
   const { fn, name, args, check, inputs } = target;
   if (d.abstract && !fn.params.length) return { reason: 'abstract-model' };
-  for (const p of fn.params) {
-    if (p.object || p.class || p.set || isArray(p.sort) || isCollection(p.sort)) return { reason: 'unsupported-input' };
-    const { base } = sortParts(p.sort);
-    if (isGeneric(base) || base === 'object' || base === 'unknown') return { reason: 'unsupported-input' };
-  }
-  const requires = fn.requires.map((expr) => render(expr, inputs));
+  if (!target.witness)
+    for (const p of fn.params) {
+      if (p.object || p.class || p.set || isArray(p.sort) || isCollection(p.sort))
+        return { reason: 'unsupported-input' };
+      const { base } = sortParts(p.sort);
+      if (isGeneric(base) || base === 'object' || base === 'unknown') return { reason: 'unsupported-input' };
+    }
+  const requires = fn.requires.map((expr) => render(expr, inputs, target.witness ? 0 : undefined));
   if (requires.includes(undefined)) return { reason: 'unsupported-precondition' };
-  return { name, args, check, guard: requires.join(' && ') || 'true' };
+  const arrays = target.witness && { structured: target.witness.structured, shrinkable: target.witness.shrinkable };
+  return { name, args, check, guard: requires.join(' && ') || 'true', ...arrays };
 }
 
 export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {
