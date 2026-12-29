@@ -163,15 +163,17 @@ test('unsupported code gets a message and other functions still get suggestions'
   return a.x;
 }
 export class Counter {
-  half(n: bigint) { return 1n / n; }
+  half(n: bigint): bigint { return 1n / n; }
 }
 ` + average,
   );
   const native = save('fn id(x: int): int { return x; }\n', '.vts');
   const { suggestions, unsupported } = await suggestContracts([file, native]);
-  expect(suggestions).toMatchObject([{ name: 'average', requires: 'count !== 0n' }]);
+  expect(suggestions).toMatchObject([
+    { name: 'Counter.half', line: 6, requires: 'n !== 0n' },
+    { name: 'average', requires: 'count !== 0n' },
+  ]);
   expect(unsupported).toMatchObject([
-    { file, line: 5, message: expect.stringContaining('Unsupported top-level class') },
     { file, line: 2, message: expect.stringContaining('for...in is unsupported') },
     { file: native, message: 'Contract suggestions need a JavaScript or TypeScript file' },
   ]);
@@ -236,4 +238,14 @@ export function sum(n: bigint, d: bigint): bigint {
     ['failure', 'Function measure may be negative', 'n >= 0n'],
     ['failure', 'Division by zero', undefined],
   ]);
+});
+
+test('suggests a domain for sqrt and warns when a caller breaks', async () => {
+  const { suggestions } = await suggestContracts([
+    save(`export function root(n: number): number { return Math.sqrt(n); }
+export function use(n: number): number { return root(n); }`),
+  ]);
+  expect(suggestions).toContainEqual(
+    expect.objectContaining({ name: 'root', requires: 'n >= 0', note: expect.stringContaining('line(s) 2') }),
+  );
 });

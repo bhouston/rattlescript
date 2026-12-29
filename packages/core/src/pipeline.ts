@@ -1147,12 +1147,13 @@ async function checkClasses(
   config: Settings,
   collectors: Collectors,
   firstCase: number,
+  kinds = false,
 ): Promise<Checked> {
   const offset = collectors.clauses?.goals.length ?? 0;
   const result = await checkProgram(classes.roots, config, collectors, {
     classes,
     firstCase,
-    kinds: !!collectors.clauses,
+    kinds: kinds || !!collectors.clauses,
   });
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
@@ -1419,7 +1420,13 @@ export async function analyze(
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
   if (selected.classes.roots.length) {
-    const methods = await checkClasses(selected.classes, checkSettings(config, true), collectors, found.cases.length);
+    const methods = await checkClasses(
+      selected.classes,
+      checkSettings(config, true),
+      collectors,
+      found.cases.length,
+      kinds,
+    );
     assumptions?.push(...methods.assumptions);
     evidence?.push(...methods.evidence);
     tests?.cases.push(...methods.cases);

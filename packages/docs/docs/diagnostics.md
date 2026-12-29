@@ -207,7 +207,9 @@ Both the API and `--gen-tests --json` include a `generation` object with `genera
 
 ## Suggest a first contract
 
-`vsc suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
+`vsc suggest` reads functions that have no contract and proposes preconditions. It checks top-level functions and named class methods. A method gets a temporary `@requires true` to enable checking. Give the method an explicit return type if the inferred type is wrong. For a call such as `Math.sqrt(x)`, the command tries `x >= 0`. Review any caller lines in the suggestion. They show new precondition failures in the same file. Check other files separately.
+
+Each distinct trial for a function checks an in-memory copy of the file. To reduce the cost on large files, start with a small example. For a native `.vts` function, use a TypeScript equivalent to try suggestions.
 
 ```ts title="average.ts"
 export function average(total: bigint, count: bigint): bigint {
@@ -236,7 +238,7 @@ The checker stops at the first failure in a function. After a precondition remov
 
 A suggestion describes what the code does, not what it should do, so it is a proposal for you to review. A precondition for a failure is checked: with it, the checker no longer reports that failure. A precondition from a guard is only read from the code. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
 
-The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
+The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or an unsupported class, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
 The default mode skips functions that already have a contract, class methods and `.vts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `vsc check`, and `--json` prints the report.
 
