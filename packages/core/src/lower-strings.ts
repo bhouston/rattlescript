@@ -485,6 +485,12 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   const call = access === node ? undefined : (node as ts.CallExpression);
   const tested = regexOf(access.expression, checker, lowering.constants);
   if (tested) {
+    // A literal already escapes line breaks and delimiter slashes outside
+    // character classes. Preserve its spelling without compiling a pattern.
+    if (!call && ts.isPropertyAccessExpression(access) && access.name.text === 'source') {
+      const value = tested.text.slice(1, tested.text.lastIndexOf('/'));
+      return { sort: 'string', expr: { kind: 'literal', loc, value } };
+    }
     if (
       !call ||
       !ts.isPropertyAccessExpression(access) ||

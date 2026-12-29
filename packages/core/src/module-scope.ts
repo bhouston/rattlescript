@@ -20,6 +20,7 @@ import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
+import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { contains, isModule, varProblem } from './var-scope.js';
@@ -168,8 +169,12 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     let use = node;
     while (wrapper(use.parent)) use = use.parent;
     const { parent } = use;
+    if (ts.isTypeOfExpression(parent)) return !!(d.parent.flags & ts.NodeFlags.Const);
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
-      return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+      return (
+        (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
+        (parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
+      );
     return (
       ts.isCallExpression(parent) &&
       parent.arguments[0] === use &&
@@ -182,7 +187,7 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     // Another script can use the names of a script.
     !isModule(file, checker) ||
     contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
-    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.source, typeof ${name.text}, ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
     : undefined;
 }
 

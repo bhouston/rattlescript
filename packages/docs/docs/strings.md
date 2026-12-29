@@ -281,7 +281,9 @@ export function isSlug(s: string): boolean {
 }
 ```
 
-The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`. Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`. Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+
+The `source` property keeps the pattern text and escapes without the delimiters or flags. Reading it leaves `lastIndex` unchanged. The value of `typeof slug` is `"object"`.
 
 ### Search and match
 
