@@ -34,6 +34,8 @@ export const resourceLimits = {
   boolean: 100_000,
   /** The check that relies on unit bounds in place of rounded comparisons. */
   unit: 1_000_000,
+  /** A rounded quotient can still require checking whether a truncated float is integral. */
+  quotient: 3_000_000,
   /** The removal of one premise group from the recorded support. */
   premise: 500_000,
   /** All premise removals for one goal. */

@@ -277,6 +277,9 @@ export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toD
   };
   expect(await run(-24)).toEqual({ verified: [], diagnostics: [failed, failed] });
 
+  writeFileSync(file, code(75).replace('hours: int', 'hours: number'));
+  expect((await verify([file])).diagnostics).toEqual([]);
+
   // Evidence and certificates are about the goal with all of its facts, whichever attempt proved it.
   writeFileSync(file, code(75));
   const { evidence } = await verifyWithEvidence([file], { queryResourceLimit: 300_000 });
@@ -350,4 +353,60 @@ test('the resource budget counts steps across the 32-bit boundary', () => {
       expect(resourceDelta(before, after)).toBe(used);
     }
   }
+});
+
+test('division by a finite constant preserves classifications and sign through truncation', async () => {
+  const file = join(directory, 'quotient.ts');
+  writeFileSync(
+    file,
+    `/** @ensures nan: Number.isNaN(result) === Number.isNaN(days)
+ * @ensures exact: implies(!Number.isNaN(days / 7), result === Math.trunc(days / 7))
+ * @ensures sign: implies(days >= 0, result >= 0) && implies(days <= 0, result <= 0)
+ * @ensures integer: implies(Number.isFinite(days), Number.isInteger(result)) */
+export function daysToWeeks(days: number): number {
+  const result = Math.trunc(days / 7);
+  return result === 0 ? 0 : result;
+}`,
+  );
+  const events: QueryTiming[] = [];
+  const report = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(events.every((e) => e.resources < 3_000_000)).toBe(true);
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('dates use integer arithmetic for decades and differences between times', async () => {
+  const file = join(directory, 'times.ts');
+  writeFileSync(
+    file,
+    `/** @ensures invalid: Number.isNaN(result) === Number.isNaN(+d)
+ * @ensures lower: implies(!Number.isNaN(+d), result <= 275760 && result >= -275760) */
+export function getDecade(d: Date): number { return Math.floor(d.getFullYear()/10)*10; }
+/** @trusted
+ * @fresh
+ * @ensures valid: implies(!Number.isNaN(+result), Math.abs(+result - +d) <= 53 * 3600000) */
+export function start(d: Date): Date { return new Date(+d); }
+/** @ensures implies(result, Math.abs(+a - +b) <= 106 * 3600000) */
+export function same(a: Date, b: Date): boolean { return +start(a) === +start(b); }`,
+  );
+  const report = await verify([file], { queryResourceLimit: 300000 });
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('a model of a relaxed division is never itself a counterexample or proof', async () => {
+  const file = join(directory, 'exact-division.ts');
+  writeFileSync(
+    file,
+    `/** @requires x === 14
+ * @ensures result === 2 */
+export function correct(x:number):number { return x/7; }
+/** @requires x === 14
+ * @ensures result === 3 */
+export function wrong(x:number):number { return x/7; }
+/** @requires x === Number.MAX_VALUE
+ * @ensures Number.isFinite(result) */
+export function grows(x:number):number { return x/0.5; }`,
+  );
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['correct']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
