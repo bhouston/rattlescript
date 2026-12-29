@@ -643,7 +643,7 @@ function project(
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
-        if (tags.length) compare(statement, statement.name, method);
+        if (tags.length && !isStaticMember(method)) compare(statement, statement.name, method);
       } catch (e) {
         leaveOut(method, e, tags.length ? '' : unkept);
       }

@@ -41,7 +41,7 @@ VerifyScript rejects a file when a name may not mean what its declaration says. 
 - A getter that can give its result without reading a field, such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
 - A read such as `this.data.count` when the module gives `data` an object that VerifyScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
-- An assignment to a property that has a setter or a getter. Update the underlying field instead.
+- An assignment to a getter without a setter, or to a setter that a subclass can override.
 - A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. In another file, one value does not count: an array, an object literal or a literal that a `const` with an object literal gets, as in `const modes = {}; modes.total = [1, 2]`. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
 - A field that a checked method uses and a subclass overrides, and a method or getter if the two contracts [cannot be compared](inheritance.md#override-a-method). Only the code that uses the member is rejected. A class with an unknown base class, such as a parameter of a mixin, a `let` or the result of a call, counts as a subclass, whatever its type says. A `const` is followed to its value, so with `const X: typeof Shape = Counter`, a class that extends `X` is a subclass of `Counter`. A default check looks at the classes of every file of the check, and a project check also at those of [the other project files](../tsconfig.md#which-files-are-checked). `--isolated` looks only in the files that it checks, the files that declare the class and its base classes, and the files that re-export them on the way.
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
@@ -58,6 +58,42 @@ VerifyScript rejects a file when a name may not mean what its declaration says. 
 These checks read the module and the classes it names, including writes that the module makes to an imported class. With `--isolated` they see writes made by the modules that re-export such a class on the way, and not those of other modules. A default check [looks for those too](../supported/files.md#code-that-is-not-checked). Neither sees proxies.
 
 Other ways to replace a built-in or a method, such as `target[key] = f`, are assumed not to happen. See [changes to built-ins, prototypes and methods](../verification.md#changes-to-built-ins-prototypes-and-methods).
+
+## Call a setter or a static method
+
+In isolated JavaScript, a statement such as `this.x = 1` can call a setter declared on the class. VerifyScript checks its preconditions and follows its stores. A setter that takes a number can omit the parameter type when called this way. Give other setters a `@param` type. This support is limited to direct assignments on `this` in instance methods.
+
+A call such as `Turn.twice(this._x)` uses the static method declared on that class. Declare its result with `@returns` if it cannot be inferred. The static method may have a contract of its own. VerifyScript rejects a static method that uses `this` or `super`, a name that shadows the class binding, and possible replacement of the method by a write.
+
+```js
+export class Turn {
+  constructor() {
+    this._x = 0;
+  }
+
+  set x(value) {
+    this._x = value;
+  }
+
+  /** @ensures this._x === 1 */
+  reset() {
+    this.x = 1;
+  }
+
+  /** @param {number} a
+   * @returns {number}
+   * @ensures Object.is(result, a + a) */
+  static twice(a) {
+    return a + a;
+  }
+
+  /** @returns {number}
+   * @ensures Object.is(result, this._x + this._x) */
+  double() {
+    return Turn.twice(this._x);
+  }
+}
+```
 
 ## Check numeric and boolean getters and setters
 
