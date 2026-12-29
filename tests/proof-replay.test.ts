@@ -126,3 +126,19 @@ test('record the length-limited proof and recheck normal return feasibility on r
   add('requires xs.length === 4294967295;');
   expect((await verify(files, { requireCertificates: true })).verified).toEqual([]);
 });
+
+test('replay instantiates a quantified array bound at the read index', async () => {
+  const file = join(dir, 'read.vts');
+  const code = `export function pick(xs: readonly bigint[], i: int): bigint
+    requires 0 <= i && i < xs.length;
+    requires forall(0, xs.length, k => xs[k] >= 0n);
+    ensures result >= 0n;
+    { return xs[i]; }`;
+  writeFileSync(file, code);
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual(['pick']);
+  const { proof } = await generateLinearProof([file]);
+  expect((await replayLinearProof([file], JSON.parse(JSON.stringify(proof)))).verified).toEqual(['pick']);
+  writeFileSync(file, code.replace('xs[k] >= 0n', 'xs[k] >= -1n'));
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual([]);
+  expect((await replayLinearProof([file], proof)).verified).toEqual([]);
+});
