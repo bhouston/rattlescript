@@ -298,7 +298,7 @@ A comment that the checker cannot use is an error, for example before another st
 
 ## Name a property with a specification
 
-Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas.
+Use `@spec` on a top-level TypeScript or JavaScript function to name a pure expression for contracts and lemmas. In isolated JavaScript, a top-level function declaration can call a specification from the same file in its contract.
 
 ```ts
 /** @spec */

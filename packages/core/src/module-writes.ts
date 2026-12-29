@@ -440,16 +440,28 @@ export const ownCall = (name: string) =>
   `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
 
 /**
- * A contract call whose name is bound at the top level or by a parameter. No contract in JavaScript or
- * TypeScript can call the program's own functions, so the call would be read as a contract function.
+ * A contract call whose name is bound at the top level or by a parameter.
+ * Isolated top-level functions keep checked specification definitions in scope.
  */
 export function ownFunction(file: ts.SourceFile, byName: boolean) {
   const calls = contractCalls(file, byName);
   if (!calls.length) return;
+  const specs = new Set<string>();
   function collect(names: Set<string>, node: ts.Node, nested = false) {
     if (isEntryDeclaration(node)) return names;
-    if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node))))
-      names.add(node.text);
+    if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node)))) {
+      const fn = node.parent;
+      if (
+        byName &&
+        ts.isFunctionDeclaration(fn) &&
+        fn.name === node &&
+        fn.body &&
+        ts.isSourceFile(fn.parent) &&
+        ts.getJSDocTags(fn).some((t) => t.tagName.text === 'spec')
+      )
+        specs.add(node.text);
+      else names.add(node.text);
+    }
     const scope = ts.isFunctionLike(node) || ts.isClassLike(node);
     // A truthy result would stop the walk at the first child.
     ts.forEachChild(node, (child) => void collect(names, child, nested || (scope && child !== node.name)));
@@ -457,7 +469,7 @@ export function ownFunction(file: ts.SourceFile, byName: boolean) {
   }
   const module = collect(new Set(), file);
   return calls.find(({ name, host }) => {
-    if (module.has(name)) return true;
+    if (module.has(name) || (specs.has(name) && (!ts.isFunctionDeclaration(host) || reserved.has(name)))) return true;
     const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
     if (!fn || !ts.isFunctionLike(fn) || (pureParameters(fn).includes(name) && !reserved.has(name))) return false;
     return fn.parameters.some((p) => collect(new Set(), p).has(name));
