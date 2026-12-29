@@ -37,19 +37,25 @@ export function quote(units: number[]): string {
   return out + '"';
 }
 
-export function showString(ctx: Context, model: Model, z: Seq): string {
+export function modelStringUnits(ctx: Context, model: Model, z: Seq) {
   // A term that depends on a quantifier can stay symbolic even with model completion.
   const int = (x: Arith) => {
     const value = model.eval(x, true);
     return ctx.isIntVal(value) ? Number(value.value()) : NaN;
   };
   const length = int(z.length());
-  if (Number.isNaN(length)) return '<string>';
+  if (Number.isNaN(length)) return;
   // ponytail: per-unit model evaluation; long witnesses print only their length.
-  if (length > 4096) return '<string of length ' + length + '>';
+  if (length > 4096) return length;
   const units: number[] = [];
   for (let i = 0; i < length; i++) units.push(int(z.at(i).toCode()));
-  return units.some(Number.isNaN) ? '<string of length ' + length + '>' : quote(units);
+  return units.some(Number.isNaN) ? length : units;
+}
+
+export function showString(ctx: Context, model: Model, z: Seq): string {
+  const units = modelStringUnits(ctx, model, z);
+  if (units === undefined) return '<string>';
+  return typeof units === 'number' ? '<string of length ' + units + '>' : quote(units);
 }
 
 /** Whether no text around `value` can make an occurrence of `pattern` that has a character of `value`. */

@@ -10,7 +10,7 @@ The `vsc` command has five subcommands. This page shows the usual call of each, 
 | --------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
 | [`vsc check`](cli/vsc-check.md)                     | Checks the contracts in JavaScript, TypeScript and `.vts` files.           | No             |
 | [`vsc build`](cli/vsc-build.md)                     | Checks `.vts` modules, then writes JavaScript and TypeScript declarations. | No             |
-| [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
+| [`vsc replay`](cli/vsc-replay.md)                   | Checks contracts and runs supported counterexamples on the actual exports. | Yes            |
 | [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 
@@ -78,7 +78,7 @@ A guard can handle input that you mean to accept, so review each suggestion befo
 
 ## Replay a counterexample
 
-`vsc replay` checks a file, then runs each scalar counterexample on the real export in Node.
+`vsc replay` checks a file, then runs each supported counterexample on the real export in Node.
 
 ```ts title="next.ts"
 /** @ensures grows: result > x */
@@ -103,7 +103,9 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 
 Details:
 
-- Replay supports synchronous named JavaScript or TypeScript function exports with scalar arguments and predicates the checker can reconstruct. TypeScript must run under Node's built-in type stripping.
+- Replay supports synchronous named JavaScript or TypeScript function exports with predicates the checker can reconstruct. Arguments can include scalars and one dense array of up to eight scalars or plain records with required scalar fields. TypeScript must run under Node's built-in type stripping.
+- For an array of records such as `{ price: number }[]`, replay uses model values directly and preserves repeated references when the function compares elements by identity. It checks supported preconditions, including array lengths, indexed fields and simple `every` and `some` tests.
+- Replay skips a partial array with `incomplete-model`. It skips multiple input arrays with `unknown-aliasing` because the model cannot tell whether they share a reference. Unsupported predicates or preconditions also produce a skip.
 - An abstract model can supply concrete input values even if its intermediate state is unreachable.
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
 - A verifier diagnostic gives exit code 1 for every replay outcome.

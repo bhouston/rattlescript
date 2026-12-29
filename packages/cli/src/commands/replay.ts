@@ -4,7 +4,7 @@ import { leftOut, nullChecks, printReport, projectOf, sourceOptions, verificatio
 
 export const command = defineCommand({
   command: 'replay [files..]',
-  describe: 'Check contracts and execute scalar postcondition counterexamples in Node. Use only on trusted code',
+  describe: 'Check contracts and execute postcondition counterexamples in Node. Use only on trusted code',
   builder: (parser) =>
     sourceOptions(parser, 'Trusted JavaScript or TypeScript files').options({
       json: { type: 'boolean', describe: 'Print verification diagnostics and replay observations as JSON' },
