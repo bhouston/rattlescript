@@ -9,7 +9,7 @@ sidebar_label: vitest-gpu
 
 We added and verified contracts on **5 of 25 functions and accessors**.
 
-The count includes two [canvas getter contracts](https://github.com/bhouston/vitest-gpu/commit/4b6d08f3a2b43513a28e8e98bd99175f5a82a239) checked with the [updated verifier](https://github.com/bhouston/verifyscript/pull/1384). The original three helpers still verify. Version 0.0.19 reports a WebGPU type conflict on the getters.
+The [canvas getter contracts](https://github.com/bhouston/vitest-gpu/pull/128/files) bring the count from three to five. VerifyScript 0.0.19 reported a WebGPU type conflict on the getters. Version 0.0.20 checks both and retains the three original proofs.
 
 ## How it was integrated
 

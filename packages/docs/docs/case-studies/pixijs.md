@@ -7,7 +7,7 @@ sidebar_label: PixiJS
 
 [PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web. It uses shapes such as rectangles to describe the space objects occupy and to test whether they overlap.
 
-We verified **102 of 2,763 functions and methods**. We found that a zero-width rectangle could contain another rectangle and that a dot in a query string could change the detected asset format.
+We verified **103 of 2,763 functions and methods**. We found that a zero-width rectangle could contain another rectangle and that a dot in a query string could change the detected asset format.
 
 ## How it was integrated
 
@@ -18,7 +18,7 @@ npm ci
 npm run verify
 ```
 
-The check reports 102 verified functions and methods and exits with one diagnostic because `math-extras` can replace `Rectangle.containsRect`. The [earlier fork revision](https://github.com/bhouston/pixijs/tree/509912c9e6c0d426cb2ee24bb4c2655d8fde7fee) verified 94 with the same diagnostic. The previous total of 99 included five contracts in a [separate patch](https://github.com/bhouston/verifyscript/blob/9d27becb/studies/projects/pixijs.patch). The fork now includes four of those five plus four more for color conversion, shader and draw-state keys, and markup detection. [The eight additions](https://github.com/bhouston/pixijs/pull/1) change only comments. VerifyScript 0.0.19 still reports the two imports without names in the file containing the fifth helper, `floatEqual`.
+VerifyScript 0.0.20 reports 103 verified functions and methods and exits with one diagnostic because `math-extras` can replace `Rectangle.containsRect`. The [earlier fork revision](https://github.com/bhouston/pixijs/tree/509912c9e6c0d426cb2ee24bb4c2655d8fde7fee) verified 94 with the same diagnostic. The previous total of 99 included five contracts in a [separate patch](https://github.com/bhouston/verifyscript/blob/9d27becb/studies/projects/pixijs.patch). The fork now includes all five. [The first eight additions](https://github.com/bhouston/pixijs/pull/1) covered four of those helpers plus color conversion, shader and draw-state keys, and markup detection. [The ninth addition](https://github.com/bhouston/pixijs/pull/2) checks exact equality and both sides of the tolerance threshold in `floatEqual`. The new verifier handles the two side-effect imports in its file. The nine additions changed only comments in the library source.
 
 The denominator counts top-level functions and arrow functions, class methods, getters and setters in `src`. It excludes constructors, test files and declarations without a body.
 
@@ -29,7 +29,7 @@ PixiJS compiles without `strictNullChecks`. The fork corrects four places that f
 
 ## Checking the contracts
 
-We made one deliberate implementation error in each of the eight newly checked functions in a temporary copy. Each produced a failed postcondition. For example, a change to the red-channel shift from 16 to 17 bits broke the 24-bit bound on `bgr2rgb`.
+We made one deliberate implementation error in each of the nine newly checked functions in a temporary copy. Each produced a failed postcondition. For example, a change to the red-channel shift from 16 to 17 bits broke the 24-bit bound on `bgr2rgb`.
 
 The regular check also verified [two methods that previously needed `--all`](https://github.com/bhouston/verifyscript/issues/923). Changing `UboBatch.clear` to leave `byteIndex` at 1 and `Transform.rotation` to return a constant zero broke both contracts.
 

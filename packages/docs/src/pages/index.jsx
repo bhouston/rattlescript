@@ -235,7 +235,7 @@ export default function Home() {
               </p>
             </div>
           </div>
-          <Link to="/docs/case-studies">All case studies</Link>
+          <Link to="/docs/case-studies">See all 20 studies and 1,764 verified functions and methods</Link>
         </section>
 
         <section aria-labelledby="entry-points">

@@ -15,7 +15,7 @@ We checked [the study branch](https://github.com/bhouston/hono/tree/rattlescript
 
 ```sh
 pnpm install --frozen-lockfile
-npx --yes --package verifyscript@latest vsc -p tsconfig.build.json
+pnpm verify
 ```
 
 ## Example contract
@@ -39,4 +39,4 @@ We found no bugs while adding these contracts.
 
 ## Limits to further coverage
 
-The CLI reports 35 verified functions. We exclude `getMediaType`, a helper without a contract. The [side-effect import in the timing middleware](https://github.com/bhouston/verifyscript/issues/1303) now passes. The classifier contract describes how Hono chooses a family. It does not establish that the string is a valid address.
+The [0.0.20 CLI](https://github.com/bhouston/hono/pull/2) reports 35 verified functions and zero diagnostics. We exclude `getMediaType`, a helper without a contract. The [side-effect import in the timing middleware](https://github.com/bhouston/verifyscript/issues/1303) now passes. The classifier contract describes how Hono chooses a family. It does not establish that the string is a valid address.

@@ -7,7 +7,7 @@ sidebar_label: Recharts
 
 [Recharts](https://github.com/recharts/recharts) lets React developers build charts from components such as axes, lines and tooltips. Its layout helpers turn chart data into screen coordinates.
 
-We verified **171 of 1,167 functions and methods**. We found that interpolation can miss its endpoint and a zoom window can fall just below its minimum width.
+We verified **172 of 1,167 functions and methods**. We found that interpolation can miss its endpoint and a zoom window can fall just below its minimum width.
 
 ## How it was integrated
 
@@ -18,9 +18,11 @@ npm ci
 npm run verify
 ```
 
-The [earlier fork revision](https://github.com/bhouston/recharts/tree/8d3e66c7143fd510895045e9ad1713b9b1c19c36) verified 163 functions and methods. We [added contracts to eight more helpers](https://github.com/bhouston/recharts/pull/3), changing only comments. They cover axis direction, viewport and domain endpoints, pie label alignment, stroke widths, corner radii and size parsing. The denominator counts top-level functions and arrow functions and class methods in `src`, excluding constructors, test files and declarations without a body.
+The [earlier fork revision](https://github.com/bhouston/recharts/tree/8d3e66c7143fd510895045e9ad1713b9b1c19c36) verified 163 functions and methods. We [added contracts to eight more helpers](https://github.com/bhouston/recharts/pull/3), changing only comments. They cover axis direction, viewport and domain endpoints, pie label alignment, stroke widths, corner radii and size parsing. With [VerifyScript 0.0.20](https://github.com/bhouston/recharts/pull/4) we also checked the length of the array returned by `cubicBezierFactor` and its first two coefficients. The check reports 172 verified functions and methods with no diagnostics.
 
-We made a deliberate implementation error in each of the eight newly checked functions in a temporary copy. All eight produced failed postconditions. For example, swapping the endpoints returned by `applyViewportToRange` broke the requirement that the full viewport preserve both coordinates exactly.
+The denominator counts top-level functions and arrow functions and class methods in `src`, excluding constructors, test files and declarations without a body.
+
+We made a deliberate implementation error in each of the nine newly checked functions in a temporary copy. All nine produced failed postconditions. For example, swapping the endpoints returned by `applyViewportToRange` broke the requirement that the full viewport preserve both coordinates exactly.
 
 ## Example contract
 
