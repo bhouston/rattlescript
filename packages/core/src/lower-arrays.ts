@@ -871,7 +871,13 @@ export function arrayValue(
     const { expr } = lowering.expression(node, scope, mode, { array: true });
     const types = expr.kind === 'call' && expr.types;
     result = { sort: types ? instantiateSort(sort, types) : sort, expr };
-  } else if (ts.isIdentifier(node) || lowering.fieldArray(node)) {
+  } else if (
+    ts.isIdentifier(node) ||
+    lowering.fieldArray(node) ||
+    (ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      lowering.parts.has(node))
+  ) {
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;

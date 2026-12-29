@@ -39,6 +39,10 @@ export function element(slot: Slot) {
 /** What the clauses of a method say about paths such as `this.array`. */
 export interface Views {
   views: Set<string>;
+  /** A direct float64View precondition can narrow a field that may also hold an Array. */
+  guarded: Set<string>;
+  /** Which paths actually need this guard, including those in calls. */
+  mixed: Set<string>;
   /** Parameters and fields that a layout or an integer literal makes integers, with the value of the literal. */
   integers: Map<string, number | undefined>;
   /** Fields that are false at entry. */
@@ -84,6 +88,8 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
   const own = (paths?: Set<string>) => new Set([...(paths ?? [])].filter(mine));
   const found: Views = {
     views: own(caller?.views),
+    guarded: own(caller?.guarded),
+    mixed: new Set(),
     integers: new Map([...(caller?.integers ?? [])].filter(([path]) => mine(path))),
     flags: own(caller?.flags),
     nulls: own(caller?.nulls),
@@ -98,6 +104,7 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
       const others =
         op === 'disjointFloat64' || op === 'sharedFloat64' || op === 'disjointStorage' ? rest[0] : undefined;
       for (const path of [view, others]) if (path) found.views.add(path.getText());
+      if (op === 'float64View') found.guarded.add(view.getText());
       if (op === 'disjointFloat64') found.inputs.add(view.getText());
       if (op === 'stridedFloat64')
         for (const path of [rest[0], ...(rest[1] ? terms(unwrap(rest[1])) : []), rest[3]])

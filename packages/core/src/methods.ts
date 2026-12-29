@@ -1916,19 +1916,33 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array') {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', guarded = false) {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
     const declared = containerType(this.fieldTypeNode(type, key));
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
-    for (const found of [declared, ...values.map(containerOf)])
-      if (found && found !== expected)
+    const containers = values.map(containerOf);
+    // Only narrow a field with actual stores of both containers. A conflicting declaration or
+    // a sole Array store remains a mistake, even with a float64View precondition.
+    const mixed =
+      guarded &&
+      !declared &&
+      expected === 'Float64Array' &&
+      containers.includes('Float64Array') &&
+      containers.includes('Array');
+    for (const found of [declared, ...containers])
+      if (found && found !== expected && !(mixed && found === 'Array'))
         throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
     // The declared type of a field is compared with every store where the field is found.
     const problem =
-      !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [expected]) ?? this.misfit(cls, key));
+      !declared &&
+      this.consult(
+        () =>
+          this.findDisagreement(cls, key, undefined, mixed ? [expected, 'Array'] : [expected]) ?? this.misfit(cls, key),
+      );
     if (problem) throw new Error(problem);
+    return mixed;
   }
 
   /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
