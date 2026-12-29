@@ -5,6 +5,8 @@ import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './bounds.js';
 import type { Word } from './int32.js';
 
+export { trigArity } from './verified-es.js';
+
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
  * A sum or a difference of two integers of magnitude at most 2^53, or a longer nonnegative sum. If its size is at most 2^53, every
@@ -678,14 +680,6 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
 // Preserve identical arguments across calls without assuming that a given
 // platform rounds trigonometric functions correctly. The ES declarations
 // still provide domain checks and bounds at executable call sites.
-export function trigArity(method: string): number {
-  return method === 'atan2'
-    ? 2
-    : method === 'sin' || method === 'cos' || method === 'acos' || method === 'tan' || method === 'atan'
-      ? 1
-      : 0;
-}
-
 export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
   const sort = ctx.Float.sort64();
   const fn =

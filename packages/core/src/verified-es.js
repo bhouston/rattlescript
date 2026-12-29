@@ -172,3 +172,31 @@ export function validSchemaLength(limit) {
 export function validQueryLimit(limit) {
   return Number.isInteger(limit) && limit >= 1 && limit <= 2147483647;
 }
+
+/**
+ * Count the arguments of the trigonometric functions modeled by the verifier.
+ * @param {string} method
+ * @returns {number}
+ * @ensures binary: (result === 2) === (method === 'atan2')
+ * @ensures unary: (result === 1) === (method === 'sin' || method === 'cos' || method === 'acos' || method === 'tan' || method === 'atan')
+ * @ensures arity: result === 0 || result === 1 || result === 2
+ */
+export function trigArity(method) {
+  return method === 'atan2'
+    ? 2
+    : method === 'sin' || method === 'cos' || method === 'acos' || method === 'tan' || method === 'atan'
+      ? 1
+      : 0;
+}
+
+/**
+ * Remove surrounding whitespace and one optional final semicolon from a clause.
+ * @param {string} text
+ * @returns {string}
+ * @ensures length: result.length <= text.length
+ * @ensures content: text.includes(result)
+ * @ensures empty: text === '' || text === ';' ? result === '' : true
+ */
+export function normalizeClause(text) {
+  return text.trim().replace(/;$/, '').trimEnd();
+}

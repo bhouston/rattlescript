@@ -1,8 +1,11 @@
+import { normalizeClause } from './verified-es.js';
 import { clauseSyntax, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 import { limitEdits } from './numeric-limits.js';
 import { addsToPrototype, oldClassUnsupported } from './unsupported-styles.js';
+
+export { normalizeClause };
 
 // `Int32.MAX_VALUE` and similar limits are replaced by name in a clause, so a
 // value with one of these names would be read as the limit.
@@ -305,8 +308,6 @@ export function bodyClause(tag: ts.JSDocTag): string {
     !!ts.forEachChild(node, broken);
   return broken(clauseSyntax(normalizeClause(text), tag).source) ? raw : text;
 }
-
-export const normalizeClause = (text: string) => text.trim().replace(/;$/, '').trimEnd();
 
 /** Find calls by syntax, including those inside template substitutions. Labels are still
  * present when checking a dependency before the annotation pass blanks them. */

@@ -308,6 +308,34 @@
     }
   },
   {
+    "key": "core/src/verified-es.js",
+    "name": "trigArity",
+    "clauses": ["arity", "binary", "unary"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "normalizeClause",
+    "clauses": ["content", "empty", "length"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
     "key": "core/src/verified-ranges.js",
     "name": "fitsWindow",
     "clauses": ["bounds", "complete", "fits"],
