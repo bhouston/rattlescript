@@ -240,7 +240,7 @@ export function positives(xs) {
 
 **Limits.**
 
-- The statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. It cannot be in an argument of a call or in a `try` statement.
+- The statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. No function inside the function can use the variable, because the statement could call it. The update cannot be in an argument of a call, in a `try` statement or in the default of a destructuring pattern, which runs only for `undefined`.
 - A store in a local array has to be inside the array. `result[count++] = value` and `result[result.length] = value` can also add an element at the end, so `count` can be the length, but no more than that.
 
 ## Call a function in the condition
