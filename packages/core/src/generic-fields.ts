@@ -16,7 +16,7 @@ import {
 } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import type { Lowering, Mode } from './lowering.js';
+import { executable, narrowTo, type Lowering, type Mode } from './lowering.js';
 import { valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -72,23 +72,19 @@ function fieldSort(
   return optional ? nullable(base, { null: false, undefined: true }) : sort;
 }
 
-/**
- * `x.id` where `x` has the type of a type parameter whose constraint declares `id`. The field is a function of the
- * value that nothing else is known of, like a parameter with `@pure`: the same value has the same field, as for a
- * record parameter, whose fields are assumed to be own data properties that do not change during the call.
- */
-export function genericField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
-  const { checker, policy } = lowering;
-  const type = checker.getTypeAtLocation(node.expression);
-  // `x.at.y` reads `x.at` first, which says why it cannot be read.
-  if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
+/** The sort of a value of a type parameter that has fields. */
+function receiverSort({ checker, policy }: Lowering, node: ts.Expression): Sort | undefined {
+  const type = checker.getTypeAtLocation(node);
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return;
   if (!type.symbol.declarations?.some(ts.isTypeParameterDeclaration)) return;
-  const sort = scalarSort(type, node.expression, undefined, checker, policy);
+  const sort = scalarSort(type, node, undefined, checker, policy);
   // A constraint that is one scalar type stands for the parameter, and null has no fields.
-  if (!isGeneric(sort) || !['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return;
-  const parameter = parameterName(sort);
-  const field = node.name.text;
+  return isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil)) ? sort : undefined;
+}
+
+/** The sort of the field that `node` reads of a value of a type parameter. */
+function readSort(lowering: Lowering, node: ts.Node, type: ts.Type, field: string): Sort {
+  const parameter = type.symbol.name;
   const refuse = (why: string) =>
     fail(
       node,
@@ -96,13 +92,103 @@ export function genericField(lowering: Lowering, node: ts.Expression, scope: Sco
     );
   // A method can write to a field of its own object, which a value of the type parameter can be.
   if (lowering.methods) refuse('a class method can change the fields of objects. Read it in a top-level function');
-  const result = fieldSort(type, field, checker, policy, refuse);
+  const sort = fieldSort(type, field, lowering.checker, lowering.policy, refuse);
   lowering.fn.constrained = true;
-  const receiver = lowering.expected(node.expression, scope, mode, sort);
+  return sort;
+}
+
+/**
+ * `x.id` where `x` has the type of a type parameter whose constraint declares `id`. The field is a function of the
+ * value that nothing else is known of, like a parameter with `@pure`: the same value has the same field, as for a
+ * record parameter, whose fields are assumed to be own data properties that do not change during the call.
+ */
+export function genericField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const type = lowering.checker.getTypeAtLocation(node.expression);
+  // `x.at.y` reads `x.at` first, which says why it cannot be read.
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
+  const own = receiverSort(lowering, node.expression);
+  if (!own) return;
+  const sort = readSort(lowering, node, type, node.name.text);
+  const receiver = lowering.expected(node.expression, scope, mode, own);
+  return { sort, expr: { kind: 'apply', loc: location(node), name: '.' + node.name.text, sort, args: [receiver] } };
+}
+
+export const scalarDefault = 'Use a literal default for a scalar field';
+
+/** The local of `{ id = 'a' }` in a pattern, where `value` is the field. The default replaces only undefined. */
+export function bindDefault(lowering: Lowering, element: ts.BindingElement, value: Typed, scope: Scope): Stmt {
+  const fallback = element.initializer!;
+  const { base, null: admitsNull, undefined: optional } = sortParts(value.sort);
+  if (
+    !ts.isIdentifier(element.name) ||
+    !(
+      ts.isNumericLiteral(fallback) ||
+      ts.isBigIntLiteral(fallback) ||
+      ts.isStringLiteral(fallback) ||
+      fallback.kind === ts.SyntaxKind.TrueKeyword ||
+      fallback.kind === ts.SyntaxKind.FalseKeyword
+    ) ||
+    !base ||
+    !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base)
+  )
+    return fail(element, scalarDefault);
+  const loc = location(element);
+  const { expr } = value;
+  const sort = nullable(base, { null: admitsNull, undefined: false });
+  const yes = lowering.expected(fallback, scope, executable, sort);
+  const name = lowering.introduce(element.name, scope);
+  scope.set(name, sort);
+  // A present null remains null.
+  const test: Expr =
+    base === 'unknown'
+      ? { kind: 'test', test: 'typeof', of: 'undefined', operand: expr, loc }
+      : { kind: 'binary', op: '===', left: expr, right: { kind: 'literal', value: undefined, loc }, loc };
+  const given = narrowTo(value, sort);
   return {
-    sort: result,
-    expr: { kind: 'apply', loc: location(node), name: '.' + field, sort: result, args: [receiver] },
+    kind: 'const',
+    name,
+    loc,
+    expr: optional || base === 'unknown' ? { kind: 'conditional', test, yes, else: given.expr, loc } : expr,
   };
+}
+
+/**
+ * `const { id = '' } = x` for such an `x`. JavaScript evaluates `x` once, throws if it is null or undefined, and then
+ * reads the fields in the order of the pattern.
+ */
+export function genericPattern(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (!d.initializer || !ts.isObjectBindingPattern(d.name)) return;
+  const own = receiverSort(lowering, d.initializer);
+  if (!own) return;
+  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    fail(d, 'Names for the fields of an object must be const');
+  // It could give a field another type than the constraint.
+  const note = d.type ?? ts.getJSDocType(d);
+  if (note)
+    fail(note, 'Omit the type of this pattern. The constraint of the type parameter has the types of the fields');
+  const type = lowering.checker.getTypeAtLocation(d.initializer);
+  const loc = location(d.initializer);
+  const value: Expr = { kind: 'var', name: lowering.freshCallbackBinding(), loc };
+  const receiver = lowering.expected(d.initializer, scope, executable, own);
+  return [
+    { kind: 'const', name: value.name, expr: receiver, loc },
+    ...d.name.elements.map((element): Stmt => {
+      const key = element.propertyName ?? element.name;
+      if (element.dotDotDotToken || !ts.isIdentifier(key) || !ts.isIdentifier(element.name))
+        return fail(
+          element,
+          'Name each field in this pattern, without rest elements, nested patterns or computed keys',
+        );
+      const sort = readSort(lowering, element, type, key.text);
+      const at = location(element);
+      const expr: Expr = { kind: 'apply', loc: at, name: '.' + key.text, sort, args: [value] };
+      if (element.initializer) return bindDefault(lowering, element, { sort, expr }, scope);
+      const name = lowering.introduce(element.name, scope);
+      scope.set(name, sort);
+      return { kind: 'const', name, expr, loc: at };
+    }),
+  ];
 }
 
 /**
