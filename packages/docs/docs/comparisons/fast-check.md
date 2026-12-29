@@ -64,10 +64,102 @@ The quotient stays in the closed interval from zero to one, even after rounding.
 
 Use boundary examples from either tool as regression tests. For simple scalar arithmetic, ordinary `vsc check` tries edge values before solving and seeded inputs when the solver is inconclusive. It confirms a candidate against the contract. An unsuccessful search leaves the proof inconclusive. The checker does not execute the source file.
 
-## Where fast-check goes further
+## Dependent inputs
 
-- Generate nested arrays and records tailored to an API. Shrinking can remove unrelated entries while preserving the failure.
-- Use [model-based testing](https://fast-check.dev/docs/guides/model-based-testing/) to generate and shrink sequences of operations such as deposit, withdraw and close.
-- Use the [scheduler](https://fast-check.dev/docs/guides/race-conditions/) to vary when wrapped promises resolve. For example, check whether an older response can replace newer search results.
+Suppose a checkout charges for the first item regardless of which item the customer selected. [Generate the cart](../generated-inputs.md) first, then choose an index within its bounds. This avoids discarding empty carts or trying invalid indices.
 
-VerifyScript can reason about [async code](../supported/async.md), but it does not generate schedules to replay in Node.
+In fast-check, use `chain` to choose an index that depends on the length. Save this as `cart.mjs` and run `node cart.mjs` after installing fast-check.
+
+```js
+import * as fc from 'fast-check';
+
+const item = fc.record({ price: fc.integer({ min: 1, max: 500 }) });
+const order = fc.array(item, { minLength: 1, maxLength: 8 }).chain((items) =>
+  fc.record({
+    items: fc.constant(items),
+    selected: fc.integer({ min: 0, max: items.length - 1 }),
+  }),
+);
+await fc.assert(
+  fc.property(order, ({ items, selected }) => items[0].price === items[selected].price),
+  { seed: 114 },
+);
+```
+
+The [VerifyScript version](../generated-inputs.md) shows two ways to catch the bug. Give `vsc check` the bounds in a contract and it can generate a two-item cart priced at 1 and 500. Or write a trusted test with `findCounterexample`. The example generator uses the default seed of 114 and produces prices of 310, 439 and 444 on the first trial. The customer chose index 1, so charging 310 instead of 439 breaks the property.
+
+## Smaller counterexamples
+
+Save this as `price.ts` and run `vsc replay price.ts` on this trusted file.
+
+```ts
+type Item = { price: bigint };
+/**
+ * @requires xs.length >= 1 && xs[0].price >= 0n
+ * @ensures small: result <= 10n
+ */
+export function price(xs: Item[]): bigint {
+  return xs[0].price;
+}
+```
+
+A single item priced at `11n` is enough to break `small`. Dropping the last item would violate the precondition. Returning `10n` would satisfy the clause. VerifyScript tries to simplify supported array witnesses during replay and keeps a reduction only when the same clause fails. The solver may already have found a small witness.
+
+In fast-check, shrinking follows the generator used to construct a value. This also works for properties written entirely in JavaScript without a contract.
+
+## Command sequences
+
+A balance starts at zero. A deposit adds one unit and a withdrawal is legal only when the balance is positive. If the implementation forgets to debit a withdrawal, the sequence `deposit, withdraw` leaves the implementation at one and the model at zero. Removing the deposit would make the withdrawal illegal.
+
+In a trusted test, give each run fresh state. The withdrawal below changes only the model.
+
+```js
+import { findCommandCounterexample, replayCommands } from '@verifyscript/core';
+
+const account = {
+  setup: () => ({ model: { balance: 0 }, real: { balance: 0 } }),
+  commands: {
+    deposit: {
+      run(model, real) {
+        model.balance++;
+        real.balance++;
+      },
+    },
+    withdraw: {
+      enabled: (model) => model.balance > 0,
+      run(model, real) {
+        model.balance--;
+      },
+    },
+  },
+  matches: (model, real) => model.balance === real.balance,
+};
+const failure = findCommandCounterexample(account);
+if (failure) console.log(failure.trace, replayCommands(account, failure.trace));
+```
+
+Try adding `real.balance--` to `withdraw` and replaying the same trace. See [command sequences](../api.md#test-command-sequences) and [fast-check model-based testing](https://fast-check.dev/docs/guides/model-based-testing/).
+
+## Promise order
+
+Two searches start in order. If the newer response arrives first, the older one can overwrite it. Test both completion orders and replay the failing order after changing the handler to ignore stale results.
+
+Use a trusted test with a single batch of labeled promises. The trace names the order in which the wrapped promises delivered their results.
+
+```js
+import { findPromiseCounterexample, replayPromises } from '@verifyscript/core';
+
+const test = async (schedule) => {
+  let displayed;
+  const load = (id) =>
+    schedule(id, Promise.resolve(id)).then((value) => {
+      displayed = value;
+    });
+  await Promise.all([load('old'), load('new')]);
+  return displayed === 'new';
+};
+const failure = await findPromiseCounterexample(test);
+if (failure.status === 'failed') console.log(failure.trace, await replayPromises(test, failure.trace));
+```
+
+See [testing promise order](../supported/async.md#test-promise-order) and the [fast-check scheduler](https://fast-check.dev/docs/guides/race-conditions/). Controlled tests cover wrapped operations. They cannot control arbitrary external work. See also [static checking of async code](../supported/async.md).
