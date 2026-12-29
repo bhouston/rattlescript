@@ -27,6 +27,12 @@ function scopeOf(name: ts.Identifier): ts.Node {
   )!;
 }
 
+function add<K>(index: Map<K, ts.Identifier[]>, key: K, id: ts.Identifier) {
+  const list = index.get(key);
+  if (list) list.push(id);
+  else index.set(key, [id]);
+}
+
 const names = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
 export function namesOf(file: ts.SourceFile) {
   const cached = names.get(file);
@@ -34,25 +40,24 @@ export function namesOf(file: ts.SourceFile) {
   const found = new Map<string, ts.Identifier[]>();
   names.set(file, found);
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      const list = found.get(node.text);
-      if (list) list.push(node);
-      else found.set(node.text, [node]);
-    }
+    if (ts.isIdentifier(node)) add(found, node.text, node);
     ts.forEachChild(node, visit);
   };
   visit(file);
   return found;
 }
 
-const declarations = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
-/** The identifiers that declare a name in a file. A long list of objects has the same names at each item. */
+// Index declarations by scope once per name. A file can have many unrelated locals named i.
+const declarations = new WeakMap<ts.Identifier[], Map<ts.Node, ts.Identifier[]>>();
 function declarationsOf(name: string, file: ts.SourceFile) {
-  const found = declarations.get(file) ?? new Map<string, ts.Identifier[]>();
-  declarations.set(file, found);
-  const all = found.get(name) ?? (namesOf(file).get(name) ?? []).filter(bindingName);
-  found.set(name, all);
-  return all;
+  const uses = namesOf(file).get(name);
+  if (!uses) return;
+  const cached = declarations.get(uses);
+  if (cached) return cached;
+  const scopes = new Map<ts.Node, ts.Identifier[]>();
+  for (const id of uses) if (bindingName(id)) add(scopes, scopeOf(id), id);
+  declarations.set(uses, scopes);
+  return scopes;
 }
 
 // The declaration that a use of a name refers to, or undefined for a global or
@@ -78,6 +83,7 @@ const findBindings = (use: ts.Identifier) => bindingsFrom(use.text, use, use);
  */
 export function bindingsFrom(text: string, from: ts.Node, inside: ts.Node): ts.Identifier[] {
   const declared = declarationsOf(text, from.getSourceFile());
+  if (!declared?.size) return [];
   let child = inside;
   // The function that has the decorator which contains the use. The decorator runs outside it.
   let decorated: ts.Node | undefined;
@@ -89,8 +95,8 @@ export function bindingsFrom(text: string, from: ts.Node, inside: ts.Node): ts.I
       name === from ||
       child === (node as ts.FunctionLikeDeclaration).body ||
       (!ts.isComputedPropertyName(child) && node !== decorated && name.end <= node.parameters.end);
-    const here = declared.filter((name) => scopeOf(name) === node && seen(name));
-    if (here.length) return here;
+    const here = declared.get(node)?.filter(seen);
+    if (here?.length) return here;
     child = node;
   }
   return [];
