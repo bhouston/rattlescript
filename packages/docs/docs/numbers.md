@@ -282,6 +282,26 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2`, as deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack, which is always loaded, for domain checks and range guarantees.
 
+A test for zero follows the operands of `+`, `-`, `*`, `Math.abs` and `Math.sqrt`. So a contract can say that the distance of a point to itself is zero. It has to require finite coordinates, because `Infinity - Infinity` is NaN:
+
+```js
+/**
+ * @param {number} ax
+ * @param {number} ay
+ * @param {number} bx
+ * @param {number} by
+ * @returns {number}
+ * @ensures implies(ax === bx && ay === by && Number.isFinite(ax) && Number.isFinite(ay), result === 0)
+ */
+export function squaredDistance(ax, ay, bx, by) {
+  const x = bx - ax;
+  const y = by - ay;
+  return x * x + y * y;
+}
+```
+
+The converse does not hold, because the square of a small difference such as `1e-200` is `0`.
+
 Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints:
 
 - `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`. Later arithmetic with constants and rounding by `Math.floor`, `Math.ceil`, `Math.trunc` or `Math.round` keep the bounds.

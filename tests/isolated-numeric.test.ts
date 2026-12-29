@@ -365,3 +365,70 @@ export class View {
   expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
   expect((await check(source.replace('else v = 2;', ''))).verified).not.toContain('View.pick');
 });
+
+test('finite vectors have zero distance to themselves', async () => {
+  const same = (n: number, finite = true) =>
+    Array.from({ length: n }, (_, i) => `a[${i}] === b[${i}]${finite ? ` && Number.isFinite(a[${i}])` : ''}`).join(
+      ' && ',
+    );
+  const squared = (claim: string) => `/**
+ * @param {readonly number[]} a
+ * @param {readonly number[]} b
+ * @returns {number}
+ * @requires a.length === 2 && b.length === 2
+ * @ensures Number.isNaN(result) || result >= 0
+ * @ensures ${claim}
+ */
+export function squaredDistance(a, b) {
+  var x = b[0] - a[0],
+    y = b[1] - a[1];
+  return x * x + y * y;
+}`;
+  const verified = { verified: ['squaredDistance'], diagnostics: [] };
+  expect(await check(squared(`implies(${same(2)}, result === 0)`))).toEqual(verified);
+  // Even 0 - -0 and -0 - 0 have the square +0.
+  expect(await check(squared(`implies(${same(2)}, Object.is(result, 0))`))).toEqual(verified);
+  const negative = await check(squared(`implies(${same(2)}, Object.is(result, -0))`));
+  expect(negative.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 7, counterexample: { $result: '0' } },
+  ]);
+  const infinite = await check(squared(`implies(${same(2, false)}, result === 0)`));
+  expect(infinite.diagnostics).toMatchObject([
+    {
+      message: 'Postcondition failed',
+      line: 7,
+      counterexample: { a: expect.stringContaining('Infinity'), $result: 'NaN' },
+    },
+  ]);
+  const root = `/**
+ * @param {readonly number[]} a
+ * @param {readonly number[]} b
+ * @returns {number}
+ * @requires a.length === 3 && b.length === 3
+ * @requires ${[0, 1, 2].map((i) => `!Number.isNaN(b[${i}] - a[${i}])`).join(' && ')}
+ * @ensures implies(${same(3)}, result === 0)
+ */
+export function distance(a, b) {
+  const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+  return Math.sqrt(x * x + y * y + z * z);
+}`;
+  expect(await check(root)).toEqual({ verified: ['distance'], diagnostics: [] });
+}, 120_000);
+
+test('tests of a calculated value for zero keep signed zeros and underflow', async () => {
+  const pair = (claim: string, body: string) => `/**
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ * @requires Number.isFinite(a) && Number.isFinite(b)
+ * @ensures ${claim}
+ */
+export function pair(a, b) { ${body} }`;
+  const verified = { verified: ['pair'], diagnostics: [] };
+  expect(await check(pair('(result === 0) === (a === b)', 'return b - a;'))).toEqual(verified);
+  expect((await check(pair('implies(a === b, Object.is(result, 0))', 'return b - a;'))).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { a: '0', b: '-0', $result: '-0' } },
+  ]);
+  // The square of a small difference is 0 too.
+  expect((await check(pair('implies(result === 0, a === b)', 'return (b - a) * (b - a);'))).verified).toEqual([]);
+}, 120_000);
