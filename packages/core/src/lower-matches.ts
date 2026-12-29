@@ -4,11 +4,10 @@ import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import { nullable, type Expr, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { stringType, withoutGlobal } from './lower-strings.js';
+import { isMatchAll, matchAllPattern } from './lower-strings.js';
 import { convert, executable, nothing, type Lowering } from './lowering.js';
 import { valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
-import { parseMatch, type Match } from './regex.js';
 import type { Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import { checked } from './tagged-unions.js';
@@ -21,18 +20,12 @@ import { fail, location } from './unsupported.js';
 // result of a `next` is the text of the match, and the empty string if the iterator is done.
 
 const createForm =
-  'matchAll is supported only as the value of a const in a statement of its own, as in const it = s.matchAll(/a+/g), where it.next() gives each match';
+  'matchAll is supported only as the value of a const in a statement of its own, as in const it = s.matchAll(/a+/g), where it.next() gives each match, or directly in Array.from to collect match lengths';
 const useForm = (name: string) =>
   `The iterator ${name} can be used only in ${name}.next(), and not in a nested function. It cannot be passed, returned, copied or visited by a loop`;
 const nextForm =
   'Call next() where it always runs once, outside try, as in const m = it.next(). It can also be part of a return, an assignment or the test of an if, but not of an argument, a loop test or the right side of && or ||';
 const readForm = 'Read the result of next() only as m.done, m.value[0] or m.value?.[0]';
-
-const isMatchAll = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>
-  ts.isCallExpression(node) &&
-  ts.isPropertyAccessExpression(node.expression) &&
-  node.expression.name.text === 'matchAll' &&
-  stringType(checker.getTypeAtLocation(node.expression.expression));
 
 /** Whether a call is `it.next()` with the method of the standard iterator. */
 function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression {
@@ -67,22 +60,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   )
     return fail(d, createForm);
   if (!ts.isVariableStatement(d.parent.parent) || ts.isOptionalChain(value)) return fail(d, createForm);
-  const [argument] = value.arguments;
-  const literal = argument && unwrap(argument);
-  if (!literal || value.arguments.length !== 1 || !ts.isRegularExpressionLiteral(literal))
-    return fail(
-      value,
-      'matchAll needs a regular expression literal in the call. Another object can have a lastIndex or a matcher of its own',
-    );
-  if (!/g[a-z]*$/.test(literal.text)) return fail(literal, 'matchAll throws a TypeError without the g flag');
-  const regex = withoutGlobal(literal);
-  let match: Match;
-  try {
-    match = parseMatch(regex);
-  } catch (error) {
-    return fail(literal, (error as Error).message);
-  }
-  if (match.start || match.end) return fail(literal, 'matchAll needs a regular expression without ^ and $');
+  const regex = matchAllPattern(value, checker);
   const own = ts.findAncestor(d, ts.isFunctionLike);
   const symbol = checker.getSymbolAtLocation(d.name)!;
   const check = (node: ts.Node): void => {
@@ -96,7 +74,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   check(d.parent.parent.parent);
   const loc = location(d);
   const name = '#matches' + d.pos;
-  const { expression: source } = value.expression as ts.PropertyAccessExpression;
+  const { expression: source } = value.expression;
   const expr = lowering.expected(source, scope, executable, 'string');
   scope.set(name, 'string');
   matchIterators.set(symbol, { name, regex });

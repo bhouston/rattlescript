@@ -79,7 +79,7 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
 type Pattern = { text: string; regex?: string; match?: Match };
 
 /** The g flag changes which matches a method uses, not what matches. */
-export const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
+const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
 function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
@@ -385,7 +385,7 @@ export function stringChain(lowering: Lowering, node: ts.Expression, scope: Scop
   });
 }
 
-export function stringType(type: ts.Type): boolean {
+function stringType(type: ts.Type): boolean {
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
   if (constraint) return stringType(constraint);
   return type.isUnion() ? type.types.every(stringType) : !!(type.flags & ts.TypeFlags.StringLike);
@@ -679,6 +679,42 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   return shape.result === 'number' ? integer(lowering, expr) : { sort: shape.result, expr };
 }
 
+/** The built-in string iterator, consumed by next() or Array.from. */
+export const isMatchAll = (
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === 'matchAll' &&
+  stringType(checker.getTypeAtLocation(node.expression.expression));
+
+export function matchAllPattern(
+  value: ts.CallExpression & { expression: ts.PropertyAccessExpression },
+  checker: ts.TypeChecker,
+): string {
+  const declarations = checker.getSymbolAtLocation(value.expression.name)?.declarations;
+  if (ts.isOptionalChain(value) || !declarations?.length || !declarations.every(builtIn))
+    return fail(value, 'Expected the built-in String.matchAll method');
+  const [argument] = value.arguments;
+  const literal = argument && unwrap(argument);
+  if (!literal || value.arguments.length !== 1 || !ts.isRegularExpressionLiteral(literal))
+    return fail(
+      value,
+      'matchAll needs a regular expression literal in the call. Another object can have a lastIndex or a matcher of its own',
+    );
+  if (!/g[a-z]*$/.test(literal.text)) return fail(literal, 'matchAll throws a TypeError without the g flag');
+  const regex = withoutGlobal(literal);
+  let match: Match;
+  try {
+    match = parseMatch(regex);
+  } catch (error) {
+    return fail(literal, (error as Error).message);
+  }
+  if (match.start || match.end) return fail(literal, 'matchAll needs a regular expression without ^ and $');
+  return regex;
+}
+
 /** Consume a fresh match iterator immediately. Only the whole match is visible to this mapper. */
 export function mappedMatchLengths(
   lowering: Lowering,
@@ -689,29 +725,9 @@ export function mappedMatchLengths(
 ): { sort: ArraySort; expr: Expr } | undefined {
   const { checker } = lowering;
   const [input, mapper] = call.arguments;
-  if (!input || !ts.isCallExpression(input) || !ts.isPropertyAccessExpression(input.expression)) return;
-  const { expression: source, name } = input.expression;
-  if (name.text !== 'matchAll' || !stringType(checker.getTypeAtLocation(source))) return;
-  const [literal] = input.arguments;
-  const declarations = checker.getSymbolAtLocation(name)?.declarations;
-  if (
-    ts.isOptionalChain(input) ||
-    !declarations?.length ||
-    !declarations.every(builtIn) ||
-    input.arguments.length !== 1 ||
-    !literal ||
-    !ts.isRegularExpressionLiteral(literal) ||
-    !/g[a-z]*$/.test(literal.text)
-  )
-    return fail(input, 'Array.from needs a fresh matchAll iterator with a global regular expression literal');
-  const regex = withoutGlobal(literal);
-  let match: Match;
-  try {
-    match = parseMatch(regex);
-  } catch (error) {
-    return fail(literal, (error as Error).message);
-  }
-  if (match.start || match.end) return fail(literal, 'matchAll needs a regular expression without ^ and $');
+  if (!input || !isMatchAll(input, checker)) return;
+  const source = input.expression.expression;
+  const regex = matchAllPattern(input, checker);
   const message = 'Map each match to its length with m => m[0].length';
   if (
     !mapper ||

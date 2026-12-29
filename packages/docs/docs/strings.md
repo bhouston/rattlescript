@@ -248,7 +248,7 @@ export function path(url: string): string {
 
 ### Read each match
 
-`const it = s.matchAll(/pattern/g)` gives an iterator. Each `it.next()` reads the next match, from left to right and without overlaps:
+`const it = s.matchAll(/pattern/g)` gives an iterator. You can [collect match lengths](supported/arrays.md#collect-match-lengths) directly with `Array.from`. Each `it.next()` reads the next match, from left to right and without overlaps.
 
 ```ts
 /** @ensures (result === 0) === !text.includes('`') */
