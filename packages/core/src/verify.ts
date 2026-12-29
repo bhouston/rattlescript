@@ -415,6 +415,8 @@ export type Output = {
     guard: string;
     /** Candidate JavaScript expressions for each argument, in parameter order. */
     samples: string[][];
+    /** Check the identities of two calls for a trusted Date factory marked with `@fresh`. */
+    fresh?: true;
   }[];
 };
 

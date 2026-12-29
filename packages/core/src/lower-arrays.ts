@@ -685,22 +685,48 @@ export function reduce(
   };
 }
 
-// `[a, ...xs, b]`. Each run of plain elements between two spreads is an array of its own.
-function joined(
+// `[a, ...xs, b]` or the rest arguments of a call. Each run of plain elements between spreads is an array of its own.
+export function joined(
   lowering: Lowering,
-  node: ts.ArrayLiteralExpression,
+  node: ts.ArrayLiteralExpression | ts.CallExpression,
   scope: Scope,
   mode: Mode,
   target?: ArraySort,
+  start = 0,
 ): { sort: ArraySort; expr: Expr } {
   let sort = target;
-  const parts = node.elements.map((e) => {
+  const spreadArgs = ts.isCallExpression(node);
+  const elements = spreadArgs ? node.arguments.slice(start) : node.elements;
+  const parts = elements.map((e) => {
     if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
     if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
     const local = localLists(lowering, e.expression, scope)?.lists;
     if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
     const visited = lowering.listName(e.expression);
+    // In mixed mode a local initialized with integer literals may have an integer sort.
+    // A rest spread copies those values, so converting them cannot introduce an alias.
+    if (
+      spreadArgs &&
+      target === 'float64[]' &&
+      ts.isIdentifier(e.expression) &&
+      scope.get(lowering.irName(e.expression)) === 'number[]' &&
+      !lowering.isSet(e.expression)
+    ) {
+      const loc = location(e);
+      const element = lowering.freshCallbackBinding();
+      const body = convert({ sort: 'number', expr: { kind: 'var', name: element, loc } }, 'float64', e);
+      const array: Expr = {
+        kind: 'iterate',
+        method: 'map',
+        name: lowering.irName(e.expression),
+        element,
+        body,
+        sort: target,
+        loc,
+      };
+      return { node: e, array };
+    }
     const array = local
       ? { sort: arrayOf(local[0]!.sort as Scalar), expr: local[0]!.expr }
       : visited
@@ -709,6 +735,7 @@ function joined(
     if (!array) refuseUnclaimed(lowering, e.expression, scope, mode);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
+    if (spreadArgs && target && array.sort !== target) fail(e, `Expected readonly ${target}, got ${array.sort}`);
     ({ sort } = array);
     return { node: e, array: array.expr };
   });
@@ -724,7 +751,16 @@ function joined(
     if (last?.kind === 'elements') last.values.push(value);
     else arrays.push({ kind: 'elements', loc: location(part.node), sort: sort!, values: [value] });
   }
-  return { sort: sort!, expr: { kind: 'join', loc: location(node), sort: sort!, arrays } };
+  return {
+    sort: sort!,
+    expr: {
+      kind: 'join',
+      loc: location(spreadArgs ? elements[0]! : node),
+      sort: sort!,
+      arrays,
+      ...(spreadArgs && { spreadArgs: true }),
+    },
+  };
 }
 
 export function sliced(lowering: Lowering, node: ts.CallExpression, name: string, scope: Scope, mode: Mode): Expr {

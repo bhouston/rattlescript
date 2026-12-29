@@ -813,10 +813,25 @@ function created(
   if (ts.isNonNullExpression(call)) return created(lowering, call.expression, name, scope, declared);
   const made: Stmt[] = [];
   const naming = chained(lowering, scope, made);
-  if (ts.isObjectLiteralExpression(call) && !lowering.methods) {
+  if (ts.isObjectLiteralExpression(call)) {
+    if (
+      lowering.methods &&
+      !(
+        ts.isVariableDeclaration(call.parent) &&
+        ts.isIdentifier(call.parent.name) &&
+        ts.isVariableDeclarationList(call.parent.parent) &&
+        call.parent.parent.flags & ts.NodeFlags.Const
+      )
+    )
+      return;
     const style = unsupportedStyle(call, lowering.checker);
     if (style) fail(call, style);
     const { array: _, ...path } = listed(lowering, [call], call, name, scope, naming, made, declared);
+    if (
+      lowering.methods &&
+      (typeof path.sort === 'string' || path.sort.some((field) => typeof field.sort !== 'string' || field.array))
+    )
+      fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
   if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))

@@ -89,16 +89,17 @@ test('a function parameter could change the object', async () => {
   expect(messages(report)).toEqual([expect.stringContaining('A call of k could change something')]);
 });
 
+const separate = 'Write each field of the object separately, as in a.x = v';
 const changed = 'is changed here, but a checked function can only read it';
 test.each([
   ['an assignment by calculated key', "const k = 'v'; s[k] = 1n; return s.v;", changed],
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
   ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
-  ['an array pattern', '[s.v] = [1n]; return s.v;', 'Assignment only supported'],
-  ['an object pattern', '({ v: s.v } = t); return s.v;', 'Unsupported statement'],
+  ['an array pattern', '[s.v] = [1n]; return s.v;', separate],
+  ['an object pattern', '({ v: s.v } = t); return s.v;', separate],
   ['a loop', 'for (s.v = 0n; s.v < 3n; s.v++) {} return s.v;', 'Expected a let declaration'],
-  ['Object.assign', 'Object.assign(s, t); return s.v;', 'Unsupported statement'],
+  ['Object.assign', 'Object.assign(s, t); return s.v;', separate],
   ['a method', 's.set(1n); return s.v;', 's.set is a function of an object parameter'],
   ['a method with a result', 'return s.next();', 's.next is a function of an object parameter'],
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],

@@ -949,8 +949,8 @@ test.each([
     'Other code can change o during this await',
   ],
   [
-    'a compound write across an await',
-    '/** @ensures result */ (o: P): Promise<boolean> { o.x += await load(1n); return true; }',
+    'a computed field write across an await',
+    '/** @ensures result */ (o: P): Promise<boolean> { o["x"] += await load(1n); return true; }',
     'Give the awaited value a name',
   ],
   [
@@ -961,7 +961,7 @@ test.each([
   [
     'an array of the function in an object of the caller',
     '/** @ensures result */ (o: { r: bigint[] }): Promise<boolean> { const r = [1n]; o.r = r; await null; return r.length === 1; }',
-    'Record fields must be',
+    'instead of replacing the whole array',
   ],
   [
     'an array that a function inside reads',
@@ -1999,4 +1999,139 @@ test('async writes cannot rely on a narrow number type after waiting', async () 
 /** @ensures result <= 255 */
 export async function read(a: { x: uint8 }): Promise<number> { a.x = 0; await null; return a.x; }`;
   expect((await check(source)).messages.join('\n')).toContain('Other code can store any number');
+});
+
+test('a compound assignment keeps its owner and value from before the awaited call', async () => {
+  const source = `
+type Box = { x: bigint };
+type Outer = { child: Box };
+/** @ensures result === 2n */
+async function change(box: Box): Promise<bigint> {
+  box.x = 5n;
+  return 2n;
+}
+/** @ensures result === old(a.child.x) + 2n */
+export async function right(a: Outer): Promise<bigint> {
+  const original = a.child;
+  a.child.x += await change(a.child);
+  return original.x;
+}
+/** @ensures result === old(a.child.x) + 2n */
+export async function wrong(a: Outer): Promise<bigint> {
+  a.child.x += await change(a.child);
+  return a.child.x;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['change', 'right']);
+  const { right, wrong } = run(source, 'right', 'wrong');
+  for (const fn of [right, wrong]) {
+    const box = { x: 1n };
+    const outer = { child: box };
+    const pending = fn(outer);
+    expect(box.x).toBe(5n);
+    outer.child = { x: 10n };
+    expect(await pending).toBe(fn === right ? 3n : 10n);
+    expect(box.x).toBe(3n);
+  }
+});
+
+test('waiting on a compound assignment retains only the value about to be stored', async () => {
+  const source = `
+type Pair = { x: bigint; y: bigint };
+/** @ensures result === 3n */
+async function load(): Promise<bigint> { return 3n; }
+/** @ensures result */
+export async function right(a: Pair): Promise<boolean> {
+  a.x = 1n;
+  a.x += await load();
+  return a.x === 4n;
+}
+/** @ensures result */
+export async function wrong(a: Pair): Promise<boolean> {
+  a.y = 1n;
+  a.x += await load();
+  return a.y === 1n;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['load', 'right']);
+  const { right, wrong } = run(source, 'right', 'wrong');
+  for (const fn of [right, wrong]) {
+    const pair = { x: 1n, y: 1n };
+    const pending = fn(pair);
+    pair.x = 8n;
+    pair.y = 8n;
+    expect(await pending).toBe(fn === right);
+    expect(pair.x).toBe(4n);
+  }
+});
+
+test('a shared array can change before and after suspension, including its length', async () => {
+  const source = `
+/** @ensures result */
+export async function right(xs: bigint[]): Promise<boolean> {
+  if (xs.length) xs[0] = 3n;
+  await null;
+  if (xs.length >= 4294967295) return true;
+  const end = xs.length;
+  xs.push(7n);
+  return xs.length === end+1 && xs[end] === 7n;
+}
+/** @ensures result */
+export async function wrong(xs: bigint[]): Promise<boolean> {
+  if (xs.length === 0) return true;
+  xs[0] = 3n;
+  await null;
+  return xs.length > 0 && xs[0] === 3n;
+}
+/** @ensures result */
+export async function stale(xs: bigint[]): Promise<boolean> {
+  await right(xs);
+  return xs.length > 0;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(report.verified).toEqual(['right']);
+  const { right, wrong, stale } = run(source, 'right', 'wrong', 'stale');
+  for (const fn of [right, wrong, stale]) {
+    const xs = [1n];
+    const pending = fn(xs);
+    expect(xs[0]).toBe(3n);
+    if (fn === stale) await Promise.resolve();
+    xs.length = 0;
+    expect(await pending).toBe(fn === right);
+    if (fn === right) expect(xs).toEqual([7n]);
+  }
+});
+
+test('shared array writes reject a promise group and stale index bounds', async () => {
+  const source = `async function change(xs: bigint[]): Promise<void> { if(xs.length>0)xs[0]=2n; }
+/** @ensures true */
+export async function group(xs: bigint[]): Promise<void> { await Promise.all([change(xs),change(xs)]); }
+/** @requires xs.length > 0 */
+export async function stale(xs: bigint[]): Promise<void> { await null; xs[0] = 4n; }`;
+  const report = await check(source);
+  expect(report.verified).toEqual(['change']);
+  expect(report.messages.join()).toContain('Await each call separately');
+  expect(report.messages.join()).toContain('array index in bounds');
+  const xs: bigint[] = [1n];
+  const pending = run(source, 'stale').stale(xs);
+  xs.length = 0;
+  await pending;
+  expect(xs.length).toBe(1);
+});
+
+test.each([
+  ['xs:uint8[]', 'without a refinement'],
+  ['xs:(1|2)[]', 'without a refinement'],
+  ['xs:number[], other:string[]', 'one element type'],
+])('a shared array needs one plain element type in %s', async (params, reason) => {
+  const report = await check(`import type {uint8} from '@verifyscript/core';
+/** @ensures true */
+export async function change(${params}):Promise<void> {
+  if(xs.length < 4294967295) xs.push(1);
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain(reason);
 });

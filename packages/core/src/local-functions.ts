@@ -447,7 +447,21 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
       : target;
   // A pattern assigns to each name in it.
   const names = (target: ts.Node): boolean => outer(target) || !!ts.forEachChild(target, names);
-  checkBody(fn, body, (target) => names(base(target)));
+  checkBody(fn, body, (target) => {
+    const owner = base(target);
+    const binding = ts.isIdentifier(owner) && checker.getSymbolAtLocation(owner)?.valueDeclaration;
+    if (
+      (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+      binding &&
+      ts.isParameter(binding) &&
+      binding.parent === fn
+    )
+      fail(
+        target,
+        'Move a function that writes to an object parameter to the top level, or return the new value and assign it in the caller',
+      );
+    return names(owner);
+  });
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const params = fn.parameters.map((p, i): Param & { sort: Sort } => {
     const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);

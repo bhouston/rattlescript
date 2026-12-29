@@ -65,11 +65,11 @@ export function all(ys: readonly number[]): int {
 }
 ```
 
-- **It reads** parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` of an array parameter. It combines them with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use.
-- **A call that leaves the argument out**, or passes `undefined`, evaluates the default with its own arguments. For example, if `v` has type `number | undefined`, a call of `f(v)` with `function f(x: number = 4)` uses `4` only when `v === undefined`. A later default that reads `x` sees the same value. Each argument that the default reads is a name or a literal there. Store any other expression in a `const` before the call. A parameter that the call also leaves out gives its own default.
+- **It reads** parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. For example, `xs: readonly bigint[], i: int, value: bigint = xs[i]!` needs a bound such as `@requires 0 <= i && i < xs.length`. The `!` does not prove that the index is in bounds. A default can combine these values with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use.
+- **A call that leaves the argument out**, or passes `undefined`, evaluates the default with its own arguments. For example, if `v` has type `number | undefined`, a call of `f(v)` with `function f(x: number = 4)` uses `4` only when `v === undefined`. A later default that reads `x` sees the same value. Each argument that the default reads can be a name, a literal or a scalar expression over names and literals, such as `x + 1`. Store any other expression in a `const` before the call. A parameter that the call also leaves out gives its own default.
 - **The checks of the default** hold for every value of the parameters before it, also in a call that passes the argument. Examples are that `a + 1` stays a safe integer for `b: int = a + 1`, and that it fits the type for `b: uint8 = a + 1`. A caller that leaves the argument out gives no value that a requirement could restrict. So a `@requires` clause helps to prove these checks only if it comes before each clause that names the parameter or a later one. Write `@requires a < 100` and `@requires b > a` as two clauses in this order.
 - **A contract** reads the value after the default, so there `undefined` is already replaced. A clause that compares such a parameter with `undefined` is an error, also with `typeof`. For `s: string | undefined = ''`, ask for `s === ''` instead.
-- **Unsupported:** a call, as in `b = g(a)`, an element or a field, as in `xs[0]`, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
+- **Unsupported:** a call, as in `b = g(a)`, a record field, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
 
 ## Rest parameters
 
@@ -91,9 +91,9 @@ export function pick(a: bigint, b: bigint): bigint {
 ```
 
 - **Elements** are `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so. A call proves the type of each argument, as for any other parameter.
-- **A call** evaluates the arguments from left to right, and can pass none. Parameters before the rest parameter can have defaults.
+- **A call** evaluates the arguments from left to right, and can pass none. Parameters before the rest parameter can have defaults. Supply those parameters individually. The remaining arguments can include array spreads such as `at(1, ...xs, ...ys)`. The rest array gets a copy of the elements. The call may throw if the argument list exceeds the engine limit.
 - **In a `.js` file**, declare the type as an array: `@param {number[]} xs`.
-- **Unsupported:** a spread argument in the call, as in `first(...ys)`, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](../vts/records.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
+- **Unsupported:** a spread argument that supplies a fixed parameter, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](../vts/records.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
 
 ## Overloads
 

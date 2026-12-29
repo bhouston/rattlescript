@@ -31,7 +31,7 @@ type Step = bigint | { name: string; minus: boolean };
 
 // The step of each integer whose only write in the body is one `v = v + c` or `v = v - c` outside any branch. This
 // only picks candidates: a write that this misses makes the engine drop them.
-function steps(body: Stmt[], scope: Scope): Map<string, Step> {
+function steps(body: Stmt[], scope: Scope, test: Expr): Map<string, Step> {
   const writes = new Map<string, number>();
   for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
   const out = new Map<string, Step>();
@@ -52,7 +52,27 @@ function steps(body: Stmt[], scope: Scope): Map<string, Step> {
     const step = BigInt(value as number | bigint);
     if (step !== 0n) out.set(s.name, expr.op === '+' ? step : -step);
   }
+  // Also try a counter written several times or in different arms.
+  // This estimate only suggests a guard and a termination measure.
+  for (const part of conjuncts(test)) {
+    if (part.kind !== 'binary') continue;
+    for (const side of [part.left, part.right]) {
+      if (side.kind !== 'var' || out.has(side.name) || !writes.has(side.name)) continue;
+      const sort = scope.get(side.name);
+      if (sort !== 'number' && sort !== 'bigint') continue;
+      const delta = fixedStep(body, side.name, sort);
+      if (delta) out.set(side.name, delta);
+    }
+  }
   return out;
+}
+
+/** A nonzero literal step with the same total across all analyzed paths. */
+export function fixedStep(body: Stmt[], name: string, sort: 'number' | 'bigint') {
+  const range = stepBounds(body, name);
+  if (!range || range[0] !== range[1] || range[0] === 0n) return;
+  if (sort === 'number' && !Number.isSafeInteger(Number(range[0]))) return;
+  return range[0];
 }
 
 /** Candidate range of literal steps. Walk backwards so continue discards the remaining steps. */
@@ -96,7 +116,7 @@ const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=':
 // A guard that compares a counter with a limit that the body leaves alone, for the forms that `inferGuard` does not
 // know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
 function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
   for (const part of conjuncts(test)) {
     if (part.kind !== 'binary' || !(part.op in mirrored)) continue;
@@ -180,7 +200,7 @@ function textOf(e: Expr): string | undefined {
 // `x < y` with two counters. After a pass, the test held for the values before their steps. That compares as the loop
 // does, so it is right for a limit that is NaN, infinite or a fraction.
 function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
   const counterOf = (e: Expr): Expr =>
     e.kind === 'convert'
@@ -241,10 +261,27 @@ function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferr
   return undefined;
 }
 
+/** Coefficients [a,b] for a small expression a*i+b over integer literals. */
+function affine(e: Expr, index: string, depth = 0): [bigint, bigint] | undefined {
+  if (e.kind === 'var' && e.name === index) return [1n, 0n];
+  if (e.kind === 'literal') {
+    if (typeof e.value === 'bigint') return [0n, e.value];
+    if (typeof e.value === 'number' && Number.isSafeInteger(e.value)) return [0n, BigInt(e.value)];
+  }
+  if (depth >= 2 || e.kind !== 'binary' || !['+', '-', '*'].includes(e.op)) return;
+  const x = affine(e.left, index, depth + 1);
+  const y = affine(e.right, index, depth + 1);
+  if (!x || !y) return;
+  const [a, b] = x;
+  const [c, d] = y;
+  if (e.op === '*') return a && c ? undefined : [a * d + b * c, b * d];
+  return e.op === '+' ? [a + c, b + d] : [a - c, b - d];
+}
+
 /**
  * Adds the linear relations between the counter and the other integers that step by a constant, as in
  * `s - s0 === 3 * (i - i0)`, where `s0` and `i0` are the values before the loop. `found` is the guard that
- * `inferLoop` knows, if any. Numbers that are not integers get no relation, because their sums are rounded.
+ * `inferLoop` knows, if any. For a rounded sum only the direction of change is guessed.
  */
 export function linear(
   found: Inferred | undefined,
@@ -253,7 +290,7 @@ export function linear(
   body: Stmt[],
   start: string,
 ): (Inferred & { relations: Expr[]; entry: Entry[] }) | undefined {
-  const step = steps(body, scope);
+  const step = steps(body, scope, test);
   // In `x < y`, the first test bounds a `y` that steps too.
   const both = found?.limit.kind === 'var' && step.has(found.limit.name) && previous(test, scope, body, start);
   const loop = both || (found ?? guard(test, scope, body, start) ?? previous(test, scope, body, start));
@@ -298,11 +335,10 @@ export function linear(
         relations.push(bin('===', times(by / shared, change), times(other / shared, moved)));
       } else relations.push(bin('===', times(other.minus ? -by : by, change), bin('*', ref(other.name), moved)));
     }
-    // The sum of the counter before each step is a triangular number.
-    // Double it to avoid division. For a sum after each step, use +by
-    // instead of -by. Houdini checks these even if a jump skips an update.
+    // The sum of a*i+b over a counter with a fixed step is the
+    // iteration count times the mean of the first and last addends.
+    // Double it to avoid division. Houdini checks the candidate on all paths.
     const first: Expr = loop.start ? ref(start) : { kind: 'literal', value: sort === 'bigint' ? 0n : 0, loc };
-    const indexAt = body.findIndex((s) => s.kind === 'assign' && s.name === loop.index);
     const writes = new Map<string, number>();
     for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
     for (const [name, count] of writes) {
@@ -314,23 +350,29 @@ export function linear(
       const update = body[at];
       if (count === 1 && update?.kind === 'assign' && (sort === 'bigint' || Number.isSafeInteger(Number(2n * by)))) {
         const e = update.expr;
-        if (
-          e.kind === 'binary' &&
-          (e.op === '+' || e.op === '-') &&
-          e.left.kind === 'var' &&
-          e.left.name === name &&
-          e.right.kind === 'var' &&
-          e.right.name === loop.index
-        ) {
-          const offset = at < indexAt ? -by : by;
-          const ends = bin('+', bin('+', first, ref(loop.index)), {
-            kind: 'literal',
-            value: sort === 'bigint' ? offset : Number(offset),
-            loc,
-          });
-          relations.push(bin('===', times((e.op === '+' ? 2n : -2n) * by, change), bin('*', moved, ends)));
-          entry.push({ name: of, of: name });
-          continue;
+        if (e.kind === 'binary' && (e.op === '+' || e.op === '-') && e.left.kind === 'var' && e.left.name === name) {
+          const pair = affine(e.right, loop.index);
+          // A counter can change before and after this addition. The
+          // first and last indices used are first+d and current+d-by.
+          const prefix = pair?.[0] && stepBounds(body.slice(0, at), loop.index);
+          if (pair && prefix && prefix[0] === prefix[1]) {
+            const [a, b] = pair;
+            const offset = a * (2n * prefix[0] - by) + 2n * b;
+            if (sort === 'number' && (!Number.isSafeInteger(Number(a)) || !Number.isSafeInteger(Number(offset))))
+              continue;
+            const sum = times(a, bin('+', first, ref(loop.index)));
+            const ends =
+              offset === 0n
+                ? sum
+                : bin('+', sum, {
+                    kind: 'literal',
+                    value: sort === 'bigint' ? offset : Number(offset),
+                    loc,
+                  });
+            relations.push(bin('===', times((e.op === '+' ? 2n : -2n) * by, change), bin('*', moved, ends)));
+            entry.push({ name: of, of: name });
+            continue;
+          }
         }
       }
       // Sum literal steps along the body. A conditional step can also
@@ -345,6 +387,24 @@ export function linear(
       entry.push({ name: of, of: name });
       if (low === high) relations.push(bin('===', scale, times(low, distance)));
       else relations.push(bin('&&', bin('<=', times(low, distance), scale), bin('<=', scale, times(high, distance))));
+    }
+    // A rounded addition can leave a value unchanged. Try only the weak
+    // ordering against the value on entry, checked on every path as usual.
+    const ordered = new Set<string>();
+    for (const s of statements(body)) {
+      if (relations.length >= maxRelations) break;
+      if (s.kind !== 'assign' || scope.get(s.name) !== 'float64' || ordered.has(s.name)) continue;
+      const e = s.expr;
+      if (e.kind !== 'binary' || (e.op !== '+' && e.op !== '-') || e.left.kind !== 'var' || e.left.name !== s.name)
+        continue;
+      const right = e.right.kind === 'convert' && e.right.target === 'float64' ? e.right.operand : e.right;
+      if (right.kind !== 'literal' || typeof right.value !== 'number' || !Number.isFinite(right.value)) continue;
+      const amount = e.op === '+' ? right.value : -right.value;
+      if (!amount) continue;
+      const of = `${start}:${s.name}`;
+      ordered.add(s.name);
+      entry.push({ name: of, of: s.name });
+      relations.push(bin(amount > 0 ? '>=' : '<=', ref(s.name), ref(of)));
     }
   }
   const from = loop.start || guesses.length > loop.guesses.length;

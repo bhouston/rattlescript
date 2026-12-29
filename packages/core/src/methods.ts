@@ -178,7 +178,7 @@ export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
 }
 
 // Inline numeric record types describe stable storage, not class instances.
-function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+export function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
@@ -995,11 +995,8 @@ export class Methods {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
     if (!fn?.body || fn.asteriskToken || ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric'))
       throw new Error('Expected a top-level function: ' + type.name);
-    // A hidden type error in the body would reach the method.
-    if (trustedBody(fn))
-      throw new Error(
-        `A method runs the body of a function that it calls, so it cannot call ${type.name}, which has @trusted. Take its result as a parameter`,
-      );
+    // The method links to the checked contract. Do not inspect a trusted implementation.
+    if (trustedBody(fn)) return fn;
     if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
@@ -1869,6 +1866,25 @@ export class Methods {
               (ts.isJSDocTypedefTag(tag) && tag.name?.getText() === name && /\bimport\s*\(/.test(tag.getText())),
           ),
     );
+  }
+
+  /** A structural argument can be any object, including an object literal. */
+  checkRecordField(key: string) {
+    this.accessor(undefined, key);
+    function visit(node: ts.Node) {
+      if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');
+      ts.forEachChild(node, visit);
+    }
+    for (const file of new Set([...this.roots, ...this.files.values()])) {
+      const writes = moduleWrites(file);
+      if (
+        writes.accessors.has(key) ||
+        writes.changesPrototype ||
+        writes.classes.some((change) => changes(change, key, 'accessors'))
+      )
+        throw new Error(key + ' may be redefined as an accessor');
+      visit(file);
+    }
   }
 
   // Without a class, or for an interface, a field is data by assumption. Do

@@ -422,14 +422,14 @@ export function wrongNull({ b = 3 }: { b?: int | null }): int | null { return b;
 export function wrongAbsent({ b }: { b?: int }): int { return 0; }
 export function forwards(p: { b?: uint8 | null }): int | null { return byte(p); }
 export function range({ b = 300 }: { b?: uint8 | null }): int { return 0; }
+/** @ensures p.b === undefined */
 export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
     { inlineCalls: true },
   );
-  expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses']);
+  expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses', 'changes']);
   expect(messages.sort()).toEqual([
     'Postcondition failed',
     'Postcondition failed',
-    'The field b can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field',
     'Type invariant failed: uint8',
     'p.b can be undefined',
   ]);
@@ -699,9 +699,10 @@ export declare function changes(p: { b?: bigint }): bigint;`,
     expect(node(body, o)).toBeLessThan(0n);
   }
 
-  // The field cannot change between the test and the call.
+  // Clearing the field invalidates the guard before calling the package.
+  expect(node('if (o.b === undefined) return 0n; o.b = undefined; return named(o);', { b: 1n })).toBe(-1n);
   for (const [change, message] of [
-    ['o.b = undefined;', 'The field b can be missing or belongs to a union'],
+    ['o.b = undefined;', 'Unverified callee acme.named'],
     ['delete o.b;', 'Object parameter o.b is changed here'],
   ])
     expect((await run(`if (o.b === undefined) return 0n; ${change} return named(o);`)).join()).toContain(message);

@@ -139,7 +139,7 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
   /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
   irrelevant?: string[];
-  /** What to change when only unusual floating-point values fail, or a narrower type that helps. */
+  /** What to check for a possible alias, unusual floating-point values or a narrower type. */
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
@@ -314,7 +314,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
-  | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
+  | { kind: 'join'; arrays: Expr[]; sort: ArraySort; spreadArgs?: true }
   // `name.slice(from, to)`. The positions are safe integers and can be negative.
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
@@ -492,7 +492,7 @@ export type ArrayMethod =
 export type Stmt = {
   loc: Location;
   /** A name identifies the call in an abstract counterexample if the model lets it throw. */
-  calls?: boolean | string;
+  calls?: boolean | { dateSetter: string; literalArguments: boolean };
   /**
    * The check of a default. No caller that leaves the argument out gives a value that a requirement could restrict, so
    * the check assumes only the requirements up to `after`, or none of them.
@@ -504,7 +504,9 @@ export type Stmt = {
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
   // Without a value, the field gets an unknown one.
-  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
+  // For a direct scalar store through an object parameter, the owner temporary
+  // always names that same parameter throughout a loop.
+  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr; objectParameter?: string }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -608,6 +610,8 @@ export interface HeapField {
   nullable?: boolean;
   /** The class of a reference, if the class has invariants. */
   class?: string;
+  /** A dense array's length cannot be negative zero, even though a uint32 can. */
+  arrayLength?: true;
   /** The sort of the key, if each object has a value for every key, as the entries of a map. */
   keys?: Sort;
 }

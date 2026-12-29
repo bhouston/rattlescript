@@ -162,10 +162,11 @@ import {
   maxOffset,
   maxTime,
   setters,
+  utcLiteral,
   values,
   type Civil,
 } from './dates.js';
-import { Heap, type FieldMap, type Moment } from './heap.js';
+import { Heap, type FieldMap, type FieldValue, type Moment } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
 import {
@@ -756,6 +757,8 @@ class Execution {
   readonly refuted = new Map<Expr, Loop>();
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
+  /** Field names for which a loop lost track of the owners. Only for failure hints. */
+  private readonly loopFields = new Set<string>();
   private invariants: NonNullable<Fn['invariants']> = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
@@ -797,20 +800,37 @@ class Execution {
   }
 
   private createHeap(fields: HeapField[], params: number) {
+    const same = (a: Term, b: Term) => {
+      const equal = (a.z as Bool).eq(b.z as Bool);
+      return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
+    };
     return new Heap(
       {
         ctx: this.ctx,
-        symbol: (sort, name) => this.symbol(this.termSort(sort), name),
-        same: (a, b) => {
-          const equal = (a.z as Bool).eq(b.z as Bool);
-          return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
+        symbol: (sort, name) => {
+          if (sort === 'float32') return fp.singleInput(this.ctx, name);
+          if (!isNullable(sort)) return this.symbol(this.termSort(sort), name);
+          const { term, domain } = this.arbitrary(sort, name);
+          this.queries.push({ assume: domain });
+          return term as NullableTerm;
         },
-        select: (test, yes, no) => select<Term>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
+        same: (a, b) => {
+          if (a.sort !== 'nullable' && b.sort !== 'nullable') return same(a, b);
+          if (a.sort !== 'nullable' || b.sort !== 'nullable' || a.type !== b.type || !a.value || !b.value)
+            throw new Error('Incompatible field types');
+          return a.null
+            .eq(b.null)
+            .and(a.undefined.eq(b.undefined))
+            .and(a.null.or(a.undefined).or(same(a.value, b.value)));
+        },
+        select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
         assume: (assume) => this.queries.push({ assume }),
         domain: (field, value) => {
           const facts: Bool[] = [];
-          if (value.sort === 'number') facts.push(safe(value.z));
-          if (field.sort === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
+          if (value.sort === 'number') {
+            facts.push(safe(value.z));
+            if (field.arrayLength) facts.push(minusZero(value).not());
+          }
           const loc = { file: '', line: 0, column: 0 };
           const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
@@ -1252,9 +1272,13 @@ class Execution {
     return classTest(value, e.test, e.of);
   }
 
-  /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
+  /** Use integer time values for changes to Dates, differences and comparisons. */
   private wholeTimes = false;
+  private comparesDateCalls = false;
   private usesDates = false;
+  private readonly utcLiterals = new Map<string, number>();
+  /** A bounded set of integer thresholds to try for truncated setter arguments. */
+  private readonly dateBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
@@ -1280,7 +1304,12 @@ class Execution {
     const valid = fp.classify('isNaN', x).not();
     const z = this.define(this.defined.time, x, () => {
       const n = this.ctx.Int.const('#time' + this.fresh++);
-      return [n, valid.implies(x.z.eq(fp.promote(n)).and(inRange(n)))];
+      const exact = x.z.eq(fp.promote(n));
+      // A Date comparison can follow from a shared clipped value alone.
+      // Free the conversion only for the unsat retry. Keep the defining
+      // equality for concrete witnesses, as well as the valid-time guard.
+      if (this.comparesDateCalls) this.relaxed.push([exact, this.ctx.Bool.const('#timeConversion' + n.id())]);
+      return [n, valid.implies(exact.and(inRange(n)))];
     });
     return { valid, z, limit: maxTime };
   }
@@ -1333,10 +1362,18 @@ class Execution {
         minusZero: x.minusZero?.and(other),
       };
     }
-    if (rounded(x) && rounded(y)) return;
+    const bothRounded = rounded(x) && rounded(y);
+    if (bothRounded && op !== 'is') return;
     if (op === 'is') {
       const equal = valid.and(x.z.eq(y.z)).and(zero(x).eq(zero(y)));
-      return equal.or(x.valid.or(y.valid).not());
+      const same = equal.or(x.valid.or(y.valid).not());
+      if (!bothRounded) return same;
+      // Equal exact differences give identical rounded results. Distinct
+      // differences outside the safe range can also round to the same
+      // value, so keep the floating comparison for that case.
+      const test = a.z.eq(b.z);
+      if (!this.quantifierDepth) this.relaxed.push([test, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
+      return same.or(test);
     }
     if (op === '!==') return valid.and(x.z.eq(y.z)).not();
     const comparison = compareIntegers(op, x.z, y.z);
@@ -1368,14 +1405,19 @@ class Execution {
       const n = ctx.Int.const('#cut' + this.fresh++);
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
-      const holds = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
-      // A date setter often only needs to know that truncation stays
-      // within the usual bounds for that component.
+      const equal = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
+      // Both signed zeros are the same integer component.
+      const holds = ctx.If(x.z.abs().lt(1), n.eq(0), equal);
+      // Truncation is monotone and fixes every integer threshold. A
+      // strict bound stays strict on the side away from zero. These
+      // facts hold for any threshold, even from an unrelated guard.
       this.relaxed.push([holds, ctx.Bool.const('#truncated' + n.id())]);
-      const bounds = [0, 1, 11, 23, 31, 59, 366, 999];
-      this.relaxFacts.push(
-        holds.implies(ctx.And(...bounds.flatMap((k) => [x.z.ge(k).implies(n.ge(k)), x.z.le(k).implies(n.le(k))]))),
-      );
+      const bounds = [...this.dateBounds].flatMap((k) => [
+        x.z.ge(k).implies(n.ge(k)),
+        x.z.le(k).implies(n.le(k)),
+        ...(k > 0 ? [x.z.lt(k).implies(n.lt(k))] : k < 0 ? [x.z.gt(k).implies(n.gt(k))] : []),
+      ]);
+      this.relaxFacts.push(holds.implies(ctx.And(...bounds)));
       return [n, x.z.abs().le(largest).implies(holds)];
     });
     return { finite: fp.classify('isFinite', x), small, z };
@@ -1482,8 +1524,18 @@ class Execution {
       ...select<fp.FloatTerm>(this.ctx, hasTag(value, kind), x, time, e.loc),
       time: true,
     });
-    // The parser is not modelled, and it uses the time zone of the host, which can change.
-    if (value.views.string) time = choose('string', this.someTime());
+    if (value.views.string) {
+      // Other strings may use the time zone of the host, which can change.
+      // Keep their parses independent even for equal inputs.
+      const text = (value.views.string as StringTerm).z;
+      let parsed = this.someTime();
+      for (const [literal, milliseconds] of this.utcLiterals) {
+        const known = fp.floating(this.ctx.Float.val(milliseconds, this.ctx.Float.sort64()));
+        const match = text.eq(stringLiteral(this.ctx, literal));
+        parsed = select<fp.FloatTerm>(this.ctx, match, known, parsed, e.loc);
+      }
+      time = choose('string', parsed);
+    }
     const number = value.views.number as fp.FloatTerm | undefined;
     if (!number) return time;
     // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
@@ -2440,7 +2492,8 @@ class Execution {
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
-      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
+      const none =
+        x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
@@ -2638,7 +2691,7 @@ class Execution {
     this.step.risky = true;
     const completes = this.ctx.Bool.const('completes' + this.fresh++);
     const interrupted = path.and(completes.not());
-    if (typeof stmt.calls === 'string') this.guardedCalls.push({ name: stmt.calls, loc: stmt.loc, interrupted });
+    if (typeof stmt.calls === 'object') this.guardedCalls.push({ ...stmt.calls, loc: stmt.loc, interrupted });
     this.raise(env, interrupted, stmt.loc);
     return path.and(completes);
   }
@@ -2944,7 +2997,9 @@ class Execution {
           this.queries.push({
             loc,
             message: 'Conversion to float32 loses precision. Use Math.fround',
-            formula: (small ? path.and(small.not()) : path).and(value.neq(fp.fround(value))),
+            formula: (small ? path.and(small.not()) : path).and(
+              (source.sort === 'float64' ? source.binary32Loss : undefined) ?? value.neq(fp.fround(value)),
+            ),
           });
         }
         // Conversion preserves the JS value. Retain the original term so
@@ -3152,8 +3207,13 @@ class Execution {
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
-            const value = floatingLiteral(x);
+            const value = floatingLiteral(x) ?? (x.kind === 'unary' && x.op === '-' ? fp.constant(t.z) : undefined);
             if (t.integer) return fp.part(t.integer.z);
+            // ±2^53 itself is representable. It can be a summand but
+            // cannot serve as a safe comparison bound: 2^53 + 1 rounds
+            // back to 2^53. Only compare a sum to a safe integer below.
+            if ((e.op === '+' || e.op === '-') && value !== undefined && Math.abs(value) === 2 ** 53)
+              return fp.part(this.ctx.Int.val(BigInt(value)));
             return Number.isSafeInteger(value) ? fp.part(this.ctx.Int.val(value!)) : undefined;
           };
           const [leftPart, rightPart] = [integerPart(a, e.left), integerPart(b, e.right)];
@@ -3209,6 +3269,8 @@ class Execution {
           // Avoid bit-blasting a complete binary64 product for a sign check.
           if (e.op === '<=' || e.op === '>=') {
             const [lower, upper] = e.op === '<=' ? [a, b] : [b, a];
+            if (fp.magnifies(upper.z, lower.z)) return bool(lower.z.ge(0).or(lower.z.isInf()));
+            if (fp.magnifies(lower.z, upper.z)) return bool(upper.z.le(0).or(upper.z.isInf()));
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
             if (upper.nonnegativeOrNaN && lower.z.eqIdentity(this.ctx.Float.zero(this.ctx.Float.sort64())))
               return bool(fp.classify('isNaN', upper).not());
@@ -3227,16 +3289,20 @@ class Execution {
               fp.constant(counter.z) === undefined &&
               !this.checked(limit.z);
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
-            const unit = fp.unitImplies(e.op, a, b);
+            const sufficient =
+              fp.unitImplies(e.op, a, b) ??
+              (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
+                ? fp.stepImplies(e.op, a.z, b.z)
+                : undefined);
             // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
             // the solver would find that out only from the rounded sum.
             const ordered = /^[<>]/.test(e.op) ? [a, b].filter((x) => x.nonnegativeOrNaN && x.nanCondition) : [];
             const test = ordered.reduce(
               (all, x) => all.and(fp.classify('isNaN', x).not()),
-              unit ? unit.or(rounded) : rounded,
+              sufficient ? sufficient.or(rounded) : rounded,
             );
             if (e.op === '===' || e.op === 'is') this.equalities.push({ op: e.op, left: a.z, right: b.z, test });
-            if (unit) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
+            if (sufficient) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
             // In the safe-integer case use the same projection as a later
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
@@ -3296,7 +3362,7 @@ class Execution {
             }
           }
           if (result && e.op === '/' && !a.integer && !this.quantifierDepth && floatingLiteral(e.left) === undefined) {
-            const divisor = floatingLiteral(e.right);
+            const divisor = floatingLiteral(e.right) ?? fp.constantFactor(b.z);
             if (divisor !== undefined && Number.isFinite(divisor) && divisor >= 1) {
               // See integerQuotient. Date fields are safe integers or NaN.
               if (a.whole && Number.isSafeInteger(divisor) && a.whole.limit <= Number.MAX_SAFE_INTEGER)
@@ -4011,14 +4077,39 @@ class Execution {
     }
     // What an iteration starts with, for counterexamples.
     const start: [string, AnyTerm][] = [];
-    // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
-    const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
-    const waits = [...this.running([stmt])].some((s) => s.kind === 'wait' && s.heap);
+    // A call can bind an object parameter of the same name to another object. At
+    // a wait even a field with no write can change. Forget the whole field in
+    // both cases, or when a write can target a different object each iteration.
+    const runningLoop = [...this.running([stmt])];
+    const writes = runningLoop.filter((s) => s.kind === 'write');
+    const waits = runningLoop.some((s) => s.kind === 'wait' && s.heap);
+    const direct =
+      !waits &&
+      writes.some((s) => s.objectParameter) &&
+      !dependencies({ requires: [], ensures: [], body: [stmt] }).size;
     for (const field of this.heap?.fields ?? []) {
-      if (!waits && !written.has(field.name)) continue;
+      const stores = writes.filter((s) => s.field === field.name);
+      if (!waits && !stores.length) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
-      env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
+      const key = '.' + field.name;
+      const previous = env.get(key) as FieldMap;
+      const arbitrary = this.heap!.arbitrary(field, start, previous);
+      if (direct && field.sort !== 'object' && !field.keys) {
+        const owners = [...new Set(stores.map((s) => s.objectParameter))].map((name) =>
+          name && !modified.has(name) ? env.get(name) : undefined,
+        );
+        if (owners.every((owner): owner is ObjectTerm => owner?.sort === 'object')) {
+          // Use ordinary heap stores, so even an alias which is not written
+          // through directly gets the same unknown value as its owner.
+          let changed = previous;
+          for (const owner of owners) changed = this.heap!.write(changed, owner, arbitrary.read(owner));
+          env.set(key, changed);
+          continue;
+        }
+      }
+      if (!waits && !isHidden(field.name)) this.loopFields.add(field.name);
+      env.set(key, arbitrary);
     }
     path = this.forget(modified, env, path, body);
     for (const name of modified) {
@@ -4259,7 +4350,7 @@ class Execution {
         if (!field && isHidden(stmt.field)) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
-        const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
@@ -4274,7 +4365,7 @@ class Execution {
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
-        if (map?.sort !== 'field' || value.sort !== this.termSort(field.sort))
+        if (map?.sort !== 'field' || value.sort === 'unknown' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
@@ -4928,8 +5019,15 @@ class Execution {
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.clause(post.expr, scope, exit.path));
         const test = predicate(value, post.expr.loc);
+        const forgotten =
+          this.loopFields.size &&
+          !fn.params.some((p) => p.name === 'this') &&
+          fieldsRead(post.expr).find((field) => this.loopFields.has(field));
         this.queries.push({
           loc: post.expr.loc,
+          ...(forgotten && {
+            hint: `A loop can change ${forgotten} through another reference. State what stays unchanged in a loop invariant, or compute the new value in a helper and assign it after the loop`,
+          }),
           coverage: post.refinement ? undefined : this.coverage('ensures', post.expr.loc, exit.path, cases.length),
           kind: post.refinement || post.message ? undefined : 'postcondition',
           message:
@@ -5069,10 +5167,28 @@ class Execution {
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
+        const time = utcLiteral(e.value);
+        if (time !== undefined) this.utcLiterals.set(e.value, time);
+      }
+      if (e.kind === 'binary' && this.dateBounds.size < 16 && (e.op === '===' || /^[<>]=?$/.test(e.op))) {
+        const k = integerLiteral(e.left) ?? integerLiteral(e.right);
+        if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);
+      }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
-      if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
-        this.wholeTimes = true;
+      if (e.kind === 'binary' && e.left.kind === 'date' && e.right.kind === 'date') {
+        if (e.op === '-') this.wholeTimes = true;
+        // A Date returned by a call can be related to its argument through
+        // the integer time in its contract. Direct reads need no such link.
+        if (
+          ['-', '===', '!==', '<', '>', '<=', '>='].includes(e.op) &&
+          (e.left.operand.kind === 'call' || e.right.operand.kind === 'call')
+        ) {
+          this.comparesDateCalls = true;
+          this.wholeTimes = true;
+        }
+      }
       if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
         remainder = true;
     });
@@ -5379,6 +5495,8 @@ function escaping(body: Stmt[]): Stmt[] {
 // An unmatched surrogate causes URIError. A flatMap with many large chunks can
 // reach the safe integer limit of FlattenIntoArray, even after array length stops growing.
 const intrinsicCanThrow = (e: Expr): boolean =>
+  // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
+  (e.kind === 'join' && !!e.spreadArgs) ||
   (e.kind === 'string' && e.method === 'encodeURIComponent') ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
@@ -5689,8 +5807,8 @@ async function solveAlone(
           if (fn.trusted || (fn.expanded && !fn.growthObligation && !fn.callbackObligations)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
-          // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
-          // certificate covers no float64. The limit of a length comes first, because it can keep the integer.
+          // An integer that can leave the safe range is a float64. Its callers use that version too. A recorded
+          // proof must keep the original lowering. The limit of a length comes first, because it can keep the integer.
           const wide =
             diagnostic?.kind === 'overflow' &&
             !tape &&

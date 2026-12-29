@@ -201,7 +201,7 @@ export const hasDate = (type: ts.Type) => (type.isUnion() ? type.types : [type])
 
 const arrayNames = new Set(['Array', 'ReadonlyArray', 'Readonly']);
 
-const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
+const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
@@ -209,14 +209,15 @@ const scalarKinds = ['number', 'string', 'bigint', 'boolean'];
  */
 export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
-  const { Number, String, BigInt } = ts.TypeFlags;
+  const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
   const found = new Set<string>();
   const kinds = new Set<number>();
   const dated = dates && hasDate(type);
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t))) continue;
-    const kind = [NumberLike, StringLike, BigIntLike, BooleanLike].find((flags) => t.flags & flags);
-    const whole = [Number, String, BigInt].findIndex((flag) => t.flags & flag);
+    // Only a whole symbol type admits every symbol. A unique symbol names one identity.
+    const kind = [NumberLike, StringLike, BigIntLike, BooleanLike, ESSymbol].find((flags) => t.flags & flags);
+    const whole = [Number, String, BigInt, ESSymbol].findIndex((flag) => t.flags & flag);
     const text = whole < 0 ? literalText(t) : scalarKinds[whole];
     if (!kind || !text) return;
     kinds.add(kind);

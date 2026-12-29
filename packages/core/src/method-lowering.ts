@@ -18,7 +18,7 @@ import {
   primitive,
   type Policy,
 } from './declared-sorts.js';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBody } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -54,7 +54,7 @@ import {
   sequencePaths,
 } from './lower-sequences.js';
 import { builtInText } from './lower-strings.js';
-import { mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
+import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
 import {
   convert,
@@ -71,6 +71,7 @@ import {
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
+  fieldType as classFieldType,
   overloadDefault,
   classInvariants,
   type ClassRef,
@@ -90,7 +91,7 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { whenThere, fieldArrays, leaves, maybeOf, members } from './records.js';
+import { whenThere, fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -149,6 +150,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
+  /** Calls that link to a top-level trusted declaration after the ordinary functions have been lowered. */
+  trustedHelpers?: { name: string; params: Sort[]; sort: Sort; loc: Location }[];
   /** The method and all code that it runs: methods, constructors, getters and helper functions. */
   callees: ts.Node[];
   returnsVoid: boolean;
@@ -469,6 +472,7 @@ function lowerWith(
   numbers: Numbers,
   base?: Overridable,
 ) {
+  const trustedHelpers: NonNullable<LoweredMethod['trustedHelpers']> = [];
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
@@ -625,6 +629,22 @@ function lowerWith(
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
     if (!node) return;
+    const inline =
+      param &&
+      ts.isMethodDeclaration(method) &&
+      !isAsync(method) &&
+      ts.isTypeLiteralNode(node) &&
+      !defaultOf(method, param) &&
+      !canBeOmitted(param) &&
+      jsdocFields(node, 'float64');
+    if (inline && inline.every((field) => field.sort === 'float64')) {
+      const type = classFieldType(node);
+      if (!type || typeof type === 'string' || !type.record) return;
+      // Use the ordinary object heap so the argument can alias the receiver.
+      for (const key of type.record.keys()) methods.checkRecordField(key);
+      const declared: Declared = { sort: 'object', type };
+      return { declared, supported: true, problem: undefined };
+    }
     if (param && !param.initializer && defaultOf(method, param)) {
       // The body replaces null and undefined.
       const given = present(node);
@@ -845,7 +865,9 @@ function lowerWith(
   // Two unrelated classes may declare the same scalar field with different
   // types. Only split read-only slots with explicit, disjoint owners.
   const owners = new Map<string, Map<Sort, Set<ClassRef | undefined>>>();
+  let nonArrayLength = false;
   function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node, owner?: ClassRef) {
+    if (name === 'length' && declared !== lengthField) nonArrayLength = true;
     const byType = owners.get(name) ?? new Map<Sort, Set<ClassRef | undefined>>();
     owners.set(name, byType);
     const classes = byType.get(declared.sort) ?? new Set<ClassRef | undefined>();
@@ -1246,13 +1268,19 @@ function lowerWith(
       records.length && !constructs && !returnsVoid && !arrayResult && !(instance && realClass(instance, file))
         ? recordResult(declaration, checker.getReturnTypeOfSignature(signature), checker, policy)
         : undefined;
-    const typed = constructs || elements ? undefined : annotated(method);
+    const fields =
+      !constructs && !waits && !expanded && !part && !elements && ts.isMethodDeclaration(method)
+        ? jsdocFields(returned, policy.defaultSort)
+        : undefined;
+    const typed = constructs || elements || fields ? undefined : annotated(method);
     const missing =
-      constructs || elements || typed?.supported || typed?.declared ? undefined : nullableDomain(returnType(method));
+      constructs || fields || elements || typed?.supported || typed?.declared
+        ? undefined
+        : nullableDomain(returnType(method));
     const scalarResult = missing && scalarField(missing, method);
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : elements
+      : elements || fields
         ? undefined
         : missing
           ? scalarResult
@@ -1260,7 +1288,7 @@ function lowerWith(
             : { sort: 'bigint', missing }
           : implied ||
             (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
-    const unsupported = !((result ?? elements ?? returnsVoid) || typed?.supported);
+    const unsupported = !((result ?? elements ?? fields ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
@@ -1297,6 +1325,8 @@ function lowerWith(
         !param.initializer &&
         !param.dotDotDotToken;
       const declared = given?.declared;
+      if (declared?.type?.record && (expanded || part))
+        fail(param, 'Inline record parameters require a standalone method');
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
       // A missing collection has its own presence input, just as in a free function.
@@ -1435,11 +1465,12 @@ function lowerWith(
       sort:
         arrayResult || elements
           ? 'number'
-          : returnsVoid
+          : returnsVoid || fields
             ? 'boolean'
             : returned && !missing && result?.sort !== 'object'
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
+      ...(fields && { fields }),
       ...(arrayResult && { arrayResult }),
       ...(Object.keys(promises).length > 0 && { functions: promises }),
       ...(records.length > stored.length && { records: records.slice(0, records.length - stored.length) }),
@@ -2601,6 +2632,58 @@ function lowerWith(
               : ts.isIdentifier(callee)
                 ? methods.helper(cls)
                 : methods.method(cls, callee.name.text, true, superUser(callee, method)));
+      if (ts.isFunctionDeclaration(target) && trustedBody(target)) {
+        // A trusted function promises no observable writes. Only immutable scalar arguments and
+        // results cross this boundary, so no reference to the method heap can escape through it.
+        const loc = location(node);
+        const binding = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+        if (
+          target.getSourceFile() !== source ||
+          file !== source ||
+          !binding ||
+          !ts.isFunctionDeclaration(binding) ||
+          !ts.isSourceFile(binding.parent) ||
+          binding.name?.text !== name ||
+          !ts.isCallExpression(node) ||
+          isAsync(target)
+        )
+          return fail(node, 'A method can call only a synchronous @trusted function declared in its own file');
+        const scalar = (type?: ts.TypeNode): Sort => {
+          switch (type?.kind) {
+            case ts.SyntaxKind.NumberKeyword:
+              return plainSort;
+            case ts.SyntaxKind.BigIntKeyword:
+              return 'bigint';
+            case ts.SyntaxKind.StringKeyword:
+              return 'string';
+            case ts.SyntaxKind.BooleanKeyword:
+              return 'boolean';
+            default:
+              return fail(
+                node,
+                'A @trusted function called from a method must take and return only numbers, bigints, strings or booleans',
+              );
+          }
+        };
+        if (
+          target.parameters.length !== node.arguments.length ||
+          target.parameters.some(
+            (p) => !!p.initializer || !!p.questionToken || !!p.dotDotDotToken || !ts.isIdentifier(p.name),
+          )
+        )
+          fail(
+            node,
+            'A method must pass every argument of a @trusted function without defaults or optional parameters',
+          );
+        const params = target.parameters.map((p) => scalar(ts.getJSDocType(p)));
+        const sort = scalar(returnType(target));
+        const args = node.arguments.map((arg, i) => lowering.expected(arg, scope, mode, params[i]!));
+        trustedHelpers.push({ name, params, sort, loc });
+        // The contract rules out writes but does not describe reads through shared references.
+        accesses.push({ kind: 'read', key: 'any field' });
+        own.add(callee);
+        return { sort, expr: { kind: 'call', name, args, loc } };
+      }
       if (target === root && !base) fail(node, 'Recursive method call');
       if (ts.isFunctionDeclaration(root) && active.has(target)) fail(node, 'Recursive function call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
@@ -3567,11 +3650,13 @@ function lowerWith(
     if (
       absent.size ||
       lowered.some(({ views }) => views.views.size) ||
-      heap.some((f) => f.keys || isHidden(f.name) || /^(?:\d+|length)$/.test(f.name))
+      // Array lengths are heap fields, but a fixed index can rely on a precondition invalidated by a wait.
+      nonArrayLength ||
+      heap.some((f) => !isMapSlot(f.name) && (f.keys || isHidden(f.name) || /^\d+$/.test(f.name)))
     )
       fail(
         waiting,
-        'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, a field with the name length, and a field without a type that a precondition says is null, are unsupported there',
+        'An async method can use fields with numbers, bigints, booleans, strings, maps, sets or objects of classes. Reading an array element, a field with the name length on a non-array, and a field without a type that a precondition says is null, are unsupported there',
       );
   }
   if (found.loop || waiting) {
@@ -3623,6 +3708,7 @@ function lowerWith(
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
+    trustedHelpers,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,

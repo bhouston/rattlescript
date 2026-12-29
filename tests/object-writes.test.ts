@@ -401,6 +401,7 @@ export function leave(a: Whole): void { set(a); }`;
   const narrow = await verify([save(passed('Half', '0.5'))]);
   expect(narrow.verified).toEqual(['set']);
   expect(messages(narrow).join('\n')).toContain('The field v is int here and number in another object that can change');
+  expect(messages(narrow).join('\n')).toContain('parameter a of set');
   expect((await verify([save(passed('Whole', '2'))])).verified).toEqual(['set', 'leave']);
   const [a, b] = [{ v: 1 }, { v: 1 }];
   (await load(passed('Half', '0.5'))).leave(a);
@@ -450,7 +451,7 @@ const rejected: [name: string, body: string, message: string][] = [
   ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
   [
     'a write in an expression',
-    'export function f(a: Account): bigint { return (a.value = 1n); }',
+    'export function f(a: Account): bigint { return (a.value = 1n) + 1n; }',
     'statement of its own',
   ],
   ['a let for an object', 'export function f(a: Account): void { let b = a; b.value = 1n; }', 'must be const'],
@@ -461,9 +462,13 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
-  ['an optional field', 'export function f(a: { note?: bigint }): void { a.note = 1n; }', 'can be missing'],
-  ['a field that can be null', 'export function f(a: { note: bigint | null }): void { a.note = 1n; }', 'unsupported'],
-  ['an array in a field', 'export function f(a: { xs: number[] }): void { a.xs = []; }', 'Record fields must be'],
+  ['an optional narrowed number', 'export function f(a: { note?: uint8 }): void { a.note = 1; }', 'unsupported'],
+  ['a nullable literal', 'export function f(a: { note: 1 | null }): void { a.note = 1; }', 'unsupported'],
+  [
+    'an array in a field',
+    'export function f(a: { xs: number[] }): void { a.xs = []; }',
+    'instead of replacing the whole array',
+  ],
   ['a field named length', 'export function f(a: { length: int }, xs: number[]): void { a.length = 0; }', 'length'],
   [
     'one name with two types',
@@ -539,4 +544,410 @@ export function reset(a: Account): void { a.value = 1n; }`),
     { checkedExports: true },
   );
   expect(messages(built)).toEqual(['Checked exports cannot change an object parameter. Return the new values']);
+});
+
+test('a write preserves null and undefined as distinct field values across calls and aliases', async () => {
+  const source = `type Data = { score?: bigint; text: string | null; flag?: boolean | null | undefined };
+/** @ensures a.score === (old(a.score) ?? 0n) + 1n && a.text === null && a.flag === undefined */
+export function bump(a: Data): void {
+  if (a.score === undefined) a.score = 0n;
+  a.score++;
+  a.text = null;
+  a.flag = undefined;
+}
+/** @ensures result */
+export function right(a: Data): boolean {
+  const prev = a.score;
+  bump(a);
+  return a.score === (prev ?? 0n) + 1n && a.text === null && a.flag === undefined;
+}
+/** @ensures a.flag === null */
+export function wrong(a: Data,b: Data): void {
+  a.flag = null;
+  bump(b);
+}`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['bump', 'right']);
+  expect(report.diagnostics[0]?.counterexample).toMatchObject({ 'alias.a.b': 'true' });
+  const { right, wrong } = await load(source);
+  const data = { text: 'x' };
+  expect(right(data)).toBe(true);
+  expect(data).toEqual({ score: 1n, text: null, flag: undefined });
+  wrong(data, data);
+  expect(data).toHaveProperty('flag', undefined);
+});
+
+test('an alias can invalidate the type checker narrowing an optional field', async () => {
+  const source = `type Box = { x?: bigint | undefined };
+export function clear(box: Box): void { box.x = undefined; }
+/** @ensures true */
+export function wrong(a: Box,b: Box): bigint { if (a.x === undefined) return 0n; clear(b); return a.x; }
+/** @requires a !== b
+ * @ensures true */
+export function right(a: Box,b: Box): bigint { if (a.x === undefined) return 0n; clear(b); return a.x; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['clear', 'right']);
+  expect(messages(report).join()).toContain('can be undefined');
+  const { wrong } = await load(source);
+  const box = { x: 1n };
+  expect(wrong(box, box)).toBeUndefined();
+});
+
+test('a counterexample can name an absent field and a call can preserve negative zero', async () => {
+  const source = `type Box = { x?: number | undefined };
+/** @ensures Object.is(a.x,old(a.x)) */
+export function keep(a: Box): void { a.x = a.x; }
+/** @ensures result */
+export function wrong(alias: Box): boolean { keep(alias); return alias.x !== undefined; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['keep']);
+  expect(report.diagnostics[0]?.counterexample).toMatchObject({ 'alias.x': 'undefined' });
+  const box = { x: -0 };
+  const { keep, wrong } = await load(source);
+  keep(box);
+  expect(Object.is(box.x, -0)).toBe(true);
+  expect(wrong({})).toBe(false);
+});
+
+test.each(['fill(box);', 'const alias = box; fill(alias);', 'parent.box = box;'])(
+  'an optional data field cannot be hidden in %s',
+  async (body) => {
+    const source = `type Base = { id: string };
+type Full = { id: string; count?: bigint };
+function fill(box: Full): void { box.count = 1n; }
+/** @ensures true */
+export function unsafe(box: Base, parent: {box:Full}): void { ${body} }`;
+    const report = await verify([save(source)]);
+    expect(report.verified).not.toContain('unsafe');
+    expect(messages(report).join()).toContain('Declare the field count');
+  },
+);
+
+test('different optional children cannot be installed through an alias', async () => {
+  const source = `type Base = {id: string};
+type Full = {id: string; counter?: bigint};
+/** @ensures true */
+export function alias(a:{box:Full}, b:{box:Base}, other:Base): void {
+  b.box = other;
+  a.box.counter = 1n;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('The field box');
+});
+
+test('a nullable value may be replaced while waiting', async () => {
+  const source = `type State = {text: string | null};
+/** @ensures result */
+export async function wrong(s: State): Promise<boolean> {
+  s.text = null;
+  await null;
+  return s.text === null;
+}
+/** @ensures result */
+export async function right(s: State): Promise<boolean> {
+  await null;
+  s.text = null;
+  return s.text === null;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['right']);
+  const { right, wrong } = await load(source);
+  for (const fn of [right, wrong]) {
+    const s = { text: 'before' };
+    const pending = fn(s);
+    s.text = 'other';
+    expect(await pending).toBe(fn === right);
+  }
+});
+
+test('a guard can justify a nullable field read and a wrong length fails', async () => {
+  const source = `type A = { name: string | null; count?: bigint };
+/** @ensures a.count !== undefined && a.count >= 0n
+ * @ensures a.name !== null && a.name.length === 2 */
+export function set(a: A): void {
+  a.name = 'ok';
+  a.count = 0n;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['set'], diagnostics: [] });
+  expect(messages(await verify([save(source.replace("= 'ok'", "= 'x'"))]))).toEqual(['Postcondition failed']);
+});
+
+test('a returned field assignment evaluates its original owner and right side once', async () => {
+  const source = `type Box = {score:bigint};
+type Pair = {child:Box};
+function swap(a:Pair,other: Box): bigint {
+  a.child=other;
+  other.score++;
+  return 5n;
+}
+/** @requires a.child !== other
+ * @ensures other.score === old(other.score) + 1n
+ * @ensures old(a.child).score === result && result === 5n */
+export function update(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === a.child.score */
+export function wrong(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === old(b.score) + 1n && b.score === result */
+export function bump(b: Box):bigint { return b.score += 1n; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['swap', 'update', 'bump']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const { update, wrong, bump } = await load(source);
+  const first = { score: 0n },
+    second = { score: 0n };
+  const pair = { child: first };
+  expect(update(pair, second)).toBe(5n);
+  expect(first.score).toBe(5n);
+  expect(second.score).toBe(1n);
+  expect(bump(second)).toBe(2n);
+  expect(wrong(pair, first)).not.toBe(pair.child.score);
+});
+
+test('a returned assignment must establish both field and result refinements', async () => {
+  const source = `import type { uint8 } from '@verifyscript/core';
+export function checkResult(box: {x: number}): uint8 { return box.x = 256; }
+export function checkField(box: {y: uint8}): number { return box.y = 256; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual(['Return type invariant failed: uint8', 'Type invariant failed: uint8']);
+});
+
+test('array fields use one length and one element at each index across aliases', async () => {
+  const source = `type Bag = { items: bigint[] };
+/** @requires bag.items.length < 4294967295
+ * @ensures bag.items.length === old(bag.items.length) + 1
+ * @ensures bag.items[old(bag.items.length)] === 4n */
+export function append(bag: Bag): void { bag.items.push(4n); }
+/** @requires a.items.length > 0 && b.items.length > 0
+ * @ensures a.items[0] === 1n */
+export function wrong(a: Bag,b: Bag): void { a.items[0]=1n; b.items[0]=2n; }
+/** @requires a.items.length > 0 && b.items.length > 0 && a.items !== b.items
+ * @ensures a.items[0] === 1n */
+export function right(a: Bag,b: Bag): void { a.items[0]=1n; b.items[0]=2n; }
+/** @requires bag.items.length < 4294967295
+ * @ensures xs.length === old(xs.length) */
+export function wrongSize(bag:Bag, xs: readonly bigint[]): void { append(bag); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['append', 'right']);
+  expect(messages(report)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  const { append, wrong, right, wrongSize } = await load(source);
+  const bag = { items: [0n] };
+  append(bag);
+  expect(bag.items).toEqual([0n, 4n]);
+  right(bag, { items: [0n] });
+  expect(bag.items[0]).toBe(1n);
+  wrong(bag, { items: bag.items });
+  expect(bag.items[0]).toBe(2n);
+  const xs = bag.items;
+  wrongSize(bag, xs);
+  expect(xs.length).toBe(3);
+});
+
+test('an argument can grow the array before the outer push chooses its index', async () => {
+  const source = `type Bag = { items: string[] };
+/** @requires bag.items.length < 4294967295 */
+function first(bag:Bag):string { bag.items.push('first'); return 'last'; }
+/** @requires bag.items.length <= 4294967293
+ * @ensures bag.items.length === old(bag.items.length)+2
+ * @ensures bag.items[old(bag.items.length)] === 'first'
+ * @ensures bag.items[old(bag.items.length)+1] === 'last' */
+export function both(bag:Bag):void { bag.items.push(first(bag)); }`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['first', 'both']);
+  const bag = { items: [] };
+  (await load(source)).both(bag);
+  expect(bag.items).toEqual(['first', 'last']);
+});
+
+test.each([
+  ['bag.xs.push(1n);', 'Type invariant failed: uint32'],
+  ['bag.xs[0] = 1n;', 'array index in bounds'],
+  ['bag.xs.push(bag.xs[0]!);', 'Array index out of bounds'],
+  ['bag.xs.length = 0;', 'Write one element'],
+])('checks bounds and capacity for %s', async (body, message) => {
+  const report = await verify([
+    save(`/** @ensures true */
+export function write(bag:{xs:bigint[]}):void { ${body} }`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain(message);
+});
+
+test('replacing a nested object through an alias cannot hide an array field', async () => {
+  const source = `type Base = {name: string};
+type Full = {name: string; items: bigint[]};
+/** @ensures result */
+export function hidden(a:{child:Base}, b:{child:Full}, other:Base):boolean {
+  a.child = other;
+  return b.child.items.length >= 0;
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('Declare the same fields');
+  const root = { child: { name: 'initial', items: [] } };
+  const extra = { name: 'other', items: { length: -1 } };
+  expect((await load(source)).hidden(root, root, extra)).toBe(false);
+});
+
+test('an indexed write preserves the other elements and treats minus zero as zero', async () => {
+  const source = `type Bag = { items:number[] };
+/** @requires bag.items.length >= 2
+ * @ensures Object.is(bag.items[1],old(bag.items[1]))
+ * @ensures Object.is(bag.items[0],-0) */
+export function reset(bag:Bag):void { bag.items[-0]=-0; }`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['reset']);
+  const bag = { items: [1, NaN] };
+  (await load(source)).reset(bag);
+  expect(bag.items).toEqual([-0, NaN]);
+  expect(messages(await verify([save(source.replace('[-0]=-0', '[-0]=0'))]))).toEqual(['Postcondition failed']);
+});
+
+test('a field named length cannot double as the heap length of an array', async () => {
+  const report = await verify([
+    save(`/** @ensures true */
+export function change(bag:{ length: bigint[] }):void {
+  if (bag.length.length > 0) bag.length[0] = 0n;
+}`),
+  ]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join()).toContain('field named length');
+});
+
+test('a loop in a callee changes only the parameter it writes and its aliases', async () => {
+  const source =
+    account +
+    `
+/** @requires n >= 0
+ * @ensures a.value === old(a.value) + BigInt(n) */
+export function raise(a: Account, n: int): void {
+  const start = a.value;
+  let i: int = 0;
+  /** @invariant 0 <= i && i <= n && a.value === start + BigInt(i)
+   * @decreases n - i */
+  while(i<n) { a.value++; i++; }
+}
+/** @requires n >= 0 && a !== b
+ * @ensures b.value === old(b.value) */
+export function apart(a: Account,b: Account,n:int): void { raise(a,n); }
+/** @requires n >= 0
+ * @ensures b.value === old(b.value) */
+export function alias(a: Account,b: Account,n:int): void { raise(a,n); }`;
+  const report = await verify([save(source)]);
+  expect(report.verified, messages(report).join()).toEqual(['inc', 'raise', 'apart']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const indirect = await verify([save(source.replace('a.value++; i++;', 'inc(a); i++;'))]);
+  expect(indirect.verified).not.toContain('apart');
+  expect(indirect.diagnostics[0]?.hint).toContain('in a loop invariant');
+  const calls = await load(source);
+  const a = { value: 0n },
+    b = { value: 0n };
+  calls.apart(a, b, 2);
+  expect(b.value).toBe(0n);
+  calls.alias(b, b, 2);
+  expect(b.value).toBe(2n);
+});
+test.each(['[a.value] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
+  'suggests direct field writes for %s without a prior write',
+  async (body) => {
+    const source =
+      account +
+      `/** @ensures true */
+export function change(a:Account):void { ${body} }`;
+    const report = await verify([save(source)]);
+    expect(report.verified).toEqual(['inc']);
+    expect(messages(report)).toEqual(['Write each field of the object separately, as in a.x = v']);
+  },
+);
+
+test('two unrelated object types can overlap through the same parameter value', async () => {
+  const source = `
+type Left = { balance:bigint; owner:string };
+type Right = { balance:bigint; open:boolean };
+/** @ensures b.balance === old(b.balance) */
+export function same(a:Left,b:Right): void { a.balance++; }`;
+  const report = await verify([save(source)]);
+  expect(report.diagnostics[0]?.hint, messages(report).join()).toContain('@requires !Object.is(a, b)');
+  const guarded = source.replace('/** @ensures', '/** @requires !Object.is(a, b)\n * @ensures');
+  const checked = await verify([save(guarded)]);
+  expect(checked.verified, messages(checked).join()).toEqual(['same']);
+  const shared = { balance: 1n, owner: 'A', open: true };
+  (await load(source)).same(shared, shared);
+  expect(shared.balance).toBe(2n);
+});
+
+test.each([
+  [
+    'a nested writer',
+    'function f(a: Account) { function change(b: Account) { b.value++; } change(a); }',
+    'to the top level',
+  ],
+  [
+    'a union field',
+    "function f(a: { value: bigint; item: {kind:'a',x:string} | {kind:'b',y:boolean} }) { a.value++; return a.item.kind; }",
+    'Pass the tag and the scalar fields',
+  ],
+  [
+    'an index signature',
+    'function f(a: {value: bigint; bag:{[key:string]:bigint}}) { a.value++; return a.bag["x"]; }',
+    'Declare each field by name',
+  ],
+  [
+    'a callee default',
+    'function f(a: Account) { a.value++; return get(a); }\nfunction get(a:Account, n:bigint=0n) { return a.value+n; }',
+    'Name each parameter and pass it explicitly',
+  ],
+])('gives guidance for %s', async (_, body, message) => {
+  const report = await verify([save(account + '/** @ensures true */\nexport ' + body)]);
+  expect(report.verified).not.toContain('f');
+  expect(messages(report).join()).toContain(message);
+});
+
+test.each([
+  ['a call with a parameter of the same name', 'inc(b);'],
+  ['an object in a field', 'holder.child.value++;'],
+  ['another direct parameter', 'b.value++;'],
+])('a loop can also change another object through %s', async (_, change) => {
+  const source =
+    account +
+    `
+/** @requires n > 0 && a !== b && holder.child === b
+ * @ensures b.value === old(b.value) */
+export function wrong(a: Account,b: Account,holder:{child:Account},n:int):void {
+  let i:int = 0;
+  /** @invariant 0 <= i && i <= n
+   * @decreases n - i */
+  while(i<n) { a.value++; ${change} i++; }
+}`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['inc']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const b = { value: 1n };
+  (await load(source)).wrong({ value: 0n }, b, { child: b }, 2);
+  expect(b.value).toBe(3n);
+});
+
+test('an identity test handles overlap and cannot call a replacement for Object.is', async () => {
+  const source = `type A = { x:bigint; y:boolean };
+type B = { x:bigint; z:string };
+/** @ensures b.x === old(b.x) */
+export function handle(a:A,b:B):void { if(!Object.is(a,b)) a.x++; }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['handle'], diagnostics: [] });
+  const shared = { x: 1n, y: false, z: 'a' };
+  (await load(source)).handle(shared, shared);
+  expect(shared.x).toBe(1n);
+  for (const replacement of [
+    'const Object = {is: (_a:unknown,_b:unknown):boolean=>false};',
+    'Object.is = () => false;',
+  ]) {
+    const report = await verify([save(replacement + '\n' + source)]);
+    expect(report.verified, messages(report).join()).not.toContain('handle');
+  }
 });

@@ -12,7 +12,7 @@ import {
   type Sort,
   type Stmt,
 } from './ir.js';
-import { linear } from './linear-invariants.js';
+import { fixedStep, linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -83,7 +83,7 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
   // including those hidden in nested control flow, still need induction.
   const last = body.findLast((s) => s.kind !== 'assert');
   const update = last?.kind === 'assign' && last.name === left.name ? last.expr : undefined;
-  const step =
+  const lastStep =
     update?.kind === 'binary' &&
     update.op === '+' &&
     update.left.kind === 'var' &&
@@ -93,6 +93,8 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
+  const total = fixedStep(body, left.name, sort);
+  const step = total && total > 0n ? total : lastStep;
   const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
   const ahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
   const lookahead = offset?.op === '-' ? -ahead : ahead;

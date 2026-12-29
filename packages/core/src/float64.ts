@@ -7,7 +7,7 @@ import type { Word } from './int32.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
- * A sum or a difference of two safe integers, or a sum of more that are not negative. If its size is at most 2^53, every
+ * A sum or a difference of two integers of magnitude at most 2^53, or a longer nonnegative sum. If its size is at most 2^53, every
  * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
  * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
  */
@@ -39,6 +39,8 @@ export interface FloatTerm {
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
+  /** The exact condition under which rounding this value to binary32 changes it. */
+  binary32Loss?: Bool;
   /** A product of a floating factor and a safe-integer term. */
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
@@ -90,7 +92,8 @@ export function fromWhole(whole: Omit<Whole, 'minusZero'>): FloatTerm {
 /** The `bits` of a term, also of a safe integer. */
 export function bitsOf(x: FloatTerm): number | undefined {
   if (x.bits || x.integer) return x.bits ?? 53;
-  return Number.isSafeInteger(constant(x.z)) ? 53 : undefined;
+  const value = constant(x.z);
+  return value !== undefined && Number.isInteger(value) && Math.abs(value) <= 2 ** 53 ? 53 : undefined;
 }
 
 /**
@@ -104,7 +107,7 @@ export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | und
   return bits <= 1000 ? bits : undefined;
 }
 
-/** A safe integer as a sum of one part. */
+/** An exact integer of magnitude at most 2^53 as a sum of one part. */
 export function part(z: Arith): Sum {
   const { ctx } = z;
   const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
@@ -194,6 +197,61 @@ export function constant(x: FP): number | undefined {
   if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_NEG) return;
   const value = constant(x.arg(0) as FP);
   return value === undefined ? undefined : -value;
+}
+
+function roundedProduct(x: FP) {
+  return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_FPA_MUL && x.arg(0).eqIdentity(x.ctx.FloatRM.RNE());
+}
+
+// Recognize a literal scale or a single rounded product of literals.
+export function constantFactor(x: FP): number | undefined {
+  const value = constant(x);
+  if (value !== undefined || !roundedProduct(x)) return value;
+  const a = constant(x.arg(1) as FP);
+  const b = constant(x.arg(2) as FP);
+  if (a !== undefined && b !== undefined) return a * b;
+}
+
+// Multiplying a finite nonzero value by at least two strictly increases
+// its magnitude, even for subnormals and on overflow. Both infinities and
+// both zeros compare equal to their products. NaN never compares equal.
+export function magnifies(scaled: FP, input: FP): boolean {
+  let product = scaled;
+  const large = (n: number | undefined) => n !== undefined && Number.isFinite(n) && n >= 2;
+  while (roundedProduct(product)) {
+    const a = product.arg(1) as FP;
+    const b = product.arg(2) as FP;
+    if (large(constantFactor(b))) product = a;
+    else if (large(constantFactor(a))) product = b;
+    else return false;
+    if (product.eqIdentity(input)) return true;
+  }
+  return false;
+}
+
+// Adding a finite positive value can round back to x but cannot decrease
+// x. The opposite ordering holds for a negative step. The premise excludes
+// NaN and the step excludes cancellation of opposite infinities.
+export function stepImplies(op: string, sum: FP, bound: FP): Bool | undefined {
+  if (op !== '>=' && op !== '<=') return;
+  const before = (value: FP): FP | undefined => {
+    if (!value.ctx.isApp(value)) return;
+    const method = value.decl().kind();
+    if (method !== Op.Z3_OP_FPA_ADD && method !== Op.Z3_OP_FPA_SUB) return;
+    const step = constant(value.arg(2) as FP);
+    if (step === undefined || !Number.isFinite(step)) return;
+    const amount = method === Op.Z3_OP_FPA_ADD ? step : -step;
+    if (op === '>=' ? amount >= 0 : amount <= 0) return value.arg(1) as FP;
+  };
+  // A conditional step may instead leave the accumulator unchanged.
+  const choice = arms(sum);
+  let x: FP | undefined;
+  if (choice) {
+    const [, yes, no] = choice;
+    if (before(yes)?.eqIdentity(no)) x = no;
+    else if (before(no)?.eqIdentity(yes)) x = yes;
+  } else x = before(sum);
+  if (x) return op === '>=' ? x.ge(bound) : x.le(bound);
 }
 
 // Bound constant * unit and later operations with constants. The product can
@@ -316,8 +374,21 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       return floating(ctx.If(condition, scaled, a));
     }
   }
+  // Doubling a binary32 value is exact in binary64, even for subnormals.
+  // The only finite values whose doubles do not fit binary32 have exponent
+  // 127. Infinities and NaN are unchanged by rounding.
+  function doubled(value: FP, input: FP): FloatTerm {
+    return {
+      ...floating(value),
+      binary32Loss: input
+        .abs()
+        .ge(2 ** 127)
+        .and(input.isInf().not()),
+    };
+  }
   switch (op) {
     case '+':
+      if (left.binary32 && a.eqIdentity(b)) return doubled(a.add(rounding, b), a);
       // Two nonnegative values cannot produce opposite infinities. This
       // preserves an exact NaN test even if a sum of squares overflows.
       if (left.nonnegativeOrNaN && right.nonnegativeOrNaN)
@@ -346,7 +417,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
           .or(b.isNaN())
           .or(a.isInf().and(a.eq(b))),
       };
-    case '*':
+    case '*': {
       if (a.eqIdentity(b))
         return {
           ...floating(a.mul(rounding, b)),
@@ -356,7 +427,11 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       // Binary64 multiplication is commutative even for signed zero and
       // infinities. SMT has one NaN. Canonicalize operands, never regroup.
-      return floating(a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a));
+      const product = a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a);
+      if (left.binary32 && constant(b) === 2) return doubled(product, a);
+      if (right.binary32 && constant(a) === 2) return doubled(product, b);
+      return floating(product);
+    }
     case '/':
       // Classifying a quotient does not require solving a 53-bit division.
       // Keep the actual rounded quotient for every value-dependent query.
@@ -405,10 +480,11 @@ export function classify(method: string, term: FloatTerm): Bool {
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
   if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
     return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
-  if (term.sum) {
-    // The rounded sum is a whole number, and a safe one exactly where the sum is.
+  if (term.sum && method === 'isSafeInteger') {
+    // A rounded sum is safe exactly where the mathematical sum is.
+    // For finiteness, use the bit bound below. A long sequence of
+    // nonnegative additions can eventually overflow to infinity.
     const { z } = term.sum;
-    if (method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
     return z.ge(Number.MIN_SAFE_INTEGER).and(z.le(Number.MAX_SAFE_INTEGER));
   }
   if (term.scaled) {
@@ -488,7 +564,10 @@ export function displayFloat(ctx: Context, model: Model, x: FP): string {
 // The JS binding has no high-level constructor for these SMT conversions.
 // Parse only fixed templates once per context and substitute typed ASTs.
 // A signed 54-bit vector represents the entire safe integer interval.
-const templates = new WeakMap<Context, Record<'promote' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>>();
+const templates = new WeakMap<
+  Context,
+  Record<'promote' | 'widen' | 'fround' | 'round' | 'ceil' | 'floor' | 'trunc', FP>
+>();
 function conversions(ctx: Context) {
   let result = templates.get(ctx);
   if (!result) {
@@ -505,6 +584,7 @@ function conversions(ctx: Context) {
       ceil: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTP value)'),
       trunc: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RTZ value)'),
       round: parse('(_ FloatingPoint 11 53)', '(fp.roundToIntegral RNA value)'),
+      widen: parse('(_ FloatingPoint 8 24)', '((_ to_fp 11 53) RNE value)'),
       fround: parse('(_ FloatingPoint 11 53)', '((_ to_fp 11 53) RNE ((_ to_fp 8 24) RNE value))'),
     };
     templates.set(ctx, result);
@@ -533,6 +613,14 @@ export function timeClip(x: FP): FP {
   const whole = math(ctx, 'trunc', [x])!;
   const zero = ctx.Float.val(0, ctx.Float.sort64());
   return ctx.If(x.abs().le(maxTime), ctx.If(whole.isZero(), zero, whole), ctx.Float.NaN(ctx.Float.sort64()));
+}
+
+/** Every value of a float32 heap cell is a binary32 input widened exactly
+ * to binary64. This avoids solving a symbolic round-trip constraint. */
+export function singleInput(ctx: Context, name: string): FloatTerm {
+  const sort = ctx.Float.sort32();
+  const z = ctx.substitute(conversions(ctx).widen, [ctx.Float.const('value', sort), ctx.Float.const(name, sort)]) as FP;
+  return { ...floating(z), binary32: true };
 }
 
 export function fround(x: FP): FP {

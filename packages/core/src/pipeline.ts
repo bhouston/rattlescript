@@ -33,7 +33,7 @@ import { emit, emitSources } from './emit.js';
 import { methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import type { ProofGoal } from './answer.js';
-import { mayThrow, solve } from './engine.js';
+import { dependencies, mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './zod-schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
@@ -490,6 +490,8 @@ function stoppedFunctions(
   });
 }
 
+type TrustedHelper = (file: string, name: string) => CheckedSignature | undefined;
+
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
   files: string[],
@@ -503,6 +505,7 @@ async function checkGroup(
   library: LibraryImports,
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
+  trustedHelper?: TrustedHelper,
 ): Promise<GroupResult> {
   const { program, checker, libs, usage, rejectedSources, parsedSource } = loaded;
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
@@ -604,9 +607,43 @@ async function checkGroup(
       ...(fn.relies && { relies: fn.relies.map((name) => named.get(name) ?? name) }),
       ...(fn.overrides && { overrides: named.get(fn.overrides)! }),
     });
-    for (const { declaration, key, functions: found, returnsVoid, policy, wider } of methods) {
+    for (const { declaration, key, functions: found, returnsVoid, policy, wider, trustedHelpers } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
+      // Only an approved, unambiguous declaration in the same file may discharge this call.
+      // Reuse its contract and name so proof dependencies and may-throw analysis follow the call.
+      const missing = trustedHelpers?.find(({ name, params, sort }) => {
+        const file = resolve(declaration.getSourceFile().fileName);
+        const signature = trustedHelper ? trustedHelper(file, name) : signatures.get(name);
+        const target = signature?.fn;
+        if (
+          !signature ||
+          !ownTrusted(signature) ||
+          !target?.trusted ||
+          unsupported.has(name) ||
+          (!trustedHelper && resolve(target.loc.file) !== file) ||
+          target.sort !== sort ||
+          target.params.length !== params.length ||
+          target.params.some((p, i) => p.sort !== params[i]) ||
+          dependencies(target).size ||
+          target.passes?.length ||
+          target.functions ||
+          signature.objects.size
+        )
+          return true;
+        if (signatures.has(name)) return signatures.get(name)?.fn !== target;
+        signatures.set(name, signature);
+        expanded.push(target);
+        return false;
+      });
+      if (missing) {
+        unsupported.add(fn.name);
+        diagnostics.push({
+          ...missing.loc,
+          message: 'Cannot link the trusted function ' + missing.name + ' to an approved scalar contract in this file',
+        });
+        continue;
+      }
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
@@ -672,7 +709,9 @@ async function checkGroup(
     functions,
     signatures,
     verified,
-    trusted: functions.filter(({ name }) => ownTrusted(signatures.get(name))).map(({ name }) => name),
+    trusted: functions
+      .filter(({ name }) => !unsupported.has(name) && ownTrusted(signatures.get(name)))
+      .map(({ name }) => name),
     throws: mayThrow(functions),
     patchedClasses,
     replacedMembers,
@@ -703,7 +742,10 @@ function describeProofs(
       callees: item.callees.map((name) => displayName(name, config)),
       trusted: item.trusted.map((declaration) => {
         // Only the source of a function with `@trusted` is rewritten.
-        const at = parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration;
+        const at =
+          config.classesOnly && !declaration.package
+            ? declaration
+            : (parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration);
         return { ...declaration, file: at.file, line: at.line, column: at.column };
       }),
     };
@@ -800,11 +842,19 @@ async function checkProgram(
   collectors: Collectors,
   {
     classes,
+    trustedHelper,
     proposal,
     kinds,
     firstCase = 0,
     countSkipped = false,
-  }: { countSkipped?: boolean; classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
+  }: {
+    countSkipped?: boolean;
+    classes?: ClassInputs;
+    trustedHelper?: TrustedHelper;
+    proposal?: string;
+    kinds?: boolean;
+    firstCase?: number;
+  },
 ): Promise<Checked> {
   const { pass, tests, clauses } = collectors;
   if (clauses) {
@@ -897,6 +947,7 @@ async function checkProgram(
       library,
       config,
       collectors,
+      trustedHelper,
     );
     if (collectors.loops)
       for (const fn of group.functions) {
@@ -1148,10 +1199,21 @@ async function checkClasses(
   config: Settings,
   collectors: Collectors,
   firstCase: number,
+  previous: NonNullable<Checked['checked']>,
   kinds = false,
 ): Promise<Checked> {
   const offset = collectors.clauses?.goals.length ?? 0;
   const result = await checkProgram(classes.roots, config, collectors, {
+    trustedHelper(file, name) {
+      const path = resolve(classes.generated.get(file)?.source.fileName ?? file);
+      const group = previous.groups.find((g) => g.files.includes(path));
+      if (!group?.trusted.includes(name)) return;
+      const signature = group.signatures.get(name);
+      if (!signature?.trusted || resolve(signature.fn.loc.file) !== path) return;
+      const trusted = signature.trusted;
+      const pos = previous.loaded.parsedSource(path)?.original({ ...trusted, message: '' }) ?? trusted;
+      return { ...signature, trusted: { ...trusted, line: pos.line, column: pos.column } };
+    },
     classes,
     firstCase,
     kinds: kinds || !!collectors.clauses,
@@ -1242,7 +1304,7 @@ function emitOutputs(
     if (taken)
       diagnostics.push(parsed.original({ ...location(taken), message: 'Checked exports cannot shadow ' + taken.text }));
     const functions = functionsOf(resolve(source.fileName));
-    const result = guardExports(output.javascript, functions, parsed, postconditions);
+    const result = guardExports(output.javascript, functions, parsed, postconditions, { source, checker });
     output.javascript = result.javascript;
     output.arrayScans = result.scans;
     if (result.trustedTests.length) output.trustedTests = result.trustedTests;
@@ -1428,6 +1490,7 @@ export async function analyze(
       checkSettings(config, true),
       collectors,
       found.cases.length,
+      checked,
       kinds,
     );
     assumptions?.push(...methods.assumptions);
