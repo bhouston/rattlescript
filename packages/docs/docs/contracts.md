@@ -312,7 +312,7 @@ export function order(total: number): Order {
 }
 ```
 
-- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together.
+- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together or declare an unannotated top-level `const decode = Schema.decodeUnknownSync(Order)` and call `decode(input)` in the same file.
 - **A parameter of type `typeof Order.Type`** or `Schema.Schema.Type<typeof Order>` has the rules as preconditions, and a result has them as postconditions.
 
 The module can also come from `effect/Schema`, as in `import * as Schema from 'effect/Schema'`. The facts are compared with every version of Effect from 3.10 to 3.22. A schema of another version, such as Effect 4, is an error, which names the version. So is one of the package `@effect/schema`.
@@ -341,7 +341,7 @@ Everything else is an error where a function uses that field, and the message na
 
 - **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
 - **Other annotations.** With `decodingFallback`, `Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) })` accepts 0 and gives -5.
-- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, and one in a constant, as in `const decode = Schema.decodeUnknownSync(Order)`.
+- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, a mutable decoder binding or an imported decoder.
 - **`Schema.Literal(0)`,** because Effect accepts `-0` for it.
 
 The [limits of Zod schemas](#what-is-rejected) for arrays, objects that can be missing, results and safe-integer mode hold here too, and so does [what is trusted](#what-is-trusted). `--approved-contracts` names the package `effect`.

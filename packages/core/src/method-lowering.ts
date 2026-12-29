@@ -1533,6 +1533,9 @@ function lowerWith(
       return [{ kind: 'return', expr: assigned(value, { ...result, sort: fn.sort as Sort }, target), loc }];
     }
 
+    // Expanded method preconditions see the state at the call, after any
+    // writes by the caller. An override summary still uses its own old state.
+    const entryMode = (mode: Mode): Mode => ({ ...mode, post: true, entry: !fn.expanded || !!fn.relies });
     /** The operand of `old(...)` or of a snapshot. */
     function entryValue(node: ts.CallExpression, mode: Mode) {
       const { expression: callee } = node;
@@ -1681,7 +1684,7 @@ function lowerWith(
         if (ts.isParenthesizedExpression(side)) return entryOf(side.expression, at);
         if (!ts.isCallExpression(side)) return;
         const inner = entryValue(side, at);
-        if (inner) return entryOf(inner, { ...at, post: true, entry: true });
+        if (inner) return entryOf(inner, entryMode(at));
         const { expression: callee } = side;
         if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return;
         const map = mapOf(lowering, callee.expression, scope, at);
@@ -1960,7 +1963,7 @@ function lowerWith(
       const domain = name && objects.get(name)?.missing;
       if (domain) return { kind: { kind: 'var', name, loc: location(node) }, domain };
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
-      if (entry) return nullish(lowering, entry, scope, { ...mode, post: true, entry: true });
+      if (entry) return nullish(lowering, entry, scope, entryMode(mode));
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
       const object = lowering.expression(node.expression, scope, mode);
       if (!access && object.object?.type && methods.accessor(object.object.type, node.name.text, true))
@@ -2391,7 +2394,7 @@ function lowerWith(
         (sequenceFact(lowering, node, scope, mode, slot(node)) ?? viewFact(lowering, node, scope, mode, slot(node)));
       if (fact) return fact;
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
-      if (entry) return lowering.expression(entry, scope, { ...mode, post: true, entry: true });
+      if (entry) return lowering.expression(entry, scope, entryMode(mode));
       if (ts.isCallExpression(node) && builtInText(node, checker)) return;
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         return (!lowering.proofContext(mode) && ts.isCallExpression(node) && isHelper(node)) ||

@@ -413,8 +413,8 @@ test.each<[string, Record<string, string>]>([
   ],
   ['old in the body', js('@returns {number}\n@ensures result === 1', 'f()', 'this.n = 2; return old(this.n);')],
   [
-    'a snapshot in a precondition',
-    js('@snapshot s = this.n\n@requires s === 1\n@ensures result === 1', 'f()', 'return this.n;'),
+    'a forward snapshot in a precondition',
+    js('@requires s === 1\n@snapshot s = this.n\n@ensures result === 1', 'f()', 'return this.n;'),
   ],
   ['a snapshot in the body', js('@snapshot s = this.n\n@ensures result === s', 'f()', 'this.n = 5; return s;')],
   [
@@ -525,4 +525,52 @@ test('the error checks of a contract are known in a method, unless the file has 
     'c.ts': own + 'function withinAbsolute(a: number, b: number, c: number) { return true; }',
   });
   expect(shadowed.verified).toEqual([]);
+});
+
+test('preconditions use earlier scalar snapshots both at entry and at calls', async () => {
+  const source = (v: string) =>
+    js(
+      '@returns {number}\n@snapshot s = this.n\n@snapshot t = s + 1\n@requires t === 2\n@ensures result === 2',
+      'f()',
+      'return this.n + 1;',
+      '',
+      `
+ /** @returns {number}
+  * @ensures result === 2 */
+ g() { this.n = ${v}; return this.f(); }`,
+    );
+  const options = { isolated: true };
+  const ok = await check(source('1'), options);
+  expect(ok.messages).toEqual([]);
+  expect(ok.verified.toSorted()).toEqual(['C.f', 'C.g']);
+  const wrong = await check(source('2'), options);
+  expect(wrong.messages.join(' ')).toMatch(/Precondition failed/);
+});
+
+test('a later requirement cannot justify the division in an entry snapshot', async () => {
+  const files = (before: boolean) =>
+    js(
+      '@param {bigint} n\n@param {bigint} d\n@returns {bigint}\n' +
+        (before ? '@requires d !== 0n\n@snapshot q = n / d' : '@snapshot q = n / d\n@requires d !== 0n') +
+        '\n@requires q > 0n\n@ensures result > 0n',
+      'f(n,d)',
+      'return n / d;',
+    );
+  expect((await check(files(true), { isolated: true })).messages).toEqual([]);
+  expect((await check(files(false), { isolated: true })).messages.join(' ')).toContain('Division by zero');
+});
+
+test('a caller cannot use the entry state it has overwritten to discharge a snapshot', async () => {
+  const source = js(
+    '@returns {number}\n@snapshot s = this.n\n@requires s === 1\n@ensures result === 1',
+    'f()',
+    'return this.n;',
+    '',
+    `
+ /** @returns {number}
+  * @requires this.n === 1
+  * @ensures result === 1 */
+ g() { this.n = 2; return this.f(); }`,
+  );
+  expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
 });

@@ -1616,6 +1616,37 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     return;
   }
   let inPrologue = true;
+  // Resolve by declaration, so a callback parameter or a field with the same
+  // spelling never gains the meaning of an entry binding. Only snapshots
+  // used by preconditions have to be evaluated by an expanded call.
+  const needed = new Set<ts.VariableDeclaration>();
+  const collect = (expr: ts.Node): void => {
+    const decl = ts.isIdentifier(expr) && checker.getSymbolAtLocation(expr)?.valueDeclaration;
+    if (
+      decl &&
+      ts.isVariableDeclaration(decl) &&
+      decl.initializer &&
+      ts.isCallExpression(decl.initializer) &&
+      marker(checker, decl.initializer) === 'snapshot' &&
+      !needed.has(decl)
+    ) {
+      needed.add(decl);
+      collect(decl.initializer);
+    }
+    ts.forEachChild(expr, collect);
+  };
+  if (methods)
+    for (const s of implementation.statements) {
+      if (
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) === 'requires'
+      )
+        collect(s.expression);
+    }
+  const entries: { name: string; value: Expr }[] = [];
+  const entryClause = (expr: Expr) =>
+    entries.reduceRight<Expr>((body, binding) => ({ kind: 'binding', ...binding, loc: binding.value.loc, body }), expr);
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
   for (const node of implementation.statements) {
@@ -1624,10 +1655,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
         if (methods.instead && fn.expanded)
           fail(node, 'A snapshot is unsupported in the contract of a method that a subclass overrides. Use old(...)');
-        // Only postconditions use snapshots, and a call runs the body without them.
-        if (fn.expanded) continue;
+        const entry = needed.has(node.declarationList.declarations[0]!);
+        if (fn.expanded && !entry) continue;
         for (const stmt of variables(lowering, node.declarationList, params, true)) {
-          fn.body.push(stmt);
+          if (entry) {
+            if (stmt.kind !== 'const' || params.get(stmt.name) === 'object')
+              fail(node, 'Only a scalar snapshot can be used in a precondition');
+            entries.push({ name: stmt.name, value: stmt.expr });
+            // Check definedness here, before assuming any later requirement.
+            clauses.push([fn.requires.length, initializer]);
+            fn.requires.push(entryClause({ kind: 'literal', value: true, loc: stmt.loc }));
+          }
+          if (!fn.expanded) fn.body.push(stmt);
           if (stmt.kind === 'const') locals.set('#' + stmt.name, 'boolean');
         }
         continue;
@@ -1653,7 +1692,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           fn.requires.splice(
             fn.requires.length - floating.length,
             0,
-            lowering.expected(arg, params, contract, 'boolean'),
+            entryClause(lowering.expected(arg, params, contract, 'boolean')),
           );
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
