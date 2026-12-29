@@ -203,7 +203,7 @@ export function withNumericTypes(
       .map((name) =>
         values.has(name)
           ? '\n/** @typedef {number} ' + name + ' */'
-          : '\n/** @import { ' + name + " } from '@rattlescript/core' */",
+          : '\n/** @import { ' + name + " } from '@verifyscript/core' */",
       )
       .join('');
   const result = ts.createSourceFile(source.fileName, text, options, true, ts.ScriptKind.JS);
@@ -440,7 +440,7 @@ export function jsdocNumericName(type: ts.TypeNode | undefined): string | undefi
     ts.isImportTypeNode(type) &&
     ts.isLiteralTypeNode(type.argument) &&
     ts.isStringLiteral(type.argument.literal) &&
-    type.argument.literal.text === '@rattlescript/core' &&
+    type.argument.literal.text === '@verifyscript/core' &&
     type.qualifier &&
     ts.isIdentifier(type.qualifier) &&
     !type.typeArguments &&
@@ -463,6 +463,6 @@ export function numericAnnotationName(type: ts.TypeNode | undefined, checker: ts
     return packType(type);
   if (!ts.isImportSpecifier(binding)) return;
   const module = binding.parent.parent.parent.moduleSpecifier;
-  if (ts.isStringLiteral(module) && module.text === '@rattlescript/core')
+  if (ts.isStringLiteral(module) && module.text === '@verifyscript/core')
     return knownNumericType((binding.propertyName ?? binding.name).text);
 }

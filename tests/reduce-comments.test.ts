@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
 // `@invariant` directly before the callback of a reduce means what `invariant(...)` at the start of its body means.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-reduce-comments-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-reduce-comments-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, ext = 'ts', options: Options = {}) {
@@ -16,7 +16,7 @@ async function check(text: string, ext = 'ts', options: Options = {}) {
 }
 const messages = async (text: string, ext = 'ts', options: Options = {}) =>
   (await check(text, ext, options)).diagnostics.map((d) => d.message);
-const helper = "import { invariant } from '@rattlescript/core';\n";
+const helper = "import { invariant } from '@verifyscript/core';\n";
 
 // The first argument of reduce starts on line 7 in both languages.
 const total = (ext: string, callback: string, ensures = 'result >= 0n', rest = ', 0n') =>

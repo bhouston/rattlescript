@@ -5,7 +5,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { printReport } from '../packages/cli/src/cli-shared.js';
 import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-trusted-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-trusted-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
@@ -227,7 +227,7 @@ export function f(o: { a: number }): number { return o.a; }
     '3 Cannot trust f: it can change the field o.a. Only readonly fields are supported',
   ]);
   // A type such as uint8 is proved at the call, because TypeScript accepts any number for it.
-  const small = `import type { uint8 } from '@rattlescript/core';
+  const small = `import type { uint8 } from '@verifyscript/core';
 /** @trusted
  * @ensures result >= 0 && result <= 255 */
 export function f(o: { readonly a: uint8 }): number { return o.a; }
@@ -597,7 +597,7 @@ test('the declared types follow the rules for the function of a package', async 
     const code = `/** @trusted\n * @ensures true */\nexport function f${head} { return null as never; }\n`;
     expect(await check(code)).toEqual({ verified: [], problems: ['3 Cannot trust f: ' + problem] });
   }
-  const clause = `import { requires } from '@rattlescript/core';
+  const clause = `import { requires } from '@verifyscript/core';
 /** @trusted
  * @ensures result > 0 */
 export function f(x: number): number { requires(x > 0); return 1; }
@@ -821,7 +821,7 @@ let n = 0;
     ['function g(x: string): number { return x.length; }', 'run(x, g)', refused],
     ['async function g(x: number): Promise<number> { return x; }', 'run(x, g)', refused],
     [
-      "import { requires } from '@rattlescript/core'; function g(x: number): number { requires(x > 1); return 1; }",
+      "import { requires } from '@verifyscript/core'; function g(x: number): number { requires(x > 1); return 1; }",
       'run(x, g)',
       refused,
     ],
@@ -831,12 +831,12 @@ let n = 0;
       /./,
     ],
     [
-      "import { requires as __rattlescript_js_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_js_requires(x > 1); return 1; }",
+      "import { requires as __verifyscript_js_requires } from '@verifyscript/core'; function g(x: number): number { __verifyscript_js_requires(x > 1); return 1; }",
       'run(x, g)',
       /./,
     ],
     [
-      "import { requires as __rattlescript_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_requires(x > 1); return 1; }",
+      "import { requires as __verifyscript_requires } from '@verifyscript/core'; function g(x: number): number { __verifyscript_requires(x > 1); return 1; }",
       'run(x, g)',
       refused,
     ],
@@ -991,7 +991,7 @@ export function f(v: unknown): number { return run(() => v); }
 });
 
 test('a function literal has no code that needs a proof', async () => {
-  const code = `import type { int, uint8 } from '@rattlescript/core';
+  const code = `import type { int, uint8 } from '@verifyscript/core';
 /** @trusted
  * @ensures typeof result === 'number' */
 export function run(cb: any, x?: any): number { cb('a'); return 1; }
@@ -1096,8 +1096,8 @@ test('the names of inserted calls are reserved in a file without a contract', as
   const g = `export function g(v: number): number {
   if (typeof v === 'number') return v;
   v satisfies never;
-  const __rattlescript_js_v: any = v;
-  __rattlescript_js_v();
+  const __verifyscript_js_v: any = v;
+  __verifyscript_js_v();
   return 0;
 }
 `;

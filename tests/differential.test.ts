@@ -70,7 +70,7 @@ function evaluate(fn: Fn, ...args: (number | number[])[]) {
 }
 
 async function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-differential-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-differential-'));
   const lower = vi.spyOn(frontend, 'lower');
   try {
     const file = join(dir, 'numeric.rts');

@@ -9,7 +9,7 @@ import { methodContracts } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-private-members-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-private-members-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(source: string, ext = 'ts') {

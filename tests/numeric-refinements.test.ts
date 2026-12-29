@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattle-jsdoc-domains-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jsdoc-domains-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(text: string, ext = 'js') {
   const file = join(dir, 'domains.' + ext);
@@ -72,7 +72,7 @@ test('normalized floats admit endpoints and exclude nonfinite values', async () 
     function tooLarge() { return unit(1.0001); }
     /** @returns {float64} */
     function nan() { return unit(NaN); }
-    /** @returns {import('@rattlescript/core').FiniteNumber} */
+    /** @returns {import('@verifyscript/core').FiniteNumber} */
     function infinity() { return Infinity; }
   `);
   expect(report.verified).toEqual(['unit', 'zero', 'one']);
@@ -101,7 +101,7 @@ test('checks refined readonly elements, including at calls from wider arrays', a
 test('honors renamed numeric imports in TypeScript', async () => {
   const report = await check(
     `
-    import type { uint8 as Byte } from '@rattlescript/core';
+    import type { uint8 as Byte } from '@verifyscript/core';
     function overflow(x: Byte): Byte {return x + 1;}
   `,
     'ts',
@@ -113,7 +113,7 @@ test('honors renamed numeric imports in TypeScript', async () => {
 test('reports unenforced local array and record ranges without storage checks', async () => {
   const report = await check(
     `
-import type { int, uint8 } from '@rattlescript/core';
+import type { int, uint8 } from '@verifyscript/core';
 type Color = { readonly v: uint8 };
 export function alias(x: readonly int[]): boolean { const y: readonly uint8[] = x; return y.length > 0; }
 export function literal(): boolean { const y: readonly uint8[] = [300]; return y.length > 0; }

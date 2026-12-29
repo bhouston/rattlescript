@@ -21,7 +21,7 @@ vi.mock('../packages/core/src/frontend.js', async (original) => {
 });
 beforeEach(() => void (lowered.functions = []));
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-docs-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-docs-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 
@@ -144,7 +144,7 @@ async function native(source: string, options: CompileOptions = {}) {
 const load = (javascript: string) =>
   import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
 
-// What `rts check` cannot prove about the emitted JavaScript, and why.
+// What `verifyscript check` cannot prove about the emitted JavaScript, and why.
 const unproved: Record<string, RegExp | string[]> = {
   // Loop and reduce invariants are proof steps and do not appear in the output.
   arrays: /^Inductive|^Reduce|invariant|Conversion/i,
@@ -332,7 +332,7 @@ export function pick(s: Sample, p: Pair, small: Small, n: number): int
     const own = join(dir, 'own.ts');
     writeFileSync(
       own,
-      `import type { Sample } from 'built/${name}.js';\nimport type { int } from '@rattlescript/core';
+      `import type { Sample } from 'built/${name}.js';\nimport type { int } from '@verifyscript/core';
 export function f(s: Sample): int { return s.count; }`,
     );
     expect((await verify([own])).verified).toEqual(['f']);

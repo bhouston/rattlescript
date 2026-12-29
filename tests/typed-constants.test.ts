@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-typed-constants-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-typed-constants-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, ext = 'ts', library?: string) {
@@ -140,7 +140,7 @@ export function g(): bigint { return one(); }`;
   }
 });
 
-const names = "import type { int, uint8 } from '@rattlescript/core';\n";
+const names = "import type { int, uint8 } from '@verifyscript/core';\n";
 test('numeric types keep their meaning', async () => {
   const code = (type: string, arrow: string) => `${names}type T<A> = (x: A) => A;\nexport const f: ${type} = ${arrow};`;
   for (const type of ['(x: uint8) => uint8', '(this: void, x: uint8) => uint8', 'T<uint8>']) {
@@ -205,7 +205,7 @@ test.each([
   ]);
 });
 
-const numeric = "import type { uint8 } from '@rattlescript/core';\n";
+const numeric = "import type { uint8 } from '@verifyscript/core';\n";
 const makers = `${numeric}type F<T> = (x: number) => T;\ninterface B<T> { (x: number): T }\n`;
 test.each([
   ['an alias', 'type G = F<uint8>;'],

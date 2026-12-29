@@ -1,7 +1,7 @@
 // Property suggestions keyed to Three.js class and method names. Core only
 // ships name-independent rules. Pass these to suggestProperties for Three.js.
 import ts from 'typescript';
-import { writeSpanSuggester, type PropertyProposal, type PropertySuggester } from '@rattlescript/core';
+import { writeSpanSuggester, type PropertyProposal, type PropertySuggester } from '@verifyscript/core';
 
 /** Three.js math rules, followed by the core write-span rule for other indexed writes. */
 export const threeSuggester: PropertySuggester = (input) => {

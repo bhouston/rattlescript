@@ -64,7 +64,7 @@ export interface Parsed {
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
 const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u;
-const prefix = '__rattlescript_';
+const prefix = '__verifyscript_';
 
 /**
  * Clauses are moved into the body, where a local could hide the name that a clause means. The body then needs a
@@ -323,7 +323,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   text +=
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
-    " } from '@rattlescript/core';\n";
+    " } from '@verifyscript/core';\n";
   const reparse = () => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
   let generated = reparse();
   // A module's own `old` wins, as in `annotate`.
@@ -337,7 +337,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     const specifier = node.moduleSpecifier;
     const path = ts.isStringLiteral(specifier) ? specifier.text : '';
     // A package has contracts in its declarations. See library-imports.ts.
-    if (/^[^./]/.test(path) && path !== '@rattlescript/core') continue;
+    if (/^[^./]/.test(path) && path !== '@verifyscript/core') continue;
     if (!/^\.\.?\/.+\.rts$/.test(path)) {
       const at = specifier.getStart(generated);
       return error(origin(at)?.start ?? at, 'Expected an import from a package or a relative .rts file');

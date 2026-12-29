@@ -1,4 +1,4 @@
-import { assert, ensures } from '@rattlescript/core';
+import { assert, ensures } from '@verifyscript/core';
 
 // Split a signed duration into whole seconds and leftover milliseconds.
 // JavaScript bigint division truncates toward zero, so -1500n gives -1n.

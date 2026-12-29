@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-generic-record-calls-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-generic-record-calls-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string) {
@@ -16,7 +16,7 @@ async function check(code: string) {
   return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
 }
 
-const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 /** Generic functions, each of which is proved for every type. */
 const library = `${int}
 interface P { readonly x: number; readonly y: number }

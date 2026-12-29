@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-lookups-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-lookups-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, { extension = 'ts', ...options }: { extension?: string; isolated?: boolean } = {}) {

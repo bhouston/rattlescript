@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inferred-loops-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-inferred-loops-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(source: string, name = 'scan.rts') {
@@ -36,7 +36,7 @@ test('checks the arrayMin traversal from Three.js utils with integer elements an
   const report = await verify([
     fixture(
       `
-    import { requires } from '@rattlescript/core';
+    import { requires } from '@verifyscript/core';
     export function arrayMin(array: readonly number[]): number {
       requires(array.length > 0);
       let min = array[0];
@@ -232,14 +232,14 @@ test('a loop inside another keeps the start of each', async () => {
       }
       return -1;
     }`;
-  const head = "import { ensures, requires, type int } from '@rattlescript/core';";
+  const head = "import { ensures, requires, type int } from '@verifyscript/core';";
   expect((await verify([fixture(head + source.replace('LAST', 'j'), 'nested.ts')])).diagnostics).toEqual([]);
   const report = await verify([fixture(head + source.replace('LAST', 'j - i'), 'nested.ts')]);
   expect(report.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
 });
 
 test('a counter that a body moves back keeps its lower bound, and its start is no bound', async () => {
-  const source = `import { decreases, ensures, requires, type int } from '@rattlescript/core';
+  const source = `import { decreases, ensures, requires, type int } from '@verifyscript/core';
     export function f(a: int, n: int): int {
       requires(0 <= a && a <= n && n < 1000);
       ensures((r: int) => 0 <= r);
@@ -334,7 +334,7 @@ test.each([
 ])('the bounds come from any operand of %s', async (guard, body, ensures) => {
   const source = (loop: string, post: string) =>
     fixture(
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
 /** @ensures ${post} */
 export function f(xs: readonly number[], flag: boolean, k: int, n: int): number {
   let i = 0;
@@ -365,7 +365,7 @@ test('the index of a forall can have the name of the array that a loop fills', a
     (
       await verify([
         fixture(
-          `import { forall } from '@rattlescript/core';
+          `import { forall } from '@verifyscript/core';
 /** @ensures ${claim} */
 export function positives(xs: readonly number[]): readonly number[] {
   const r: number[] = [];

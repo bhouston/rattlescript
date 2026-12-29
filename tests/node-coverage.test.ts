@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(os.tmpdir(), 'rattlescript-node-'));
+const dir = mkdtempSync(join(os.tmpdir(), 'verifyscript-node-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(code: string) {

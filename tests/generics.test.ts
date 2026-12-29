@@ -9,8 +9,8 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, extension = '.ts') {
   const file = join(dir, `case${count++}${extension}`);
-  const imports = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
-  const types = "import type { float32, int, uint8 } from '@rattlescript/core';\n";
+  const imports = "import { decreases, ensures, forall, invariant, requires } from '@verifyscript/core';\n";
+  const types = "import type { float32, int, uint8 } from '@verifyscript/core';\n";
   writeFileSync(file, extension === '.ts' ? imports + types + text : text);
   return file;
 }

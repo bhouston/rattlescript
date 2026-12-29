@@ -26,7 +26,7 @@ interface Box { order: Order }
 `;
 
 test('functions that read an array in a field verify and give these results in Node', async () => {
-  const source = `import type { uint8 } from '@rattlescript/core';
+  const source = `import type { uint8 } from '@verifyscript/core';
 ${types}
 /**
  * @requires order.items.length > 0
@@ -109,7 +109,7 @@ export function tags(order: Order): readonly string[] { return order.tags; }
 const order = '{ id: 1, items: [{ price: 2 }, { price: 5 }], tags: ["a"] }';
 test('wrong contracts have a counterexample and break in Node', async () => {
   await runCases(
-    `import { ensures, requires, type int, type uint8 } from '@rattlescript/core';
+    `import { ensures, requires, type int, type uint8 } from '@verifyscript/core';
 ${types.replaceAll('\n', ' ')} interface Two { items: Item[]; others: Item[] }
 function len(order: Order): number { ensures((r: number) => r === order.items.length); return order.items.length; }
 function top(o: { xs: readonly uint8[] }): number { requires(o.xs.length > 0); ensures((r: number) => r <= 255); return o.xs[0]!; }
@@ -358,7 +358,7 @@ test('an array whose elements have the type of a type argument', async () => {
     ensures: 'Object.is(r, page.rows[0]!.price)',
     body: 'return page.rows[0]!.price;',
   });
-  await runCases(`import { ensures, requires, type uint8 } from '@rattlescript/core';\n${pages}`, [
+  await runCases(`import { ensures, requires, type uint8 } from '@verifyscript/core';\n${pages}`, [
     first('rightFirst', 'Page<Item>'),
     first('rightSub', 'Sub'),
     first('rightDefault', 'Def'),
@@ -450,7 +450,7 @@ test.each([
   ['(page: Page<any>)', 'return bit(page);', 'The type of the argument needs an array rows of a supported type'],
   ['(page: Page<number>)', 'return bit({ rows: [], total: 1 });', 'Expected the name of a float64[] array'],
 ])('with a type argument in %s, %s is rejected', async (params, body, message) => {
-  const found = await messages(`import { ensures, requires, type uint8 } from '@rattlescript/core';
+  const found = await messages(`import { ensures, requires, type uint8 } from '@verifyscript/core';
 ${pages}
 export function f${params}: number { ensures((r: number) => r >= 0); ${body} }`);
   expect(found).toContain(message);
@@ -494,7 +494,7 @@ test('an array in a field that can be null or undefined', async () => {
     breaks,
   });
   const length = 'r === (bag.items?.length ?? 0)';
-  await runCases(`import { ensures } from '@rattlescript/core';\n${missing}`, [
+  await runCases(`import { ensures } from '@verifyscript/core';\n${missing}`, [
     right('rightTest', 'bag: Bag', 'if (!bag.items) return 0; return bag.items.length;', length),
     right('rightChain', 'bag: Bag', 'return bag.items?.length ?? 0;', length),
     right('rightChoice', 'bag: Bag', 'return (bag.items ?? []).length;', length),
@@ -570,7 +570,7 @@ test.each([
   ['bag: { tags: null; price: number }', 'return size(bag);', 'does not declare items as a plain field'],
   ['bag: Bag', 'if (!bag.items) bag.items = []; return bag.items.length;', 'An array in a field can be read only in a'],
 ])('an array that can be missing: with (%s), %s is rejected', async (params, body, message) => {
-  const found = await messages(`import { ensures } from '@rattlescript/core';
+  const found = await messages(`import { ensures } from '@verifyscript/core';
 ${missing}
 export function f(${params}): number { ensures((r: number) => r >= -1); ${body} }`);
   expect(found).toContain(message);
@@ -591,7 +591,7 @@ test('the length of an array inside an element', async () => {
     body,
     ...(breaks && { breaks }),
   });
-  await runCases(`import { ensures, requires, invariant } from '@rattlescript/core';\n${orders}`, [
+  await runCases(`import { ensures, requires, invariant } from '@verifyscript/core';\n${orders}`, [
     read('rightRead', 'return o[0]!.items.length;', 'r === o[0]!.items.length && r >= 0'),
     read('rightAlias', 'const { items } = o[0]!; return items.length;', 'r === o[0]!.items.length'),
     read('rightCall', 'return first(o);', 'r === o[0]!.items.length'),
@@ -625,7 +625,7 @@ test.each([
     'The called function reads items.length of an element',
   ],
 ])('an array inside an element: %s is rejected', async (body, message) => {
-  const found = await messages(`import { ensures, requires } from '@rattlescript/core';
+  const found = await messages(`import { ensures, requires } from '@verifyscript/core';
 ${orders}
 export function f(o: Order[]): number { requires(o.length > 0); ensures((r: number) => r >= 0); ${body} }`);
   expect(found).toContain(message);

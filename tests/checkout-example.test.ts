@@ -1,4 +1,4 @@
-/// <reference types="@rattlescript/core/jsdoc" />
+/// <reference types="@verifyscript/core/jsdoc" />
 import { basename } from 'node:path';
 import { expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';

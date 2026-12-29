@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-nullable-arrays-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-arrays-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, extension = '.ts') {
@@ -231,7 +231,7 @@ export async function f(${param}): Promise<${result}> { ${body} }`);
 });
 
 describe('the range of the elements', () => {
-  const range = `import type { int, uint8 } from '@rattlescript/core';
+  const range = `import type { int, uint8 } from '@verifyscript/core';
 interface Q { v: uint8 }
 interface N { q: Q | null }
 `;
@@ -327,12 +327,12 @@ export function f(a) { return a === undefined ? -1 : a.length; }`,
 
 test('a default cannot break the element type of an array that can be null', async () => {
   const body = 'xs !== null && xs.length > 0 ? xs[0]! : 0';
-  const inFunction = await check(`import { type uint8 } from '@rattlescript/core';
+  const inFunction = await check(`import { type uint8 } from '@verifyscript/core';
 /** @ensures result <= 255 */
 export function f(xs: readonly uint8[] | null = [300]): number { return ${body}; }`);
   expect(inFunction.verified).toEqual([]);
   expect(inFunction.messages.join()).toContain('Parameter defaults must be closed constant expressions');
-  const inMethod = await check(`import { type uint8 } from '@rattlescript/core';
+  const inMethod = await check(`import { type uint8 } from '@verifyscript/core';
 export class V {
   /** @ensures result <= 255 */
   f(xs: readonly uint8[] | null = [300]): number { return ${body}; }

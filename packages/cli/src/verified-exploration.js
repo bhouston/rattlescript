@@ -1,4 +1,4 @@
-/** @import { float64, uint32 } from '@rattlescript/core' */
+/** @import { float64, uint32 } from '@verifyscript/core' */
 
 /**
  * Both explorers count attempts with a safe integer loop counter.

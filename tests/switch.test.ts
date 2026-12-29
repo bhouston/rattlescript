@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-switch-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-switch-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string) {

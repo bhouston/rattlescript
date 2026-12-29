@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-compile-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-compile-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 async function build(text: string) {
   const file = join(dir, 'test.rts');
@@ -23,10 +23,10 @@ test('emits executable modules with contracts only in comments and no dependenci
   for (const output of report.outputs) {
     expect(output.javascript).toMatch(/\* @(?:requires|ensures) /);
     expect(output.javascript.replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
-      /import|rattlescript|assert|requires|ensures|invariant|decreases/,
+      /import|verifyscript|assert|requires|ensures|invariant|decreases/,
     );
     expect(output.declarations).toContain('export declare function');
-    expect(output.declarations).not.toMatch(/import|rattlescript|invariant/);
+    expect(output.declarations).not.toMatch(/import|verifyscript|invariant/);
     const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(output.javascript));
     if (output.name === 'clamp') {
       expect(module.clamp(-4n, 0n, 3n)).toBe(0n);

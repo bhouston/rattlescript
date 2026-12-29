@@ -6,7 +6,7 @@ import { loadProject } from '../packages/core/src/project.js';
 import { sameInferredType } from '../packages/core/src/untrusted.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-models-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-models-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 async function project(code: string, files: Record<string, string> = {}) {

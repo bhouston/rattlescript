@@ -44,7 +44,7 @@ export interface PropertySuggesterInput {
   name: string;
   /** Parameter names in declaration order. */
   params: readonly string[];
-  /** Whether every parameter has a JSDoc `number` or RattleScript numeric type. */
+  /** Whether every parameter has a JSDoc `number` or VerifyScript numeric type. */
   numeric: boolean;
   /** Every identifier that appears in the body. */
   identifiers: ReadonlySet<string>;
@@ -53,7 +53,7 @@ export interface PropertySuggesterInput {
 }
 
 /**
- * Proposes candidate contracts for one declaration. RattleScript checks each
+ * Proposes candidate contracts for one declaration. VerifyScript checks each
  * proposal independently and never edits the source file.
  */
 export type PropertySuggester = (input: PropertySuggesterInput) => PropertyProposal[];

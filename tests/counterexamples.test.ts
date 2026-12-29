@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { literal } from '../packages/core/src/regression.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-counterexamples-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-counterexamples-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function model(code: string) {

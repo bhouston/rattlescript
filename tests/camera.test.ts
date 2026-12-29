@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-camera-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-camera-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const source = `import { RAD as scale } from './units.js';
 class Lens {

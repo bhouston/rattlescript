@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-array-callbacks-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-callbacks-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
@@ -282,7 +282,7 @@ test('pure callback blocks preserve control flow and initializer checks', async 
   }
   expect(
     await messagesTs(`
-    import { ensures } from '@rattlescript/core';
+    import { ensures } from '@verifyscript/core';
     export function f(xs: readonly bigint[]): boolean {
       ensures((r: boolean) => r); return xs.some(x => { const y = x; return y > 0n; });
     }`),
@@ -297,7 +297,7 @@ test('pure callback blocks preserve control flow and initializer checks', async 
 
 test('callback locals evaluate once and do not duplicate the continuation', async () => {
   const source = `
-    import { ensures, forall } from '@rattlescript/core';
+    import { ensures, forall } from '@verifyscript/core';
     export function f(xs: readonly bigint[]): boolean {
       ensures((r: boolean) => r === forall(0, xs.length, i => xs[i] >= 0n));
       return xs.every(x => {
@@ -319,7 +319,7 @@ test('callback locals evaluate once and do not duplicate the continuation', asyn
 }, 30_000);
 
 test('callback local refinements are checked on every reachable element', async () => {
-  const prefix = `import { type uint8, type int, type NormalizedFloat } from '@rattlescript/core';`;
+  const prefix = `import { type uint8, type int, type NormalizedFloat } from '@verifyscript/core';`;
   expect(
     await messagesTs(`${prefix}
     export function f(xs: readonly int[]): boolean {
@@ -392,7 +392,7 @@ test('callback local refinements are checked on every reachable element', async 
 test('string locals in callbacks preserve control flow and reject false guarantees', async () => {
   const file = write(
     `
-    import { ensures } from '@rattlescript/core';
+    import { ensures } from '@verifyscript/core';
     export function classified(xs: readonly bigint[]): boolean {
       ensures((r: boolean) => r === xs.every(x => x >= 0n));
       return xs.every(x => { const label: string = x >= 0n ? 'yes' : 'no'; return label === 'yes'; });
@@ -467,7 +467,7 @@ test('callback blocks reject unsupported control flow and bindings', async () =>
 test('callback branches combine integer and floating results', async () => {
   const file = write(
     `
-    import { type float64 } from '@rattlescript/core';
+    import { type float64 } from '@verifyscript/core';
     export function f(xs: readonly float64[]): readonly float64[] {
       return xs.map(x => { if (x > 0) return 1; else return x; });
     }`,
@@ -481,7 +481,7 @@ test('callback branches combine integer and floating results', async () => {
 test('callback locals preserve typed boolean conditions and branch scope', async () => {
   const file = write(
     `
-    import { ensures } from '@rattlescript/core';
+    import { ensures } from '@verifyscript/core';
     export function f(xs: readonly number[]): boolean {
       ensures((r: boolean) => r === xs.every(x => x >= 0));
       return xs.every(x => {
@@ -499,7 +499,7 @@ test('callback locals preserve typed boolean conditions and branch scope', async
 
 test('callback locals can shadow scalar parameters only in their lexical block', async () => {
   const source = `
-    import { ensures, requires } from '@rattlescript/core';
+    import { ensures, requires } from '@verifyscript/core';
     export function outer(xs: readonly bigint[], n: bigint): boolean {
       requires(n === 7n);
       ensures((r: boolean) => r);
@@ -520,7 +520,7 @@ test('callback locals can shadow scalar parameters only in their lexical block',
 
 test('string callback locals shadow scalars without hiding captures after a block', async () => {
   const source = `
-    import { ensures, requires } from '@rattlescript/core';
+    import { ensures, requires } from '@verifyscript/core';
     export function capture(xs: readonly string[], text: string): boolean {
       requires(text === 'outer');
       ensures((r: boolean) => r);
@@ -544,7 +544,7 @@ test.each([
   ['p: { readonly value: bigint }', 'p'],
   ['ys: readonly bigint[]', 'xs'],
 ])('callback locals can shadow %s', async (parameter, name) => {
-  const source = (ensures: string) => `import { ensures } from '@rattlescript/core';
+  const source = (ensures: string) => `import { ensures } from '@verifyscript/core';
     export function f(xs: readonly bigint[], ${parameter}): boolean {
       ensures((r: boolean) => ${ensures});
       return xs.every(x => { const ${name} = x + 1n; return ${name} === x + 1n; });
@@ -609,7 +609,7 @@ export function inc(xs) {
   );
   expect(js.diagnostics).toEqual([]);
   const ts = await check(
-    `import { ensures, requires } from '@rattlescript/core';
+    `import { ensures, requires } from '@verifyscript/core';
 export function inc(xs: readonly number[]): readonly number[] {
   requires(xs.every((x) => x < 1000));
   ensures((result: readonly number[]) => result.length === xs.length);

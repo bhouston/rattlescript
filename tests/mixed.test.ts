@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const literal = (x: number) => (Object.is(x, -0) ? '-0' : String(x));
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-mixed-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-mixed-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function fixture(source: string, extension = 'rts') {
@@ -21,7 +21,7 @@ test('erases numeric types, keeps explicit rounding and runs the mixed array exa
   const { javascript, declarations } = result.outputs[0];
   expect(declarations).toContain('values: readonly number[], index: number, gain: number');
   expect((declarations + javascript).replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
-    /\b(int|float32|float64|rattlescript)\b/,
+    /\b(int|float32|float64|verifyscript)\b/,
   );
   expect(javascript).toContain('Math.fround');
   const { sample, sum } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
@@ -56,7 +56,7 @@ test('mixed declarations preserve integer intermediates, binary64 division and c
 test('a local holds any number unless its type is narrower', async () => {
   const file = fixture(
     `
-    import { requires, type int } from '@rattlescript/core';
+    import { requires, type int } from '@verifyscript/core';
     export function sum(xs:readonly number[]):number {
       let s = 0;
       for (const x of xs) { s += x; }
@@ -152,7 +152,7 @@ test('combines integer bounds, quantified float data and checked indexing', asyn
 test('checks TypeScript type imports and JSDoc annotations without global flags', async () => {
   const ts = fixture(
     `
-    import type { int as Index, float64, float32 } from '@rattlescript/core';
+    import type { int as Index, float64, float32 } from '@verifyscript/core';
     export function adjust(index:Index,gain:float64):float32{return Math.fround(index*gain);}
     export function bad(x:float64):Index{return x;}
   `,
@@ -160,14 +160,14 @@ test('checks TypeScript type imports and JSDoc annotations without global flags'
   );
   const js = fixture(
     `/**
-   * @param {import('@rattlescript/core').int} i
+   * @param {import('@verifyscript/core').int} i
    * @param {number} gain
-   * @returns {import('@rattlescript/core').float32}
+   * @returns {import('@verifyscript/core').float32}
    */
   export function adjust(i,gain){return Math.fround(i*gain);}
   /**
    * @param {number} x
-   * @returns {import('@rattlescript/core').int}
+   * @returns {import('@verifyscript/core').int}
    */
   export function bad(x){return x;}
   `,
@@ -246,7 +246,7 @@ test('checks binary32 boundary values against JavaScript and preserves signed di
 test('generated tests retain Object.is and signed integer zeros across promotions', async () => {
   const file = fixture(
     `
-  import {ensures,type int,type float64} from '@rattlescript/core';
+  import {ensures,type int,type float64} from '@verifyscript/core';
   export function zero(x:int):float64{
     ensures((result:number)=>!Object.is(result,-0));
     return x;

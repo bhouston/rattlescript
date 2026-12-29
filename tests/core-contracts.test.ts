@@ -26,7 +26,7 @@ test('the core arithmetic contracts have checked proofs, including both endpoint
 });
 
 test('a wrong signed endpoint violates its guarantee', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-core-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-core-'));
   try {
     const changed = join(dir, 'changed.js');
     writeFileSync(changed, readFileSync(file, 'utf8').replace('max === half - 1)', 'max === half)'));

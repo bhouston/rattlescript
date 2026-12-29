@@ -333,7 +333,7 @@ export function empty(): Tally {
 
 /** Checks a list of programs together and adds the outcome to `tally`. */
 export async function run(programs: Program[], tally = empty()): Promise<Tally> {
-  const directory = mkdtempSync(join(tmpdir(), 'rattle-generated-'));
+  const directory = mkdtempSync(join(tmpdir(), 'verifyscript-generated-'));
   const mismatch = (program: Program, failure: Failure, source: string) =>
     tally.findings.push({
       seed: program.seed,

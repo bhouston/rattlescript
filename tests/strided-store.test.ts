@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattle-stride-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-stride-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 const options = { isolated: true, numericMode: 'float64' } as const;
 function fixture(text: string) {

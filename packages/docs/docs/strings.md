@@ -1,10 +1,10 @@
 # Strings
 
-`url.split('?')[1]` has the type `string` in TypeScript, but it is `undefined` for a URL without a `?`. RattleScript checks a subset of `string` code with exact JavaScript semantics, so it knows that the part can be missing.
+`url.split('?')[1]` has the type `string` in TypeScript, but it is `undefined` for a URL without a `?`. VerifyScript checks a subset of `string` code with exact JavaScript semantics, so it knows that the part can be missing.
 
 ## Guard a part that can be missing
 
-Save this as `params.ts` and run `rts check params.ts`. The `if` is the guard: the code adds the part only where there is one.
+Save this as `params.ts` and run `verifyscript check params.ts`. The `if` is the guard: the code adds the part only where there is one.
 
 ```ts
 /** @ensures sourceUrl.includes('?') || result === targetUrl */
@@ -42,14 +42,14 @@ export function truncate(label, width) {
 ```
 
 ```sh
-rts check truncate.js
+verifyscript check truncate.js
 ```
 
 String parameters, locals, results and literals work in TypeScript, JSDoc and `.rts` files, including contracts and bounded quantifiers over indices. Counterexamples print strings as JavaScript literals, with `\uXXXX` escapes for non-printable code units and surrogates. A `.rts` refinement can constrain a string, for example `type Name = string where nonEmpty;`.
 
 ## Supported operations
 
-| Operation                                        | What RattleScript checks                                                                                                             |
+| Operation                                        | What VerifyScript checks                                                                                                             |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                       |
 | `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                   |
@@ -92,7 +92,7 @@ A top-level `const` with a string literal as its value counts as a literal.
 
 ### The longest string
 
-RattleScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer, also in an array callback. A callback gets no other use from the limit, so `xs.every((x) => x.length < 2 ** 32)` cannot be proved. An example:
+VerifyScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer, also in an array callback. A callback gets no other use from the limit, so `xs.every((x) => x.length < 2 ** 32)` cannot be proved. An example:
 
 ```ts
 /** @ensures result.length === text.length + 10 */
@@ -117,7 +117,7 @@ Only code that runs can call label, which throws if a string or an array gets to
 
 ### Computed replacements
 
-A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. RattleScript then knows only that:
+A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. VerifyScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
@@ -180,7 +180,7 @@ export function firstName(path: string): string {
 }
 ```
 
-Of a part at a variable index, RattleScript knows that:
+Of a part at a variable index, VerifyScript knows that:
 
 - it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
 - it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
@@ -210,7 +210,7 @@ In executable code, `encodeURIComponent(value)` accepts one string. The verifier
 
 ### Upper and lower case
 
-The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. RattleScript therefore uses only these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
+The Unicode tables of the engine decide the case of non-ASCII letters, and changing the case can change the length: `'ß'.toUpperCase()` is `'SS'`. VerifyScript therefore uses only these facts about a result `r` of `s.toLowerCase()`, and the matching ones for `s.toUpperCase()`:
 
 - Equal strings give equal results, and `r.toLowerCase() === r`.
 - `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
@@ -240,7 +240,7 @@ export function joinSlug(a: string, b: string): string {
 }
 ```
 
-Import `requires` and `ensures` from `@rattlescript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
+Import `requires` and `ensures` from `@verifyscript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
 
 Each operation takes a different set of patterns:
 
@@ -317,7 +317,7 @@ export function fileName(path: string): string {
 }
 ```
 
-A match starts as far to the left as it can, and each quantifier takes as much as it can. RattleScript models this exactly, so it accepts only patterns where the choice is clear:
+A match starts as far to the left as it can, and each quantifier takes as much as it can. VerifyScript models this exactly, so it accepts only patterns where the choice is clear:
 
 - Characters and classes, each with a greedy quantifier or none. Groups, `|` and lazy quantifiers are rejected.
 - Without `$`, one optional part such as `\s*`, then a part of fixed length, then optional parts, as in `/\s*,\s*/`, `/\s+/` and `/\r?\n/`. The first optional part must not match the character after it. After `^`, all parts can be optional.

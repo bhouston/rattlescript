@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-records-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const halves = readFileSync('examples/native/halves.rts', 'utf8');
 function save(source: string) {
@@ -78,7 +78,7 @@ test('a separately typed TS predicate cannot bypass the payload guard', async ()
   const path = join(dir, 'unchecked.ts');
   writeFileSync(
     path,
-    `import { ensures } from '@rattlescript/core';
+    `import { ensures } from '@verifyscript/core';
   export function fail(): {readonly ok:true; readonly value:bigint} | {readonly ok:false} {
     ensures((r:{readonly value:bigint})=>r.value===0n);
     return {ok:false};
@@ -161,7 +161,7 @@ test('numeric type names in a record result are proved on construction and assum
   const path = join(dir, 'numeric.ts');
   writeFileSync(
     path,
-    `import type { int, uint8, float32, FiniteNumber } from '@rattlescript/core';
+    `import type { int, uint8, float32, FiniteNumber } from '@verifyscript/core';
 /**
  * @requires page >= 1 && page <= 10000 && size >= 1 && size <= 100 && total >= 0 && total <= 1000000
  * @ensures result.start <= result.end && result.end <= total
@@ -202,7 +202,7 @@ test.each([
   const path = join(dir, 'built.ts');
   writeFileSync(
     path,
-    `import type { ${[...new Set(['int', type])].join(', ')} } from '@rattlescript/core';
+    `import type { ${[...new Set(['int', type])].join(', ')} } from '@verifyscript/core';
 export function f(${param}): { readonly ok: true; readonly v: ${type} } | { readonly ok: false } {
   if (x > 300 || x < -300) return { ok: true, v: ${value} };
   return { ok: false };
@@ -219,7 +219,7 @@ test.each(['symbol', 'Alias', 'int | uint8'])('rejects a record result field of 
   const path = join(dir, 'unsupported.ts');
   writeFileSync(
     path,
-    `import type { int, uint8 } from '@rattlescript/core';
+    `import type { int, uint8 } from '@verifyscript/core';
 type Alias = int;
 export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never; }`,
   );

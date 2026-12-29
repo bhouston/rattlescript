@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-tagged-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-tagged-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, ext = 'ts') {
@@ -16,7 +16,7 @@ async function check(text: string) {
   const { verified, diagnostics } = await verify([fixture(types + text)]);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
-const types = `import type { uint8 } from '@rattlescript/core';
+const types = `import type { uint8 } from '@verifyscript/core';
 type Shape = { readonly kind: 'square'; readonly side: bigint } | { readonly kind: 'none' };
 interface Circle { type: 'circle'; r: uint8 }
 interface Rect { type: 'rect'; w: uint8; h: uint8; name?: string }

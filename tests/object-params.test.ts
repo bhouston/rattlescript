@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-object-params-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-params-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -19,7 +19,7 @@ const messages = (report: { diagnostics: { message: string }[] }) => report.diag
 const state = 'type S = { v: bigint; w: bigint };\n';
 
 test('reads fields that are not readonly and ignores fields that it does not use', async () => {
-  const source = `import type { int } from '@rattlescript/core';
+  const source = `import type { int } from '@verifyscript/core';
 interface Bus { emit(name: string): void }
 interface State {
   gap: string; readonly kind: 'a' | 'b'; pos: { x: int; y: int };
@@ -199,7 +199,7 @@ export function d(s: S): bigint { return peek(s); }
   expect(text).toContain('it can change the field v. Only readonly fields are supported');
 });
 
-const patterns = `import type { int, uint8 } from '@rattlescript/core';
+const patterns = `import type { int, uint8 } from '@verifyscript/core';
 interface Options { low: bigint; size?: bigint; step?: bigint; on?: () => void }
 /** @ensures result === a + b */
 export function sum({ a, b }: { readonly a: bigint; readonly b: bigint }): bigint { return a + b; }
@@ -362,7 +362,7 @@ export function f({ a, o, xs, on }: { a: bigint; o?: { v: bigint }; xs: bigint[]
 });
 
 test('a default must satisfy the type of its field, also one that no caller uses', async () => {
-  const source = (params: string) => `import type { uint8 } from '@rattlescript/core';
+  const source = (params: string) => `import type { uint8 } from '@verifyscript/core';
 /** @ensures 0 <= a && a <= 255 */
 export function f(${params}): boolean { return true; }`;
   for (const params of ['{ a = 300 }: { a?: uint8 }', '{ a = 3 }: { a?: uint8 } = { a: 300 }'])
@@ -466,7 +466,7 @@ export function f(n: bigint, u: bigint | null): bigint { return last({ u, t: n }
 
 test.each(['x: Row["b"]', 'x: typeof limit', 'x: Byte'])('the range of a field %s is not lost', async (field) => {
   const report = await verify([
-    save(`import type { uint8 } from '@rattlescript/core';
+    save(`import type { uint8 } from '@verifyscript/core';
 interface Row { b: uint8 }
 type Byte = uint8;
 const limit = 5 as uint8;
@@ -780,7 +780,7 @@ export function f(n: bigint): bigint
 });
 
 test('a pattern can leave out a field with a range, because the function cannot read it', async () => {
-  const source = `import type { uint8 } from '@rattlescript/core';
+  const source = `import type { uint8 } from '@verifyscript/core';
 /** @ensures result === a */
 export function f({ a }: { a: bigint; b: uint8 }): bigint { return a; }
 /** @ensures result === 1n */
@@ -796,7 +796,7 @@ export function i({ a }: { a: number; b: uint8 }): number { return b; }`;
 });
 
 test('a type can name an imported constant whose value is unknown', async () => {
-  const lib = save(`import type { uint8 } from '@rattlescript/core';
+  const lib = save(`import type { uint8 } from '@verifyscript/core';
 const slices = [(state: { gap: number; name: 'a' | 'b' }) => state];
 export const reducer = slices[0]!;
 export const byte = Number('5') as uint8;`);

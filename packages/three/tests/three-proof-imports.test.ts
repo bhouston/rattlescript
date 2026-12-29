@@ -14,7 +14,7 @@ test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma',
   const body = clamp?.body?.getText(source);
   if (!body) throw new Error('Missing Three.js clamp body');
 
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-imports-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-three-imports-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const bounds = join(dir, 'bounds.rts');
   const client = join(dir, 'client.rts');

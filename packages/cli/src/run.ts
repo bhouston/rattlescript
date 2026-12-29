@@ -4,7 +4,7 @@ import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
 
-const name = 'rts';
+const name = 'verifyscript';
 const { version, description } = createRequire(import.meta.url)('../package.json');
 export type Commands = CommandModule[];
 export async function runCli(argv: string[], loadCommands: () => Promise<Commands>) {

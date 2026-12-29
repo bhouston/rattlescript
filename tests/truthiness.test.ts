@@ -5,12 +5,12 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-truth-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-truth-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function file(source: string, ext = 'ts') {
   const path = join(dir, `truth${++id}.${ext}`);
-  writeFileSync(path, (ext === 'ts' ? "import type { int } from '@rattlescript/core';\n" : '') + source);
+  writeFileSync(path, (ext === 'ts' ? "import type { int } from '@verifyscript/core';\n" : '') + source);
   return path;
 }
 async function check(source: string, options: Options = {}, ext?: string) {

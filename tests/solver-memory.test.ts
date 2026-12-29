@@ -35,7 +35,7 @@ vi.mock('z3-solver', async (original) => {
   };
 });
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-memory-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-memory-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 beforeEach(async () => {
   control.start = () => {};

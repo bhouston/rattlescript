@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-type-parameter-names-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-type-parameter-names-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 /** The verified methods and the messages for the first file. */
@@ -90,7 +90,7 @@ ${contract}\na${T}(p: P): number { p.x = 7; return this.read(p); } }`,
   test('a numeric type', async () => {
     const source = (T: string) =>
       `export class K {\n/** @ensures result <= 255 */\na${T}(n: uint8): number { return n; } }`;
-    const imported = "import type { uint8 } from '@rattlescript/core';\n";
+    const imported = "import type { uint8 } from '@verifyscript/core';\n";
     expect(await check({ 'a.ts': imported + source('') })).toEqual({ verified: ['K.a'], messages: [] });
     const { verified, messages } = await check({ 'a.ts': source('<uint8 extends number>') });
     expect(verified).toEqual([]);

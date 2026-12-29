@@ -1,12 +1,12 @@
-# Releasing RattleScript
+# Releasing VerifyScript
 
-Merging to `main` runs CI. A maintainer starts a release manually. The public packages `@rattlescript/core`, `@rattlescript/cli` and `@rattlescript/typescript-plugin` share a version. The workspace root and `@rattlescript/docs` stay private.
+Merging to `main` runs CI. A maintainer starts a release manually. The public packages `@verifyscript/core`, `verifyscript` and `@verifyscript/typescript-plugin` share a version. The workspace root, `@verifyscript/docs` and `@verifyscript/three` stay private.
 
 ## Before the first release
 
-Confirm ownership of the `@rattlescript` npm scope and publishing access for each package. If npm requires an existing package before trusted publishing can be configured, bootstrap each package at a version below the first planned release, core first. See the [pnpm release plugin’s setup instructions](https://github.com/anolilab/semantic-release/tree/main/packages/semantic-release-pnpm).
+Confirm ownership of the `@verifyscript` npm scope and publishing access for each package. If npm requires an existing package before trusted publishing can be configured, bootstrap each package at a version below the first planned release, core first. See the [pnpm release plugin’s setup instructions](https://github.com/anolilab/semantic-release/tree/main/packages/semantic-release-pnpm).
 
-Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package. Use GitHub Actions, owner `bhouston`, repository `rattlescript`, workflow `release.yml` and environment `npm`. Configure the GitHub `npm` environment for releases from `main`. The workflow uses OIDC and needs no stored npm token.
+Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each package. Use GitHub Actions, owner `bhouston`, repository `verifyscript`, workflow `release.yml` and environment `npm`. Configure the GitHub `npm` environment for releases from `main`. The workflow uses OIDC and needs no stored npm token.
 
 ## Validate and publish
 

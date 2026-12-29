@@ -34,7 +34,7 @@ function Terminal({ label, command, children }) {
 }
 
 const comparedTools = [
-  ['RattleScript', '/docs/supported'],
+  ['VerifyScript', '/docs/supported'],
   ['LemmaScript', 'https://github.com/midspiral/LemmaScript'],
   ['Theorem', 'https://github.com/theoremts/theorem'],
   ['formver-ts', 'https://github.com/n3m6/formver-ts'],
@@ -42,7 +42,7 @@ const comparedTools = [
   ['RefScript', 'https://github.com/UCSD-PL/refscript'],
 ];
 
-// Each row is a capability, the issue that tracks what RattleScript lacks, then one cell per tool in the order above.
+// Each row is a capability, the issue that tracks what VerifyScript lacks, then one cell per tool in the order above.
 // The page does not show the issue. docs/comparisons/README.md has the evidence and links each issue. Update both
 // together.
 const comparison = [
@@ -114,7 +114,7 @@ export default function Home() {
   return (
     <Layout
       title="Find the inputs that break your JavaScript"
-      description="RattleScript brings formal verification to TypeScript and JavaScript via JSDoc. Check contracts locally and find inputs that break them."
+      description="VerifyScript brings formal verification to TypeScript and JavaScript via JSDoc. Check contracts locally and find inputs that break them."
     >
       <main className={styles.page}>
         <section className={styles.hero}>
@@ -125,11 +125,12 @@ export default function Home() {
               <em>Get an input that breaks it.</em>
             </h1>
             <p className={styles.lead}>
-              RattleScript brings <Link to="/docs/formal-verification">formal verification</Link> to TypeScript and
-              JavaScript via JSDoc.
+              Inspired by <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>, VerifyScript brings{' '}
+              <Link to="/docs/formal-verification">formal verification</Link> to JavaScript and TypeScript through
+              familiar JSDoc comments.
             </p>
             <CodeBlock language="bash" className={styles.install}>
-              npm install -g @rattlescript/cli
+              npm install -g verifyscript
             </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
@@ -149,7 +150,7 @@ export default function Home() {
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
               {contract}
             </CodeBlock>
-            <Terminal label="Failing check" command="rts check checkout.js">
+            <Terminal label="Failing check" command="verifyscript check checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
               {'\n  8 |  * @ensures result >= 0n\n    |             '}
               <span className={styles.fail}>^</span>
@@ -172,7 +173,7 @@ export default function Home() {
                 TypeScript accepts the result because −1 is a valid bigint. A test such as{' '}
                 <code>amountDue(100n, 10n, 20n)</code> returns <code>70n</code>, as expected, and the bug stays hidden
                 until someone thinks to try a large coupon with a large credit. Add{' '}
-                <code>@ensures result &gt;= 0n</code> and RattleScript finds the combination that breaks the rule.
+                <code>@ensures result &gt;= 0n</code> and VerifyScript finds the combination that breaks the rule.
               </p>
               <p>
                 <Link to="/docs/formal-verification">Formal verification</Link> checks the rule for every input the
@@ -184,7 +185,7 @@ export default function Home() {
               <p>
                 On this example,{' '}
                 <Link to="/docs/cli-guide#replay-a-counterexample">
-                  <code>rts replay checkout.js</code>
+                  <code>verifyscript replay checkout.js</code>
                 </Link>{' '}
                 calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
                 you trust.
@@ -194,8 +195,8 @@ export default function Home() {
                 {fix}
               </CodeBlock>
               <p>
-                <code>rts check checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no permitted
-                price, coupon and credit gives a negative total.
+                <code>verifyscript check checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no
+                permitted price, coupon and credit gives a negative total.
               </p>
               <Link to="/docs/tutorial">Follow the tutorial</Link>
             </div>
@@ -211,7 +212,7 @@ export default function Home() {
               </h3>
               <p>
                 Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
-                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. RattleScript found it when we wrote a
+                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. VerifyScript found it when we wrote a
                 contract for the method.
               </p>
             </div>
@@ -236,8 +237,8 @@ export default function Home() {
           </p>
           <p>
             For new code, a <code>.rts</code> module makes the contract part of the function signature.{' '}
-            <code>rts build checkout.rts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code> file.{' '}
-            <Link to="/docs/rts">Write a RattleScript module</Link>
+            <code>verifyscript build checkout.rts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code>{' '}
+            file. <Link to="/docs/rts">Write a VerifyScript module</Link>
           </p>
         </section>
 
@@ -312,9 +313,9 @@ export default function Home() {
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
             and source. JavaScript number rules decide whether a proof holds when the code runs: Theorem 0.11.0 proves{' '}
-            <code>0.1 + 0.2 === 0.3</code>, and RattleScript reports <code>0.30000000000000004</code>. esverify was last
+            <code>0.1 + 0.2 === 0.3</code>, and VerifyScript reports <code>0.30000000000000004</code>. esverify was last
             updated in 2023 and RefScript in 2019.{' '}
-            <a href="https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
+            <a href="https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
               See the evidence for each row
             </a>
             , with what each partial answer leaves out.

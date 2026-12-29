@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-nullable-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let number = 0;
 async function check(text: string) {

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 import { afterAll, expect, test } from 'vitest';
 import { presets } from './presets.js';
 

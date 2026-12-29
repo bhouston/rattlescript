@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type ts from 'typescript';
-import { createVerificationSession, hasContract, loadProject, type Diagnostic, type Options } from '@rattlescript/core';
+import { createVerificationSession, hasContract, loadProject, type Diagnostic, type Options } from '@verifyscript/core';
 
 /** Ask for one file, or cancel the file that is being checked. */
 export type Request =
@@ -36,14 +36,14 @@ export interface Answer {
 
 // Every read in core goes through `sys` of its own copy of TypeScript. This process runs nothing
 // else, so replacing two methods there is enough to check text that is not saved.
-const { sys } = createRequire(import.meta.resolve('@rattlescript/core'))('typescript') as typeof ts;
+const { sys } = createRequire(import.meta.resolve('@verifyscript/core'))('typescript') as typeof ts;
 let open = new Map<string, string>();
 const readFile = sys.readFile.bind(sys);
 const fileExists = sys.fileExists.bind(sys);
 sys.readFile = (path, encoding) => open.get(resolve(path)) ?? readFile(path, encoding);
 sys.fileExists = (path) => open.has(resolve(path)) || fileExists(path);
 
-// The options of `rts check` that change its result.
+// The options of `verifyscript check` that change its result.
 const settings = new Set([
   'numericMode',
   'isolated',
@@ -62,7 +62,7 @@ function optionsOf(config: Record<string, unknown>): Options {
   return options;
 }
 
-// The wording of `rts check`.
+// The wording of `verifyscript check`.
 function describe({ message, clause, counterexample, abstract, irrelevant, hint }: Diagnostic) {
   const lines = [message + (clause ? ` [${clause}]` : '')];
   if (counterexample) {
@@ -83,7 +83,7 @@ const sessions = new Map<string, ReturnType<typeof createVerificationSession>>()
 async function check({ file, config, open: texts }: Exclude<Request, 'cancel'>): Promise<Answer> {
   open = new Map(Object.entries(texts).map(([path, text]) => [resolve(path), text]));
   const options = optionsOf(config);
-  // `rts check --isolated` takes only the JavaScript files of a project.
+  // `verifyscript check --isolated` takes only the JavaScript files of a project.
   if (!hasContract(file) || (options.isolated && !/\.[cm]?jsx?$/.test(file))) return { findings: [] };
   const { files, compilerOptions } = loadProject([file]);
   let session = sessions.get(file);

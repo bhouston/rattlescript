@@ -78,7 +78,7 @@ export function probe(a: readonly float64[], b: readonly float64[]): float64
     {
       seed,
       extension: 'ts',
-      source: `import { requires, ensures, forall, exists, assert, type int } from '@rattlescript/core';
+      source: `import { requires, ensures, forall, exists, assert, type int } from '@verifyscript/core';
 export function probe(x: int, start: int): int {
   requires(start >= 0 && start <= ${n});
   ensures((result: int) => Object.is(result, exists(start, ${n}, i => i === start) ? ${sign}x : 0));

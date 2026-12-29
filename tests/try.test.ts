@@ -7,13 +7,13 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-try-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-try-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, options: Options = {}, ext = 'ts') {
   const file = join(dir, `case${++id}.${ext}`);
   const names = 'assert, decreases, ensures, invariant, requires, type int';
-  writeFileSync(file, (ext === 'ts' ? `import { ${names} } from '@rattlescript/core';\n` : '') + text);
+  writeFileSync(file, (ext === 'ts' ? `import { ${names} } from '@verifyscript/core';\n` : '') + text);
   const { verified, mayThrow, diagnostics } = await verify([file], options);
   return { verified, mayThrow, messages: diagnostics.map((d) => d.message) };
 }
@@ -614,7 +614,7 @@ test('a compiled module checks the guarantee of a function without a result', as
   const file = join(dir, 'guard.ts');
   writeFileSync(
     file,
-    `import { ensures, type int } from '@rattlescript/core';
+    `import { ensures, type int } from '@verifyscript/core';
     export function atLeastOne(n: int): void { ensures(() => n >= 1); if (n <= 0) throw new RangeError('n'); }`,
   );
   const { outputs, diagnostics } = await compile([file], { checkedExports: true });

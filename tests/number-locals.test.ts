@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { createVerificationSession, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-number-locals-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-number-locals-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(code: string, options = {}) {
   const file = join(dir, `case${id++}.ts`);
-  writeFileSync(file, `import { invariant, type int } from '@rattlescript/core';\n${code}`);
+  writeFileSync(file, `import { invariant, type int } from '@verifyscript/core';\n${code}`);
   const { verified, diagnostics } = await verify([file], options);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
@@ -248,7 +248,7 @@ test('a session uses the version that was proved', async () => {
 });
 
 // Each edit leaves the version with integers as it is, also its positions.
-const int = `import type { int } from '@rattlescript/core';`;
+const int = `import type { int } from '@verifyscript/core';`;
 test.each([
   [
     'edit.js',
@@ -299,7 +299,7 @@ test('a failure keeps the counterexample of the integers if the check of the flo
   const run = async (claim: string) => {
     writeFileSync(
       file,
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
 /** @ensures ${claim} */
 export function cube(n: int): number { let r = n; r *= n; r *= n; return r; }`,
     );

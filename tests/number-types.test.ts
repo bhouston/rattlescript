@@ -5,12 +5,12 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
 // A suggested type must be true for the callers, or say when it is, and the check must get further with it.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-number-types-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-number-types-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 async function check(code: string, ext = 'ts', options = {}) {
   const path = join(root, `n${id++}.${ext}`);
-  writeFileSync(path, ext === 'ts' ? `import type { int, float64, uint8 } from '@rattlescript/core';\n${code}` : code);
+  writeFileSync(path, ext === 'ts' ? `import type { int, float64, uint8 } from '@verifyscript/core';\n${code}` : code);
   const { verified, diagnostics } = await verify([path], options);
   return { verified, messages: diagnostics.map((d) => d.message), hints: diagnostics.map((d) => d.hint) };
 }
@@ -100,7 +100,7 @@ test('suggests the type that a precondition describes if the solver gives up', a
     expect([requires, hints[0]]).toEqual([
       requires,
       type &&
-        `The preconditions say that x is whole. Declare it as ${type}, which can be easier to prove. Use import type { ${type} } from '@rattlescript/core' and write x: ${type}`,
+        `The preconditions say that x is whole. Declare it as ${type}, which can be easier to prove. Use import type { ${type} } from '@verifyscript/core' and write x: ${type}`,
     ]);
   }
 });

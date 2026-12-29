@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-generic-records-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-generic-records-'));
 let count = 0;
 /** Writes a folder and checks its first file. */
 async function check(source: string, files: Record<string, string> = {}) {
@@ -84,7 +84,7 @@ export function wrong(s: Shape): bigint { return size(s); }`);
 });
 
 test('a numeric type has to be in the declaration of the field', async () => {
-  const { verified, messages } = await check(`import type { int, uint8 } from '@rattlescript/core';
+  const { verified, messages } = await check(`import type { int, uint8 } from '@verifyscript/core';
 interface Box<T> { v: T; n: uint8 }
 interface Child extends Box<uint8> { w: bigint }
 interface Default<T = uint8> { v: T }
@@ -111,7 +111,7 @@ export function shadow(b: Shadow<number>): number { return b.v; }`);
 });
 
 test('a default of a type parameter does not hide a numeric type', async () => {
-  const { verified, messages } = await check(`import type { uint8 } from '@rattlescript/core';
+  const { verified, messages } = await check(`import type { uint8 } from '@verifyscript/core';
 type Same<T = uint8> = T;
 /** @ensures true */
 export function f(): Same { return 300; }
@@ -122,7 +122,7 @@ export function g(): Same<string> { return 'a'; }`);
 });
 
 test('a child interface, merged declarations and mapped types say what a field is', async () => {
-  const { verified, messages } = await check(`import type { uint8 } from '@rattlescript/core';
+  const { verified, messages } = await check(`import type { uint8 } from '@verifyscript/core';
 interface Base { k: bigint | string; o?: bigint; n: bigint | null; r: number }
 interface Child extends Base { k: bigint; o: bigint; n: bigint; r: uint8 }
 interface Wide extends Omit<Child, 'k'> { k: bigint | null }
@@ -275,7 +275,7 @@ export function compared(g: Hooks, h: Hooks): boolean { return g === h; }`);
 });
 
 test('an element can have an alias of a scalar type', async () => {
-  const source = `import type { uint8 } from '@rattlescript/core';
+  const source = `import type { uint8 } from '@verifyscript/core';
 type Num = number;
 type Again = Num;
 type Name = string;
@@ -303,7 +303,7 @@ export function byte(xs: readonly Byte[]): number { return xs.length; }`;
 });
 
 const both = { 'both.ts': 'export class Both { x = 1n; }\nexport interface Both { r: number }' };
-const mapped = `import type { uint8 } from '@rattlescript/core';
+const mapped = `import type { uint8 } from '@verifyscript/core';
 import type { Both } from './both.js';
 interface Pixel { r: uint8; q: number }
 interface Loose { r: number }
@@ -394,7 +394,7 @@ test('a mapped type of a package or in JSDoc changes a numeric type', async () =
 export function g(p) { return p.r; }`,
   };
   const { verified, messages } = await check(
-    `import type { uint8 } from '@rattlescript/core';
+    `import type { uint8 } from '@verifyscript/core';
 import type { AsNumbers } from 'pk';
 import { g } from './b.js';
 /** @ensures result <= 255 */
@@ -437,7 +437,7 @@ export function part(x: Partial<Child>): string { return x.a!; }`);
 });
 
 test('a nested pattern does not read the declared type of a field that a mapped type changes', async () => {
-  const { verified, messages } = await check(`import type { uint8 } from '@rattlescript/core';
+  const { verified, messages } = await check(`import type { uint8 } from '@verifyscript/core';
 interface P { n: Record<'r', uint8> }
 type To<T, V> = { [K in keyof T]: V };
 /** @ensures result <= 255 */

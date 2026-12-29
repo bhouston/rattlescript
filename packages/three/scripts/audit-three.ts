@@ -5,11 +5,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { compile, verifyWithEvidence } from '@rattlescript/core';
+import { compile, verifyWithEvidence } from '@verifyscript/core';
 
 const math = resolve('submodules/three.js/src/math');
 const load = (name: string) => import(pathToFileURL(join(math, name + '.js')).href);
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-audit-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-audit-'));
 try {
   // Use a private copy because restricting lerp globally would remove
   // coverage of extrapolation. The executable source stays unchanged.

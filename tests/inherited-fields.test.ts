@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-inherited-fields-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-inherited-fields-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 function check(files: Record<string, string>) {

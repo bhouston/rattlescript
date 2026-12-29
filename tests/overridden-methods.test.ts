@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-overridden-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-overridden-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function write(files: Record<string, string>) {

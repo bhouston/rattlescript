@@ -17,13 +17,13 @@ import {
 } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-throw-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-throw-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = '.ts') {
   const file = join(dir, 'case' + ++id + ext);
   const names = 'assert, decreases, ensures, invariant, requires, type int';
-  writeFileSync(file, (ext === '.ts' ? `import { ${names} } from '@rattlescript/core';\n` : '') + text);
+  writeFileSync(file, (ext === '.ts' ? `import { ${names} } from '@verifyscript/core';\n` : '') + text);
   return file;
 }
 async function check(text: string, options: Options = {}, ext = '.ts') {
@@ -413,7 +413,7 @@ test('a session checks the callers again when a callee starts to throw', async (
     export function f(n: int): int { ensures((r: int) => r === n); const m = helper(n); return m; }`;
   const file = fixture(caller(''));
   const text = (body: string) =>
-    writeFileSync(file, `import { ensures, type int } from '@rattlescript/core';\n${caller(body)}`);
+    writeFileSync(file, `import { ensures, type int } from '@verifyscript/core';\n${caller(body)}`);
   text('');
   const session = createVerificationSession();
   expect((await session.verify([file])).mayThrow).toBeUndefined();

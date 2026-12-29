@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { exploreAliases } from '../packages/cli/src/explore-aliases.js';
 import { checker, evaluate, num } from './adversarial-helpers.js';
 
-const check = checker('rattlescript-adversarial-aliasing-');
+const check = checker('verifyscript-adversarial-aliasing-');
 type Cex = Record<string, string> | undefined;
 type Roots = Record<string, Record<string, number>>;
 

@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-overloads-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-overloads-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
@@ -41,7 +41,7 @@ async function check(globals: string, code: string, more: Record<string, string>
 }
 
 const positive = '/** @ensures result >= 0 */\nexport function positive(x: number): number { return x > 0 ? x : 0; }\n';
-const replaced = /cannot replace a member of the standard library or @rattlescript\/core/;
+const replaced = /cannot replace a member of the standard library or @verifyscript\/core/;
 
 test('a project can add overloads to Array, and only their uses are rejected', async () => {
   expect(await check(recharts, positive)).toEqual({ verified: ['positive'], messages: [] });

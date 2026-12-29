@@ -124,7 +124,7 @@ export function nonnegative(n: bigint): bigint {
 test('checks annotations with local aliases, class methods and source spans on the same line', async () => {
   const file = fixture(
     'aliases.ts',
-    `import { ensures as prove } from '@rattlescript/core';
+    `import { ensures as prove } from '@verifyscript/core';
 export function inc(x: bigint): bigint {
   prove((r: bigint) => r > x); prove((r: bigint) => r === x + 1n);
   return x + 1n;

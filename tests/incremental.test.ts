@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { createVerificationSession, verify, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-edits-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-edits-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function write(name: string, source: string) {
   const path = join(dir, name);
@@ -27,7 +27,7 @@ test('a body edit invalidates transitive callers but leaves unrelated functions 
     'app.ts',
     `
     import { leaf } from './leaf.js';
-    import { ensures } from '@rattlescript/core';
+    import { ensures } from '@verifyscript/core';
     function middle(): bigint { return leaf(); }
     function top(): bigint { ensures((r: bigint) => r === 1n); return middle(); }
     function unrelated(): bigint { return 10n; }`,

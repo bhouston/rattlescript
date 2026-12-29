@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-function-parameters-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-function-parameters-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, ext = 'ts', isolated = false) {
@@ -13,7 +13,7 @@ async function check(code: string, ext = 'ts', isolated = false) {
   const { verified, diagnostics } = await verify([path], { isolated });
   return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
 }
-const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 
 test.each([
   ['a call', 'f(g: (n: bigint) => bigint, x: bigint): bigint { return g(x); }', 'result === g(x)'],
@@ -235,7 +235,7 @@ export function user(x: number): number { return apply(identity, x); }
   }
 });
 
-const takers = `import type { float32, int, uint8 } from '@rattlescript/core';
+const takers = `import type { float32, int, uint8 } from '@verifyscript/core';
 interface Methods { any(k: number): number }
 /** @pure f
  * @ensures Object.is(result, f(x)) */
@@ -328,7 +328,7 @@ test('narrower parameters are refused in JavaScript and in safe-integer mode', a
  * @returns {number}
  * @ensures result === f(x) */
 export function ap(f, x) { return f(x); }
-/** @param {import('@rattlescript/core').uint8} k
+/** @param {import('@verifyscript/core').uint8} k
  * @returns {number}
  * @ensures result <= 255 */
 export function low(k) { return k; }
@@ -349,7 +349,7 @@ export function use() { return ap(low, 300); }
     js
       .replace('result === f(x)', 'Object.is(result, f(x))')
       .replace('ap(low, 300)', 'ap(/** @type {Low} */ ((k) => k), 300)')
-      .concat("/** @callback Low\n * @param {import('@rattlescript/core').uint8} k\n * @returns {number} */\n"),
+      .concat("/** @callback Low\n * @param {import('@verifyscript/core').uint8} k\n * @returns {number} */\n"),
     'js',
   );
   expect(cast.verified.toSorted()).toEqual(['ap', 'low']);

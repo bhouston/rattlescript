@@ -27,12 +27,12 @@ interface MethodRow extends Row {
   fields: string;
 }
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-parity-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-parity-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(source: string) {
   const file = join(dir, `case${count++}.js`);
-  writeFileSync(file, `import { decreases, invariant } from '@rattlescript/core';\n${source}`);
+  writeFileSync(file, `import { decreases, invariant } from '@verifyscript/core';\n${source}`);
   const { verified, diagnostics } = await verify([file]);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }

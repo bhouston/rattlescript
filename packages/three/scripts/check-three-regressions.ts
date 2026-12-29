@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
-import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@rattlescript/core';
+import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@verifyscript/core';
 import { threeSuggesters } from '../src/suggesters.js';
 
 const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
@@ -22,7 +22,7 @@ function writeCopy(file: string, text: string, original: string) {
 // queries let the solver propagate the exact inputs before bit-blasting.
 const path = 'submodules/three.js/src/math/interpolants/LinearInterpolant.js';
 const source = readFileSync(path, 'utf8');
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-three-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-three-'));
 try {
   // With x(s) = s³ and y(s) = s the independent reference is the cube root.
   const { BezierInterpolant } = await mathModule('interpolants/BezierInterpolant');

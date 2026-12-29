@@ -1,4 +1,4 @@
-import { type int, ensures, requires } from '@rattlescript/core';
+import { type int, ensures, requires } from '@verifyscript/core';
 
 export function increment(count: int): int {
   requires(count >= 0);

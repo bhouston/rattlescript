@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-enums-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-enums-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;

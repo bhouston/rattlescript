@@ -1,5 +1,5 @@
 {
-  "name": "@rattlescript/core",
+  "name": "@verifyscript/core",
   "version": "0.1.0",
   "description": "Library for checking contracts on JavaScript and TypeScript functions with Z3. Finds the inputs that break them. Experimental.",
   "keywords": [
@@ -9,22 +9,22 @@
     "formal-verification",
     "javascript",
     "jsdoc",
-    "rattlescript",
     "smt",
     "static-analysis",
     "typescript",
     "verifier",
+    "verifyscript",
     "z3"
   ],
-  "homepage": "https://bhouston.github.io/rattlescript/",
+  "homepage": "https://verifyscript.org/",
   "bugs": {
-    "url": "https://github.com/bhouston/rattlescript/issues"
+    "url": "https://github.com/bhouston/verifyscript/issues"
   },
   "license": "MIT",
   "author": "Ben Houston",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bhouston/rattlescript.git",
+    "url": "git+https://github.com/bhouston/verifyscript.git",
     "directory": "packages/core"
   },
   "files": [

@@ -9,7 +9,7 @@ import { stringLiteral } from '../packages/core/src/terms.js';
 
 // replace and replaceAll whose result is not modeled exactly: the replacement is not a literal or has a `$`, or each
 // match of a regular expression is replaced that matches several texts.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-replacements-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-replacements-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 async function check(code: string) {
@@ -179,7 +179,7 @@ test('agrees with Node.js on random inputs', async () => {
       );
     if (known) right.push(`right${k}`);
   }
-  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(right);
   expect(right.length).toBeGreaterThan(10);
 }, 300_000);

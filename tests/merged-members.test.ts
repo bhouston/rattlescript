@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-merged-members-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-merged-members-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 async function check(files: Record<string, string>, isolated = false) {

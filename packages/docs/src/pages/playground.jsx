@@ -7,7 +7,7 @@ import { presets } from '../playground/presets.js';
 import styles from './playground.module.css';
 
 const languages = ['js', 'ts', 'rts'];
-const reloadKey = 'rattlescript-playground-reload';
+const reloadKey = 'verifyscript-playground-reload';
 
 // Solver threads need a cross-origin isolated page. The service worker supplies
 // the required headers, but only for a page load that it controls, so the first
@@ -100,7 +100,7 @@ function Report({ run, source, onLocate }) {
       ))}
       {title === 'Unsupported code' && (
         <p>
-          RattleScript checks a <Link to="/docs/verification">subset of JavaScript and TypeScript</Link>. This is not a
+          VerifyScript checks a <Link to="/docs/verification">subset of JavaScript and TypeScript</Link>. This is not a
           bug report about your code.
         </p>
       )}
@@ -244,7 +244,7 @@ export default function Playground() {
   }
 
   return (
-    <Layout title="Playground" description="Edit a contract and check it with RattleScript in your browser.">
+    <Layout title="Playground" description="Edit a contract and check it with VerifyScript in your browser.">
       <main className={styles.main}>
         <h1>Playground</h1>
         <p>
@@ -324,7 +324,7 @@ export default function Playground() {
               <span className={styles.note}>Ctrl+Enter or ⌘+Enter to check</span>
             </div>
             <p className={styles.note}>
-              This runs the RattleScript verifier and the Z3 solver in your browser. Your code stays here: it is not
+              This runs the VerifyScript verifier and the Z3 solver in your browser. Your code stays here: it is not
               uploaded, and it is analyzed without being run. The first check downloads about 11 MB.
             </p>
             <p role="status" className={styles.note}>
@@ -337,7 +337,7 @@ export default function Playground() {
                 <h2>Unavailable in this browser</h2>
                 <p>The playground cannot run here because {unavailable}. Private windows can cause this.</p>
                 <p>
-                  Try a current desktop browser, or check a file with <code>rts check</code> after{' '}
+                  Try a current desktop browser, or check a file with <code>verifyscript check</code> after{' '}
                   <Link to="/docs">installing the CLI</Link>.
                 </p>
               </>
@@ -370,7 +370,7 @@ export default function Playground() {
           </div>
         </div>
         <p className={styles.note}>
-          The playground checks one file with the default settings of <code>rts check</code>. RattleScript is
+          The playground checks one file with the default settings of <code>verifyscript check</code>. VerifyScript is
           experimental. Read <Link to="/docs/verification">what a passing check means</Link> before relying on it.{' '}
           <a href={base + 'licenses.txt'}>Third-party licenses</a>
         </p>

@@ -13,7 +13,7 @@ import { sharedContext } from './shared-context.js';
 type Value = number | bigint | string | boolean | number[];
 type Row = [params: string, inputs: Value[][], bodies: string[]];
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-js-semantics-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-js-semantics-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 function save(code: string) {
@@ -491,7 +491,7 @@ test('quantifiers and error budgets match their runtime versions', { timeout: 12
     ),
   );
   const { verified } = await verify([
-    save(`import { ${names.join(', ')} } from '@rattlescript/core';\n${code.join('')}`),
+    save(`import { ${names.join(', ')} } from '@verifyscript/core';\n${code.join('')}`),
   ]);
   expect(verified.toSorted()).toEqual(truth.map((value, i) => `f${i}_${value ? 0 : 1}`).toSorted());
 });

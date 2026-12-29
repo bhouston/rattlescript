@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { verifyWithEvidence } from '@rattlescript/core';
+import { verifyWithEvidence } from '@verifyscript/core';
 import {
   integerInRange,
   validIntegerBounds,

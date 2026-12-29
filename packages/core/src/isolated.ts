@@ -642,7 +642,7 @@ function project(
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
       return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
   if (pieces.some((piece) => piece.construction))
-    pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
+    pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
   for (const { declarationList } of source.statements.filter(ts.isVariableStatement))

@@ -6,7 +6,7 @@ import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
 // `while (++i < n) body` lowers to `i = i + 1; while (i < n) { body; i = i + 1 }`. Every claim about the
 // value of the counter is compared with Node.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-loop-updates-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-loop-updates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, options: Options = {}, ext = 'js') {
@@ -288,7 +288,7 @@ export function f(n) {
   const call = comment
     .replace(/ {2}\/\*\* @invariant.*\n/, '')
     .replace('k++;', '{ invariant(0 <= i && i <= n && k === i); k++; }');
-  const imported = "import { invariant } from '@rattlescript/core';\n" + call;
+  const imported = "import { invariant } from '@verifyscript/core';\n" + call;
   expect((await check(imported)).diagnostics).toEqual([]);
   await rejects(imported.replace('k === i', 'k === i + 1'), 'Loop invariant failed on entry');
 });

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 import { files, resolve } from './node.js';
 
 ts.setSys({

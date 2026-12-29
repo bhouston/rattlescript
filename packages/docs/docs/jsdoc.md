@@ -2,7 +2,7 @@
 
 Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
-The commands below use the `rts` command from [`@rattlescript/cli`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
+The commands below use the `verifyscript` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
 The first two sections check one function, in JavaScript and in TypeScript. [Tag lookup](#tag-lookup) lists every tag in one table.
 
@@ -27,7 +27,7 @@ export function discount(price, coupon) {
 ```
 
 ```sh
-rts check discount.js
+verifyscript check discount.js
 ```
 
 Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
@@ -60,10 +60,10 @@ export function discount(price: bigint, coupon: bigint): bigint {
 ```
 
 ```sh
-rts check discount.ts
+verifyscript check discount.ts
 ```
 
-When you name a file, `rts check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
+When you name a file, `verifyscript check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
 
 Here is a second function. Save it as `change.ts`.
 
@@ -79,10 +79,10 @@ export function change(paid: bigint, price: bigint): bigint {
 ```
 
 ```sh
-rts check change.ts
+verifyscript check change.ts
 ```
 
-The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
+The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. VerifyScript reports the failure at the expression in the comment.
 
 ## Tag lookup
 
@@ -146,11 +146,11 @@ export function head(xs) {
 
 The checker treats this proof syntax as `!condition || consequence`. It checks the array access only when the guard holds. No runtime helper is imported. In executable TypeScript and JavaScript expressions, use the short-circuit form directly.
 
-A contract in JavaScript or TypeScript cannot call the functions of your program. RattleScript reads `implies`, `old`, `uintRange` and its other contract functions by name, so it rejects a contract that calls a name which the file, a parameter or a global declaration also binds. An import of the same name from `@rattlescript/core` is allowed.
+A contract in JavaScript or TypeScript cannot call the functions of your program. VerifyScript reads `implies`, `old`, `uintRange` and its other contract functions by name, so it rejects a contract that calls a name which the file, a parameter or a global declaration also binds. An import of the same name from `@verifyscript/core` is allowed.
 
 ## Prove an array access is in bounds
 
-Save this as `lookup.js`. The caller must supply a valid index. Try removing the upper bound. RattleScript will find a length and index for which the access would fail.
+Save this as `lookup.js`. The caller must supply a valid index. Try removing the upper bound. VerifyScript will find a length and index for which the access would fail.
 
 ```js
 /**
@@ -167,7 +167,7 @@ export function lookup(samples, index) {
 ```
 
 ```sh
-rts check discount.js lookup.js
+verifyscript check discount.js lookup.js
 ```
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported/values.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
@@ -176,7 +176,7 @@ Contract tags can contain string, template and regular expression literals on on
 
 ## Loop over an array
 
-A [counted `for` loop or `for...of`](rts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `rts check count.js`.
+A [counted `for` loop or `for...of`](rts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `verifyscript check count.js`.
 
 ```js
 /**
@@ -325,7 +325,7 @@ export function spread(xs) {
 }
 ```
 
-- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. RattleScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts/proofs.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
+- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. VerifyScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts/proofs.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
 - **`@lemma name(a, b)` before a statement, the closing brace of a block or the end of a `case`** uses the lemma there, in each place where `@assert` can stand. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line, can share a comment with `@assert` tags and can appear several times.
 
 Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run. The function itself stays in the file. A file can import a lemma from another checked `.ts` or `.js` file by name and use it in a comment. TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma or an import that only comments use. Exporting the lemma avoids that in its own file.
@@ -357,10 +357,10 @@ export function curve(scores, bonus) {
 
 ## Use helpers in TypeScript or JavaScript
 
-You can also write contracts as calls to imported helpers and keep your current build. Both forms use the same checker. These calls stay in your program, so install the package as a dependency with `npm install @rattlescript/core`. Save this as `increment.ts`.
+You can also write contracts as calls to imported helpers and keep your current build. Both forms use the same checker. These calls stay in your program, so install the package as a dependency with `npm install @verifyscript/core`. Save this as `increment.ts`.
 
 ```ts
-import { type int, ensures, requires } from '@rattlescript/core';
+import { type int, ensures, requires } from '@verifyscript/core';
 
 export function increment(x: int): int {
   requires(x < 9007199254740991);
@@ -370,25 +370,25 @@ export function increment(x: int): int {
 ```
 
 ```sh
-rts check increment.ts
+verifyscript check increment.ts
 ```
 
 You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
 
-Remove the `requires` line and the check reports `Unsafe integer arithmetic` at `x = 9007199254740991`. In plain JavaScript, type the callback parameter with JSDoc, as in [refund.js](https://github.com/bhouston/rattlescript/blob/main/examples/refund.js). The repository has [more examples](https://github.com/bhouston/rattlescript/blob/main/examples/README.md).
+Remove the `requires` line and the check reports `Unsafe integer arithmetic` at `x = 9007199254740991`. In plain JavaScript, type the callback parameter with JSDoc, as in [refund.js](https://github.com/bhouston/verifyscript/blob/main/examples/refund.js). The repository has [more examples](https://github.com/bhouston/verifyscript/blob/main/examples/README.md).
 
 | Source       | How contracts are written                      | Runtime behavior                                                                                                                  |
 | ------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `.rts`       | Native clauses before function and loop bodies | RattleScript erases every proof clause and keeps function contracts as JSDoc comments                                             |
+| `.rts`       | Native clauses before function and loop bodies | VerifyScript erases every proof clause and keeps function contracts as JSDoc comments                                             |
 | `.ts`, `.js` | JSDoc contract tags                            | Comments only. [`--checked-exports`](#check-calls-at-run-time) writes a copy with runtime checks                                  |
 | `.ts`, `.js` | Imported helpers, with JSDoc types for JS      | Your build retains calls. `requires`, `assert` and `invariant` throw on failure. `ensures` and `decreases` do no runtime checking |
 
 ## Check calls at run time
 
-A proof covers only the calls that RattleScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, write a checked copy of the file from [Check a discount](#check-a-discount):
+A proof covers only the calls that VerifyScript checked. A caller in plain JavaScript can still pass a wrong value. To reject such calls, write a checked copy of the file from [Check a discount](#check-a-discount):
 
 ```sh
-rts build --checked-exports --outDir checked discount.js
+verifyscript build --checked-exports --outDir checked discount.js
 ```
 
 The command verifies the file and writes `checked/discount.js` and `checked/discount.d.ts`. The source does not change. If a proof fails, nothing is written. In code, use `compile(paths, { checkedExports: true })`.
@@ -411,4 +411,4 @@ A clause has the same meaning as in the proof. The build stops with a message if
 
 `@decreases`, `@invariant`, `@assert` and the uses of a [lemma](#state-and-use-a-lemma) are only proved. They add no runtime checks. An exported lemma is checked like any other exported function, and a call of it runs its proof.
 
-The output is an ES module. It includes the `.ts` and `.js` files that the module imports, in the same folders. Functions that are not exported have no checks. An exported function checks every call, including calls from its own module. Each of its array parameters is read in full on every call, and the command lists them. Declarations of files with types such as `int` import them from `@rattlescript/core`.
+The output is an ES module. It includes the `.ts` and `.js` files that the module imports, in the same folders. Functions that are not exported have no checks. An exported function checks every call, including calls from its own module. Each of its array parameters is read in full on every call, and the command lists them. Declarations of files with types such as `int` import them from `@verifyscript/core`.

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-imported-classes-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-imported-classes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(files: Record<string, string>) {

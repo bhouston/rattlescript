@@ -7,7 +7,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 // Compound assignment, statement-level ++/-- and same-sort loose equality are
 // desugared to forms the checker already supports; each must keep every
 // obligation of the long form.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-compound-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-compound-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext: string) {
@@ -15,7 +15,7 @@ function fixture(text: string, ext: string) {
   writeFileSync(file, text);
   return file;
 }
-const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
+const prelude = "import { ensures, requires } from '@verifyscript/core';\n";
 async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
   const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], {
     numericMode: numericMode ?? 'safe-integer',
@@ -150,7 +150,7 @@ test.each([
   expect(messages).toEqual([expect.stringContaining(message)]);
 });
 
-test('RattleScript compound updates verify and emit runnable JavaScript', async () => {
+test('VerifyScript compound updates verify and emit runnable JavaScript', async () => {
   const result = await compile(
     [
       fixture(

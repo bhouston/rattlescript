@@ -7,7 +7,7 @@ import { getContext } from '../packages/core/src/engine.js';
 import { certifyUnsat, checkDerivation, ProofTape, type DerivationStep } from '../packages/core/src/certificates.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-kinds-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-kinds-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // Each entry: a contract and body that is certified, and a wrong contract for the same body.
@@ -59,7 +59,7 @@ function write(name: string, wrong: boolean) {
   const file = join(dir, `${name}-${wrong}.ts`);
   writeFileSync(
     file,
-    `import { type int } from '@rattlescript/core';\n/**\n * ${contract}\n */\nexport function ${name}(${parameters}): ${bodies[name]}\n`,
+    `import { type int } from '@verifyscript/core';\n/**\n * ${contract}\n */\nexport function ${name}(${parameters}): ${bodies[name]}\n`,
   );
   return [file];
 }
@@ -152,7 +152,7 @@ async function record(formulas: Bool[]) {
   if (step.rule !== 'derivation') throw new Error('Expected a derivation');
   const replay = (derivations: unknown, against = formulas) =>
     new ProofTape({
-      format: 'rattlescript-linear-v1',
+      format: 'verifyscript-linear-v1',
       steps: [{ ...step, formulas: against.map((f) => f.sexpr()), derivations: derivations as DerivationStep[][] }],
     }).step('a.ts', 'f', 1, against, false);
   expect(replay(JSON.parse(JSON.stringify(step.derivations)))).toBeUndefined();

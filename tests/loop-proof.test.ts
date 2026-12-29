@@ -9,7 +9,7 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rts-loop-proof-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let next = 0;
-const advance = `import type { int } from '@rattlescript/core';
+const advance = `import type { int } from '@verifyscript/core';
 /** @requires n >= 0
  * @ensures result === n */
 export function advance(n: int): int {
@@ -138,7 +138,7 @@ test('proofs accept expressions only, and fail closed on malformed or missing in
 
 test('a proof for the Recharts bisect loop establishes index bounds on nonempty arrays', async () => {
   // Recharts 3.11.3 src/util/scale/createCategoricalInverse.ts, as annotated on the case-study fork.
-  const { entry, check, file } = await setup(`import type { float64, int } from '@rattlescript/core';
+  const { entry, check, file } = await setup(`import type { float64, int } from '@verifyscript/core';
 /** @requires haystack.length > 0
  * @ensures place: 0 <= result && result <= haystack.length */
 export function bisect(haystack: ReadonlyArray<float64>, needle: float64): int {

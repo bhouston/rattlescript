@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 import { runCases, type Case } from './record-cases.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-record-elements-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-record-elements-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -13,7 +13,7 @@ function save(source: string, ext = 'ts') {
   writeFileSync(path, source);
   return path;
 }
-const imports = `import { ensures, forall, invariant, requires, type int, type uint8 } from '@rattlescript/core';\n`;
+const imports = `import { ensures, forall, invariant, requires, type int, type uint8 } from '@verifyscript/core';\n`;
 const types = `type Item = { readonly id: int; readonly price: int };
 type U = { readonly kind: 'a'; readonly n: uint8; readonly id: int } | { readonly kind: 'b'; readonly s: string; readonly id: int };
 type V = { readonly kind: 'a'; readonly n: int; readonly id: int } | { readonly kind: 'b'; readonly s: string; readonly id: int };
@@ -496,7 +496,7 @@ export function proved(vs: readonly V[]): int {
 test('JavaScript with JSDoc types has the same forms', async () => {
   const report = await verify([
     save(
-      `/** @import { int, uint8 } from '@rattlescript/core' */
+      `/** @import { int, uint8 } from '@verifyscript/core' */
 /** @typedef {{ readonly kind: 'a', readonly n: uint8 } | { readonly kind: 'b', readonly s: string }} U */
 /** @typedef {{ readonly id: int, readonly price: int }} Item */
 

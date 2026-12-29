@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { usedClasses } from '../packages/core/src/patches.js';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-unrelated-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-unrelated-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 
@@ -89,7 +89,7 @@ describe('declarations that no checked function uses', () => {
       const { messages } = await check(at + '\n' + good);
       expect(messages, at).not.toEqual([]);
     }
-    const calls = `import { ensures } from '@rattlescript/core';
+    const calls = `import { ensures } from '@verifyscript/core';
       const f = function (): number { ensures((r: number) => r === 2); return 1; };\n${good}`;
     expect((await check(calls)).messages).toEqual([expect.stringContaining('Contracts are unsupported here')]);
   });
@@ -388,7 +388,7 @@ describe('a file that only types are imported from', () => {
   });
 
   test('keeps the meaning of its numeric types', async () => {
-    const b = `import type { int } from '@rattlescript/core';
+    const b = `import type { int } from '@verifyscript/core';
 export interface K { readonly i: int; readonly n: number }\ntype float = number;\nexport interface L { readonly i: float }`;
     const main = `import type { K, L } from './b.js';
 /** @ensures Number.isInteger(result) */\nexport function i(k: K): number { return k.i; }

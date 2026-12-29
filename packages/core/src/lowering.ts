@@ -125,7 +125,7 @@ export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scop
       !scope.has('#undefined');
 
 /** Whether a call stands for a clause in a comment or a .rts file, which runs no code. */
-export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__rattlescript_');
+export const generated = (call: ts.CallExpression) => call.expression.getText().startsWith('__verifyscript_');
 
 /** The types of the platform whose fields are plain data. Reading them runs no code. */
 const plain = new Set(['Array', 'ReadonlyArray', 'String', 'Math', 'NumberConstructor']);

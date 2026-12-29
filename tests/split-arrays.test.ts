@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
 // The whole array of `s.split(t)`, in a loop, a callback, a call, a result or a pattern.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-split-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-split-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, { extension = 'ts', ...options }: { extension?: string; isolated?: boolean } = {}) {
@@ -17,7 +17,7 @@ async function check(text: string, { extension = 'ts', ...options }: { extension
 
 /** The result type, postcondition and body of a function of a string and an index. */
 type Case = [result: string, ensures: string, body: string];
-const head = `import type { int } from '@rattlescript/core';
+const head = `import type { int } from '@verifyscript/core';
 /** @ensures result === xs.length */
 function size(xs: readonly string[]): number { return xs.length; }
 `;

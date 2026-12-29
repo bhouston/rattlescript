@@ -6,5 +6,5 @@ coverage/
 build/
 packages/docs/.docusaurus/
 packages/docs/docs/cli/
-packages/docs/rattlescript.json
+packages/docs/verifyscript.json
 packages/docs/docs/api/core/

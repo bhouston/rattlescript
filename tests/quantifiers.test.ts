@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { exists, forall } from '../packages/core/src/annotations.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-quantifiers-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-quantifiers-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
@@ -137,7 +137,7 @@ test('a negative-zero lower bound cannot strengthen the runtime precondition', a
   writeFileSync(
     file,
     `
-    import { requires, ensures, forall, type int } from '@rattlescript/core';
+    import { requires, ensures, forall, type int } from '@verifyscript/core';
     export function positive(x: int): int {
       requires(forall(-0, 1, i => !Object.is(i, 0) || x > 0));
       ensures((result: int) => result > 0);

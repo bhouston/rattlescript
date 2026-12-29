@@ -7,7 +7,7 @@ import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js
 // String(n), template literals and string + number for safe integers and
 // bigints. Each case would pass if a detail of ToString were wrong: the sign
 // of negatives, -0, the absence of a bigint suffix, or the safe-integer limit.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-int-string-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-int-string-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -16,7 +16,7 @@ function fixture(text: string, ext = 'ts') {
   return file;
 }
 const prelude =
-  "import { ensures, requires } from '@rattlescript/core';\nimport type { int } from '@rattlescript/core';\n";
+  "import { ensures, requires } from '@verifyscript/core';\nimport type { int } from '@verifyscript/core';\n";
 async function check(body: string, numericMode?: 'safe-integer' | 'float64' | 'mixed') {
   const report = await verify([fixture(prelude + body)], { ...(numericMode && { numericMode }) });
   return {

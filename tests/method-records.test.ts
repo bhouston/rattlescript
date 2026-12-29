@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-method-records-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-method-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, name = 'ts', isolated = false) {
@@ -354,7 +354,7 @@ export class Lazy implements Item { id = 1; max = null; n = 0; get price(): numb
   expect(getter.verified).toEqual([]);
   expect(getter.messages.join('\n')).toContain('price is an accessor of Lazy');
 
-  const narrow = await check(`import type { uint8 } from '@rattlescript/core';
+  const narrow = await check(`import type { uint8 } from '@verifyscript/core';
 interface Item { readonly id: uint8 }
 export class Cart {
   items: Item[] = [];

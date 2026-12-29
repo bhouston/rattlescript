@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithEvidence, verifyWithTests } from '../packages/core/src/verify.js';
 
 const options = { isolated: true, numericMode: 'safe-integer' } as const;
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-safe-integer-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-safe-integer-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 writeFileSync(join(directory, 'limits.js'), 'export const LIMIT = 7;\n');
 const path = join(directory, 'point.js');

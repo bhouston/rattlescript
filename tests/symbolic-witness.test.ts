@@ -1,5 +1,5 @@
 import { test, expect, vi } from 'vitest';
-import * as core from '@rattlescript/core';
+import * as core from '@verifyscript/core';
 import { exploreNumerics } from '../packages/cli/src/explore-numerics.js';
 
 test('only concrete numeric models can seed a replay, including nonfinite witnesses when enabled', async () => {

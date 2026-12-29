@@ -12,7 +12,7 @@ import {
   verifyWithClauseCoverage,
   reviewContracts,
   verifyWithTests,
-} from '@rattlescript/core';
+} from '@verifyscript/core';
 
 export const command = defineCommand({
   command: 'check [files..]',
@@ -187,7 +187,7 @@ function reportCoverage(report: Report, checked: number, minimum: number) {
       GITHUB_OUTPUT,
       `verified=${verified}\ntrusted=${trusted}\nchecked=${checked}\ncoverage=${coverage}\n`,
     );
-  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `## RattleScript\n\n${summary}\n`);
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `## VerifyScript\n\n${summary}\n`);
   if (percent < minimum) {
     console.error(`::error::Verified coverage ${coverage}% is below the required ${minimum}%`);
     process.exitCode = 1;

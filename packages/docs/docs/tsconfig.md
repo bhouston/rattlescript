@@ -1,13 +1,13 @@
 # TypeScript projects
 
-Run `rts check` without files in a project. It checks the functions that have a contract and everything their proofs use, and counts the rest. `rts` finds and reads `tsconfig.json` the way `tsc` does.
+Run `verifyscript check` without files in a project. It checks the functions that have a contract and everything their proofs use, and counts the rest. `verifyscript` finds and reads `tsconfig.json` the way `tsc` does.
 
 ```sh
-rts check                      # check the project of the nearest tsconfig.json
-rts check --project packages/a # check another project, by file or folder
-rts check --all                # also check the functions without a contract
-rts check src/price.ts         # check one file with the options of its project
-rts build                      # compile the .rts files of the project
+verifyscript check                      # check the project of the nearest tsconfig.json
+verifyscript check --project packages/a # check another project, by file or folder
+verifyscript check --all                # also check the functions without a contract
+verifyscript check src/price.ts         # check one file with the options of its project
+verifyscript build                      # compile the .rts files of the project
 ```
 
 Comments, `extends` and error messages work as in TypeScript.
@@ -16,22 +16,22 @@ Comments, `extends` and error messages work as in TypeScript.
 
 | To check                                                   | Do this                                                           |
 | ---------------------------------------------------------- | ----------------------------------------------------------------- |
-| The functions with a contract, and what their proofs use   | `rts check`                                                       |
+| The functions with a contract, and what their proofs use   | `verifyscript check`                                              |
 | One more function                                          | Give it a contract, or a parameter or result type such as `uint8` |
-| A file that only calls functions with contracts            | Name it: `rts check src/cart.ts`                                  |
-| Every function of the project files                        | `rts check --all`                                                 |
-| Every function of one file                                 | Name it: `rts check src/price.ts`                                 |
-| Another project, or one that a `references` list names     | `rts check --project packages/a`                                  |
-| Only the functions with a contract in the JavaScript files | `rts check --isolated`                                            |
+| A file that only calls functions with contracts            | Name it: `verifyscript check src/cart.ts`                         |
+| Every function of the project files                        | `verifyscript check --all`                                        |
+| Every function of one file                                 | Name it: `verifyscript check src/price.ts`                        |
+| Another project, or one that a `references` list names     | `verifyscript check --project packages/a`                         |
+| Only the functions with a contract in the JavaScript files | `verifyscript check --isolated`                                   |
 | `.js` files in a project                                   | Turn on `allowJs` or `checkJs`, as for `tsc`                      |
 
 The rest of this section gives the exact rules.
 
 ### What a project check covers
 
-**Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
+**Without files,** `verifyscript check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
-In these files, RattleScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
+In these files, VerifyScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
 
 ```text
 2 verified, 0 diagnostics
@@ -51,23 +51,23 @@ The other project files still count where their code can make a proof wrong, als
 - writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. The search follows casts and changes of type by shape. A write such as `o.x = -1` on an object of type `any` or `object` can break an invariant on `x` even if the file does not name the class,
 - has a syntax error, because the file could then hold any such code.
 
-With default project checking, RattleScript also warns when these files name a function with a precondition. The warning does not fail the check. To check such a caller, name its file or give the caller a contract. This covers each source file of the project and the source files that it imports, but no declaration files, JSON files, packages in `node_modules` or files that `tsconfig.json` leaves out.
+With default project checking, VerifyScript also warns when these files name a function with a precondition. The warning does not fail the check. To check such a caller, name its file or give the caller a contract. This covers each source file of the project and the source files that it imports, but no declaration files, JSON files, packages in `node_modules` or files that `tsconfig.json` leaves out.
 
 **Tests** are assumed not to run together with the program, so they do not count. A test is a file without a contract that has `.test.` or `.spec.` before its extension, or that is in a folder `test`, `tests`, `__tests__` or `__mocks__` of the project. If a file that is not a test imports it, it counts like any other.
 
 A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
 
-A parameter or result with a [numeric type](numbers.md) of `@rattlescript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
+A parameter or result with a [numeric type](numbers.md) of `@verifyscript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
 
 An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
 
 - If it [changes a built-in, a method or another function](supported/files.md#code-that-is-not-checked), the functions that rely on it are errors.
-- If it contains a type error, that error counts like [one that a comment hides](#suppressed-type-errors): functions and classes that depend on it are errors. In a standalone TypeScript class, a method can still verify when an unrelated field lacks an initializer or an unused method simply returns a literal of the wrong type. The error still counts for other code that depends on the class. The report lists the errors that contracts depend on, with the number of these contracts and the most important one first, as in `src/pool.ts:120 stops 3 contracts`. With `--json` they are in `typeErrors`. RattleScript checks with `strictNullChecks`, so `tsc` does not report all of them in a project without it.
+- If it contains a type error, that error counts like [one that a comment hides](#suppressed-type-errors): functions and classes that depend on it are errors. In a standalone TypeScript class, a method can still verify when an unrelated field lacks an initializer or an unused method simply returns a literal of the wrong type. The error still counts for other code that depends on the class. The report lists the errors that contracts depend on, with the number of these contracts and the most important one first, as in `src/pool.ts:120 stops 3 contracts`. With `--json` they are in `typeErrors`. VerifyScript checks with `strictNullChecks`, so `tsc` does not report all of them in a project without it.
 - If it can break an `@invariant`, the methods that use that invariant are errors. This is code that writes a field that the invariant reads, such as `k`, `n` or `max` in `this.k.n <= this.max`, on an object that can have this place by its type. A method without a contract counts too, unless its own class has an invariant. An object of type `any` or of an interface with these members can be any object, and one of a class type is an object of that class or a subclass. A calculated key of type `string` can be any name, and `Object.assign` can copy any field from an `object` or a `Record`.
 - If it can give a field with a type such as `uint8` a [value outside the range](classes/rejected.md#when-a-method-is-rejected), the methods that read the field are errors.
 - If it uses a function with a `@requires`, nothing checks that the condition holds there. The report counts these places and names the first, and `uncheckedCalls` lists them with `--json`. Use `--all` to check callers in files that have contracts.
 
-RattleScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` under another name or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
+VerifyScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` under another name or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
 
 ### Check more, or less
 
@@ -75,11 +75,11 @@ RattleScript does not find every such change, and can then report a contract as 
 
 Files that import each other are checked together. Names follow the scoping rules of TypeScript, so each file can have its own `clamp`, constants and types, and a call means the function that TypeScript resolves it to. When a function name appears more than once in a run, reports add the end of the path, as in `clamp (volume.ts)`. Two functions with the same name in one file are reported as `Duplicate function`.
 
-`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `rts build` takes only the `.rts` files.
+`--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `verifyscript build` takes only the `.rts` files.
 
 ### Name files, or work without a tsconfig.json
 
-**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+**With files,** `verifyscript` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
@@ -99,14 +99,14 @@ Messages about the project have no counterexample. Find the start of yours here.
 | `Ambiguous import. '…' can mean … or …`                                                        | Another implementation is next to the target of an alias                | [Path aliases](#path-aliases)                                     |
 | `Ambiguous import. '…' means … only through package.json or moduleSuffixes. …`                 | Only `moduleSuffixes` or a `package.json` leads to the target           | [Path aliases](#path-aliases)                                     |
 | `paths and baseUrl cannot name a declaration file. Describe a library with declare module '…'` | An alias leads to a declaration file                                    | [Path aliases](#path-aliases)                                     |
-| `Declarations cannot replace a member of the standard library or @rattlescript/core`           | A declaration file changes a built-in or the package                    | [Declarations that are rejected](#declarations-that-are-rejected) |
+| `Declarations cannot replace a member of the standard library or @verifyscript/core`           | A declaration file changes a built-in or the package                    | [Declarations that are rejected](#declarations-that-are-rejected) |
 | `TypeScript diagnostic suppressions are unsupported …`                                         | A `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` comment             | [Suppressed type errors](#suppressed-type-errors)                 |
 | `The types that … uses are not known: …`                                                       | A declaration file has an error, such as a module that is not installed | [Types that are not found](#types-that-are-not-found)             |
 | `Warning: strictNullChecks is off in this project, …`                                          | The project sets `strictNullChecks` or `strict` to `false`              | [Options](#options)                                               |
 
 ## Project references
 
-A `tsconfig.json` that only lists `references` has no files to check. `rts check` names the referenced projects so that you can check each one with `--project`. When you name a file, `rts` uses the referenced project that includes it.
+A `tsconfig.json` that only lists `references` has no files to check. `verifyscript check` names the referenced projects so that you can check each one with `--project`. When you name a file, `verifyscript` uses the referenced project that includes it.
 
 ## Relative imports
 
@@ -119,7 +119,7 @@ If the options of the project allow it, as with `moduleResolution: bundler`, the
 
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
 
-A bundler can replace a file even when the import names it exactly. For example, `"browser": { "./math.js": "./other.js" }` in `package.json` can make the bundle use `other.js` in place of the checked `math.ts`. RattleScript rejects imports and re-exports if a `browser`, `react-native` or `alias` map in a parent folder names the source or compiled file. A package name such as `"fs": false` does not affect this check. Check separately that your bundler configuration loads the same files.
+A bundler can replace a file even when the import names it exactly. For example, `"browser": { "./math.js": "./other.js" }` in `package.json` can make the bundle use `other.js` in place of the checked `math.ts`. VerifyScript rejects imports and re-exports if a `browser`, `react-native` or `alias` map in a parent folder names the source or compiled file. A package name such as `"fs": false` does not affect this check. Check separately that your bundler configuration loads the same files.
 
 ### Files that are not code
 
@@ -144,7 +144,7 @@ A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitr
 | Video  | `.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`                                                                                               |
 | Text   | `.txt`, `.csv`, `.tsv`                                                                                                                |
 
-Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected whatever `declare module` says, because a bundler can load it as code. So is a file with a script of the same name next to it, such as `shader.frag.js`, and one that `browser`, `react-native` or `alias` in `package.json` maps to another file. RattleScript does not read the configuration of the bundler.
+Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected whatever `declare module` says, because a bundler can load it as code. So is a file with a script of the same name next to it, such as `shader.frag.js`, and one that `browser`, `react-native` or `alias` in `package.json` maps to another file. VerifyScript does not read the configuration of the bundler.
 
 ## Path aliases
 
@@ -158,7 +158,7 @@ An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if
 
 An alias that leads to a declaration file is rejected, because the contracts there could describe your own code. To describe a library, write [`declare module`](contracts.md#where-contracts-come-from) in a declaration file.
 
-Other imports by name are [packages with contracts](contracts.md#contracts-of-packages). They use the same resolution options. `@rattlescript/core` always means the version that runs the check.
+Other imports by name are [packages with contracts](contracts.md#contracts-of-packages). They use the same resolution options. `@verifyscript/core` always means the version that runs the check.
 
 ## Options
 
@@ -187,11 +187,11 @@ These options are fixed, because proofs rely on them:
 | `libReplacement`                      | `false` | A package cannot replace the built-in types.                                                                               |
 | `ignoreDeprecations`                  | `6.0`   | Options that TypeScript 6 deprecates, such as `baseUrl`, work without an error.                                            |
 | `moduleDetection`                     | `force` | Each source file is a module.                                                                                              |
-| `noEmit`                              | `true`  | `check` writes nothing. `rts build` has its own `--outDir`.                                                                |
+| `noEmit`                              | `true`  | `check` writes nothing. `verifyscript build` has its own `--outDir`.                                                       |
 
 A proof reads every type as `strict` does. In a project without `strictNullChecks`, `tsc` accepts `null` for a parameter `x: number`. No proof covers such a call. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on in the project, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
 
-With `noUncheckedIndexedAccess`, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. RattleScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. A difference in the order of literal union members alone, such as `"lx" | "fc"` versus `"fc" | "lx"`, does not trigger this diagnostic. In code and contracts, `list[0]` has the type of an element, and RattleScript proves that the element exists.
+With `noUncheckedIndexedAccess`, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. VerifyScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. A difference in the order of literal union members alone, such as `"lx" | "fc"` versus `"fc" | "lx"`, does not trigger this diagnostic. In code and contracts, `list[0]` has the type of an element, and VerifyScript proves that the element exists.
 
 All other options have no effect. They fall into three groups:
 
@@ -205,13 +205,13 @@ As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` E
 
 ### TypeScript version
 
-`rts` uses its own copy of TypeScript 6.0 and its built-in types, not the version in the project. Those types include `Temporal` and WebGPU. An option that `tsconfig.json` leaves out has the default of TypeScript 6, except `types`: without it, all packages in `node_modules/@types` are loaded, as in TypeScript 5.
+`verifyscript` uses its own copy of TypeScript 6.0 and its built-in types, not the version in the project. Those types include `Temporal` and WebGPU. An option that `tsconfig.json` leaves out has the default of TypeScript 6, except `types`: without it, all packages in `node_modules/@types` are loaded, as in TypeScript 5.
 
 If the project needs a built-in type of a later version, TypeScript reports the name as unknown, and the files that are [checked together](#which-files-are-checked) with that one are not verified.
 
 ## Suppressed type errors
 
-A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. RattleScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
+A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. VerifyScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
 
 A function that only names a type can still be checked if the error is in the code behind the type:
 
@@ -235,7 +235,7 @@ export function selectGap(state: State): number {
 }
 ```
 
-RattleScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. So is a function with a type that names a member, such as `View['size']` or `ReturnType<View['update']>`.
+VerifyScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. So is a function with a type that names a member, such as `View['size']` or `ReturnType<View['update']>`.
 
 The function is also rejected if the comment affects a line outside such a body, or code from which TypeScript infers a type. To avoid that, declare the result of each method and function, and the type of each field and constant. This is not enough in these places:
 
@@ -254,7 +254,7 @@ The comment stops more than that in these places:
 
 ## Types that are not found
 
-If a declaration file imports from a module that is not installed, or uses a name that does not exist, TypeScript often leaves that part out of a type without an error in your code. RattleScript rejects a function whose types depend on an error in a declaration file, also in the file of a package, and names what is missing. Two declarations of one name that differ, in the files of your project, count as an error too. Install the missing package, or declare the type. The other functions of the file are checked, and a missing type that no checked function uses does not matter.
+If a declaration file imports from a module that is not installed, or uses a name that does not exist, TypeScript often leaves that part out of a type without an error in your code. VerifyScript rejects a function whose types depend on an error in a declaration file, also in the file of a package, and names what is missing. Two declarations of one name that differ, in the files of your project, count as an error too. Install the missing package, or declare the type. The other functions of the file are checked, and a missing type that no checked function uses does not matter.
 
 For a class with just fields, getters and possibly an empty constructor with [numeric parameter properties](unsupported.md#parameter-properties), a conflict in the type of an unused field without an initializer need not block a getter. For example, a getter that returns `this.width` can still verify if two declarations disagree on a property of `this.config`. Reading `this.config` in the body or contract brings the conflict back into scope. Inheritance and passing the receiver to other code keep the full dependency.
 
@@ -265,7 +265,7 @@ A missing file that would only add to global types is not reported, because no n
 Declaration files in a project can add global types. The check stops if one of them changes something that proofs rely on:
 
 - a member or function of the ECMAScript library, such as `Math.max` or `Array.length`
-- the module `@rattlescript/core`
+- the module `@verifyscript/core`
 - a numeric type name such as `int` or `uint8`, when the project has its own contract declarations
 
 A project can add an overload to a method of a built-in interface that no [contract pack](contracts.md#contract-packs) describes, such as `filter(predicate: BooleanConstructor)` on `Array`. The added declaration is not trusted. A function that calls it, or uses the method without calling it, is rejected. A call that TypeScript resolves to the built-in declaration is checked as usual. Overloads of `next`, `return`, `throw` and `then` stop the check, because `for...of` and `await` use them without naming them.

@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok } from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import ts from 'typescript';
-import { verifyWithEvidence, type GoalEvidence, type Options } from '@rattlescript/core';
+import { verifyWithEvidence, type GoalEvidence, type Options } from '@verifyscript/core';
 import { replayFeasibility, witnesses, type Witness } from './replay-feasibility.js';
 
 const certificatePolicy: Options = { numericMode: 'safe-integer', approvedContracts: [], requireCertificates: true };
@@ -132,7 +132,7 @@ const counts = { total, linear, sat, replayedSat, solverOnly: total - linear - r
 const totalDeclarations = Object.values(inventory).reduce((sum, n) => sum + n, 0);
 const coverage = totalDeclarations ? Math.floor((10000 * proofs.length) / totalDeclarations) / 100 : 0;
 const summary = [
-  '### RattleScript self-verification',
+  '### VerifyScript self-verification',
   `- Verified ${proofs.length} of ${totalDeclarations} core and CLI declarations (${coverage}%)`,
   ...Object.entries(inventory).map(
     ([pkg, declarations]) =>

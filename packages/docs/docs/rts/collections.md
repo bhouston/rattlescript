@@ -11,7 +11,7 @@ Read arrays with callbacks, build new ones, and use `Map` and `Set`. The example
 
 Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped results and mutable local arrays can also hold strings.
 
-In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+In [arrays.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
 export function curve(scores: readonly int[], bonus: int): readonly int[]
@@ -36,7 +36,7 @@ Remove the second precondition and the addition can overflow for some element. T
 
 ## Flatten an array of parts
 
-In executable code, `flatMap` accepts an inline arrow whose expression returns a nonempty array literal of scalars without spreads. For `xs.flatMap((x, i) => [x, i])`, RattleScript checks both expressions at each input position and tracks the output order. The length is twice the input length up to JavaScript's maximum array length.
+In executable code, `flatMap` accepts an inline arrow whose expression returns a nonempty array literal of scalars without spreads. For `xs.flatMap((x, i) => [x, i])`, VerifyScript checks both expressions at each input position and tracks the output order. The length is twice the input length up to JavaScript's maximum array length.
 
 A callback can also split a string on a nonempty literal separator. Each output is a substring of an input and excludes the separator. The verifier does not know the exact count or order of these parts. Consecutive separators can produce empty strings, so the filter below matters.
 
@@ -98,7 +98,7 @@ Without an invariant the accumulator is unconstrained in the step, so a sum that
 The elements of an array parameter can be records, with the same types and the same assumptions as a [record parameter](records.md#pass-a-record):
 
 ```ts
-import type { int } from '@rattlescript/core';
+import type { int } from '@verifyscript/core';
 
 type Item = { readonly price: int; readonly tag: string };
 
@@ -147,7 +147,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 ## Build an array with push
 
-A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
+A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
 
 ```text
 export function range(n: int): readonly int[]
@@ -167,7 +167,7 @@ export function range(n: int): readonly int[]
 }
 ```
 
-The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so it needs invariants for the length and contents. RattleScript [guesses them from the postconditions](loops.md#infer-invariants-for-sums-counts-maxima-and-searches), so write those that it does not find. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
+The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so it needs invariants for the length and contents. VerifyScript [guesses them from the postconditions](loops.md#infer-invariants-for-sums-counts-maxima-and-searches), so write those that it does not find. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 
 - Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []` or `const names: string[] = []`, unless the function returns it.
 - The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. It can also be passed to a checked function that does not return an array, which reads its current state. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
@@ -191,7 +191,7 @@ Only the array is new. Objects in it are the same objects as in the array that t
 
 ## Use Map and Set
 
-Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text
 export function stock(counts: ReadonlyMap<string, int>, item: string): int

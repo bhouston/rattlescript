@@ -11,7 +11,7 @@ import {
   type ProjectSettings,
   type Report,
   type ReviewCase,
-} from '@rattlescript/core';
+} from '@verifyscript/core';
 
 export function sourceOptions(parser: Argv, describe: string) {
   return parser.positional('files', { type: 'string', array: true, default: [] as string[], describe }).options({
@@ -237,7 +237,7 @@ export function printReport(
         );
       if (errors.length > 10) console.log(`  and ${errors.length - 10} more`);
       if (report.strictNullChecks === false)
-        console.log('  RattleScript checks with strictNullChecks, so tsc may not report these errors in this project');
+        console.log('  VerifyScript checks with strictNullChecks, so tsc may not report these errors in this project');
     }
     if (report.warnings)
       console.log(

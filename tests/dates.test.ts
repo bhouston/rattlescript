@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, reviewContracts, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dates-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-dates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(files: Record<string, string>) {

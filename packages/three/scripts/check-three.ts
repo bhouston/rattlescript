@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyWithAssumptions, type Assumptions, type Report } from '@rattlescript/core';
+import { verifyWithAssumptions, type Assumptions, type Report } from '@verifyscript/core';
 
 const proofs: Assumptions[] = [];
 const diagnostics: Report['diagnostics'] = [];

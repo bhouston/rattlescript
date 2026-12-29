@@ -2,7 +2,7 @@
 
 The badge shows the percentage from the last successful default branch verification published by this workflow. A failed check leaves the previous badge in place. Click the badge to see the latest runs.
 
-Save this as `.github/workflows/verify.yml`. The example uses [v0.0.18](https://github.com/bhouston/rattlescript/releases/tag/v0.0.18) for both actions and the CLI. Update all three together. Change `main` if your default branch has another name.
+Save this as `.github/workflows/verify.yml`. The example uses [v0.0.18](https://github.com/bhouston/verifyscript/releases/tag/v0.0.18) for both actions and the CLI. Update all three together. Change `main` if your default branch has another name.
 
 ```yaml
 name: Verify
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rattlescript-${{ github.ref }}
+  group: verifyscript-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: 22
       # Install project dependencies here if needed for type resolution.
-      - uses: bhouston/rattlescript@v0.0.18
+      - uses: bhouston/verifyscript@v0.0.18
         id: check
         with:
           version: '0.0.18'
@@ -44,17 +44,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: bhouston/rattlescript/badge@v0.0.18
+      - uses: bhouston/verifyscript/badge@v0.0.18
         with:
           coverage: ${{ needs.verify.outputs.coverage }}
 ```
 
-The second job uses the built-in GitHub token. It creates the `rattlescript-badges` branch on the first run, then updates `verified.svg` only when the image changes. Reserve this path for the publisher. Repository rules must allow the job to create and update that branch. Pull requests only run the read-only job.
+The second job uses the built-in GitHub token. It creates the `verifyscript-badges` branch on the first run, then updates `verified.svg` only when the image changes. Reserve this path for the publisher. Repository rules must allow the job to create and update that branch. Pull requests only run the read-only job.
 
 For a public repository, replace `OWNER` and `REPO` in this README link. GitHub hosts the image directly. You need no server, Pages site or separate secret.
 
 ```markdown
-[![RattleScript verified coverage](https://raw.githubusercontent.com/OWNER/REPO/rattlescript-badges/verified.svg)](https://github.com/OWNER/REPO/actions/workflows/verify.yml)
+[![VerifyScript verified coverage](https://raw.githubusercontent.com/OWNER/REPO/verifyscript-badges/verified.svg)](https://github.com/OWNER/REPO/actions/workflows/verify.yml)
 ```
 
 The image appears after the first successful publication and may be cached for a few minutes. For private repositories, keep the result in the job summary unless you have an image host accessible to the intended readers.

@@ -11,7 +11,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 import ts from 'typescript';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-guards-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-guards-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const clamp = 'examples/native/clamp.rts';
 const samples = 'examples/native/samples.rts';
@@ -200,7 +200,7 @@ test('guard emission preserves a folded negative zero and rejects proof-only tol
 
 test('checked export guards execute lowered callback bindings with branches and collision-free names', async () => {
   const text = `
-    import { requires } from '@rattlescript/core';
+    import { requires } from '@verifyscript/core';
     export function accept(xs: readonly bigint[], __rts_callback_1: bigint): bigint {
       requires(xs.every(x => {
         const y = x + __rts_callback_1;
@@ -230,7 +230,7 @@ test('checked export guards execute lowered callback bindings with branches and 
 
 test('checked export guards evaluate string callback bindings', async () => {
   const text = `
-    import { requires } from '@rattlescript/core';
+    import { requires } from '@verifyscript/core';
     export function accept(xs: readonly bigint[]): bigint {
       requires(xs.every(x => { const label: string = x >= 0n ? 'yes' : 'no'; return label === 'yes'; }));
       return 1n;

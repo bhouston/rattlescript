@@ -1,14 +1,14 @@
 # Contributing
 
-Bug reports, small programs that RattleScript handles badly, documentation fixes and code are all welcome. A wrong "verified" is the most serious kind of bug. If you find one, include the program and an input that breaks its contract.
+Bug reports, small programs that VerifyScript handles badly, documentation fixes and code are all welcome. A wrong "verified" is the most serious kind of bug. If you find one, include the program and an input that breaks its contract.
 
 ## Set up
 
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
 ```sh
-git clone https://github.com/bhouston/rattlescript.git
-cd rattlescript
+git clone https://github.com/bhouston/verifyscript.git
+cd verifyscript
 git submodule update --init --depth 1
 pnpm install --frozen-lockfile
 pnpm build
@@ -19,13 +19,13 @@ The submodule is a fork of Three.js that some tests read. You can skip it if you
 Check that the verifier runs, first on a correct program and then on one with a bug:
 
 ```sh
-pnpm rts check examples/discount.js
-pnpm rts check examples/failing/clamp.ts
+pnpm verifyscript check examples/discount.js
+pnpm verifyscript check examples/failing/clamp.ts
 ```
 
 The second command reports `Postcondition failed` with a counterexample and exits with an error.
 
-`pnpm rts` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
+`pnpm verifyscript` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
 
 ```sh
 pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
@@ -54,7 +54,7 @@ Improving the message for unsupported syntax is a good way in. It touches one li
 
 3. Run the test again. It passes.
 
-To choose your own, write a function you would like to check, run `pnpm rts check` on it and look for a message that does not tell you what to do next.
+To choose your own, write a function you would like to check, run `pnpm verifyscript check` on it and look for a message that does not tell you what to do next.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before a larger change. It follows one function from source text to diagnostic and lists the places to edit for a new syntax form, contract pack or diagnostic. [PLAN.md](PLAN.md) lists what is planned.
 
@@ -88,7 +88,7 @@ CI runs `pnpm package:check` to test the packed library and CLI together. See [R
 
 ## Documentation
 
-Document public exports in [core](packages/core/src/index.ts) with JSDoc. The site builds the API reference directly from these declarations. Run `pnpm --filter @rattlescript/docs check:api` to check for missing API comments and invalid links.
+Document public exports in [core](packages/core/src/index.ts) with JSDoc. The site builds the API reference directly from these declarations. Run `pnpm --filter @verifyscript/docs check:api` to check for missing API comments and invalid links.
 
 Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local preview or `pnpm docs:build` to check links and build the production site. Both commands compile the CLI, export its OpenCLI document and generate the reference with clidoc. Restart the preview after editing command definitions in `packages/cli/src/commands/`.
 
@@ -98,7 +98,7 @@ The Pages workflow publishes the site from each published GitHub release tag. Se
 
 You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
 
-Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
+Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
 The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
 

@@ -105,7 +105,7 @@ export class Cart {
 
 - Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. Objects of a class need `Array<Item>`, and a method reads those only at a constant index below a stated length.
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object. Move the change to a method without the array.
-- Elements are assumed to have plain data fields, as a [record parameter](../rts/records.md#pass-a-record). A class declaration at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements. RattleScript does not look for such a class in imported files, inside a function or in a class expression, nor for a getter in an object literal.
+- Elements are assumed to have plain data fields, as a [record parameter](../rts/records.md#pass-a-record). A class declaration at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements. VerifyScript does not look for such a class in imported files, inside a function or in a class expression, nor for a getter in an object literal.
 - Another method cannot call or override a method that reads the elements or has such an array as a parameter. A method or getter that uses only the length of the field has no such limit.
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`, because nothing checks what other code stores there. A parameter can have them.
@@ -161,7 +161,7 @@ A result can be `null` too. Write `@returns {?Box}`, and check the result of a c
 
 A method with `@returns {Box}` has to prove that its result is not `null`.
 
-If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+If VerifyScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
 
 The same goes for a result such as `{?Texture}`, `{Texture | undefined}` or `{?number}`. The method can return `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. An empty body and `return;` return `undefined`. A contract can compare the result with `null` and `undefined`, but cannot use its value, not even a number. Other methods can call the method only as a statement. In a counterexample, `0` is `null`, `1` is `undefined` and any other number is a present value.
 

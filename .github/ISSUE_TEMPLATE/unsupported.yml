@@ -1,5 +1,5 @@
 name: Unsupported syntax
-description: Code you want to check that RattleScript rejects as unsupported
+description: Code you want to check that VerifyScript rejects as unsupported
 labels: [enhancement]
 body:
   - type: textarea

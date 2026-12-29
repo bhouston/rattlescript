@@ -4,7 +4,7 @@ title: 'Five open-source projects: 588 of 5,500 functions'
 
 # Five open-source projects: 588 of 5,500 functions
 
-RattleScript verifies **588 of 5,500 functions (10.7%)** with the study contracts and each project’s own TypeScript configuration. We found a [containment bug in PixiJS](#an-empty-rectangle-contains-another-rectangle) and reproduced a [calendar bug in date-fns](#getdaysinmonth-returns-1-for-a-month-of-30-days) in ten functions.
+VerifyScript verifies **588 of 5,500 functions (10.7%)** with the study contracts and each project’s own TypeScript configuration. We found a [containment bug in PixiJS](#an-empty-rectangle-contains-another-rectangle) and reproduced a [calendar bug in date-fns](#getdaysinmonth-returns-1-for-a-month-of-30-days) in ten functions.
 
 | Project                           | Functions | Original code | After a change | Total verified |
 | --------------------------------- | --------: | ------------: | -------------: | -------------: |
@@ -24,9 +24,9 @@ The projects were chosen by kind before we tried any of them. They cover dates, 
 
 Every project got the same steps, on a branch `rattlescript-contracts` of a fork:
 
-1. **Add the number types.** The package `@rattlescript/core` gives types such as `float64` and `int`, which replace `number` where a contract needs them.
+1. **Add the number types.** The package `@verifyscript/core` gives types such as `float64` and `int`, which replace `number` where a contract needs them.
 2. **Write a contract** in the JSDoc comment above a function, one function at a time.
-3. **Run `rts check -p`** with the `tsconfig.json` that the project already has. Without a list of files, it checks the functions with contracts and what their proofs use.
+3. **Run `verifyscript check -p`** with the `tsconfig.json` that the project already has. Without a list of files, it checks the functions with contracts and what their proofs use.
 4. **Change code only where nothing else works,** keep the behavior, and count those functions apart.
 
 To repeat the check of date-fns, use the same revision of the fork.
@@ -36,7 +36,7 @@ git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns
 cd date-fns
 git checkout 134e2ec3d697f8f2d3511282ee0da8962986b7ce
 pnpm install --frozen-lockfile --ignore-scripts
-npx -p @rattlescript/cli rts check -p pkgs/core/tsconfig.json
+npx verifyscript check -p pkgs/core/tsconfig.json
 ```
 
 The forks of the other projects work in the same way, with their own package manager and the `tsconfig.json` that is named below.
@@ -76,14 +76,14 @@ export function getDaysInMonth(date: DateArg<Date> & {}, options?: GetDaysInMont
 **The result.** We temporarily raised the lower bound in the fork from 1 to 28 and checked the file again.
 
 ```console
-$ rts check pkgs/core/src/getDaysInMonth/index.ts
+$ verifyscript check pkgs/core/src/getDaysInMonth/index.ts
 pkgs/core/src/getDaysInMonth/index.ts:30:20  Inconclusive solver result for unproved postcondition. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help [range]
   30 |  * @ensures range: Number.isNaN(result) || (Number.isInteger(result) && result >= 28 && result <= 31)
      |                    ^
 0 verified, 2 trusted, 1 diagnostics
 ```
 
-This is not a counterexample. RattleScript could not prove that the result is at least 28, and it names no input. The same contract with `result >= 1` verifies. The input below is one that we found, where the result is 1.
+This is not a counterexample. VerifyScript could not prove that the result is at least 28, and it names no input. The same contract with `result >= 1` verifies. The input below is one that we found, where the result is 1.
 
 **The correct behavior.** In the time zone Asia/Manila, 30 December 1844 was followed by 1 January 1845. That December had 30 days there, so 30 is right:
 
@@ -144,7 +144,7 @@ The [documentation for `containsRect`](https://github.com/pixijs/pixijs/blob/faa
 /** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
 ```
 
-RattleScript reports `Rectangle.containsRect may be replaced by code in init.ts`. Following that diagnostic, we ran this example on unmodified `pixi.js@8.24.0` in Node.js.
+VerifyScript reports `Rectangle.containsRect may be replaced by code in init.ts`. Following that diagnostic, we ran this example on unmodified `pixi.js@8.24.0` in Node.js.
 
 ```js
 import { Rectangle } from 'pixi.js';

@@ -3,7 +3,7 @@
 import { expect, test } from 'vitest';
 import { checker, evaluate } from './adversarial-helpers.js';
 
-const check = checker('rattlescript-linear-invariants-');
+const check = checker('verifyscript-linear-invariants-');
 
 // oxlint-disable-next-line typescript/no-explicit-any -- one harness for bigint and number fixtures
 type Holds = (result: any, ...args: any[]) => boolean;

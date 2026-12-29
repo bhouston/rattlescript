@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-record-params-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-record-params-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'rts') {
@@ -68,11 +68,11 @@ export function f(p: Point, x: int): int
 
 test('nested records pass through and imported interfaces resolve', async () => {
   save(
-    "import type { int } from '@rattlescript/core';\nexport interface Point { readonly x: int; readonly y: int }",
+    "import type { int } from '@verifyscript/core';\nexport interface Point { readonly x: int; readonly y: int }",
     'ts',
   );
   const point = join(dir, `case${count - 1}.ts`);
-  const source = `import type { int } from '@rattlescript/core';
+  const source = `import type { int } from '@verifyscript/core';
 import type { Point } from './${basename(point).replace('.ts', '.js')}';
 type Box = { readonly min: Point; readonly max: Point };
 function width(b: Box): int {
@@ -85,7 +85,7 @@ export function wider(b: Box): int {
   ensures((result: int) => result >= 1);
   return width(b) + 1;
 }`;
-  const file = save("import { ensures, requires } from '@rattlescript/core';\n" + source, 'ts');
+  const file = save("import { ensures, requires } from '@verifyscript/core';\n" + source, 'ts');
   expect(await verify([file])).toEqual({ verified: ['width', 'wider'], diagnostics: [] });
 });
 
@@ -170,7 +170,7 @@ export function twice(n) {
     'js',
   );
   const ts = save(
-    `import { ensures, requires, type int } from '@rattlescript/core';
+    `import { ensures, requires, type int } from '@verifyscript/core';
 export interface Point { readonly x: int; readonly y: int }
 export function sum(p: Point): int {
   requires(0 <= p.x && p.x <= 10 && 0 <= p.y && p.y <= 10);

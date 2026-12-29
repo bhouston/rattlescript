@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createVerificationSession, type ContractSummary, type Options, type Project } from '@rattlescript/core';
+import { createVerificationSession, type ContractSummary, type Options, type Project } from '@verifyscript/core';
 import { leftOut, nullChecks, printReport } from './cli-shared.js';
 
 const missing = 'missing';

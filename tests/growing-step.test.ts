@@ -6,7 +6,7 @@ import { compile, createVerificationSession, verifyWithAssumptions } from '../pa
 
 const example = 'examples/native/growing-step.rts';
 const source = readFileSync(example, 'utf8');
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-step-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-step-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function save(code: string, name = 'step.rts') {
   const path = join(dir, name);
@@ -32,7 +32,7 @@ test('one parametric proof, two concrete contexts and executable dispatch', asyn
 
 test('type-only imports support an explicitly read-only context', async () => {
   const file = save(
-    `import type {GrowingStep as Step} from '@rattlescript/core';
+    `import type {GrowingStep as Step} from '@verifyscript/core';
     function apply<A>(step:Step<A>, x:bigint, ctx:A): bigint {return step(x,ctx);}
     function inc(x:bigint, ctx:{readonly d:bigint}):bigint {return x+ctx.d*ctx.d+1n;}
     export function run(x:bigint): bigint {return apply(inc,x,{d:2n});}`,

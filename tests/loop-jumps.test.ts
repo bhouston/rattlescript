@@ -8,7 +8,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 // the negated test. `continue` is a back edge: in a counted `for` or `for...of`
 // it first runs the update, then owes the invariant and progress. Each
 // counterexample below would pass if one of those rules were wrong.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-jump-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jump-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -16,7 +16,7 @@ function fixture(text: string, ext = 'ts') {
   writeFileSync(file, text);
   return file;
 }
-const prelude = "import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';\n";
+const prelude = "import { decreases, ensures, forall, invariant, requires } from '@verifyscript/core';\n";
 async function check(body: string) {
   const report = await verify([fixture(prelude + body)], { numericMode: 'safe-integer' });
   return {

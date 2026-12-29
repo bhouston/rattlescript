@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import spawn from 'cross-spawn';
 
-const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
+const cwd = mkdtempSync(join(tmpdir(), 'verifyscript-pack-'));
 const run = (command, args) => {
   const result = spawn.sync(command, args, { cwd, encoding: 'utf8' });
   if (result.error) throw result.error;
@@ -13,14 +13,17 @@ const run = (command, args) => {
     throw new Error(`${command} failed (${result.status ?? result.signal}):\n${result.stdout}${result.stderr}`);
   return result.stdout;
 };
-const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
+const manifest = (name) =>
+  JSON.parse(
+    readFileSync(join(cwd, 'node_modules', name === 'cli' ? 'verifyscript' : '@verifyscript/' + name, 'package.json')),
+  );
 try {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
   const tarballs = ['core', 'cli', 'typescript-plugin'].map((name) => {
     const folder = resolve('packages', name);
     run('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
-    const { version } = JSON.parse(readFileSync(join(folder, 'package.json')));
-    return join(cwd, 'rattlescript-' + name + '-' + version + '.tgz');
+    const { name: packageName, version } = JSON.parse(readFileSync(join(folder, 'package.json')));
+    return join(cwd, packageName.replace(/^@/, '').replace('/', '-') + '-' + version + '.tgz');
   });
   // Install outside the workspace so missing files and undeclared dependencies surface.
   const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
@@ -40,7 +43,7 @@ try {
     '--moduleResolution',
     'bundler',
     '--types',
-    '@rattlescript/core/jsdoc',
+    '@verifyscript/core/jsdoc',
     'sample.js',
   ]);
   copyFileSync('examples/discount.js', join(cwd, 'discount.js'));
@@ -50,7 +53,7 @@ try {
     '-e',
     `
     import assert from 'node:assert/strict';
-    import { verify, compile } from '@rattlescript/core';
+    import { verify, compile } from '@verifyscript/core';
     const report = await verify(['discount.js']);
     assert.deepEqual(report.verified, ['discount']);
     const result = await compile(['buffer.rts'], { compilerOptions: { types: ['node'] } });
@@ -61,15 +64,15 @@ try {
   install(tarballs[1]);
   const cli = manifest('cli');
   assert.equal(cli.version, core.version);
-  assert.equal(cli.dependencies['@rattlescript/core'], core.version);
-  const bin = join(cwd, 'node_modules/.bin/rts');
+  assert.equal(cli.dependencies['@verifyscript/core'], core.version);
+  const bin = join(cwd, 'node_modules/.bin/verifyscript');
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
-  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rts build']);
+  assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['verifyscript build']);
   install(tarballs[2]);
   const plugin = manifest('typescript-plugin');
   assert.equal(plugin.version, core.version);
-  assert.equal(plugin.dependencies['@rattlescript/core'], core.version);
+  assert.equal(plugin.dependencies['@verifyscript/core'], core.version);
   for (const pkg of [core, cli, plugin]) assert.equal(pkg.type, 'module');
 
   // Check public declarations from a strict ESM consumer, with no workspace paths or skipLibCheck.
@@ -77,9 +80,9 @@ try {
     join(cwd, 'consumer.ts'),
     `
     import ts from 'typescript';
-    import { verify, type Report } from '@rattlescript/core';
-    import { runCli } from '@rattlescript/cli';
-    import init from '@rattlescript/typescript-plugin';
+    import { verify, type Report } from '@verifyscript/core';
+    import { runCli } from 'verifyscript';
+    import init from '@verifyscript/typescript-plugin';
     const report: Report = await verify(['discount.js']);
     const plugin: ts.server.PluginModule = init({ typescript: ts });
     await runCli(['--version']);
@@ -93,7 +96,7 @@ try {
   writeFileSync(
     join(cwd, 'tsconfig.json'),
     JSON.stringify({
-      compilerOptions: { target: 'es2022', types: [], plugins: [{ name: '@rattlescript/typescript-plugin' }] },
+      compilerOptions: { target: 'es2022', types: [], plugins: [{ name: '@verifyscript/typescript-plugin' }] },
     }),
   );
   writeFileSync(join(cwd, 'id.ts'), '/** @ensures result > 0n */\nexport function id(x: bigint) {\n  return x;\n}\n');

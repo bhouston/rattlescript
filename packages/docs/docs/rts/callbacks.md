@@ -9,7 +9,7 @@ A function in a [`.rts` module](../rts.md) can take a callback and be proved onc
 
 ## Verify a callback once for all valid implementations
 
-In [callbacks.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/callbacks.rts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
+In [callbacks.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/callbacks.rts), each call to `step` returns a `bigint` strictly greater than its argument. Two calls guarantee growth by at least two. Even with `--inline-calls`, the proof of `twice` cannot assume a fixed step size.
 
 ```text
 function twice(step: IncreasingBigInt, n: bigint): bigint
@@ -19,9 +19,9 @@ function twice(step: IncreasingBigInt, n: bigint): bigint
 }
 ```
 
-Pass a named function such as `increment` or `addTen` as the first argument. RattleScript checks growth on every bigint input and points to the argument if that proof fails. An identity function fails with a counterexample. The callback body must be one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
+Pass a named function such as `increment` or `addTen` as the first argument. VerifyScript checks growth on every bigint input and points to the argument if that proof fails. An identity function fails with a counterexample. The callback body must be one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
 
-The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from '@rattlescript/core'`. The type alone checks only the function signature. Run RattleScript to check the contract.
+The receiving function must be private, with one callback as its first parameter. Invoke it directly in executable code. The concrete callback must be declared in the same module. This keeps every argument site visible to the verifier. In TypeScript, use `import type { IncreasingBigInt } from '@verifyscript/core'`. The type alone checks only the function signature. Run VerifyScript to check the contract.
 
 ## Define your own callback contract in TypeScript
 
@@ -55,7 +55,7 @@ export function demo(): bigint {
 }
 ```
 
-Run `rts check twice.ts`. The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Both calls together increase the input by at least four. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
+Run `verifyscript check twice.ts`. The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Both calls together increase the input by at least four. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
 
 At each call to `twice`, the checker proves the supplied function keeps the guarantee across the whole domain of `Step`. For example, adding `/** @requires k > 0n */` to `addTen` fails at the argument even though `demo` passes one. The type promises that zero is also accepted. Parameter names may differ.
 
@@ -63,7 +63,7 @@ Use a local, unary `bigint` to `bigint` alias with at least one `@ensures`. Clau
 
 ## Pass a read-only context to a generic callback
 
-[GrowingStep<T>](https://github.com/bhouston/rattlescript/blob/main/examples/native/growing-step.rts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
+[GrowingStep<T>](https://github.com/bhouston/verifyscript/blob/main/examples/native/growing-step.rts) adds a second argument to the callback. The same helper works with a bigint context and a fresh record containing one readonly bigint property.
 
 ```text
 function twiceWith<T>(step: GrowingStep<T>, n: bigint, context: T): bigint
@@ -77,4 +77,4 @@ function advance(n: bigint, options: { readonly delta: bigint }): bigint {
 }
 ```
 
-Call `twiceWith(advance, n, { delta: d })` with a bigint literal or binding for `d`. The verifier checks growth for **every** context. Removing `+ 1n` fails for zero even if all current calls supply positive values. The context is opaque to the generic helper, which can only forward it unchanged. A callback can read the context and has an empty write set. Captures, mutation, arbitrary objects, preconditions and effectful context expressions are rejected. In TypeScript, import `GrowingStep` as a type from `@rattlescript/core`.
+Call `twiceWith(advance, n, { delta: d })` with a bigint literal or binding for `d`. The verifier checks growth for **every** context. Removing `+ 1n` fails for zero even if all current calls supply positive values. The context is opaque to the generic helper, which can only forward it unchanged. A callback can read the context and has an empty write set. Captures, mutation, arbitrary objects, preconditions and effectful context expressions are rejected. In TypeScript, import `GrowingStep` as a type from `@verifyscript/core`.

@@ -1,4 +1,4 @@
-import { ensures, requires } from '@rattlescript/core';
+import { ensures, requires } from '@verifyscript/core';
 
 /** Join two slug words with a hyphen. The result is still a slug. */
 export function joinSlug(a: string, b: string): string {

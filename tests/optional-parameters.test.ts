@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-optional-parameters-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-optional-parameters-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(source: string, ext = 'ts') {
@@ -325,7 +325,7 @@ own(b?: number): number { return this.m(b); }`;
 
   test('a numeric type', async () => {
     const source = (type: string) =>
-      `import type { int, uint8 } from '@rattlescript/core';\n${cls(
+      `import type { int, uint8 } from '@verifyscript/core';\n${cls(
         `/** @ensures 0 <= result && result < 256 */\nm(n?: ${type}): number { return n ?? 7; }`,
       )}`;
     expect((await check(source('uint8'))).verified).toEqual(['P.m']);

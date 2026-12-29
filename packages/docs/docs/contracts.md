@@ -1,6 +1,6 @@
 # Library contracts
 
-RattleScript reads the contracts of the packages you import, in the same way that TypeScript reads their types. This page covers three tasks:
+VerifyScript reads the contracts of the packages you import, in the same way that TypeScript reads their types. This page covers three tasks:
 
 - **[Use a package that has contracts](#contracts-of-packages),** and choose which packages to trust.
 - **[Read the rules of a Zod schema](#zod-schemas),** so that they need no second copy in a contract.
@@ -50,14 +50,14 @@ boxes.ts:12:10  Precondition failed calling acme.boxes
 1 verified, 1 diagnostics
 ```
 
-RattleScript assumes that this package keeps its promise. The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust). Every package is trusted by default, and the next section shows how to choose.
+VerifyScript assumes that this package keeps its promise. The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust). Every package is trusted by default, and the next section shows how to choose.
 
 ### Limit what is trusted
 
 Use `--approved-contracts` to choose which declarations to trust. It names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
 
 ```sh
-rts check --approved-contracts es,acme boxes.ts
+verifyscript check --approved-contracts es,acme boxes.ts
 ```
 
 Using a function of any other package is an error:
@@ -132,7 +132,7 @@ declare module 'acme' {
 }
 ```
 
-The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `rts check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package. [What is supported](#what-is-supported) lists what such a declaration can contain.
+The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `verifyscript check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package. [What is supported](#what-is-supported) lists what such a declaration can contain.
 
 Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
 
@@ -142,7 +142,7 @@ Only declaration files outside the code being checked are trusted, and the funct
 
 ## Zod schemas
 
-A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, so the rules need no second copy in a contract.
+A [Zod](https://zod.dev) schema states rules for a value. VerifyScript reads them from the source of the schema, so the rules need no second copy in a contract.
 
 ```ts
 import { z } from 'zod';
@@ -168,7 +168,7 @@ A schema gives its rules in these places:
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
 - **Optional fields in `parse` and `safeParse`** need Zod 3 or Zod 4.0.6 and later. Earlier Zod 4 versions, including `zod/v4` in Zod 3.25, can accept an invalid value if a getter deletes the field while Zod reads it without its generated parser.
 - **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported/async.md). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
-- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and VerifyScript reports `Precondition failed calling quantity`.
 - **A result of such a type.** The rules are postconditions. The function has to prove the [facts](#rules-that-give-facts) that they give, and its callers rely on them.
 
 ```ts
@@ -268,9 +268,9 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.
 
 ### What is trusted
 
-For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. The input must stay unchanged while Zod reads it. This applies to getters on the input and to functions in the schema, such as a callback passed to `.refine()`. They must also leave any `Date` that Zod has already checked unchanged.
+For `parse` and the methods like it, VerifyScript trusts that the installed library enforces its rules. The input must stay unchanged while Zod reads it. This applies to getters on the input and to functions in the schema, such as a callback passed to `.refine()`. They must also leave any `Date` that Zod has already checked unchanged.
 
-For example, a getter for the first element of `[1, 2, 3]` can shorten the array to length 1 and return 1. Zod 4 can then accept it for `z.array(z.number().min(1))` and return an array of length 3 with two holes. Reading element `[1]` gives `undefined` even though the proof assumes a number of at least 1. In Zod 4 before 4.0.6, a getter that deletes an [optional field](#zod-schemas) can also make the parser accept an invalid value. RattleScript rejects those versions for optional fields.
+For example, a getter for the first element of `[1, 2, 3]` can shorten the array to length 1 and return 1. Zod 4 can then accept it for `z.array(z.number().min(1))` and return an array of length 3 with two holes. Reading element `[1]` gives `undefined` even though the proof assumes a number of at least 1. In Zod 4 before 4.0.6, a getter that deletes an [optional field](#zod-schemas) can also make the parser accept an invalid value. VerifyScript rejects those versions for optional fields.
 
 With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
@@ -287,7 +287,7 @@ With `--approved-contracts`, a function can use `parse` only if the list names `
 
 A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked. With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the rules of its parameter when it is called.
 
-RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
+VerifyScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
 
 ## Effect schemas
 
@@ -352,7 +352,7 @@ To give the users of your package contracts, put them in its type declarations. 
 
 A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
 
-- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
+- `verifyscript build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
 - `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
 
 Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
@@ -384,7 +384,7 @@ No result can satisfy the contract of acme.pick for this call
 
 ## Trust a function of your own
 
-Some functions cannot be proved, but the functions that call them need their contract. Write `@trusted` in the JSDoc comment of such a function. RattleScript then assumes its contract at each call and does not read its body.
+Some functions cannot be proved, but the functions that call them need their contract. Write `@trusted` in the JSDoc comment of such a function. VerifyScript then assumes its contract at each call and does not read its body.
 
 ```ts
 /**
@@ -414,7 +414,7 @@ export function startTime(start: number): number {
 
 A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
 
-**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`rts build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`verifyscript build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
 
 You trust the same things as for a [package function](#contracts-of-packages):
 
@@ -422,7 +422,7 @@ You trust the same things as for a [package function](#contracts-of-packages):
 - It does not run forever, also when it calls the functions that call it.
 - It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later. It also does not return an object that checked code changes later, unless the object is new.
 
-RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
+VerifyScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
 
 The function has to be a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file. These are the rules:
 
@@ -513,24 +513,24 @@ Cannot trust toDate: the contracts of dates.ts are not approved
 
 ## Contract packs
 
-Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe built-in APIs separately from their implementation. They give the verifier trusted facts about library behavior.
+Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/README.md) describe built-in APIs separately from their implementation. They give the verifier trusted facts about library behavior.
 
 The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line. These commands use two of the examples linked below:
 
 ```sh
-rts check --lib es2022,dom --types node webgpu.rts buffer.rts
-rts build --lib es2022,dom --types node --outDir build webgpu.rts buffer.rts
+verifyscript check --lib es2022,dom --types node webgpu.rts buffer.rts
+verifyscript build --lib es2022,dom --types node --outDir build webgpu.rts buffer.rts
 ```
 
 | Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
 | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| [es](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, Date getters, typed arrays, ArrayBuffer and DataView                      | [Clamp a color adjustment](https://github.com/bhouston/rattlescript/blob/main/examples/platform/pixel.rts) |
-| [dom](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/dom/index.d.ts)   | Elements, events, forms, layout, media, canvas, files, network, audio, WebGL and WebGPU | [Size a GPU binding](https://github.com/bhouston/rattlescript/blob/main/examples/platform/webgpu.rts)      |
-| [node](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer reads, file stats, stream and socket counters, process, OS and heap measurements | [Read a 24-bit value](https://github.com/bhouston/rattlescript/blob/main/examples/platform/buffer.rts)     |
+| [es](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, Date getters, typed arrays, ArrayBuffer and DataView                      | [Clamp a color adjustment](https://github.com/bhouston/verifyscript/blob/main/examples/platform/pixel.rts) |
+| [dom](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/dom/index.d.ts)   | Elements, events, forms, layout, media, canvas, files, network, audio, WebGL and WebGPU | [Size a GPU binding](https://github.com/bhouston/verifyscript/blob/main/examples/platform/webgpu.rts)      |
+| [node](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer reads, file stats, stream and socket counters, process, OS and heap measurements | [Read a 24-bit value](https://github.com/bhouston/verifyscript/blob/main/examples/platform/buffer.rts)     |
 
-[Method contracts](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/rattlescript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
+[Method contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/verifyscript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
-For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `rts check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
+For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `verifyscript check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
 
 ```ts
 interface Sensor {
@@ -565,10 +565,10 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-rts check --assumptions --types node buffer.rts
+verifyscript check --assumptions --types node buffer.rts
 ```
 
-The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.
+The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@verifyscript/core` for the same data in memory.
 
 Each entry includes the source location, verification scope, effective numeric mode, default number sort, lowered parameters, reachable callees and trusted declarations with source text. A function from a package also has a `package` entry, such as `acme@1.2.0`, next to its file and line. A function with [`@trusted`](#trust-a-function-of-your-own) has only its file and line. A parameter with sort `number` assumes a safe integer. Array parameters require dense, stable elements. Isolated mode can represent fields as separate parameters.
 

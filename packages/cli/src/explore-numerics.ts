@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 
 import { canShrink, nextState, smallerMagnitude, validBudget, validSeed } from './verified-exploration.js';
 

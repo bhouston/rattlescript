@@ -55,7 +55,7 @@ export function strayEntryValues(source: ts.SourceFile, checker: ts.TypeChecker)
     if (node === declaration) return;
     if (!post && ts.isIdentifier(node) && node.text === 'old')
       if (declares(checker.getSymbolAtLocation(node)?.declarations?.[0])) found.push(node);
-    const clause = ts.isCallExpression(node) && /^__rattlescript_(?:js_)?ensures$/.test(node.expression.getText());
+    const clause = ts.isCallExpression(node) && /^__verifyscript_(?:js_)?ensures$/.test(node.expression.getText());
     ts.forEachChild(node, (child) => visit(child, post || clause));
   };
   visit(source, false);

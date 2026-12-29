@@ -15,7 +15,7 @@ import {
 
 // Names follow the scoping rules of TypeScript. A call matched to a function of
 // the same name elsewhere would assume a contract that the real callee lacks.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-scoping-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scoping-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function project(files: Record<string, string>) {
@@ -102,7 +102,7 @@ const cc = `import { value } from './a.js';\n${claim('g', 'return value();', 're
 const link = `import { value } from './a.js';\nimport { f } from './c.js';\n${claim('h', 'return value() + f();', 'result === 3')}`;
 
 test('a local or parameter that hides a function cannot be called as that function', async () => {
-  const hidden = `import type { IncreasingBigInt } from '@rattlescript/core';
+  const hidden = `import type { IncreasingBigInt } from '@verifyscript/core';
 function value(n: bigint): bigint { return n + 5n; }
 /** @ensures result === n + 5n */
 function f(value: IncreasingBigInt, n: bigint): bigint { return value(n); }`;
@@ -253,14 +253,14 @@ test('a parameter or local can have the name of the function', async () => {
 test('the contract word result cannot hide a parameter, and an explicit result can', async () => {
   const tag = '/** @ensures result === 1 */\nexport function f(result: number): number { return 1; }';
   expect(await check({ 'a.ts': tag })).toEqual({ verified: [], messages: ['Result cannot shadow a parameter'] });
-  const explicit = (n: number) => `import { ensures, requires } from '@rattlescript/core';
+  const explicit = (n: number) => `import { ensures, requires } from '@verifyscript/core';
 export function f(x: number): number { requires(x === 1); ensures((x: number) => x === ${n}); return x + 1; }`;
   expect(await check({ 'a.ts': explicit(2) })).toEqual({ verified: ['f'], messages: [] });
   expect(await check({ 'a.ts': explicit(1) })).toEqual({ verified: [], messages: ['Postcondition failed'] });
 });
 
 test('a quantifier or callback parameter can shadow a parameter', async () => {
-  const source = (ensures: string) => `import { ensures, forall, requires } from '@rattlescript/core';
+  const source = (ensures: string) => `import { ensures, forall, requires } from '@verifyscript/core';
 export function f(xs: readonly bigint[], i: number): boolean {
   requires(i === 7 && xs.length === 2);
   requires(forall(0, 2, (i: number) => xs[i] > 0n));
@@ -383,7 +383,7 @@ test('generated tests and checked exports use the declared name', async () => {
 });
 
 test('messages and evidence show names as the source spells them', async () => {
-  const loop = (step: string) => `import { ensures } from '@rattlescript/core';
+  const loop = (step: string) => `import { ensures } from '@verifyscript/core';
 export function f(n: bigint): bigint {
   ensures((r: bigint) => r === 0n);
   { let n = 0n; const k = 3n; { const k = 5n; while (n < k) { n += ${step}; } } }
@@ -395,7 +395,7 @@ export function f(n: bigint): bigint {
   expect(text).toContain('inferred (0n <= n || start < 0n) && (n <= k || n === start)');
   expect(text).toContain('inferred k - n');
   expect(text).not.toMatch(/#\d/);
-  const stuck = `import { decreases, invariant } from '@rattlescript/core';
+  const stuck = `import { decreases, invariant } from '@verifyscript/core';
 export function f(n: bigint): bigint { { let n = 0n; while (n < 5n) { invariant(n < 3n); decreases(5n - n); n += 1n; } } return n; }`;
   const [bad] = project({ 'a.ts': stuck });
   const [failure] = (await verify([bad!])).diagnostics;

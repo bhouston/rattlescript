@@ -81,7 +81,7 @@ test('rejects unknown numeric predicates instead of manufacturing bounds', async
 });
 
 test('x - x % 1 is the integral part of x', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattle-integral-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-integral-'));
   const names = async (claim: string, body = 'return value - (value % 1);') => {
     const file = join(dir, 'a.ts');
     writeFileSync(file, `/** @ensures ${claim} */\nexport function whole(value: number): number { ${body} }\n`);

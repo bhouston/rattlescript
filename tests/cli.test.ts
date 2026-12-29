@@ -26,24 +26,24 @@ test('CLI separates verification failures from usage errors', () => {
   expect(error.stderr).toContain('balance = 0');
   const usage = spawnSync(process.execPath, [...cli, 'check', '--nope'], { encoding: 'utf8' });
   expect(usage.status).toBe(2);
-  expect(usage.stderr).toContain('Usage: rts <command> --help');
+  expect(usage.stderr).toContain('Usage: verifyscript <command> --help');
 }, 15000);
 
 test('OpenCLI describes the same file commands and flags as help', () => {
   const { commands } = JSON.parse(run('__opencli'));
   expect(Object.keys(commands).toSorted()).toEqual([
-    'rts build',
-    'rts check',
-    'rts explore-aliases',
-    'rts explore-numerics',
-    'rts replay',
-    'rts suggest',
+    'verifyscript build',
+    'verifyscript check',
+    'verifyscript explore-aliases',
+    'verifyscript explore-numerics',
+    'verifyscript replay',
+    'verifyscript suggest',
   ]);
   for (const name of ['check', 'build']) {
-    const command = commands['rts ' + name];
+    const command = commands['verifyscript ' + name];
     expect(command.args).toMatchObject([{ name: 'files', required: false, variadic: true }]);
     const help = run(name, '--help');
-    expect(help).toContain(`rts ${name} `);
+    expect(help).toContain(`verifyscript ${name} `);
     for (const flag of command.flags) expect(help).toContain('--' + flag.name);
     expect(command.flags).toContainEqual(
       expect.objectContaining({ name: name === 'check' ? 'gen-tests' : 'checked-exports' }),

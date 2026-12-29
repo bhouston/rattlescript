@@ -102,4 +102,4 @@ Each maximum in `GPUSupportedLimits` is at least the default for compatibility m
 - Device limits in WebGL, such as the largest texture, the number of vertex attributes and the number of samples.
 - Calls that take an object, string, array or `null`, such as `bindBuffer`, `uniform1f`, `setBindGroup` and `writeBuffer`.
 
-WebGL calls follow the core specification. Values that only an enabled extension accepts, such as `UNSIGNED_INT` indices in WebGL, are rejected. Integer arguments must fit their Web IDL type, so write a full stencil mask as `0xffffffff` and not `-1`. RattleScript does not track changes to paths, framebuffer contents or encoder state.
+WebGL calls follow the core specification. Values that only an enabled extension accepts, such as `UNSIGNED_INT` indices in WebGL, are rejected. Integer arguments must fit their Web IDL type, so write a full stencil mask as `0xffffffff` and not `-1`. VerifyScript does not track changes to paths, framebuffer contents or encoder state.

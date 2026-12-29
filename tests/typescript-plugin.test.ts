@@ -9,7 +9,7 @@ import { afterEach, expect, test } from 'vitest';
 import type ts from 'typescript';
 
 const tsserver = createRequire(import.meta.url).resolve('typescript/lib/tsserver.js');
-const name = '@rattlescript/typescript-plugin';
+const name = '@verifyscript/typescript-plugin';
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const run of cleanup.splice(0).toReversed()) run();
@@ -17,9 +17,9 @@ afterEach(() => {
 
 /** Start a real tsserver on a project in a temporary folder, with the built plugin installed. */
 function editor(files: Record<string, string>, options: object = {}, compilerOptions: object = {}) {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-editor-')));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-editor-')));
   cleanup.push(() => rmSync(folder, { recursive: true, force: true }));
-  mkdirSync(join(folder, 'node_modules/@rattlescript'), { recursive: true });
+  mkdirSync(join(folder, 'node_modules/@verifyscript'), { recursive: true });
   symlinkSync(resolve('packages/typescript-plugin'), join(folder, 'node_modules', name), 'junction');
   const configure = (entry: object) =>
     writeFileSync(
@@ -106,7 +106,7 @@ function editor(files: Record<string, string>, options: object = {}, compilerOpt
     /** What the editor shows once the check is done. */
     checked: async (file: string) => {
       const updated = once(messages, 'projectsUpdatedInBackground');
-      expect((await shown(file)).filter(({ source }) => source === 'rattlescript')).toEqual([]);
+      expect((await shown(file)).filter(({ source }) => source === 'verifyscript')).toEqual([]);
       await updated;
       return shown(file);
     },
@@ -128,7 +128,7 @@ test('shows a counterexample, and removes it after an unsaved fix', async () => 
   open('abs.ts');
   expect(await checked('abs.ts')).toEqual([
     {
-      source: 'rattlescript',
+      source: 'verifyscript',
       category: 'error',
       text: 'Postcondition failed [positive]\nCounterexample: x = -1, $result = -1',
       code: expect.stringContaining('result >= 0n'),

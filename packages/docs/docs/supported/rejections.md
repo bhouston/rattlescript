@@ -57,7 +57,7 @@ export function shareText(cents, people) {
 }
 ```
 
-`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code that is [outside the subset](async.md): await the data in one function and compute in another.
+`verifyscript check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code that is [outside the subset](async.md): await the data in one function and compute in another.
 
 ## `Expected bigint, number, boolean or string`
 
@@ -108,7 +108,7 @@ export function halveToOne(n) {
 
 Comments before a loop or before the callback of a [`reduce`](../rts/collections.md#fold-an-array-with-reduce) cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
 
-- `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
+- `@verifyscript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
 - Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
 - It imports Node.js modules, so keep it out of browser code.
 

@@ -1,5 +1,5 @@
 {
-  "name": "@rattlescript/docs",
+  "name": "@verifyscript/docs",
   "version": "0.0.0",
   "private": true,
   "scripts": {
@@ -16,7 +16,7 @@
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
-    "@rattlescript/core": "workspace:*",
+    "@verifyscript/core": "workspace:*",
     "docusaurus-plugin-typedoc": "^1.4.3",
     "esbuild": "^0.28.2",
     "typedoc": "^0.28.20",

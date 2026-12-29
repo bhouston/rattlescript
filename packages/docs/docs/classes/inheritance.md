@@ -40,7 +40,7 @@ export class Stepper extends Counter {
 }
 ```
 
-RattleScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor` and `Stepper.next`. With `super(start - 2)` the check fails with `Precondition failed calling Counter.constructor`, because `Counter.get` relies on the invariant for a `Stepper` too.
+VerifyScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor` and `Stepper.next`. With `super(start - 2)` the check fails with `Precondition failed calling Counter.constructor`, because `Counter.get` relies on the invariant for a `Stepper` too.
 
 - **Invariants are inherited.** An object of a subclass keeps the invariants of its base classes and its own. So every method, accessor and constructor of the subclass is checked, also without a contract, like those of a class that states an invariant itself.
 - **Constructors.** `super(...)` has to be the first statement and the only such call. It runs the constructor of the base class with these arguments, which must meet its `@requires`. Then the fields of the subclass get their values, then the rest of the body runs, and then every invariant must hold. The arguments cannot use `this`. A base class without a constructor and without a base class of its own only gives its fields their values, if it is in the same file. A subclass needs a constructor that is written out, as in `constructor() { super(); }`, wherever one is checked or a method creates an object with `new`.
@@ -50,9 +50,9 @@ RattleScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor`
 - **Base classes that are not found** are rejected with `Cannot resolve Error, the base class of …`: built-in classes such as `Error` and `Array`, classes of packages, and expressions such as `mixin(Base)`. A subclass must have a name and must name its base class directly, as in `class Stepper extends Counter`. If the base is a constant such as `const Base = Counter`, is in parentheses or is `ns.Counter`, a store in the subclass to a field that an invariant of the base class reads stops the use of that invariant.
 - **A class expression or a class in a function** that can extend a class with an `@invariant` stops the use of that invariant, with `Cannot use the invariant of Counter, because a class expression may extend Counter …`, unless all its members are static. Only the members of a class at the top level of a file are checked. Declare the subclass there, as in `class Stepper extends Counter { … }`.
 
-RattleScript looks for subclasses in the files that it checks and those that they import. A subclass in a file that only imports the checked one is not seen, so name that file in the check too. A check of a project without file names reads the files with a contract and those that they import, so it does not see a subclass in a file without a contract that none of them imports: it can override a method or break an inherited invariant, and the proofs of the base class do not hold for its objects.
+VerifyScript looks for subclasses in the files that it checks and those that they import. A subclass in a file that only imports the checked one is not seen, so name that file in the check too. A check of a project without file names reads the files with a contract and those that they import, so it does not see a subclass in a file without a contract that none of them imports: it can override a method or break an inherited invariant, and the proofs of the base class do not hold for its objects.
 
-When looking for overrides or stores that could break an invariant, RattleScript follows a simple mixin such as `const mix = function (X) { return class extends X {} }` to the argument in `extends mix(Base)`. The returned class can also extend `anotherMix(X)`. For a top-level `class Stepper extends registry.Base`, RattleScript follows `const registry = { Base }` immediately before it. The same holds for `class Registry { static readonly Base = Counter }` followed by `class Stepper extends Registry.Base`. Intervening code could change the property through an alias. If the base remains unknown, the message names the expression in `extends`.
+When looking for overrides or stores that could break an invariant, VerifyScript follows a simple mixin such as `const mix = function (X) { return class extends X {} }` to the argument in `extends mix(Base)`. The returned class can also extend `anotherMix(X)`. For a top-level `class Stepper extends registry.Base`, VerifyScript follows `const registry = { Base }` immediately before it. The same holds for `class Registry { static readonly Base = Counter }` followed by `class Stepper extends Registry.Base`. Intervening code could change the property through an alias. If the base remains unknown, the message names the expression in `extends`.
 
 In a check of named files, a subclass needs a contract tag of its own, on the class or on one member. Without one it is reported as `Unsupported top-level class`, like any class without a contract.
 
@@ -115,7 +115,7 @@ If the result is an object, the call knows only what the `@ensures` says about i
 
 A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](aliasing-and-calls.md#follow-calls-between-methods).
 
-RattleScript rejects the calls, and not the base method itself, in these cases:
+VerifyScript rejects the calls, and not the base method itself, in these cases:
 
 - An override, or the base method, has no contract, as in `Shape.area is overridden in Square, where it has no contract. Give it one to check it against Shape.area`.
 - An override is in a class expression, in a class inside a function, in a class with an unknown base class or in a file that is not checked, or is a field or an accessor.

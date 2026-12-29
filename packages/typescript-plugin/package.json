@@ -1,7 +1,7 @@
 {
-  "name": "@rattlescript/typescript-plugin",
+  "name": "@verifyscript/typescript-plugin",
   "version": "0.1.0",
-  "description": "Show failed RattleScript contracts, with a counterexample, next to the code in VS Code, WebStorm and other editors that use the TypeScript language service. Experimental.",
+  "description": "Show failed VerifyScript contracts, with a counterexample, next to the code in VS Code, WebStorm and other editors that use the TypeScript language service. Experimental.",
   "keywords": [
     "contracts",
     "counterexample",
@@ -10,22 +10,22 @@
     "formal-verification",
     "javascript",
     "language-service",
-    "rattlescript",
     "static-analysis",
     "tsserver-plugin",
     "typescript",
     "verifier",
+    "verifyscript",
     "vscode"
   ],
-  "homepage": "https://bhouston.github.io/rattlescript/docs/editor",
+  "homepage": "https://verifyscript.org/docs/editor",
   "bugs": {
-    "url": "https://github.com/bhouston/rattlescript/issues"
+    "url": "https://github.com/bhouston/verifyscript/issues"
   },
   "license": "MIT",
   "author": "Ben Houston",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bhouston/rattlescript.git",
+    "url": "git+https://github.com/bhouston/verifyscript.git",
     "directory": "packages/typescript-plugin"
   },
   "files": [
@@ -49,7 +49,7 @@
     "tsc": "tsc --noEmit"
   },
   "dependencies": {
-    "@rattlescript/core": "workspace:*"
+    "@verifyscript/core": "workspace:*"
   },
   "peerDependencies": {
     "typescript": ">=5"

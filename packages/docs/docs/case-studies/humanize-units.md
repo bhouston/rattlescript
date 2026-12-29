@@ -15,7 +15,7 @@ We added JSDoc contracts to `selectUnit` in [humanizeUnit.ts](https://github.com
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli rts check -p .
+npx --yes verifyscript check -p .
 pnpm test
 ```
 

@@ -72,7 +72,7 @@ test('the compiled and JSDoc discounts agree with expected prices on both sides 
 });
 
 test('example guarantees reject incorrect results that still satisfy their range or bounds checks', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-example-mutations-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-example-mutations-'));
   try {
     const files: string[] = [];
     function mutate(file: string, before: string, after: string) {

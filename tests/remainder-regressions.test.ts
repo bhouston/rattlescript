@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-remainder-regressions-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-remainder-regressions-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function source(text: string) {

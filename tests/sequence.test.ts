@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { boundedSequence, validCapacity, writableRanges } from '../packages/core/src/annotations.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-queue-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-queue-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const queue = readFileSync('examples/isolated/queue.js', 'utf8');
 let id = 0;
@@ -142,7 +142,7 @@ test('rejects a string capacity', async () => {
   );
 });
 
-const marked = (text: string) => "import { invariant } from '@rattlescript/core';\n" + text;
+const marked = (text: string) => "import { invariant } from '@verifyscript/core';\n" + text;
 /** A class with two unrelated arrays, and a method with these tags and this body. */
 const lists = (tags: string[], signature: string, body: string, members = '') => `class Lists {
   constructor() { this.xs = []; this.ys = []; }

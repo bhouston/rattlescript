@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { createVerificationSession, verify } from '../packages/core/src/index.js';
 
 // Locals without a type mean the same in a method as in a function. See number-locals.test.ts.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-number-methods-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-number-methods-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 async function check(members: string, options = {}) {

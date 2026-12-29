@@ -8,7 +8,7 @@ import { verify } from '../packages/core/src/verify.js';
 // `trueClaims` are close variants that must keep verifying.
 type Case = { name: string; source: string; extra?: Record<string, string>; numericMode?: 'mixed' };
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-object-soundness-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-object-soundness-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 function check({ source, extra = {}, numericMode }: Case) {

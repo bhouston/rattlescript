@@ -72,7 +72,7 @@ test('unsupported proof generation reports the gap and publishes no partial proo
 });
 
 test('malformed proof headers identify errors even without a source path', async () => {
-  const format = 'rattlescript-linear-v1';
+  const format = 'verifyscript-linear-v1';
   for (const input of [null, 'proof', { format: 'future' }, { format }, { format, steps: {} }]) {
     expect(await replayLinearProof([], input)).toMatchObject({
       verified: [],

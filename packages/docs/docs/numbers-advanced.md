@@ -7,7 +7,7 @@ This page is for code where a small rounding error matters, such as a midpoint o
 `verifyBounds` checks one arithmetic expression against explicit input domains. Use it for small numerical kernels when a conservative range suffices. A proof covers the supplied expression and input box only. This API is separate from file verification and never changes a solver premise.
 
 ```js
-import { verifyBounds } from '@rattlescript/core';
+import { verifyBounds } from '@verifyscript/core';
 
 const report = verifyBounds(
   'Number.isFinite(a + b) ? (a + b) * 0.5 : a * 0.5 + b * 0.5',
@@ -34,7 +34,7 @@ Rounded operations are monotone on rectangles split at zero signs and infinities
 
 ## Error guarantees on methods
 
-Error predicates state how far a result can be from a reference. Use them in the contract of a top-level function or of a method, in the default mode and with `--isolated`. The checker runs the body and enforces the guarantee on the returned value or updated fields. A contract needs no import for them. These predicates also have runtime implementations exported by `@rattlescript/core`, and a call in code that runs is an error.
+Error predicates state how far a result can be from a reference. Use them in the contract of a top-level function or of a method, in the default mode and with `--isolated`. The checker runs the body and enforces the guarantee on the returned value or updated fields. A contract needs no import for them. These predicates also have runtime implementations exported by `@verifyscript/core`, and a call in code that runs is an error.
 
 ```js
 class Span {

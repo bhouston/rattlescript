@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-optional-chains-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-optional-chains-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 const types = `interface P { readonly x: bigint; readonly u?: bigint }

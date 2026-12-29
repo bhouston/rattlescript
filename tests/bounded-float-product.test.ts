@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattle-float-product-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-float-product-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(body: string, queryResourceLimit?: number) {
   const file = join(dir, `input${count++}.ts`);
   writeFileSync(
     file,
-    `import { ensures, requires, invariant, type int, type float64 } from '@rattlescript/core';\n${body}`,
+    `import { ensures, requires, invariant, type int, type float64 } from '@verifyscript/core';\n${body}`,
   );
   return verify([file], { numericMode: 'mixed', ...(queryResourceLimit && { queryResourceLimit }) });
 }
@@ -362,7 +362,7 @@ test('evidence names the callee whose contract gives the integer', async () => {
   const file = join(dir, `input${count++}.ts`);
   writeFileSync(
     file,
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
 /** @trusted
  * @ensures result === x */
 function whole(x: number): number { return x; }
@@ -408,7 +408,7 @@ test.each([
   'an integer size bounded by %s can be subtracted exactly',
   async (arg, length) => {
     const run = (claim: string) =>
-      check(`import type { uint32 } from '@rattlescript/core';
+      check(`import type { uint32 } from '@verifyscript/core';
 /** @requires Number.isInteger(size) && 0 <= size && size <= ${length}
  * @ensures ${claim} */
 export function rest(${arg}, size: number): number { return ${length} - size; }`);

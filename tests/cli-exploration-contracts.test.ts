@@ -1,4 +1,4 @@
-import { verifyWithEvidence } from '@rattlescript/core';
+import { verifyWithEvidence } from '@verifyscript/core';
 import { expect, test } from 'vitest';
 import {
   canShrink,

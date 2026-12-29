@@ -47,7 +47,7 @@ export function requires(condition: boolean): void {
  * @typeParam T - Return type of the annotated function.
  * @example
  * ```ts
- * import { requires, ensures } from '@rattlescript/core';
+ * import { requires, ensures } from '@verifyscript/core';
  *
  * export function discount(price: bigint, coupon: bigint): bigint {
  *   requires(price >= 0n && coupon >= 0n);
@@ -238,7 +238,7 @@ export function firstMaximum(values: readonly number[]): number {
  * @throws TypeError for missing properties, accessors or writes to read-only fields.
  * @example
  * ```ts
- * import { assertDataFields } from '@rattlescript/core';
+ * import { assertDataFields } from '@verifyscript/core';
  *
  * assertDataFields({ x: 1, y: 2 }, { read: ['x'], write: ['y'] });
  * ```

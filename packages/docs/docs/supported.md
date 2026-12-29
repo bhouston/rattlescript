@@ -1,6 +1,6 @@
 # Will it work on my code?
 
-RattleScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset. The usual approach is to put the logic you care about in its own function and check that.
+VerifyScript works best on small synchronous functions that compute a value, such as prices, ranges, indices, paging and geometry. Most application code is outside the subset. The usual approach is to put the logic you care about in its own function and check that.
 
 See [common functions](common-functions.md) for complete examples that verify as written. A few features, such as enums and `arguments`, are [left out on purpose](unsupported.md), and that page says what to write instead.
 
@@ -10,9 +10,9 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 ## Default and isolated mode
 
-- **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
-- **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
+- **For an existing JavaScript file,** start with `verifyscript check --isolated file.js`. It ignores functions without contracts.
+- **For a new module, or TypeScript,** use `verifyscript check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `verifyscript check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
 The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
@@ -32,7 +32,7 @@ The difference matters. A default check fails if any function in the file is uns
 
 Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
 
-A file can hold code that RattleScript does not read, and the functions beside it are still checked. [Code that is not checked](supported/files.md#code-that-is-not-checked) says which code that is, and when it makes the command fail.
+A file can hold code that VerifyScript does not read, and the functions beside it are still checked. [Code that is not checked](supported/files.md#code-that-is-not-checked) says which code that is, and when it makes the command fail.
 
 ## Feature index
 
@@ -137,7 +137,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | Closures and nested functions       | Partial     | [Functions inside functions](supported/functions.md#functions-inside-functions)                                                                           |
 | `Math`                              | Partial     | [`min`, `max`, `abs`, `floor` and others](supported/functions.md)                                                                                         |
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages)                                                                     |
-| `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.   |
+| `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.   |
 | Other library calls                 | Unsupported | `JSON.parse`, `console.log` and so on. Call them [outside the checked function](supported/rejections.md#unsupported-statement-or-unsupported-expression). |
 | `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants). Write `x * x` for a variable.                                                        |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](numbers.md#integer-division)                                                                                           |
@@ -157,12 +157,12 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ## How much code verifies
 
-A [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/open-source.md) added contracts to five whole TypeScript projects. In them, 506 of 5,500 functions verify, 396 of them with the original code.
+A [small study](https://github.com/bhouston/verifyscript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/open-source.md) added contracts to five whole TypeScript projects. In them, 506 of 5,500 functions verify, 396 of them with the original code.
 
 ## Report a wrong result
 
-Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
+Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/verifyscript/blob/main/SECURITY.md).
 
 ## Something missing?
 
-Search the [open issues](https://github.com/bhouston/rattlescript/issues) and [open a new one](https://github.com/bhouston/rattlescript/issues/new/choose) with the smallest function that shows the problem.
+Search the [open issues](https://github.com/bhouston/verifyscript/issues) and [open a new one](https://github.com/bhouston/verifyscript/issues/new/choose) with the smallest function that shows the problem.

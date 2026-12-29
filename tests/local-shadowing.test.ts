@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-shadowing-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-shadowing-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(source: string, extra: Record<string, string> = {}) {

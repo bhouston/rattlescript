@@ -491,7 +491,7 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
   if (
     clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
     !ts.isStringLiteral(source) ||
-    source.text !== '@rattlescript/core'
+    source.text !== '@verifyscript/core'
   )
     return;
   return (binding.propertyName ?? binding.name).text;
@@ -499,7 +499,7 @@ export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
 
 /** Whether a statement stands for a clause in a comment, which runs no code. No other code can use the name. */
 export const isClause = (node: ts.Node) =>
-  ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
+  ts.isExpressionStatement(node) && node.getText().startsWith('__verifyscript_js_');
 
 /** The code in the body of a trusted function. The clauses of its contract are read. */
 export function unreadCode(node: ts.Node): ts.Node[] {

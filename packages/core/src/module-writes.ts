@@ -364,7 +364,7 @@ function contractName(file: ts.SourceFile) {
       ? node.declarationList.declarations.map((d) => d.name)
       : ts.isFunctionDeclaration(node)
         ? [node.name]
-        : ts.isImportDeclaration(node) && (node.moduleSpecifier as ts.StringLiteral).text !== '@rattlescript/core'
+        : ts.isImportDeclaration(node) && (node.moduleSpecifier as ts.StringLiteral).text !== '@verifyscript/core'
           ? [node.importClause?.name, ...importNames(node)]
           : [];
     for (const name of declared)
@@ -402,7 +402,7 @@ function coreImport(node: ts.Node) {
   const parent = node.parent;
   if (!ts.isImportSpecifier(parent) || parent.propertyName) return false;
   const { moduleSpecifier } = parent.parent.parent.parent as ts.ImportDeclaration;
-  return ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === '@rattlescript/core';
+  return ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === '@verifyscript/core';
 }
 
 /**

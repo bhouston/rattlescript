@@ -7,12 +7,12 @@ import * as fp from '../packages/core/src/float64.js';
 import { LoopLimits } from '../packages/core/src/loop-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-loop-limits-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-loop-limits-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(requires: string, ensures: string, head: string, body: string) {
   const file = join(dir, `case${count++}.ts`);
-  const code = `import type { int } from '@rattlescript/core';
+  const code = `import type { int } from '@verifyscript/core';
 /**
  * @requires ${requires}
  * @ensures ${ensures}

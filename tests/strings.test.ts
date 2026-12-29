@@ -7,7 +7,7 @@ import { compile, reviewContracts, verify, verifyWithTests } from '../packages/c
 // JS strings are Z3 strings over the BMP alphabet: one SMT character per
 // UTF-16 code unit. Every case below would pass if a semantic detail (code
 // points vs code units, clamping, negative indices, empty needles) were wrong.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-strings-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-strings-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -16,7 +16,7 @@ function fixture(text: string, ext = 'ts') {
   return file;
 }
 const prelude =
-  "import { ensures, requires } from '@rattlescript/core';\nimport type { int } from '@rattlescript/core';\n";
+  "import { ensures, requires } from '@verifyscript/core';\nimport type { int } from '@verifyscript/core';\n";
 type Mode = 'float64' | 'mixed';
 async function check(body: string, numericMode?: Mode) {
   const report = await verify([fixture(prelude + body)], {
@@ -97,17 +97,17 @@ test.each([
   ],
   [
     'quantified contracts over string indices',
-    `import { forall } from '@rattlescript/core';
+    `import { forall } from '@verifyscript/core';
      export function f(s: string, t: string): string { ensures((r: string) => forall(0, s.length, (i: number) => r[i] === s[i])); return s + t; }`,
   ],
   [
     'quantified contracts over the later parts of a concatenation',
-    `import { forall } from '@rattlescript/core';
+    `import { forall } from '@verifyscript/core';
      export function f(s: string, t: string): string { ensures((r: string) => forall(0, t.length, (i: number) => r[s.length + 1 + i] === t[i] && r.charAt(s.length) === '-')); return s + '-' + t; }`,
   ],
   [
     'quantified preconditions over string indices',
-    `import { forall } from '@rattlescript/core';
+    `import { forall } from '@verifyscript/core';
      export function f(s: string): boolean { requires(forall(0, s.length, (i: number) => s[i] === 'a')); ensures((r: boolean) => r); return s.length === 0 || s[0] === 'a'; }`,
   ],
   [
@@ -116,7 +116,7 @@ test.each([
   ],
   [
     'concatenation inside quantifiers and reduce callbacks stays pure',
-    `import { forall } from '@rattlescript/core';
+    `import { forall } from '@verifyscript/core';
      export function f(xs: readonly number[], s: string, t: string): string {
        requires(forall(0, s.length, (i: number) => (s + t)[i] === s[i]));
        return xs.reduce((a: string, x: number) => a + 'x', '');
@@ -128,7 +128,7 @@ test.each([
   ],
   [
     'index loops with explicit invariants',
-    `import { invariant, decreases } from '@rattlescript/core';
+    `import { invariant, decreases } from '@verifyscript/core';
      export function f(s: string): number {
        ensures((r: number) => 0 <= r && r <= s.length);
        let n = 0;
@@ -343,7 +343,7 @@ test('strings work in float64 and mixed modes; inconclusive answers never verify
     [
       fixture(
         prelude +
-          `import { forall } from '@rattlescript/core';
+          `import { forall } from '@verifyscript/core';
            export function f(s: string): boolean { requires(forall(0, s.length, (i: number) => s[i] === 'a')); ensures((r: boolean) => r); return !s.includes('b'); }`,
       ),
     ],
@@ -474,7 +474,7 @@ test('reports a counterexample whose string the model leaves symbolic', async ()
 export function tail(xs: readonly int[]): string {
   return (xs.every((x) => x < x) ? "ab" : "a-vip").slice(1);
 }`);
-  writeFileSync(file, "import type { int } from '@rattlescript/core';\n" + readFileSync(file, 'utf8'));
+  writeFileSync(file, "import type { int } from '@verifyscript/core';\n" + readFileSync(file, 'utf8'));
   const report = await verify([file], { numericMode: 'float64' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toMatchObject([

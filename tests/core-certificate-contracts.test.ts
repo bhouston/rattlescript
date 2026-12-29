@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { verify, verifyWithEvidence } from '@rattlescript/core';
+import { verify, verifyWithEvidence } from '@verifyscript/core';
 import { expect, test } from 'vitest';
 import { checkWitness } from '../packages/core/src/certificates.js';
 import {
@@ -37,7 +37,7 @@ test('the certificate arithmetic has checked proofs without runtime assumptions'
 });
 
 test('allowing a zero constant in a witness violates strict contradiction', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-witness-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-witness-'));
   try {
     const changed = join(dir, 'changed.js');
     writeFileSync(changed, readFileSync(file, 'utf8').replace('value < 0n', 'value <= 0n'));

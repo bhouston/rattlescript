@@ -5,7 +5,7 @@ sidebar_label: Older JavaScript
 
 # Older JavaScript constructs
 
-RattleScript leaves these constructs out on purpose. Each section says what the construct does, why no proof can rely on it, and what to write. [Unsupported features](../unsupported.md) has the short table, and the TypeScript and class features that are left out.
+VerifyScript leaves these constructs out on purpose. Each section says what the construct does, why no proof can rely on it, and what to write. [Unsupported features](../unsupported.md) has the short table, and the TypeScript and class features that are left out.
 
 ## Arrays with holes
 
@@ -20,7 +20,7 @@ xs[1]; // undefined
 xs.every((x) => x !== undefined); // true
 ```
 
-Every proof about an array would have to say which elements exist. RattleScript assumes instead that they all do, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined).
+Every proof about an array would have to say which elements exist. VerifyScript assumes instead that they all do, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined).
 
 Write a value for every element, such as `[1, 0, 3]`. The `Array` constructor is rejected in every form, also as `Array(3)` and `new Array(1, 2)`. Write `[1, 2]`, or start with `[]` and [`push`](../rts/collections.md#build-an-array-with-push) the elements.
 
@@ -33,7 +33,7 @@ Few readers know all of these rules. If one side is an object, the conversion ca
 Convert one value yourself and use `===`:
 
 ```ts
-import type { int } from '@rattlescript/core';
+import type { int } from '@verifyscript/core';
 
 /** @ensures result === (text === String(n)) */
 export function shows(text: string, n: int): boolean {
@@ -70,7 +70,7 @@ Write the code as a function. In code that is not checked, they also stop checks
 
 - `eval` rejects every function of the file, and of the files that it is connected to by imports.
 - `Function` does the same with `--isolated`, and if one of the files can run as a script, because it has no `import` or `export`. The functions of a script are global names. In other modules, it rejects only class methods in the same file and functions that use a built-in object.
-- In a project file without a contract that no import connects with a checked file, both reject only the functions of scripts. RattleScript [assumes](../verification.md#changes-to-built-ins-prototypes-and-methods) that the text changes no built-in.
+- In a project file without a contract that no import connects with a checked file, both reject only the functions of scripts. VerifyScript [assumes](../verification.md#changes-to-built-ins-prototypes-and-methods) that the text changes no built-in.
 
 Comparisons such as `f instanceof Function`, and `Function` as a type, are no problem.
 

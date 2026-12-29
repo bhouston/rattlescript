@@ -14,7 +14,7 @@ node studies/latency/run.mjs > results.json
 
 The runner prints Markdown rows on stderr. The JSON contains every measurement, system details, input digests, load averages and the verifier revision. Set `TRIALS=1` for a smoke check. For a source archive without `git-dedup`, set `VERIFIER_REVISION` to the checkout SHA explicitly.
 
-The optional fourth workload uses [quadIn.js](https://github.com/bhouston/rattlescript/blob/94c5684f04cca963e5b81c9d7dba3c008ce6c2c7/studies/libraries/samples/quadIn.js) from the #198 corpus. Download the file at that revision or use the corresponding local checkout. Its SHA-256 is `bc25b4995603623d0ca5678b14d186f1d4fffc704747bd8f266ba67e6125efe5`. Include the file as the last argument to reproduce all rows in one run.
+The optional fourth workload uses [quadIn.js](https://github.com/bhouston/verifyscript/blob/94c5684f04cca963e5b81c9d7dba3c008ce6c2c7/studies/libraries/samples/quadIn.js) from the #198 corpus. Download the file at that revision or use the corresponding local checkout. Its SHA-256 is `bc25b4995603623d0ca5678b14d186f1d4fffc704747bd8f266ba67e6125efe5`. Include the file as the last argument to reproduce all rows in one run.
 
 ```sh
 node studies/latency/run.mjs studies/libraries/samples/quadIn.js > results.json

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-arrays-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-arrays-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 let id = 0;
 function fixture(source: string) {

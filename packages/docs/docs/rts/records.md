@@ -1,15 +1,15 @@
 ---
-title: Records in RattleScript modules
+title: Records in VerifyScript modules
 sidebar_label: Records
 ---
 
-# Records in RattleScript modules
+# Records in VerifyScript modules
 
 A function can return a record, take one as a parameter and change its fields. The examples are [`.rts` modules](../rts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
 
 ## Verify a record result
 
-In [halves.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
+In [halves.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
 
 ```ts
 export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
@@ -36,7 +36,7 @@ Bind a call directly to an inferred `const` and read fields by name. The verifie
 
 ## Pass a record
 
-A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
+A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/points.rts), a box holds two points and a label.
 
 ```ts
 interface Point {
@@ -70,7 +70,7 @@ In TypeScript, `Pick<License, 'name'>` can select an explicit field even when `L
 `Pick`, `Omit`, `Partial`, `Required` and `Readonly` of such a record type work as the type of a parameter or a field, also inside each other. The fields keep their numeric types and ranges:
 
 ```ts
-import type { int, uint8 } from '@rattlescript/core';
+import type { int, uint8 } from '@verifyscript/core';
 
 type Layout = { size: int; red: uint8; gap?: int };
 type State = { layout: Partial<Pick<Layout, 'red' | 'gap'>>; full: Required<Layout> };
@@ -86,7 +86,7 @@ Which fields there are, and which can be `undefined`, follows from TypeScript. S
 `ReturnType<typeof f>` works in the same places if the result of `f` is such a record type, declared or inferred from one. It can also be the declared type of a constant `f`, such as `Reducer<Root>` in Redux. The fields keep their numeric types and ranges:
 
 ```ts
-import type { int, uint8 } from '@rattlescript/core';
+import type { int, uint8 } from '@verifyscript/core';
 
 interface Root {
   gap: number;
@@ -290,7 +290,7 @@ export function none(): bigint {
 - The object has no other value. Comparing it with another object, `typeof view`, `view ?? other` outside an argument and storing it in a `let` are rejected.
 - An argument must have a type that declares a nested record which the called function reads and which can be missing. `{ k: 1n }` as a literal is accepted, and an object of the type `{ k: bigint }` is not, because it can have the field.
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
-- An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. RattleScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
+- An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. VerifyScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
 - An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. A tagged union, a record that is changed, and a parameter of a package function or a field of one cannot.
 
@@ -352,7 +352,7 @@ export function size<T extends object>(o: T): number {
 A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
 
 ```ts
-import type { uint8 } from '@rattlescript/core';
+import type { uint8 } from '@verifyscript/core';
 
 type Shape = { kind: 'square'; side: uint8 } | { kind: 'box'; width: uint8; height: uint8 } | { kind: 'none' };
 

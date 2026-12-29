@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattle-pack-types-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-pack-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(body: string, pack?: string) {

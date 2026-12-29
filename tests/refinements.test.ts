@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, test, expect } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-refined-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-refined-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const types = `
  spec function valid(n: bigint): boolean { return n>=0n && n<=7n; }

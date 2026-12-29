@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-types-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-types-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 type Files = Record<string, string>;
@@ -133,7 +133,7 @@ test.each<[string, string, Files]>([
   ],
 ])('%s cannot hide the obligation of a numeric type', async (_, statement, givenFiles) => {
   let files = givenFiles;
-  files = { ...files, 'b.ts': "import type { int } from '@rattlescript/core';\n" + files['b.ts'] };
+  files = { ...files, 'b.ts': "import type { int } from '@verifyscript/core';\n" + files['b.ts'] };
   for (const code of ['f(): Count { return 0.5; }', 'f(): number { const x: Count = 0.5; return x; }']) {
     const report = await check({ 'a.ts': `${statement}\nexport function ${code}`, ...files });
     expect(report.verified).toEqual([]);
@@ -142,7 +142,7 @@ test.each<[string, string, Files]>([
 });
 
 test('an imported alias can name an object type beside undefined', async () => {
-  const main = `import { ensures } from '@rattlescript/core';
+  const main = `import { ensures } from '@verifyscript/core';
 import type { Item, Match } from './b.js';
 export function f(xs: readonly Item[]): Match { ensures((r: Match) => r === undefined || r.n > 1); return xs.find((x) => x.n > 1); }
 export function g(x: Match): number { ensures((r: number) => r > 1); return x === undefined ? 2 : x.n; }`;
@@ -169,7 +169,7 @@ test.each([
 const resultOf = (type: string) => `
 /** @ensures result === 500.5 */
 export function f(): ${type} { return 500.5; }`;
-const pixel = `import type { uint8, int, float32 } from '@rattlescript/core';
+const pixel = `import type { uint8, int, float32 } from '@verifyscript/core';
 const pixel: { r: uint8, g: number } = { r: 5, g: 6 };`;
 
 test.each([

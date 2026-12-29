@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-parameter-defaults-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-parameter-defaults-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string) {
@@ -24,7 +24,7 @@ function run(code: string): unknown {
 }
 const holds = (ensures: string, result: unknown) => new Function('result', `return ${ensures};`)(result) as boolean;
 
-const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 const next =
   '/** @ensures Object.is(result, b) */\nfunction next(a: number, b: number = a + 1): number { return b; }\n';
 const upTo = `/**

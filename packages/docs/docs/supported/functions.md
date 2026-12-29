@@ -22,7 +22,7 @@ Calls, parameters, overloads, arrow functions, function parameters and functions
 | `Math`                           | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                                                       |
 | A constant for a `Math` function | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`, `parseFloat` and `parseInt`.                                                                                 |
 | Functions of a package           | Partial     | Those with [contracts in their type declarations](../contracts.md#contracts-of-packages).                                                                                                                                                        |
-| `parseFloat`, `parseInt`         | Partial     | [Of a string](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), in executable code. The result can be any number. Also `Number(s)`.                                                    |
+| `parseFloat`, `parseInt`         | Partial     | [Of a string](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), in executable code. The result can be any number. Also `Number(s)`.                                                    |
 | Other library calls              | Unsupported | [`Date.now`](dates.md), `JSON.parse`, `console.log` and so on.                                                                                                                                                                                   |
 
 ## Calls as statements
@@ -30,7 +30,7 @@ Calls, parameters, overloads, arrow functions, function parameters and functions
 A call can be a statement, with or without a result. The caller must meet the `@requires` of the callee and learns its `@ensures`. A guard without a result can state what it establishes:
 
 ```ts
-import { ensures, type int } from '@rattlescript/core';
+import { ensures, type int } from '@verifyscript/core';
 
 function assertPositive(n: int): void {
   ensures(() => n > 0);
@@ -157,7 +157,7 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 }
 ```
 
-**`@pure test` is a requirement on every caller.** RattleScript checks it where a [checked function passes the function](#pass-a-function), and for no other caller. It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved.
+**`@pure test` is a requirement on every caller.** VerifyScript checks it where a [checked function passes the function](#pass-a-function), and for no other caller. It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved.
 
 With `@pure` alone, the proof must hold for every function with those properties. Contracts can call the parameter in `forall`, `exists` and array callbacks.
 
@@ -171,7 +171,7 @@ For a unary bigint callback you can also [put a contract on a TypeScript type al
 
 ## Pass a function
 
-A checked function can call a function that takes a function. The proof of the callee holds for every function that changes nothing, always returns and gives the same result for the same arguments, so the caller has to pass one that RattleScript can see to be such a function:
+A checked function can call a function that takes a function. The proof of the callee holds for every function that changes nothing, always returns and gives the same result for the same arguments, so the caller has to pass one that VerifyScript can see to be such a function:
 
 ```ts
 /**

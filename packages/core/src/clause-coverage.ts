@@ -68,7 +68,7 @@ function inventory(file: string, input: string): Entry[] {
     if (
       !ts.isImportDeclaration(statement) ||
       !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== '@rattlescript/core'
+      statement.moduleSpecifier.text !== '@verifyscript/core'
     )
       continue;
     const imports = statement.importClause?.namedBindings;

@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/index.js';
 
 // A numeric type that says more than `number` must be accepted in the same places, and every write must fit it.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-numeric-containers-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-numeric-containers-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 async function check(code: string, options: Options = { isolated: true }, ext = 'js') {
@@ -142,7 +142,7 @@ test('float64 stays a float where a plain number is an integer', async () => {
 });
 
 test('TypeScript classes accept the same types', async () => {
-  const code = (value: string) => `import type { uint32 } from '@rattlescript/core';
+  const code = (value: string) => `import type { uint32 } from '@verifyscript/core';
 export class C {
   /** @requires a.length === 2
    * @ensures a[0] === ${value} */

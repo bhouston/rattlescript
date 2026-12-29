@@ -7,7 +7,7 @@ import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
 // A function with `@lemma` states a lemma in a TypeScript or JavaScript file, and `@lemma name(a, b)` before a
 // statement uses it there.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-lemma-comments-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-lemma-comments-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, ext = 'ts', options: Options = {}, others: Record<string, string> = {}) {
@@ -36,7 +36,7 @@ function ordered(a: readonly bigint[], i: int, j: int): void {
   if (i < j) ordered(a, i, j - 1);
 }
 `;
-const int = "import type { int } from '@rattlescript/core';\n";
+const int = "import type { int } from '@verifyscript/core';\n";
 /** The lemma is on lines 2 to 11, the comment of `spread` starts on line 12 and its body on line 17. */
 const spread = (use: string, lemma = ordered(), requires = `xs.length > 0 && ${sorted('xs')}`) => `${int}${lemma}/**
  * @requires ${requires}

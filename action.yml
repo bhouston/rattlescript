@@ -1,5 +1,5 @@
-name: RattleScript check
-description: Check JavaScript, TypeScript and RattleScript contracts and annotate failures. Needs Node.js 22.12 or later.
+name: VerifyScript check
+description: Check JavaScript, TypeScript and VerifyScript contracts and annotate failures. Needs Node.js 22.12 or later.
 branding:
   icon: check-circle
   color: blue
@@ -8,10 +8,10 @@ inputs:
     description: Files to check, separated by spaces or newlines. Globs are expanded. Paths cannot contain spaces. Leave empty to check the project of the nearest tsconfig.json.
     default: ''
   version:
-    description: Version of @rattlescript/cli to install from npm, or workspace to use this action’s local build
+    description: Version of verifyscript to install from npm, or workspace to use this action’s local build
     default: latest
   args:
-    description: Extra options for rts check, separated by spaces, such as --lib es2022,dom
+    description: Extra options for verifyscript check, separated by spaces, such as --lib es2022,dom
     default: ''
   minimum-coverage:
     description: Minimum verified percentage, from 0 to 100
@@ -44,8 +44,8 @@ runs:
           cli=(node "$GITHUB_ACTION_PATH/packages/cli/dist/cli.js")
         else
           # Install outside the checkout so its .npmrc and node_modules are not used.
-          npm install --prefix "$RUNNER_TEMP/rattlescript" --engine-strict --ignore-scripts --no-audit --no-fund "@rattlescript/cli@$RTS_VERSION"
-          cli=("$RUNNER_TEMP/rattlescript/node_modules/.bin/rts")
+          npm install --prefix "$RUNNER_TEMP/verifyscript" --engine-strict --ignore-scripts --no-audit --no-fund "verifyscript@$RTS_VERSION"
+          cli=("$RUNNER_TEMP/verifyscript/node_modules/.bin/verifyscript")
         fi
         # Stop rather than match too few files on bash 3, which has no globstar.
         [[ "$RTS_FILES" != *'**'* ]] || shopt -s globstar

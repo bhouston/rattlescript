@@ -64,7 +64,7 @@ This verifies too. The contract copies the mistake, so it cannot catch it. `--re
 ## Review the contract
 
 ```sh
-rts check --isolated --review pages.js
+verifyscript check --isolated --review pages.js
 ```
 
 `--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
@@ -87,26 +87,26 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
 2. **Write the function** and run the check with JSON output.
-3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs, [`rts replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
+3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs, [`verifyscript replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
 4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
 5. **Review the contract** once it verifies, with `--review`. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs. Compare any [suggested guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations) with the original request before adopting them.
 6. **Report** what was promised, what callers must provide, and what was not checked.
 
 ## Install the skill
 
-The repository has a [skill file](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) that teaches an agent this workflow. For Claude Code, save it in your project:
+The repository has a [skill file](https://github.com/bhouston/verifyscript/blob/main/skills/verifyscript/SKILL.md) that teaches an agent this workflow. For Claude Code, save it in your project:
 
 ```sh
-mkdir -p .claude/skills/rattlescript
-curl -fsSL -o .claude/skills/rattlescript/SKILL.md https://raw.githubusercontent.com/bhouston/rattlescript/main/skills/rattlescript/SKILL.md
+mkdir -p .claude/skills/verifyscript
+curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md
 ```
 
-For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `rts` command [installed](tutorial.md#1-install).
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `verifyscript` command [installed](tutorial.md#1-install).
 
 ## Read the JSON report
 
 ```sh
-rts check --isolated --json pages.js
+verifyscript check --isolated --json pages.js
 ```
 
 `--isolated` checks only functions with contracts, which is what you want in [existing files](supported.md#default-and-isolated-mode). A failure looks like this:

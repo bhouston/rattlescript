@@ -10,13 +10,13 @@ import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
 import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
 
-const core = '@rattlescript/core';
+const core = '@verifyscript/core';
 
 /** A file with the contract of each method in its body, and a checker that knows only this file. */
 interface MethodSource {
   source: ts.SourceFile;
   /**
-   * It resolves the names of the file, of the standard library and of `@rattlescript/core`. Every other
+   * It resolves the names of the file, of the standard library and of `@verifyscript/core`. Every other
    * import has the type `any`, and nobody reports the type errors, so no proof may rely on a type.
    */
   checker: ts.TypeChecker;
@@ -127,7 +127,7 @@ export class MethodSources {
 
   constructor(
     readonly options: ts.CompilerOptions,
-    /** Resolves `@rattlescript/core`. */
+    /** Resolves `@verifyscript/core`. */
     private readonly host: ts.CompilerHost,
     /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,

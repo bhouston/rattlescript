@@ -25,7 +25,7 @@ function checked(text: string, lib = false) {
 }
 
 test('rejects malformed reducer invariants even without TypeScript diagnostics', () => {
-  const text = `import { invariant } from '@rattlescript/core';
+  const text = `import { invariant } from '@verifyscript/core';
     function f(xs: readonly bigint[]): bigint {
       return xs.reduce((a, x) => { invariant(); return a + x; }, 0n);
     }`;
@@ -46,7 +46,7 @@ test('callback shadowing does not read the outer value in its own initializer', 
 test.each([
   ["import main from './m';", 'Only named contract imports can be erased'],
   ["import { run } from './m';", 'Unrecognized contract import'],
-  ["import { run } from '@rattlescript/core';", 'Unrecognized contract import'],
+  ["import { run } from '@verifyscript/core';", 'Unrecognized contract import'],
   ['export function f(x:number){return x+1;}', 'explicit return type'],
 ])('emission rejects unsupported module %s', (input, message) => {
   expect(() => emit(...checked(input))).toThrow(message);
@@ -55,7 +55,7 @@ test.each([
 test('erasure respects shadowing of an imported alias', () => {
   const out = emit(
     ...checked(
-      "import { assert as check } from '@rattlescript/core'; check(true); export function run(check: () => void):void{ check(); }",
+      "import { assert as check } from '@verifyscript/core'; check(true); export function run(check: () => void):void{ check(); }",
     ),
   );
   expect(out.javascript).toContain('check();');
@@ -64,9 +64,9 @@ test('erasure respects shadowing of an imported alias', () => {
 });
 
 test.each([
-  ["import {x} from 'other';", 'Only @rattlescript/core, packages and relative imports'],
-  ["import * as core from '@rattlescript/core';", 'Only named value imports'],
-  ["import type {assert} from '@rattlescript/core';", 'Type imports are unsupported'],
+  ["import {x} from 'other';", 'Only @verifyscript/core, packages and relative imports'],
+  ["import * as core from '@verifyscript/core';", 'Only named value imports'],
+  ["import type {assert} from '@verifyscript/core';", 'Type imports are unsupported'],
   ['function f(a:number,a:number):void{}', 'Duplicate parameter'],
   ['function f():void{} function f():void{}', 'Duplicate function'],
   ['function f(this:number):void{}', 'this is unsupported outside a class'],
@@ -96,7 +96,7 @@ test.each([
   ['function g():void{} function f():number{return g();}', 'Void functions cannot be used'],
   ['function g(x:number):number{return x;} function f():number{return g();}', 'Wrong argument count'],
 ])('lowering rejects %s', (text, message) => {
-  const prelude = "import { invariant, decreases, ensures, requires } from '@rattlescript/core';\n";
+  const prelude = "import { invariant, decreases, ensures, requires } from '@verifyscript/core';\n";
   const report = lower(...checked(prelude + text));
   expect(report.diagnostics).toEqual([
     expect.objectContaining({ file: 'input.ts', line: 2, message: expect.stringContaining(message) }),
@@ -107,7 +107,7 @@ test('checks intrinsic arity and rejects bindings that shadow builtins in mixed 
   const report = lower(
     ...checked(
       `
- import {requires} from '@rattlescript/core';
+ import {requires} from '@verifyscript/core';
  function a():boolean{return Object.is(1);}
  function b():boolean{return Number.isFinite();}
  function c():number{return Math.abs(1,2);}
@@ -174,7 +174,7 @@ test.each([
     'Unknown record field. The function that returns the record does not declare it',
   ],
 ])('checks bounds and call shapes in %s', (text, message) => {
-  const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@rattlescript/core';";
+  const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@verifyscript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([
     expect.objectContaining({ message: expect.stringContaining(message) }),
   ]);
@@ -183,7 +183,7 @@ test.each([
 test('permits parenthesized pure callback arithmetic including negation', () => {
   const result = lower(
     ...checked(`
- import type {IncreasingBigInt} from '@rattlescript/core';
+ import type {IncreasingBigInt} from '@verifyscript/core';
  function run(f:IncreasingBigInt,x:bigint):bigint{return f(x);}
  function step(x:bigint):bigint{return -(-x)+1n;}
  function call():bigint{return run(step,0n);}
@@ -202,7 +202,7 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
   const result = lower(
     ...checked(
       `
- import { requires } from '@rattlescript/core';
+ import { requires } from '@verifyscript/core';
  function a(Math:number):number{return Math.PI;}
  function b(Math:number):number{return Math.log(1);}
  function c():number{return Math.log();}
@@ -279,7 +279,7 @@ test.each([
   ],
   ['function f(g:Gauge):number{return g.reading;}', 'Floating library fields require mixed mode'],
 ])('checks contract pack usage: %s', (text, message) => {
-  const [source, checker] = checked("import {requires} from '@rattlescript/core';" + text);
+  const [source, checker] = checked("import {requires} from '@verifyscript/core';" + text);
   expect(lower(source, checker, pack).diagnostics).toEqual([expect.objectContaining({ message })]);
 });
 
@@ -316,7 +316,7 @@ test.each([
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
-  const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
+  const prelude = "import {type GrowingStep,withinUlps} from '@verifyscript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
 });
 

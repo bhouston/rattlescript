@@ -1,4 +1,4 @@
-/** Optional editor types for JavaScript projects using concise RattleScript JSDoc. */
+/** Optional editor types for JavaScript projects using concise VerifyScript JSDoc. */
 import type * as Numeric from './dist/annotations.js';
 
 declare global {

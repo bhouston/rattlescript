@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { runCases, type Case } from './record-cases.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-array-results-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-array-results-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -22,7 +22,7 @@ interface Changed { a: number[]; b: number[] }
 interface Deep { readonly k: number; readonly two: Two }
 interface Some { readonly xs?: readonly number[]; readonly ys: readonly number[] | null }
 `;
-const head = `import { decreases, ensures, forall, invariant, requires } from '@rattlescript/core';
+const head = `import { decreases, ensures, forall, invariant, requires } from '@verifyscript/core';
 ${types}export function page(rows: readonly Item[], size: number): Page<Item> { requires(Number.isSafeInteger(size) && size >= 0); ensures((r: Page<Item>) => r.rows.length <= size && r.total === rows.length && forall(0, r.rows.length, (i) => i < rows.length && r.rows[i] === rows[i])); return { rows: rows.slice(0, size), total: rows.length }; }
 export function two(a: readonly number[], b: readonly number[]): Two { ensures((r: Two) => r.a.length === a.length && r.b.length === b.length); return { a, b }; }
 export function copies(xs: readonly number[]): Changed { ensures((r: Changed) => r.a.length === xs.length && r.b.length === 0); return { a: xs.slice(), b: [] }; }

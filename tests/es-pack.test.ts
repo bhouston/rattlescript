@@ -7,7 +7,7 @@ import { contractFiles } from '../packages/core/src/library.js';
 import { expandLimits } from '../packages/core/src/numeric-limits.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-es-pack-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-es-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // Each row: parameters, precondition, result type, expression, a guarantee that holds, one that is too strong.
@@ -428,7 +428,7 @@ test('an integer guard and bounds narrow a calculated number to a byte', async (
   const check = async (condition: string) => {
     writeFileSync(
       file,
-      `import type { uint8 } from '@rattlescript/core';
+      `import type { uint8 } from '@verifyscript/core';
       export function narrow(s: string): uint8 {
         const n = parseInt(s, 10);
         if (${condition}) return 0;

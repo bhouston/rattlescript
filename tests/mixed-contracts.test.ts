@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-mixed-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-mixed-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 
@@ -64,8 +64,8 @@ describe.each(['.ts', '.tsx'])('a %s file with contracts on functions and classe
 
   test("still rejects the user's own helper name", async () => {
     for (const own of [
-      'export const __rattlescript_js_ensures = 1;\n',
-      "import { ensures as __rattlescript_js_ensures } from '@rattlescript/core';\n",
+      'export const __verifyscript_js_ensures = 1;\n',
+      "import { ensures as __verifyscript_js_ensures } from '@verifyscript/core';\n",
     ]) {
       const { verified, errors } = await check(own + fn + cls());
       expect(verified).not.toContain('f');

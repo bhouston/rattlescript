@@ -5,7 +5,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 // Checks in one process share the parsed files of TypeScript's library and of the bundled packs.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-shared-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-shared-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const save = (name: string, text: string) => {
   const file = join(dir, name);
@@ -60,7 +60,7 @@ test('contracts of a project stay in its own check', async () => {
   );
   const use = save(
     'use.ts',
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
 /** @requires x >= 0
  * @ensures result >= 0 */
 export function use(gauge: Gauge, x: int): int { return gauge.read(x); }

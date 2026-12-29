@@ -5,12 +5,12 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // trim, toLowerCase, toUpperCase, replaceAll, split, padStart and padEnd.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-string-methods-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-string-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(body: string) {
   const file = join(dir, `input${++id}.ts`);
-  writeFileSync(file, `import { type int } from '@rattlescript/core';\n${body}`);
+  writeFileSync(file, `import { type int } from '@verifyscript/core';\n${body}`);
   const { verified, diagnostics } = await verify([file]);
   return { verified, messages: diagnostics.map((d) => d.message), diagnostics };
 }
@@ -230,7 +230,7 @@ test('the model agrees with Node on random inputs', async () => {
       add('right', `r === ${JSON.stringify(value)}`);
       proved.push(name + 'right');
     }
-  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(proved);
   expect(new Set(report.messages.map((m) => m.replace(/^Inconclusive.*/, 'Postcondition failed')))).toEqual(
     new Set(['Postcondition failed', "s.split('aa')[1] can be undefined", "s.split(',')[2] can be undefined"]),

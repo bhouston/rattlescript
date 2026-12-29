@@ -487,7 +487,7 @@ export type LinearProofStep = LinearProofGoal &
 /** A JSON-serializable recording for replay against current sources. */
 export interface LinearProof {
   /** Identifies the recording format and proof calculus. */
-  format: 'rattlescript-linear-v1';
+  format: 'verifyscript-linear-v1';
   /** Every obligation in verification order. */
   steps: LinearProofStep[];
 }
@@ -496,7 +496,7 @@ export interface LinearProof {
 // verifier. Rebuild all of them from the unsimplified symbolic query.
 export class ProofTape {
   private cursor = 0;
-  readonly recording: LinearProof = { format: 'rattlescript-linear-v1', steps: [] };
+  readonly recording: LinearProof = { format: 'verifyscript-linear-v1', steps: [] };
   constructor(readonly replay?: LinearProof) {}
   get remaining() {
     return (this.replay?.steps.length ?? 0) - this.cursor;

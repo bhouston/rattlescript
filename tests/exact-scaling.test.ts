@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-scaling-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-scaling-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function check(source: string, extension = '.rts') {

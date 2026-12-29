@@ -8,12 +8,12 @@ import { compile, verify } from '../packages/core/src/verify.js';
 // nullish coalescing on non-nullable values, top-level constants, the safe
 // integer bounds, Math.abs/sign/min/max, parameter reassignment and
 // block-scoped shadowing. Each has a proof and a counterexample.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-syntax-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-syntax-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string) {
   const file = join(dir, 'input' + ++id + '.ts');
-  writeFileSync(file, "import { decreases, ensures, invariant, requires } from '@rattlescript/core';\n" + text);
+  writeFileSync(file, "import { decreases, ensures, invariant, requires } from '@verifyscript/core';\n" + text);
   return file;
 }
 // Integer mode unless a test asks for another. Mixed is the default mode.
@@ -453,7 +453,7 @@ test('the same forms keep binary64 semantics in the default numeric mode', async
 
 test('const arrows check concise returns, leading contracts and calls through the binding', async () => {
   const library = fixture(`
-    import type { int } from '@rattlescript/core';
+    import type { int } from '@verifyscript/core';
     export const clamp = (x: int, lo: int, hi: int): int => (x < lo ? lo : x > hi ? hi : x);
     export const step = (x: int): int => {
       requires(x >= 0 && x < 10);
@@ -462,7 +462,7 @@ test('const arrows check concise returns, leading contracts and calls through th
     };
   `);
   const caller = fixture(`
-    import type { int } from '@rattlescript/core';
+    import type { int } from '@verifyscript/core';
     import { step } from './${basename(library, '.ts') + '.js'}';
     export const good = (): int => step(0);
     export const bad = (): int => step(10);

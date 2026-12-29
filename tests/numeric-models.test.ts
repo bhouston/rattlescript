@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-models-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-models-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function check(source: string, numericMode: 'mixed' | 'safe-integer' = 'mixed') {

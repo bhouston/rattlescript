@@ -14,7 +14,7 @@ import {
 } from '../packages/core/src/verify.js';
 
 const tsPath = (path: string) => (process.platform === 'win32' ? path.replaceAll('\\', '/') : path);
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inputs-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-inputs-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 
 test('rejects invalid options before attempting to read sources', async () => {
@@ -65,7 +65,7 @@ test('keeps TypeScript evidence at the original contract location', async () => 
   const path = join(dir, 'identity.ts');
   writeFileSync(
     path,
-    `import {ensures} from '@rattlescript/core';
+    `import {ensures} from '@verifyscript/core';
   export function identity(x:number):number {
     ensures((result:number)=>Object.is(result,x));
     return x;

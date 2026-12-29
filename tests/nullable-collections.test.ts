@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-nullable-collections-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-collections-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, extension = '.ts') {

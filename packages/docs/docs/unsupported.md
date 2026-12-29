@@ -1,6 +1,6 @@
 # Unsupported features
 
-RattleScript leaves the features on this page out on purpose. Checked code that uses one is rejected with a message that names it. Code that is not checked can use them, except that [`eval` and `Function`](supported/older-javascript.md#eval-and-function), [`with`](supported/older-javascript.md#with), [namespaces](#namespaces), [objects that look like a class](#objects-that-look-like-a-class) and [changes to built-ins](#changing-built-ins-prototypes-and-methods-at-run-time) also affect the code around them. For everything else that is missing, see [Will it work on my code?](supported.md)
+VerifyScript leaves the features on this page out on purpose. Checked code that uses one is rejected with a message that names it. Code that is not checked can use them, except that [`eval` and `Function`](supported/older-javascript.md#eval-and-function), [`with`](supported/older-javascript.md#with), [namespaces](#namespaces), [objects that look like a class](#objects-that-look-like-a-class) and [changes to built-ins](#changing-built-ins-prototypes-and-methods-at-run-time) also affect the code around them. For everything else that is missing, see [Will it work on my code?](supported.md)
 
 | Feature                                                                                              | What to write                                      |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
@@ -26,7 +26,7 @@ RattleScript leaves the features on this page out on purpose. Checked code that 
 | [`new Number(1)`](supported/older-javascript.md#objects-for-numbers-strings-and-booleans)            | The plain value                                    |
 | [CommonJS](supported/older-javascript.md#commonjs)                                                   | `import` and `export`                              |
 
-TypeScript's [`erasableSyntaxOnly`](https://www.typescriptlang.org/tsconfig/#erasableSyntaxOnly) option reports enums, namespaces and parameter properties in your editor. It allows the forms that produce no code: `declare enum`, `declare namespace` and a namespace that contains only types. It does report `const enum`. RattleScript itself does not read this option.
+TypeScript's [`erasableSyntaxOnly`](https://www.typescriptlang.org/tsconfig/#erasableSyntaxOnly) option reports enums, namespaces and parameter properties in your editor. It allows the forms that produce no code: `declare enum`, `declare namespace` and a namespace that contains only types. It does report `const enum`. VerifyScript itself does not read this option.
 
 ## Enums
 
@@ -99,7 +99,7 @@ A parameter property in a class with contracts rejects the methods of every clas
 
 TypeScript compares types by their members, so it accepts every object that has those of the class. The methods of such an object can do something else than the ones that the class declares. A proof that relies on the contract of `Rate.get` would be wrong for it.
 
-RattleScript takes a value of a class type to be an object that this class or a subclass made. It rejects an object literal or a value of another type, such as an interface, in its place if a [checked method relies on the class](classes/rejected.md#objects-of-a-class), also in code that is not checked. It does not find an object that gets there in a less direct way, such as through `any`. The verification guide lists [what it assumes](verification.md#what-you-still-have-to-trust).
+VerifyScript takes a value of a class type to be an object that this class or a subclass made. It rejects an object literal or a value of another type, such as an interface, in its place if a [checked method relies on the class](classes/rejected.md#objects-of-a-class), also in code that is not checked. It does not find an object that gets there in a less direct way, such as through `any`. The verification guide lists [what it assumes](verification.md#what-you-still-have-to-trust).
 
 Make the object with `new`:
 
@@ -146,7 +146,7 @@ export const inside = new Box().contains({ x: 1 });
 
 A proof about a call relies on what the called method does. Any code anywhere in the program could change that, and to exclude it, a checker would have to follow every value in the program.
 
-RattleScript therefore does two things, in the default mode and with `--isolated`:
+VerifyScript therefore does two things, in the default mode and with `--isolated`:
 
 - It rejects the statements that name what they change, such as those above, `Object.assign(Counter.prototype, methods)` and `Object.defineProperty(Math, 'max', { value: f })`. An error is reported for the functions and methods that [depend on the change](supported/files.md#code-that-is-not-checked).
 - It assumes that nothing else changes a built-in or a method, such as `target[key] = f` or a call of `mixin(Array, methods)`.

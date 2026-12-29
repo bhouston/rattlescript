@@ -12,8 +12,8 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, extension = '.ts') {
   const file = join(dir, `case${count++}${extension}`);
-  const imports = "import { assert, forall, invariant } from '@rattlescript/core';\n";
-  const types = "import type { float32, int, uint8 } from '@rattlescript/core';\n";
+  const imports = "import { assert, forall, invariant } from '@verifyscript/core';\n";
+  const types = "import type { float32, int, uint8 } from '@verifyscript/core';\n";
   writeFileSync(file, extension === '.ts' ? imports + types + text : text);
   return file;
 }
@@ -554,7 +554,7 @@ m(x) { ${body} } }`,
 });
 
 test('a parameter object says the same with and without exactOptionalPropertyTypes', async () => {
-  const text = `import type { int } from '@rattlescript/core';
+  const text = `import type { int } from '@verifyscript/core';
 type P = { readonly a?: int };
 /** @ensures result === (p.a === undefined) */
 export function f(p: P): boolean { return p.a === undefined; }
@@ -826,7 +826,7 @@ test('a package with built declarations keeps the types of its fields', async ()
   const file = join(folder, 'main.ts');
   writeFileSync(
     file,
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
 import { copy, field } from 'acme';
 /** @ensures result === 3 */
 export function present(x: int | null): int | null { return field({ a: x, b: 3 }); }

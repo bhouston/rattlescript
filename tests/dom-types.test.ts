@@ -7,7 +7,7 @@ import { checkerOptions } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 import { platforms } from './platforms.js';
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-dom-types-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-dom-types-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 

@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-initializer-stores-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-initializer-stores-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function folder(files: Record<string, string>) {

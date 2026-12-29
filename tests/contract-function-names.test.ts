@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-names-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-names-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(source: string, extension = '.js') {
@@ -135,7 +135,7 @@ test.each(['uintRange', 'old', 'implies', 'withinAbsolute'])('covers every form 
     `import ${name} from './${other}';`,
     `import * as ${name} from './${other}';`,
     // Another contract function under this name.
-    `import { withinUlps as ${name} } from '@rattlescript/core';`,
+    `import { withinUlps as ${name} } from '@verifyscript/core';`,
     `globalThis.${name} = () => true;`,
     `function install() { window.${name} = () => true; }`,
   ]) {
@@ -279,7 +279,7 @@ test('leaves names alone that no contract in scope calls', async () => {
     '/** @param {number} n\n * @returns {number}\n * @ensures Object.is(result, n) */\nexport function f(n) { return n; }\n';
   expect(await verified([fixture('function uintRange() {}\nconst o = { noNaN: 1 };\n' + unused)])).toEqual(['f']);
   // The genuine contract function, imported for use in code or an editor.
-  const core = "import { withinAbsolute } from '@rattlescript/core';\n" + sources.withinAbsolute;
+  const core = "import { withinAbsolute } from '@verifyscript/core';\n" + sources.withinAbsolute;
   for (const isolated of [false, true]) expect(await verified([fixture(core)], isolated)).toEqual(['C.set']);
   // Without a call to it, a global function of any name is harmless.
   const globals = fixture('declare function uintRange(): void;', '.d.ts');

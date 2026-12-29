@@ -11,7 +11,7 @@ import {
   type Options,
 } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-evidence-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-evidence-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const cli = ['--import', 'tsx', 'packages/cli/src/cli.ts'];
 const clamp = 'examples/native/clamp.rts';

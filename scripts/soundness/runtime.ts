@@ -1,5 +1,5 @@
 // Run-time meaning of the contract helpers. The replayed modules import this
-// file in place of @rattlescript/core.
+// file in place of @verifyscript/core.
 export { withinAbsolute, withinRelative, withinUlps, withinMidpoint } from '../../packages/core/src/error-budget.js';
 export {
   boundedSequence,

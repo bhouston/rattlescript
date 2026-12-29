@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-rest-parameters-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-rest-parameters-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string) {
@@ -24,7 +24,7 @@ function run(code: string): unknown {
 }
 const holds = (ensures: string, result: unknown) => new Function('result', `return ${ensures};`)(result) as boolean;
 
-const int = "import type { int } from '@rattlescript/core';\n";
+const int = "import type { int } from '@verifyscript/core';\n";
 const count = '/** @ensures result === xs.length */\nfunction count(...xs: int[]): int { return xs.length; }\n';
 const at = `/**
  * @requires 0 <= i && i < xs.length

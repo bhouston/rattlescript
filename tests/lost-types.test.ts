@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // TypeScript does not attach a JSDoc comment that follows other code on its line.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-lost-types-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-lost-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, isolated = true, ext = 'js') {
@@ -144,7 +144,7 @@ describe.each([true, false])('types that no check covers, isolated: %s', (isolat
   test.each([
     ['cast', '{ return /** @type {uint8} */ (x); }', claim('uint8')],
     ['cast in a local', '{ const y = /** @type {int} */ (x); return y; }', claim('int')],
-    ['imported', "{ return /** @type {import('@rattlescript/core').uint8} */ (x); }", claim('uint8')],
+    ['imported', "{ return /** @type {import('@verifyscript/core').uint8} */ (x); }", claim('uint8')],
     ['satisfies', '{ return /** @satisfies {float32} */ (x); }', claim('float32', '@satisfies with')],
     [
       'satisfies on a local',

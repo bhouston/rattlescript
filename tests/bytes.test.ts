@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bytes-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-bytes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(code: string, pack: keyof typeof platforms) {
   const path = join(dir, 'read.rts');

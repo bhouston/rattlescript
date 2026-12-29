@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/bhouston/rattlescript/security/advisories/new
+    url: https://github.com/bhouston/verifyscript/security/advisories/new
     about: Report vulnerabilities privately.
   - name: Supported JavaScript
-    url: https://bhouston.github.io/rattlescript/docs/supported
-    about: See what RattleScript can check today.
+    url: https://verifyscript.org/docs/supported
+    about: See what VerifyScript can check today.

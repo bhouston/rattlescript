@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-tsconfig-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-tsconfig-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
@@ -30,7 +30,7 @@ async function check(files: Record<string, string>, settings: ProjectSettings = 
   return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
 }
 
-const core = "import { ensures, type int } from '@rattlescript/core';\n";
+const core = "import { ensures, type int } from '@verifyscript/core';\n";
 const id1 = '/** @ensures Object.is(result, x) */\nexport function id(x: number): number { return x; }\n';
 const use = (path: string) =>
   `import { id } from '${path}';\n/** @ensures Object.is(result, x) */\nexport function f(x: number): number { return id(x); }\n`;
@@ -247,15 +247,15 @@ test.each<[string, Record<string, string>, object]>([
   [
     'paths',
     { 'fake.ts': fake.replace('declare function', 'function').replace(': void;', ': void {}') },
-    { paths: { '@rattlescript/core': ['./fake.ts'] } },
+    { paths: { '@verifyscript/core': ['./fake.ts'] } },
   ],
   [
     'a wildcard path',
-    { 'fake/@rattlescript/core.ts': fake.replace('declare function', 'function').replace(': void;', ': void {}') },
+    { 'fake/@verifyscript/core.ts': fake.replace('declare function', 'function').replace(': void;', ': void {}') },
     { paths: { '*': ['./fake/*'] } },
   ],
-  ['node_modules', { 'node_modules/@rattlescript/core/index.d.ts': fake }, {}],
-])('%s cannot replace @rattlescript/core', async (_, files, options) => {
+  ['node_modules', { 'node_modules/@verifyscript/core/index.d.ts': fake }, {}],
+])('%s cannot replace @verifyscript/core', async (_, files, options) => {
   const code = core + 'export function f(x: int): int { ensures((r: int) => r === x); return x; }\n';
   const bad = 'export function g(x: number): int { return x / 2; }\n';
   const report = await check({ 'a.ts': code + bad, ...files, 'tsconfig.json': config(options) });
@@ -279,10 +279,10 @@ test.each([
   ['a call signature', 'interface StringConstructor { (value: any): "x"; }', id1],
   ['Math', 'interface Math { floor(x: number): number; }', id1],
   ['a global function', 'declare function isNaN(x: string): true;', id1],
-  ['this package', "declare module '@rattlescript/core' { export type int = string; }", id1],
+  ['this package', "declare module '@verifyscript/core' { export type int = string; }", id1],
   ['a pack type', 'interface Uint8Array { /** @range 0 3 */ readonly length: number; }', id1],
 ])('rejects a project declaration that replaces %s', async (_, declaration, code) => {
-  const replaced = /Declarations cannot replace a member of the standard library or @rattlescript\/core/;
+  const replaced = /Declarations cannot replace a member of the standard library or @verifyscript\/core/;
   const report = await check({ 'a.ts': code, 'globals.d.ts': declaration, 'tsconfig.json': config() });
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toMatch(replaced);
@@ -423,7 +423,7 @@ test('the numeric names of a project are not the ones of this package', async ()
 });
 
 test('the editor types of this package keep their meaning in TypeScript', async () => {
-  const files = { 'tsconfig.json': config({ types: ['@rattlescript/core/jsdoc'] }) };
+  const files = { 'tsconfig.json': config({ types: ['@verifyscript/core/jsdoc'] }) };
   const code = (body: string) => `/** @ensures true */\nexport function f(x: float64): int { return ${body}; }\n`;
   expect((await check({ ...files, 'a.ts': code('1') })).verified).toEqual(['f']);
   expect((await check({ ...files, 'a.ts': code('x') })).verified).toEqual([]);
@@ -457,7 +457,7 @@ test('finds the files with contracts in a project', () => {
     'src/c.js': '/** @ensures result === 1 */\nexport function c() { return 1; }',
     'src/d.ts': core + 'export const x: int = 1;',
     'src/e.ts': 'export class E {\n  /** @ensures result === 1 */\n  m(): number { return 1; }\n}',
-    'src/plain.ts': "import { verify } from '@rattlescript/core';\nexport const y = verify;",
+    'src/plain.ts': "import { verify } from '@verifyscript/core';\nexport const y = verify;",
     'src/types.d.ts': 'declare const z: number;',
     'other.ts': id1,
   });
@@ -495,7 +495,7 @@ test.each([
   });
   using _cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
   expect(() => loadProject()).toThrow(message);
-  expect(() => loadProject()).toThrow('rts check --project ' + join('packages', 'core'));
+  expect(() => loadProject()).toThrow('verifyscript check --project ' + join('packages', 'core'));
   expect(loadProject([], { project: join(dir, 'packages/core') }).files).toEqual([
     join(dir, 'packages/core/src/index.ts'),
   ]);
@@ -620,7 +620,7 @@ export class B {
 const importB = "import { B } from './b.js';\n";
 const importUp = "import { B } from '../b.js';\n";
 const derived = (member: string) => importB + `export class D extends B { constructor() { super(); } ${member} }\n`;
-const largest = `import type { uint8 } from '@rattlescript/core';
+const largest = `import type { uint8 } from '@verifyscript/core';
 /** @ensures result >= a */
 export function largest(a: uint8, b: uint8): uint8 { return Math.max(a, b); }
 `;
@@ -768,7 +768,7 @@ test('a trusted body in another file of the project is no reason to refuse a fun
 
 test('a project check looks for writes in a file without a contract that break a numeric type', async () => {
   const pixel =
-    "import type { uint8 } from '@rattlescript/core';\nexport class P {\n  a: uint8 = 0;\n  /** @ensures result <= 255 */\n  get(): number { return this.a; }\n}\n";
+    "import type { uint8 } from '@verifyscript/core';\nexport class P {\n  a: uint8 = 0;\n  /** @ensures result <= 255 */\n  get(): number { return this.a; }\n}\n";
   const write = (value: string) => `import { P } from './p.js';\nexport const f = (p: P) => { p.a = ${value}; };`;
   const run = (value: string) => check({ 'p.ts': pixel, 'd.ts': write(value), 'tsconfig.json': config() });
   expect((await run('256')).messages).toEqual([expect.stringMatching(/Field a is changed in line 2 of d\.ts/)]);
@@ -783,7 +783,7 @@ test.each([
   'a project check looks for wrong values in the objects of an object of a class Box%s',
   async (parameter, argument) => {
     const run = async (inner: string, read: string, store: string, box = `Box${argument}`) => {
-      const user = `import type { uint8 } from '@rattlescript/core';
+      const user = `import type { uint8 } from '@verifyscript/core';
 export class Leaf { size: number = 1; }
 export class In { size: number = 1; small: uint8 = 1; leaf: Leaf = new Leaf(); }
 export interface Sized { size: number; }
@@ -821,7 +821,7 @@ export class User {
 
 test('a field that another file gives any number is no proof of the range of a field that copies it', async () => {
   const files = {
-    'a.ts': `import type { uint8 } from '@rattlescript/core';
+    'a.ts': `import type { uint8 } from '@verifyscript/core';
 export class Low {
   n: uint8 = 0;
   /** @ensures result === 1 */

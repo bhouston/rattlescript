@@ -1,4 +1,4 @@
-import { type int, ensures, requires } from '@rattlescript/core';
+import { type int, ensures, requires } from '@verifyscript/core';
 
 // Multiply two 8-bit channel values before normalization. The verifier
 // assumes safe integer inputs and checks that each intermediate stays safe.

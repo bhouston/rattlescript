@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import { checker, evaluate, num } from './adversarial-helpers.js';
 
-const check = checker('rattlescript-adversarial-scratch-');
+const check = checker('verifyscript-adversarial-scratch-');
 
 describe('@scratch temporaries', () => {
   const temp = '/** @scratch */\nconst tmp = new Point();';
@@ -145,7 +145,7 @@ class Scene {
   // other code mutates or exposes the constant. These mutants break that
   // obligation, so they fall outside the documented assumptions and are
   // currently accepted, yet fail at runtime. They pass once the checker
-  // validates the obligation: https://github.com/bhouston/rattlescript/issues/209
+  // validates the obligation: https://github.com/bhouston/verifyscript/issues/209
   const ctor = 'this.x=x;this.y=y;this.z=z;';
   const trusted = [
     ['constructor swaps fields', ctor, 'this.y=x;this.x=y;this.z=z;'],

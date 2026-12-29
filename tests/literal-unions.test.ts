@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // A type such as 'up' | 'down' is a precondition of a parameter, as int is (#612).
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-literals-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-literals-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, extension = '.ts') {

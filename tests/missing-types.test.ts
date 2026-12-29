@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-missing-types-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-missing-types-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;

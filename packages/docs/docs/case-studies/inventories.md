@@ -5,7 +5,7 @@ sidebar_label: Inventories
 
 # Case study inventories
 
-These tables support the [five open-source projects](open-source.md). The page ends with [a fixed sample](#a-fixed-sample) of library functions and the check that RattleScript runs on [its own helpers](#checking-its-own-helpers).
+These tables support the [five open-source projects](open-source.md). The page ends with [a fixed sample](#a-fixed-sample) of library functions and the check that VerifyScript runs on [its own helpers](#checking-its-own-helpers).
 
 ## How to read the project tables
 
@@ -51,7 +51,7 @@ For 14 functions, neither the wrong contract nor the changed code was decided: `
 
 Two empty functions, `noop` and `asyncNoop`, pass the built-in checks. Neither has a contract, so neither counts.
 
-We wrote a wrong contract for each function in a sample of 154. We also changed the code of each function so that it does something else. If RattleScript still verified it, we tried another change, so these tables count functions and not changes:
+We wrote a wrong contract for each function in a sample of 154. We also changed the code of each function so that it does something else. If VerifyScript still verified it, we tried another change, so these tables count functions and not changes:
 
 | Original code, 138 functions                               | Wrong contract | Changed code |
 | ---------------------------------------------------------- | -------------: | -----------: |
@@ -72,7 +72,7 @@ Many contracts state only part of the result. In 10 functions, such as `escapeRe
 
 ### PixiJS study annotations
 
-Apply the [annotations for these five helpers](https://github.com/bhouston/rattlescript/blob/main/studies/projects/pixijs.patch) to the [PixiJS fork](https://github.com/bhouston/pixijs/tree/183c3e0e1ffee9571f763274138ef460ab506761). From the fork root, run `git apply /path/to/pixijs.patch` and then `rts check -p .configs/tsconfig.build.json`. The check reports the replacement of `containsRect` and two side-effect imports in `math-extras/util.ts`.
+Apply the [annotations for these five helpers](https://github.com/bhouston/verifyscript/blob/main/studies/projects/pixijs.patch) to the [PixiJS fork](https://github.com/bhouston/pixijs/tree/183c3e0e1ffee9571f763274138ef460ab506761). From the fork root, run `git apply /path/to/pixijs.patch` and then `verifyscript check -p .configs/tsconfig.build.json`. The check reports the replacement of `containsRect` and two side-effect imports in `math-extras/util.ts`.
 
 | Function               | What the contract checks                                                                                         |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -166,7 +166,7 @@ Some contracts say less than one would like. `convertToPx` proves only that the 
 
 ## A fixed sample
 
-To avoid picking only code that works, we chose twelve functions from three npm packages before looking at their implementations. The function bodies are unchanged copies of the published source. **11 of 12 verify** in the default numeric mode. The remaining function, `quadInOut`, uses the value of `t *= 2` inside a comparison, which RattleScript does not support.
+To avoid picking only code that works, we chose twelve functions from three npm packages before looking at their implementations. The function bodies are unchanged copies of the published source. **11 of 12 verify** in the default numeric mode. The remaining function, `quadInOut`, uses the value of `t *= 2` inside a comparison, which VerifyScript does not support.
 
 | Package                 | Selected | Verified |
 | ----------------------- | -------: | -------: |
@@ -175,9 +175,9 @@ To avoid picking only code that works, we chose twelve functions from three npm 
 | lodash-es 4.17.21       |        4 |        4 |
 | Total                   |       12 |       11 |
 
-The [selection protocol](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/PLAN.md) explains how we chose the sample. Twelve functions are too few to estimate whole-package coverage.
+The [selection protocol](https://github.com/bhouston/verifyscript/blob/main/studies/libraries/PLAN.md) explains how we chose the sample. Twelve functions are too few to estimate whole-package coverage.
 
-To reproduce the results, copy [the twelve excerpts](https://github.com/bhouston/rattlescript/tree/main/studies/libraries/samples) to a new directory. Keep their executable code intact. Make these four changes to comments and run `rts check *.js` there.
+To reproduce the results, copy [the twelve excerpts](https://github.com/bhouston/verifyscript/tree/main/studies/libraries/samples) to a new directory. Keep their executable code intact. Make these four changes to comments and run `verifyscript check *.js` there.
 
 **`min` and `max`.** In `min.js`, replace the two contract tags below the types and put the second comment immediately before the `for` loop. The minimum must be a lower bound and must occur in the array. The loop proves both facts for the prefix it has visited.
 
@@ -225,7 +225,7 @@ We also reversed the comparison in each extremum, changed addition to subtractio
 
 ### What the contracts leave open
 
-We tried a stronger guarantee on the private `sign` helper from simple-statistics. Add `@ensures result !== 1 || x > 0` to its comment and check the file. RattleScript reports `x = NaN, $result = 1`. Node confirms it. Both `NaN < 0` and `NaN === 0` are false, so execution reaches the positive branch. The [upstream description](https://unpkg.com/simple-statistics@7.8.8/src/sign.js) specifies real inputs, so this is a boundary of the guarantee. We did not count it as a library bug.
+We tried a stronger guarantee on the private `sign` helper from simple-statistics. Add `@ensures result !== 1 || x > 0` to its comment and check the file. VerifyScript reports `x = NaN, $result = 1`. Node confirms it. Both `NaN < 0` and `NaN === 0` are false, so execution reaches the positive branch. The [upstream description](https://unpkg.com/simple-statistics@7.8.8/src/sign.js) specifies real inputs, so this is a boundary of the guarantee. We did not count it as a library bug.
 
 Two other checks can be strengthened without restricting the input to a few examples. In separate copies, keep the return types and replace the original requirements and guarantees with these:
 
@@ -234,8 +234,8 @@ Two other checks can be strengthened without restricting the input to a few exam
 
 ## Checking its own helpers
 
-CI checks RattleScript’s own interval arithmetic, range checks, time budgets and `float32` rounding. It verifies 28 of 1,774 declarations in the core package and 5 of 25 in the CLI.
+CI checks VerifyScript’s own interval arithmetic, range checks, time budgets and `float32` rounding. It verifies 28 of 1,774 declarations in the core package and 5 of 25 in the CLI.
 
 Those 33 proofs contain 163 separate goals. For 50 of them, a second checker confirmed a linear arithmetic certificate, so they do not rest on the solver's answer alone. A further 7 only needed one valid input, which was replayed independently. The other 106 rely on the solver.
 
-This does not verify RattleScript. The parser, the translation to solver queries, the compiler and the rest of the certificate checker are trusted. [How verification works](https://github.com/bhouston/rattlescript/blob/main/docs/engineering-notes.md#how-rattlescript-checks-its-own-arithmetic) explains the self-check. Run it from a checkout with `pnpm check:core`.
+This does not verify VerifyScript. The parser, the translation to solver queries, the compiler and the rest of the certificate checker are trusted. [How verification works](https://github.com/bhouston/verifyscript/blob/main/docs/engineering-notes.md#how-verifyscript-checks-its-own-arithmetic) explains the self-check. Run it from a checkout with `pnpm check:core`.

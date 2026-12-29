@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // Stores of a value with another type that the place of the type error, or the lack of one, hides.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-generic-stores-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-generic-stores-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(files: Record<string, string>, isolated = false) {

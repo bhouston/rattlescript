@@ -10,9 +10,9 @@ test('first publication creates an independent badge branch', async () => {
   await publish('83.33', request);
   const file = request.mock.calls[1][2].tree[0];
   expect(file.path).toBe('verified.svg');
-  expect(file.content).toContain('RattleScript verified 83.33%');
+  expect(file.content).toContain('VerifyScript verified 83.33%');
   expect(request.mock.calls[2][2].parents).toEqual([]);
-  expect(request).toHaveBeenLastCalledWith('refs', 'POST', { ref: 'refs/heads/rattlescript-badges', sha: 'new' });
+  expect(request).toHaveBeenLastCalledWith('refs', 'POST', { ref: 'refs/heads/verifyscript-badges', sha: 'new' });
 });
 
 test.each([true, false])('existing badge branch, changed = %s', async (changed) => {
@@ -27,7 +27,7 @@ test.each([true, false])('existing badge branch, changed = %s', async (changed) 
   if (!changed) expect(request).toHaveBeenCalledTimes(3);
   else {
     expect(request.mock.calls[3][2].parents).toEqual(['old']);
-    expect(request).toHaveBeenLastCalledWith('refs/heads/rattlescript-badges', 'PATCH', { sha: 'new', force: false });
+    expect(request).toHaveBeenLastCalledWith('refs/heads/verifyscript-badges', 'PATCH', { sha: 'new', force: false });
   }
 });
 

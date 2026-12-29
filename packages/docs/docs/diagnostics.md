@@ -22,7 +22,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```sh
-rts check checkout.js
+verifyscript check checkout.js
 ```
 
 ```text
@@ -60,7 +60,7 @@ Look at the last line of the failure.
 | `Solver model (may be abstract)`                                | A state that the model allows. It might be unreachable from any real input | Reproduce it in JavaScript first. If you cannot, strengthen a loop invariant or the contract of a helper                                                     |
 | `Inconclusive solver result for …` as the message, and no model | The solver timed out or gave up. It is neither a proof nor a bug           | Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions                                                                       |
 
-A message without a model can also be a type error or code that RattleScript [does not support](supported.md). [Unsupported features](unsupported.md) lists what to write instead.
+A message without a model can also be a type error or code that VerifyScript [does not support](supported.md). [Unsupported features](unsupported.md) lists what to write instead.
 
 ### A concrete input
 
@@ -138,7 +138,7 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 
 ## Find clauses that did not get a proof
 
-A safe division can still give a wrong answer. Save this as `quotient.ts` and run `rts check --clause-coverage quotient.ts`.
+A safe division can still give a wrong answer. Save this as `quotient.ts` and run `verifyscript check --clause-coverage quotient.ts`.
 
 ```ts
 /**
@@ -153,25 +153,25 @@ export function quotient(d: bigint): bigint {
 
 The checker assumes `d > 0n`, proves `sign` and refutes `exact` for `d = 2n`. Integer division rounds down here, so multiplying the result by two gives four. Change `===` to `<=` and both guarantees verify.
 
-Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(files, options)` from `@rattlescript/core`. Each entry gives the declaration, source span, kind, optional label, status and individual checks in execution order. A merged return can yield one check for several paths. When returns are checked separately, every check must pass or be unreachable, and at least one must pass. The checker makes extra queries to identify guards that cannot hold. If it cannot decide reachability, a proved conditional guarantee remains proved.
+Add `--json` to read the `clauses` array, or call `verifyWithClauseCoverage(files, options)` from `@verifyscript/core`. Each entry gives the declaration, source span, kind, optional label, status and individual checks in execution order. A merged return can yield one check for several paths. When returns are checked separately, every check must pass or be unreachable, and at least one must pass. The checker makes extra queries to identify guards that cannot hold. If it cannot decide reachability, a proved conditional guarantee remains proved.
 
 - `assumed` identifies a precondition and `trusted` marks a trusted declaration. Neither counts toward proof coverage.
 - `proved` and `refuted` describe a clause under the verifier's model. An earlier clause may pass in a function that fails later. Use the overall result to decide whether the function verified.
 - `inconclusive` means the solver could not establish the clause. `unsupported` identifies a translation problem. `unchecked` means a check was missing or verification stopped early. `unreachable` means every checked path to that clause was ruled out.
 
-Use `rts check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
+Use `verifyscript check --require-clause-coverage` in CI to fail if any proof clause lacks a proof, even if the function otherwise passes. This inventories explicit `requires`, `ensures`, `assert`, `invariant` and `decreases` clauses in implementation sources, including JSDoc, named imports of annotation helpers and native modules. Built-in checks, implicit type refinements and external declaration packs are separate. Use `--require-postconditions` to also require a guarantee on functions that have none.
 
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-rts check --review scan.rts first.rts
+verifyscript check --review scan.rts first.rts
 ```
 
-Download [scan.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) and [first.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+Download [scan.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/scan.rts) and [first.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.rts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
 
 After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true, `""` or `"a"`), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
 
-Use `--json` or `reviewContracts(paths, options)` from `@rattlescript/core` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
+Use `--json` or `reviewContracts(paths, options)` from `@verifyscript/core` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
 
 Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure, functions that [may throw](supported/statements.md#functions-that-throw) and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
 
@@ -179,10 +179,10 @@ Review skips specifications, lemmas, functions without guarantees, functions wit
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
 
-Save this as `clamp.ts`. It imports the helpers, so install `@rattlescript/core` as well.
+Save this as `clamp.ts`. It imports the helpers, so install `@verifyscript/core` as well.
 
 ```ts
-import { ensures, requires } from '@rattlescript/core';
+import { ensures, requires } from '@verifyscript/core';
 
 export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
   requires(low <= high);
@@ -195,7 +195,7 @@ export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
 ```
 
 ```sh
-rts check --gen-tests clamp.test.mjs clamp.ts
+verifyscript check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 
@@ -207,7 +207,7 @@ Both the API and `--gen-tests --json` include a `generation` object with `genera
 
 ## Suggest a first contract
 
-`rts suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
+`verifyscript suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
 
 ```ts title="average.ts"
 export function average(total: bigint, count: bigint): bigint {
@@ -216,7 +216,7 @@ export function average(total: bigint, count: bigint): bigint {
 ```
 
 ```console
-$ rts suggest average.ts
+$ verifyscript suggest average.ts
 average.ts:2:10  average: Division by zero
   2 |   return total / count;
     |          ^
@@ -238,12 +238,12 @@ A suggestion describes what the code does, not what it should do, so it is a pro
 
 The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
-The default mode skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
+The default mode skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `verifyscript check`, and `--json` prints the report.
 
 The API is `suggestContracts(paths, options)`. Each suggestion has `kind` (`failure` or `guard`), the function `name`, the location, `message`, and `requires` when there is a precondition to propose.
 
 ```js
-import { suggestContracts } from '@rattlescript/core';
+import { suggestContracts } from '@verifyscript/core';
 
 const { suggestions, unsupported } = await suggestContracts(['average.ts']);
 for (const { name, line, message, requires } of suggestions) {
@@ -253,7 +253,7 @@ for (const { name, line, message, requires } of suggestions) {
 
 ## Suggest postconditions and loop annotations
 
-Use `rts suggest --ensures bounds.ts` to check possible return guarantees. This mode looks for a top-level function with an `if` comparing two `bigint` or two `number` parameters and two paths that return those parameters. It reads TypeScript types or JSDoc.
+Use `verifyscript suggest --ensures bounds.ts` to check possible return guarantees. This mode looks for a top-level function with an `if` comparing two `bigint` or two `number` parameters and two paths that return those parameters. It reads TypeScript types or JSDoc.
 
 ```ts title="bounds.ts"
 export function floorAt(x: bigint, low: bigint): bigint {
@@ -264,7 +264,7 @@ export function floorAt(x: bigint, low: bigint): bigint {
 
 The checker proves `@ensures result >= low` and `@ensures x < low || result === x` independently. With `number` instead of `bigint`, NaN can refute both. A suggestion can be proved, refuted, inconclusive or unsupported. Review the domain and any counterexample before copying a clause into your contract.
 
-Use `rts suggest --loops scan.ts` to see inferred bounds and measures for `while` and `for` loops in top-level functions, including those with existing preconditions.
+Use `verifyscript suggest --loops scan.ts` to see inferred bounds and measures for `while` and `for` loops in top-level functions, including those with existing preconditions.
 
 ```ts title="scan.ts"
 /** @requires n >= 0n */
@@ -279,16 +279,16 @@ export function scan(n: bigint): bigint {
 
 The checker suggests `@invariant 0n <= i && i <= n` and `@decreases n - i`. Insert both in one JSDoc block immediately before the loop. The checker tries each group in a separate copy of the source. It only shows a group when the function verifies with those explicit clauses. Some inferred facts use internal values that cannot be written as source expressions and are omitted.
 
-Either flag replaces the default precondition report. Combine both to get both kinds of suggestions. Add `--json` or call `suggestAnnotations(paths, { ensures: true, loops: true })` from `@rattlescript/core` to read the source positions, domains, statuses and groups of clauses. The original files stay unchanged.
+Either flag replaces the default precondition report. Combine both to get both kinds of suggestions. Add `--json` or call `suggestAnnotations(paths, { ensures: true, loops: true })` from `@verifyscript/core` to read the source positions, domains, statuses and groups of clauses. The original files stay unchanged.
 
 ## Suggest independent properties
 
 Use the JavaScript API to review additional guarantees for one JSDoc file. It runs isolated binary64 checks without executing the source.
 
 ```js
-import { suggestProperties, writeSpanSuggester } from '@rattlescript/core';
+import { suggestProperties, writeSpanSuggester } from '@verifyscript/core';
 
-/** @type {import('@rattlescript/core').PropertySuggester} */
+/** @type {import('@verifyscript/core').PropertySuggester} */
 const nonnegative = ({ name, params, numeric }) =>
   name === 'abs' && numeric && params.length === 1
     ? [{ property: 'Number.isNaN(result) || result >= 0', domain: 'Every binary64 input' }]
@@ -302,6 +302,6 @@ for (const suggestion of await suggestProperties('math.js', { suggesters: [nonne
 
 By default only `writeSpanSuggester` runs: a direct indexed write to a parameter suggests that cells outside the intended span keep their old values. That needs a user-specified span, so it is reported as unsupported. Core rules never depend on class, method or field names. A suggester receives the declaration, its owner class, name, parameters, whether every parameter is numeric, the identifiers in its body and the indexed write targets. It returns proposals with an optional bounded `probe` that can only refute. Passing `suggesters` replaces the default list.
 
-The private [`packages/three`](https://github.com/bhouston/rattlescript/tree/main/packages/three) workspace package has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. For vector `toArray`, they enumerate cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
+The private [`packages/three`](https://github.com/bhouston/verifyscript/tree/main/packages/three) workspace package has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. For vector `toArray`, they enumerate cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
 
-Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result means that the solver could not decide the candidate, because of a solver limit or an unrelated contract failure. **Unsupported** means that RattleScript could not check the code: missing types, type errors, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.
+Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result means that the solver could not decide the candidate, because of a solver limit or an unrelated contract failure. **Unsupported** means that VerifyScript could not check the code: missing types, type errors, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.

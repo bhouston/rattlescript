@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { reviewContracts, verify } from '../packages/core/src/verify.js';
 import { reviewFunction } from '../packages/core/src/review.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-review-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-review-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(name: string, code: string) {
   const path = join(dir, name);

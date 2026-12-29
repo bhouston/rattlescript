@@ -1,4 +1,4 @@
-import type { int } from '@rattlescript/core';
+import type { int } from '@verifyscript/core';
 
 /** @invariant 0 <= this.count && this.count <= this.limit */
 export class Counter {

@@ -1,20 +1,20 @@
-# @rattlescript/core
+# @verifyscript/core
 
-[![npm version](https://img.shields.io/npm/v/%40rattlescript%2Fcore)](https://www.npmjs.com/package/@rattlescript/core)
-[![npm downloads](https://img.shields.io/npm/dw/%40rattlescript%2Fcore)](https://www.npmjs.com/package/@rattlescript/core)
-[![CI](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/rattlescript/blob/main/LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-API-blue)](https://bhouston.github.io/rattlescript/docs/api)
+[![npm version](https://img.shields.io/npm/v/%40verifyscript%2Fcore)](https://www.npmjs.com/package/@verifyscript/core)
+[![npm downloads](https://img.shields.io/npm/dw/%40verifyscript%2Fcore)](https://www.npmjs.com/package/@verifyscript/core)
+[![CI](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/bhouston/verifyscript/blob/main/LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-API-blue)](https://verifyscript.org/docs/api)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
 
-Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [RattleScript](https://github.com/bhouston/rattlescript). To check files from a terminal or CI, install [`@rattlescript/cli`](https://www.npmjs.com/package/@rattlescript/cli) instead.
+Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [VerifyScript](https://github.com/bhouston/verifyscript). To check files from a terminal or CI, install [`verifyscript`](https://www.npmjs.com/package/verifyscript) instead.
 
-[API guide](https://bhouston.github.io/rattlescript/docs/api) · [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) · [Playground](https://bhouston.github.io/rattlescript/playground) · [GitHub](https://github.com/bhouston/rattlescript)
+[API guide](https://verifyscript.org/docs/api) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Playground](https://verifyscript.org/playground) · [GitHub](https://github.com/bhouston/verifyscript)
 
 ## Check a file from Node.js
 
 ```sh
-npm install --save-dev @rattlescript/core
+npm install --save-dev @verifyscript/core
 ```
 
 Save this as `checkout.js`:
@@ -37,7 +37,7 @@ export function amountDue(price, coupon, credit) {
 Then run this from a `.mjs` file in the same folder:
 
 ```js
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 
 const report = await verify(['checkout.js']);
 console.log(report.verified);
@@ -65,15 +65,15 @@ export function amountDue(price, coupon, credit) {
 - `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.rts` files.
 - `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
 - `compile(files)` verifies `.rts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
-- Contracts in the type declarations of [packages you import](https://bhouston.github.io/rattlescript/docs/contracts) are read automatically.
+- Contracts in the type declarations of [packages you import](https://verifyscript.org/docs/contracts) are read automatically.
 - `createVerificationSession()` reuses proofs between edits, for editors and watch processes.
 - `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.
-- Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@rattlescript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
+- Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@verifyscript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
 
-RattleScript is **experimental** and covers a [subset of JavaScript and TypeScript](https://bhouston.github.io/rattlescript/docs/supported). It runs the Z3 solver locally and needs Node.js 22.12 or later.
+VerifyScript is **experimental** and covers a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). It runs the Z3 solver locally and needs Node.js 22.12 or later.
 
 ## What "verified" means
 
-The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://bhouston.github.io/rattlescript/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/security/policy).
+The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://verifyscript.org/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/security/policy).
 
-RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
+VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.

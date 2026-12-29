@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
 
 // `s.split(t)[k]` is undefined where s has fewer parts, and conversions to the type that a value has already.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-parts-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-parts-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, { extension = 'ts', ...options }: { extension?: string; isolated?: boolean } = {}) {
@@ -394,7 +394,7 @@ test('agrees with Node.js on random inputs', async () => {
     add('number', x, 'number', 'return Number(x);');
     add('number', x, 'boolean', 'return Boolean(x);');
   }
-  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(right);
   // A wrong claim can also reach the limit of the solver.
   expect(report.messages.map((m) => m.replace(/^Inconclusive.*/, 'Postcondition failed'))).toEqual(

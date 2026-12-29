@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { stringFields } from '../packages/core/src/string-tokens.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-strings-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-strings-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 let index = 0;
 async function check(source: string) {

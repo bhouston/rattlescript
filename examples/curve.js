@@ -1,4 +1,4 @@
-import { invariant } from '@rattlescript/core';
+import { invariant } from '@verifyscript/core';
 
 /**
  * Add a bonus to every score. `map` returns a fresh array of the same length.

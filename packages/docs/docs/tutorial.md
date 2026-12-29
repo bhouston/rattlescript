@@ -9,7 +9,7 @@ Start in an empty folder.
 ```sh
 npm init -y
 npm pkg set type=module
-npm install -g @rattlescript/cli
+npm install -g verifyscript
 ```
 
 The [Z3](https://github.com/Z3Prover/z3) solver is installed with it and runs on your machine.
@@ -42,7 +42,7 @@ The contract is a comment, so it does not change how the function runs.
 ## 3. Read the counterexample
 
 ```text
-$ rts check pages.js
+$ verifyscript check pages.js
 pages.js:8:28  Postcondition failed [everyItemFits]
   8 |  * @ensures everyItemFits: result * perPage >= items
     |                            ^
@@ -57,7 +57,7 @@ The caret points at the broken promise. With 4 items and 3 per page, the functio
 `--gen-tests` writes the failing input to a Node test.
 
 ```sh
-rts check --gen-tests pages.test.mjs pages.js
+verifyscript check --gen-tests pages.test.mjs pages.js
 node --test
 ```
 
@@ -75,7 +75,7 @@ test("pageCount(4, 3)", () => {
 });
 ```
 
-The test fails too, because it runs the real function. RattleScript never overwrites a test file, so choose a new name each time.
+The test fails too, because it runs the real function. VerifyScript never overwrites a test file, so choose a new name each time.
 
 ## 5. Fix it, badly
 
@@ -86,7 +86,7 @@ return Math.floor(items / perPage) + 1;
 ```
 
 ```text
-$ rts check pages.js
+$ verifyscript check pages.js
 ✓ pageCount
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -110,7 +110,7 @@ Here one does. The regression test passes too, and the function is still wrong: 
 `--review` helps you notice a weak contract. It asks whether a much simpler function would also pass.
 
 ```text
-$ rts check --review pages.js
+$ verifyscript check --review pages.js
 ✓ pageCount
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
   pageCount: return items — allowed (differs from implementation)
@@ -127,7 +127,7 @@ A function that returns `items`, one page per item, satisfies the contract. Noth
 If there is a last page, the pages before it must not already hold everything. Check again.
 
 ```text
-$ rts check pages.js
+$ verifyscript check pages.js
 pages.js:9:26  Postcondition failed [noEmptyPage]
   9 |  * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
     |                          ^
@@ -142,7 +142,7 @@ return Math.ceil(items / perPage);
 ```
 
 ```text
-$ rts check --review pages.js
+$ verifyscript check --review pages.js
 ✓ pageCount
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 4 alternative returns checked
@@ -151,13 +151,13 @@ $ rts check --review pages.js
 
 Both promises hold for every permitted `items` and `perPage`, and none of the simple replacements pass. The review tries only a few replacements, so a clean review does not prove a contract complete.
 
-While you edit, `rts check --watch pages.js` checks again after each save. Press Ctrl-C to stop it. To see a failure under the line that causes it as you type, [set up your editor](editor.md).
+While you edit, `verifyscript check --watch pages.js` checks again after each save. Press Ctrl-C to stop it. To see a failure under the line that causes it as you type, [set up your editor](editor.md).
 
 **You can stop here.** You have written a contract, read a counterexample, saved it as a test and verified a fix. The next two steps are for a project you already have: checking a file that holds other code, and running the check in CI.
 
 ## 7. Check an existing file
 
-Real files contain code RattleScript cannot check. Add this function to the end of `pages.js`:
+Real files contain code VerifyScript cannot check. Add this function to the end of `pages.js`:
 
 ```js
 export async function load(url) {
@@ -168,7 +168,7 @@ export async function load(url) {
 The default check needs every function in the file to be typed and supported. Here it stops before verifying anything.
 
 ```text
-$ rts check pages.js
+$ verifyscript check pages.js
 pages.js:15:28  TS7006 Parameter 'url' implicitly has an 'any' type.
   15 | export async function load(url) {
      |                            ^
@@ -181,7 +181,7 @@ pages.js:16:17  TS2304 Cannot find name 'fetch'.
 Use `--isolated` for existing JavaScript files. It checks only the functions that carry a contract and ignores the rest.
 
 ```text
-$ rts check --isolated pages.js
+$ verifyscript check --isolated pages.js
 ✓ pageCount
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -204,20 +204,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - run: npm install -g @rattlescript/cli
-      - run: rts check --isolated --format github pages.js
+      - run: npm install -g verifyscript
+      - run: verifyscript check --isolated --format github pages.js
       - run: node --test
 ```
 
-Keep the tests. They run the code you ship, and RattleScript checks a [model of it](verification.md#what-you-still-have-to-trust).
+Keep the tests. They run the code you ship, and VerifyScript checks a [model of it](verification.md#what-you-still-have-to-trust).
 
-The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.18](https://github.com/bhouston/rattlescript/releases/tag/v0.0.18).
+The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.18](https://github.com/bhouston/verifyscript/releases/tag/v0.0.18).
 
 ```yaml
 - uses: actions/setup-node@v6
   with:
     node-version: 22
-- uses: bhouston/rattlescript@v0.0.18
+- uses: bhouston/verifyscript@v0.0.18
   id: verify
   with:
     version: '0.0.18'
@@ -237,11 +237,11 @@ Omit `files` and `args` to check the current TypeScript project. The action writ
 
 `minimum-coverage` accepts a percentage from 0 (default) to 100. The action compares the full percentage before truncating the output to two decimal places. Verification errors always fail the step.
 
-If you use a coding agent, [install the RattleScript skill](ai-agents.md#install-the-skill). The [SKILL.md file](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) explains how to write contracts, investigate failures and set up the GitHub Action. The [badge guide](https://github.com/bhouston/rattlescript/blob/main/badge/README.md) shows how to publish the coverage output in your README.
+If you use a coding agent, [install the VerifyScript skill](ai-agents.md#install-the-skill). The [SKILL.md file](https://github.com/bhouston/verifyscript/blob/main/skills/verifyscript/SKILL.md) explains how to write contracts, investigate failures and set up the GitHub Action. The [badge guide](https://github.com/bhouston/verifyscript/blob/main/badge/README.md) shows how to publish the coverage output in your README.
 
 ## Next
 
-- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `rts check`, and see which functions it covers
+- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `verifyscript check`, and see which functions it covers
 - [See failures in your editor](editor.md)
 - [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Will it work on my code?](supported.md)

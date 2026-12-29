@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-object-writes-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-writes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -16,7 +16,7 @@ function save(source: string, ext = 'ts') {
 const load = (source: string) =>
   import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source)));
 const messages = (report: { diagnostics: { message: string }[] }) => report.diagnostics.map((d) => d.message);
-const account = `import type { int, uint8 } from '@rattlescript/core';
+const account = `import type { int, uint8 } from '@verifyscript/core';
 type Account = { value: bigint };
 /** @ensures a.value === old(a.value) + 1n */
 export function inc(a: Account): void { a.value = a.value + 1n; }
@@ -66,7 +66,7 @@ export function wrong(a: Account): void { a.value = 3n; }`,
   {
     name: 'old() for the value at entry, with += and ++',
     source: `type Counter = { count: int; total: bigint };
-import type { int } from '@rattlescript/core';
+import type { int } from '@verifyscript/core';
 /** @requires c.count < 1000
  * @ensures c.count === old(c.count) + 1 && c.total === old(c.total) + by */
 export function add(c: Counter, by: bigint): void { c.count++; c.total += by; }
@@ -178,7 +178,7 @@ export function move(l: Line, p: Point): void { l.from.x = 5n; l.from = p; p.x =
   },
   {
     name: 'the numeric type of a field at each write',
-    source: `import type { uint8 } from '@rattlescript/core';
+    source: `import type { uint8 } from '@verifyscript/core';
 type Light = { level: uint8 };
 /** @ensures l.level === old(l.level) + 1 */
 export function wrong(l: Light): void { l.level = l.level + 1; }
@@ -361,7 +361,7 @@ export function wrong(a: Account): void { double(a); double(a); }`);
 });
 
 test('a field name has one type, also in an object whose field no function reads', async () => {
-  const head = `import type { int } from '@rattlescript/core';
+  const head = `import type { int } from '@verifyscript/core';
 type Whole = { v: int };
 type Half = { v: number };
 `;
@@ -486,7 +486,7 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   [
     'a contract that the code calls',
-    "import { ensures } from '@rattlescript/core';\nexport function f(a: Account): void { ensures(() => a.value === 1n); a.value = 1n; }",
+    "import { ensures } from '@verifyscript/core';\nexport function f(a: Account): void { ensures(() => a.value === 1n); a.value = 1n; }",
     'as JSDoc tags',
   ],
 ];

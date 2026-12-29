@@ -19,7 +19,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 import { node, platform } from './platforms.js';
 
 const pack = { compilerOptions: node };
-const dir = mkdtempSync(join(os.tmpdir(), 'rattlescript-node-pack-'));
+const dir = mkdtempSync(join(os.tmpdir(), 'verifyscript-node-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function fixture(code: string) {
@@ -381,7 +381,7 @@ test('a type that the module declares keeps its own meaning', async () => {
   const file = join(dir, 'own.ts');
   writeFileSync(
     file,
-    `import { ensures } from '@rattlescript/core';
+    `import { ensures } from '@verifyscript/core';
     interface Stats { readonly size: number }
     export function size(s: Stats): number { ensures((result: number) => result >= 0); return s.size; }`,
   );

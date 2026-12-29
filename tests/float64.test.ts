@@ -6,7 +6,7 @@ import { verify, compile, verifyWithTests } from '../packages/core/src/verify.js
 
 const literal = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 const options = { numericMode: 'float64' } as const;
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-float-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-float-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let id = 0;
 function fixture(source: string, extension = 'rts') {
@@ -32,7 +32,7 @@ test('verifies the example and executes its emitted JavaScript at the boundaries
 test('checks ordinary TypeScript and JSDoc with the same binary64 model', async () => {
   const file = fixture(
     `
- import { ensures } from '@rattlescript/core';
+ import { ensures } from '@verifyscript/core';
  export function magnitude(x:number):number{
    ensures((result:number)=>Number.isNaN(x) || result>=0);
    return Math.abs(x);

@@ -7,7 +7,7 @@ import { watch } from '../packages/cli/src/watch.js';
 import { loadProject, verify, verifyWithAssumptions, type Options } from '../packages/core/src/index.js';
 
 // Every form of import and export that names a function. A call must mean the function that runs.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-forms-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-forms-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 type Files = Record<string, string>;
@@ -552,9 +552,9 @@ test('re-exports obey the path rules of imports', async () => {
   expect(rival.messages.join()).toContain('Ambiguous import');
 });
 
-test('names of @rattlescript/core cannot arrive through another file', async () => {
+test('names of @verifyscript/core cannot arrive through another file', async () => {
   const run = async (files: Files) => (await check(files)).messages.join('\n');
-  const direct = "import type { int } from '@rattlescript/core';\nexport type { int };";
+  const direct = "import type { int } from '@verifyscript/core';\nexport type { int };";
   // Read as a plain number, `int` would lose its obligation.
   const half = (from: string) => `import type { int } from '${from}';\nexport function f(): int { return 0.5; }`;
   expect(await run({ 'main.ts': half('./a.js'), 'a.ts': direct })).toContain('Use a numeric annotation directly');
@@ -562,17 +562,17 @@ test('names of @rattlescript/core cannot arrive through another file', async () 
   expect(await run({ 'main.ts': self })).toContain('Use a numeric annotation directly');
   const marker =
     "import { requires } from './a.js';\nexport function f(x: number): number { requires(x > 0); return x; }";
-  const helper = "import { requires } from '@rattlescript/core';\nexport { requires };";
-  expect(await run({ 'main.ts': marker, 'a.ts': helper })).toContain('Import the names of @rattlescript/core directly');
+  const helper = "import { requires } from '@verifyscript/core';\nexport { requires };";
+  expect(await run({ 'main.ts': marker, 'a.ts': helper })).toContain('Import the names of @verifyscript/core directly');
   for (const code of [
-    "export * from '@rattlescript/core';",
-    "export { ensures } from '@rattlescript/core';",
-    "import core from '@rattlescript/core';",
+    "export * from '@verifyscript/core';",
+    "export { ensures } from '@verifyscript/core';",
+    "import core from '@verifyscript/core';",
   ])
     expect(await run({ 'main.ts': code + '\n' + typed('f', 2) })).toMatch(/Only named value imports|TS1192/);
   const types = {
     'node_modules/units/package.json': '{"name":"units","types":"./index.d.ts"}',
-    'node_modules/units/index.d.ts': "export type { int } from '@rattlescript/core';",
+    'node_modules/units/index.d.ts': "export type { int } from '@verifyscript/core';",
   };
   const js = (type: string) =>
     `import * as t from 'units';\n/** @returns {${type}} */\nexport function f() { return 0.5; }`;

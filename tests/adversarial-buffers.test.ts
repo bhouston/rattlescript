@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { checker, evaluate, num } from './adversarial-helpers.js';
 
-const check = checker('rattlescript-adversarial-buffers-');
+const check = checker('verifyscript-adversarial-buffers-');
 type Cex = Record<string, string> | undefined;
 
 async function rejected(

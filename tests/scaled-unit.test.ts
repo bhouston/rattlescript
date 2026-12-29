@@ -6,7 +6,7 @@ import { getContext } from '../packages/core/src/engine.js';
 import { floating, roundUnit, scaleUnit, unitImplies, type FloatTerm } from '../packages/core/src/float64.js';
 import { verifyWithEvidence, verify, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-scaled-unit-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scaled-unit-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function check(functions: string[], options: Options = {}, extension = '.ts') {

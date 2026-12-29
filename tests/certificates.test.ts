@@ -61,7 +61,7 @@ test('certifies clamp and preserves counterexamples', async () => {
 });
 
 test('blocks emission for a true claim without a certificate in certificate mode only', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-'));
   try {
     const file = join(dir, 'square.rts');
     writeFileSync(file, 'export function square(x: bigint): bigint ensures result >= x; { return x * x; }');

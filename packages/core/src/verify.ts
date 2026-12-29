@@ -139,7 +139,7 @@ export interface Options {
  * @throws Error for invalid configuration, including an empty file list.
  * @example
  * ```ts
- * import { verify } from '@rattlescript/core';
+ * import { verify } from '@verifyscript/core';
  *
  * const report = await verify(['examples/discount.js']);
  * for (const issue of report.diagnostics) {
@@ -202,7 +202,7 @@ export interface EvidenceReport extends Report {
  * Each entry contains the proof inputs and ordered {@link GoalEvidence} records.
  * @example
  * ```ts
- * import { verifyWithEvidence } from '@rattlescript/core';
+ * import { verifyWithEvidence } from '@verifyscript/core';
  *
  * const report = await verifyWithEvidence(['examples/discount.js']);
  * for (const proof of report.evidence) {
@@ -242,7 +242,7 @@ export async function replayLinearProof(paths: string[], input: unknown, config:
     !input ||
     typeof input !== 'object' ||
     !('format' in input) ||
-    input.format !== 'rattlescript-linear-v1' ||
+    input.format !== 'verifyscript-linear-v1' ||
     !('steps' in input) ||
     !Array.isArray(input.steps)
   )
@@ -271,7 +271,7 @@ export interface SessionReport extends Report {
  * or reused from the previous completed call. Pass all root files on every call.
  * @example
  * ```ts
- * import { createVerificationSession } from '@rattlescript/core';
+ * import { createVerificationSession } from '@verifyscript/core';
  *
  * const session = createVerificationSession();
  * const files = ['examples/discount.js'];
@@ -448,7 +448,7 @@ function distinct(outputs: { name: string; source: string }[]) {
  * @throws Error for invalid configuration, other inputs or colliding output names.
  * @example
  * ```ts
- * import { compile } from '@rattlescript/core';
+ * import { compile } from '@verifyscript/core';
  *
  * const report = await compile(['examples/native/discount.rts'], { checkedExports: true });
  * for (const output of report.outputs) {
@@ -482,7 +482,7 @@ export interface SuggestPropertiesOptions {
  *
  * @example
  * ```ts
- * import { suggestProperties, writeSpanSuggester, type PropertySuggester } from '@rattlescript/core';
+ * import { suggestProperties, writeSpanSuggester, type PropertySuggester } from '@verifyscript/core';
  *
  * const nonnegative: PropertySuggester = ({ name, params, numeric }) =>
  *   name === 'abs' && numeric && params.length === 1

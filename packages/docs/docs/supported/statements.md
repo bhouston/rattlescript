@@ -43,7 +43,7 @@ export function limit(n: number): number {
 
 - `a && b` and `a || b` give one of the operands, as in JavaScript. With operands of different types, such as a string and a number, the value is a [union](values.md#unions-of-scalar-types) of both.
 - The right operand and its checks count only where it runs. `n && 10n / n` never divides by zero.
-- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. RattleScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, and as an argument or a result of type [`0 | 1`](values.md#literal-types), where the proof has to exclude `NaN`. It is an error where nothing proves the type `0 | 1`, as in a field of an object that you pass or in an assignment. The same goes for a left operand of a [type parameter](generics.md) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
+- TypeScript gives `n && 1` with `n: number` the type `0 | 1`, although it is `NaN` for `NaN`. VerifyScript accepts it in calculations and where only a `number` is wanted, as in `const y: number = n && 1`, and as an argument or a result of type [`0 | 1`](values.md#literal-types), where the proof has to exclude `NaN`. It is an error where nothing proves the type `0 | 1`, as in a field of an object that you pass or in an assignment. The same goes for a left operand of a [type parameter](generics.md) or of a type such as `Uppercase<string>`, which TypeScript never takes for a false value. With `n: int` there is no `NaN`, so `n && 1` is `0` or `1`.
 - A contract clause is a boolean. Write `@requires !!s`, not `@requires s`.
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type, but `xs || other` is rejected.
 - A [record parameter that can be missing](../rts/records.md#pass-a-record-that-can-be-missing) works as a condition if no string, number or `false` fits its type. Other records, objects, values of a [type parameter](generics.md) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
@@ -70,7 +70,7 @@ export function positive(x: number): number {
 
 ## Variables declared with `var`
 
-A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
+A `var` belongs to its whole function, and it is `undefined` until its declaration runs. VerifyScript accepts one for which that makes no difference:
 
 ```js
 var MAX_LENGTH = 4294967295;
@@ -92,8 +92,8 @@ export function firstNegative(array) {
 - **In a function,** each `var` needs a name that no parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. In a loop, it also needs an initializer.
 - **Several `var` declarations in a function can share a name,** as in two loops that both declare `var i`, if each has an initializer and none is inside the block or loop of another. TypeScript requires the same type for all of them, but each can have its own numeric type, such as `int` or `uint8`. An array callback cannot use the name.
 - **At the top level,** a `var` is a constant, needs a name of its own and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
-- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
-- Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
+- **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. VerifyScript does not read the code of packages, so the file and the files it imports can import only `@verifyscript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
+- Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@verifyscript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.
 
 Every other `var` is an error that says which rule it breaks. Use `let` or `const` there.
 
@@ -175,7 +175,7 @@ JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 2` with a 
 A `throw` ends the function, so the code after a guard can rely on it. Postconditions describe the result, and hold whenever the function returns.
 
 ```ts
-import { ensures, type int } from '@rattlescript/core';
+import { ensures, type int } from '@verifyscript/core';
 
 export function truncate(s: string, n: int): string {
   ensures((result: string) => result.length <= n);
@@ -199,7 +199,7 @@ export function truncate(s: string, n: int): string {
 ## `try`, `catch` and `finally`
 
 ```ts
-import { ensures, type int } from '@rattlescript/core';
+import { ensures, type int } from '@verifyscript/core';
 
 function parsePort(n: int): int {
   if (n < 1 || n > 65535) throw new RangeError('port');

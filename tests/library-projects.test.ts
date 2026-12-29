@@ -7,7 +7,7 @@ import { loadProject } from '../packages/core/src/project.js';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 // Library contracts in a project with a tsconfig.json.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-library-projects-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-library-projects-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
@@ -356,7 +356,7 @@ test('a project counts the files that it leaves out, also those that import a li
   });
 });
 
-test('contracts that `rts build` wrote are read in a project', async () => {
+test('contracts that `verifyscript build` wrote are read in a project', async () => {
   const dir = project({
     'lib/package.json': manifest({ version: '2.0.0', type: 'module', exports: { '.': './build/pick.js' } }),
     'lib/tsconfig.json': config({}, { include: ['*'] }),

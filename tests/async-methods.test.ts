@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithTests } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-async-methods-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-async-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -233,7 +233,7 @@ export class Quota {
 });
 
 test('the invariants and types of fields hold after an await', async () => {
-  const text = `import type { int } from '@rattlescript/core';
+  const text = `import type { int } from '@verifyscript/core';
 /** @invariant this.low <= this.high */
 export class Range {
   low: number = 0;
@@ -581,7 +581,7 @@ export class Early {
 });
 
 test('the range of a field holds after an await only if no other code breaks it', async () => {
-  const text = `import type { uint8 } from '@rattlescript/core';
+  const text = `import type { uint8 } from '@verifyscript/core';
 export class Pixel {
   red: uint8 = 0;
   /** @ensures result <= 255 */

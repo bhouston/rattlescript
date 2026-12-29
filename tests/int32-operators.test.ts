@@ -13,7 +13,7 @@ import {
   type QueryTiming,
 } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-int32-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-int32-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function file(source: string, ext = 'js') {
@@ -266,7 +266,7 @@ test.each(['js', 'ts'])(
       typed('ok' + i, `let t = x; t ${op}= y; return t;`, `x ${op} y`),
       typed('bad' + i, `let t = x; t ${op}= y; return t;`, `y ${op} x`),
     ]);
-    const path = file((ext === 'ts' ? "import { ensures } from '@rattlescript/core';\n" : '') + source.join(''), ext);
+    const path = file((ext === 'ts' ? "import { ensures } from '@verifyscript/core';\n" : '') + source.join(''), ext);
     const report = await verify([path], { numericMode: 'float64' });
     // The first three are commutative.
     expect(report.verified.toSorted()).toEqual(['bad0', 'bad1', 'bad2', ...update.map((_, i) => 'ok' + i)]);

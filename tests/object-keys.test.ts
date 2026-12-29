@@ -6,7 +6,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 
 // `Object.keys(o)` is an array of strings about which nothing else is known. Each refuted claim below would pass if the
 // proof relied on the fields in the type of the object.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-object-keys-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-keys-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function save(source: string, extension = 'ts') {

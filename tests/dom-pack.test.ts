@@ -9,7 +9,7 @@ import { webIdl } from './dom-idl.js';
 import { dom } from './platforms.js';
 
 const pack = 'dom';
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-dom-pack-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-dom-pack-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
@@ -308,7 +308,7 @@ const instances: Record<string, (i: number) => object> = {
   Navigator: () => navigator,
   CountQueuingStrategy: (i) => new CountQueuingStrategy({ highWaterMark: doubles[i % doubles.length]! }),
   ByteLengthQueuingStrategy: (i) => new ByteLengthQueuingStrategy({ highWaterMark: doubles[i % doubles.length]! }),
-  BroadcastChannel: (i) => new BroadcastChannel('rattlescript-' + i),
+  BroadcastChannel: (i) => new BroadcastChannel('verifyscript-' + i),
 };
 
 test('contracts hold for the classes that Node implements', () => {

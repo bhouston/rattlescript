@@ -15,7 +15,7 @@ import {
 import { resourceDelta } from '../packages/core/src/verified-resources.js';
 import { sharedContext } from './shared-context.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-limits-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 // True, but not settled by a few hundred thousand solver steps.
 const hard = join(directory, 'cubes.rts');
@@ -252,7 +252,7 @@ export function round(value: number, precision: number): number {
 // The contract of `toDate` for a number is about a float64, and the goals are about a Date.
 test('facts about a float64 that a goal does not name leave it provable and refutable', async () => {
   const file = join(directory, 'unrelated.ts');
-  const code = (hours: number) => `import type { int } from '@rattlescript/core';
+  const code = (hours: number) => `import type { int } from '@verifyscript/core';
 type DateArg<D extends Date> = D | number | string;
 /** @trusted
  * @fresh
@@ -296,7 +296,7 @@ test('a violation without the facts about a float64 is no counterexample', async
   // The result is 1 only because the cube of a number from 1 to 2 is at least 1, which takes many steps.
   writeFileSync(
     file,
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
 /** @trusted
  * @ensures result >= 1 && result <= 2 */
 function some(): number { return 1; }

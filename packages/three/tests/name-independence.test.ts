@@ -48,7 +48,7 @@ const rename = (text: string) =>
 const strip = (s: { file: string }) => ({ ...s, file: '' });
 
 test('core suggestions and verification do not depend on Three.js names', async ({ onTestFinished }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-names-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-names-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const original = join(dir, 'box.js');
   const renamed = join(dir, 'crate.js');
@@ -106,7 +106,7 @@ const renameMatrix = (text: string) =>
 const options = { isolated: true, numericMode: 'float64' } as const;
 
 async function verifySource(source: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-matrix-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-matrix-'));
   try {
     const file = join(dir, 'matrix.js');
     writeFileSync(file, source);

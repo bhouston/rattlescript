@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-utility-types-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-utility-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -50,14 +50,14 @@ test.each(['parameter', 'field'])('a %s has the fields that a utility type gives
 export function f${i}_${j}(s: ${place === 'field' ? `{ in: ${type}; other: bigint }` : type}): ${result} { return ${inside(body)}; }`,
     ),
   );
-  const imported = "import type { int, uint8 } from '@rattlescript/core';\n";
+  const imported = "import type { int, uint8 } from '@verifyscript/core';\n";
   const report = await verify([save(imported + types + '\n' + source.join('\n'))]);
   expect(report.verified).toEqual(cases.map((_, i) => `f${i}_0`));
   expect(messages(report)).toEqual(cases.map(() => 'Postcondition failed'));
 });
 
 test('aliases, patterns, arguments and JSDoc types', async () => {
-  const source = `import type { int } from '@rattlescript/core';
+  const source = `import type { int } from '@verifyscript/core';
 interface Layout { kind: string; n?: int; at?: { x: int } }
 type Kind = Pick<Layout, 'kind'>;
 /** @ensures result === s.kind */
@@ -105,7 +105,7 @@ test.each([
     name
   ];
   const report = await verify([
-    save(`import type { int } from '@rattlescript/core';
+    save(`import type { int } from '@verifyscript/core';
 interface Tree { v: int; next: Readonly<Tree> }
 /** @ensures true */
 export function optional(o: { a?: int; n?: int }): int { return o.n ?? 1; }
@@ -118,7 +118,7 @@ export function f${generic ?? ''}(${params}): int { return ${body}; }`),
 
 test('a type of the project with the name of a utility type is another type', async () => {
   const report = await verify([
-    save(`import type { int } from '@rattlescript/core';
+    save(`import type { int } from '@verifyscript/core';
 type Pick<T, K> = { x: K; other: T };
 /** @ensures result === 'x' */
 export function f(s: Pick<{ x: int }, 'x'>): string { return s.x; }`),
@@ -157,7 +157,7 @@ test('compiled code keeps the types, and checked exports follow them', async () 
   // Only a comment and a type import name uint8.
   const native = `${type.replace('uint8', 'int')}export function f(s: Partial<Omit<Layout, 'size'>>): int ensures result === (s.n ?? s.b ?? 0); { return s.n ?? s.b ?? 0; }
 export function g(s: Required<Omit<Layout, 'size'>>): int ensures result === s.n; { return s.n; }`;
-  const source = `import type { int, uint8 } from '@rattlescript/core';
+  const source = `import type { int, uint8 } from '@verifyscript/core';
 ${type}/** @ensures result === (s.n ?? s.b ?? 0) */
 export function f(s: Partial<Omit<Layout, 'size'>>): int { return s.n ?? s.b ?? 0; }
 /** @ensures result === s.n */
@@ -175,7 +175,7 @@ export function g(s: Required<Omit<Layout, 'size'>>): int { return s.n; }`;
   expect(() => g({ b: 1 })).toThrow(TypeError);
 });
 
-const root = `import type { int, uint8 } from '@rattlescript/core';
+const root = `import type { int, uint8 } from '@verifyscript/core';
 interface Root { readonly gap: number; readonly level: uint8 }
 type Reducer<S> = (state: S | undefined, action: string) => S;
 interface Box<T> { readonly gap: T }
@@ -226,7 +226,7 @@ test.each([
 });
 
 test('a result of type ReturnType<typeof g> does not lose the int of g', async () => {
-  const source = `import type { int } from '@rattlescript/core';
+  const source = `import type { int } from '@verifyscript/core';
 export function g(): int { return 1; }
 type R = ReturnType<typeof g>;
 export function direct(): ReturnType<typeof g> { return 0.5; }

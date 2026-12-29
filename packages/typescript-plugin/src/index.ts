@@ -12,7 +12,7 @@ const hangMs = 5 * 60_000;
 const maxFailures = 3;
 
 // A cheap test for text that can hold a contract, with room for most typing errors. The process decides.
-const maybeContract = /@(?:req|ens|inv|decr|rattlescript|snap|reads|writ|pres|trust)/i;
+const maybeContract = /@(?:req|ens|inv|decr|verifyscript|snap|reads|writ|pres|trust)/i;
 const statesContract =
   /@(?:requires|ensures|invariant|decreases|trusted)\b|\b(?:requires|ensures|invariant|decreases)\s*\(/;
 
@@ -110,7 +110,7 @@ class Checker {
   }
 
   private start(): ChildProcess {
-    const log = (text: string) => this.project.projectService.logger.info('[rattlescript] ' + text);
+    const log = (text: string) => this.project.projectService.logger.info('[verifyscript] ' + text);
     const child = fork(join(import.meta.dirname, 'verifier.mjs'), {
       // Settings such as approved contracts are relative to the project.
       cwd: this.project.getCurrentDirectory(),
@@ -192,7 +192,7 @@ function lengthAt(typescript: typeof ts, source: ts.SourceFile, position: number
 }
 
 function toDiagnostic(file: ts.SourceFile, start: number, length: number, category: number, messageText: string) {
-  return { file, start, length, category, messageText, code: 100_000, source: 'rattlescript' };
+  return { file, start, length, category, messageText, code: 100_000, source: 'verifyscript' };
 }
 
 const checkers = new WeakMap<ts.server.Project, Checker>();
@@ -213,7 +213,7 @@ export default function init({ typescript }: { typescript: typeof ts }): ts.serv
     const start = source.statements.at(0)?.getStart(source) ?? 0;
     const note = (text: string) => toDiagnostic(source, start, lengthAt(typescript, source, start), Warning, text);
     return [
-      ...(error ? [note('RattleScript could not check this file. ' + error)] : []),
+      ...(error ? [note('VerifyScript could not check this file. ' + error)] : []),
       ...(elsewhere.length
         ? [note('Problems in other files can keep functions here from being checked:\n' + elsewhere.join('\n'))]
         : []),
@@ -240,7 +240,7 @@ export default function init({ typescript }: { typescript: typeof ts }): ts.serv
           if (!program || !source || source.isDeclarationFile || !maybeContract.test(source.text)) return found;
           const answer = checker.answer(program, fileName);
           if (!answer) return found;
-          // RattleScript reports type errors too, under its strict settings. Show each one once.
+          // VerifyScript reports type errors too, under its strict settings. Show each one once.
           const known = [...found, ...service.getSyntacticDiagnostics(fileName)];
           const added = diagnosticsOf(source, answer).filter(
             (d) => !known.some((k) => k.start === d.start && d.messageText.startsWith(`TS${k.code} `)),

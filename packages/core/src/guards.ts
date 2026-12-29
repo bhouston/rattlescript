@@ -66,7 +66,7 @@ const hidesRecords = (e: Expr, names: (string | undefined)[]): boolean =>
 const written = (name: string) =>
   sourceNames(name)
     .replace(/^#return\b/, returned)
-    .replace(/^#element$/, '__rattlescript_i');
+    .replace(/^#element$/, '__verifyscript_i');
 
 // Emit only the executable fragment. In particular, a verified specification
 // call cannot be retained because its definition is erased from the module.
@@ -96,7 +96,7 @@ function predicate(e: Expr): string | undefined {
       const body = e.name === '#element' && e.upper.kind === 'length' && predicate(e.body);
       if (!body) return;
       const array = written(arrayName((e.upper as Expr & { kind: 'length' }).name));
-      return `globalThis.Array.prototype.every.call(${array}, (__rattlescript_cell, __rattlescript_i) => ${body})`;
+      return `globalThis.Array.prototype.every.call(${array}, (__verifyscript_cell, __verifyscript_i) => ${body})`;
     }
     case 'convert':
       return predicate(e.operand);
@@ -201,7 +201,7 @@ function sortChecks(
   array = false,
 ): string[] {
   if (array) {
-    const at = '__rattlescript_i';
+    const at = '__verifyscript_i';
     const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${at})`;
     const maybe = typeof sort === 'string' ? undefined : maybeOf(sort as Shape);
     const item = `${path}[${at}]`;
@@ -235,12 +235,12 @@ function sortChecks(
   const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
   if (base === 'unknown' || (isGeneric(base) && !excluded(base).length)) return [];
   if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
-  const check = scalar('__rattlescript_cell.value', elementSort(sort));
+  const check = scalar('__verifyscript_cell.value', elementSort(sort));
   return [
     `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
-    `for (let __rattlescript_i = 0; __rattlescript_i < ${path}.length; __rattlescript_i++) {
-        const __rattlescript_cell = globalThis.Object.getOwnPropertyDescriptor(${path}, __rattlescript_i);
-        if (!__rattlescript_cell || !globalThis.Object.hasOwn(__rattlescript_cell, "value") || !(${check})) ${fail(path)}
+    `for (let __verifyscript_i = 0; __verifyscript_i < ${path}.length; __verifyscript_i++) {
+        const __verifyscript_cell = globalThis.Object.getOwnPropertyDescriptor(${path}, __verifyscript_i);
+        if (!__verifyscript_cell || !globalThis.Object.hasOwn(__verifyscript_cell, "value") || !(${check})) ${fail(path)}
     }`,
   ];
 }
@@ -300,8 +300,8 @@ const arraysIn = (path: string, sort: Param['sort'] | Shape): string[] =>
         return field.array ? [value] : arraysIn(value, field.sort);
       });
 
-const returned = '__rattlescript_result';
-const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
+const returned = '__verifyscript_result';
+const reserved = new Set(['globalThis', '__verifyscript_i', '__verifyscript_cell', returned]);
 /** A name in a module that could stand for another value inside a guard. */
 export const guardName = (node: ts.Node): ts.Identifier | undefined =>
   ts.isIdentifier(node) && reserved.has(node.text) ? node : ts.forEachChild(node, guardName);

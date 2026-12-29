@@ -1,5 +1,5 @@
 import { defineCommand } from 'yargs-file-commands';
-import { verifyWithReplay } from '@rattlescript/core';
+import { verifyWithReplay } from '@verifyscript/core';
 import { leftOut, nullChecks, printReport, projectOf, sourceOptions, verificationOptions } from '../cli-shared.js';
 
 export const command = defineCommand({

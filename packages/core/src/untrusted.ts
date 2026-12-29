@@ -414,7 +414,7 @@ function patternProperty(node: ts.Identifier | ts.StringLiteralLike, checker: ts
   return read ? checker.getTypeAtLocation(parent.parent).getProperty(node.text) : undefined;
 }
 
-export const noReplacement = 'Declarations cannot replace a member of the standard library or @rattlescript/core';
+export const noReplacement = 'Declarations cannot replace a member of the standard library or @verifyscript/core';
 
 /**
  * Whether a name refers to a built-in method in a way that one of the added overloads can affect.

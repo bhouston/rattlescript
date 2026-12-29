@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // A constructor that reads a field before it sets it gives `y` the value undefined in Node. The method promises a number.
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-early-reads-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-early-reads-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 async function check(source: string, { isolated = false, ext = 'js' } = {}) {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-push-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-push-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
@@ -148,8 +148,8 @@ export function doubled(n: int): readonly int[]
 
 test('TypeScript code and binary64 arrays, including NaN and -0, can be built with push', async () => {
   const ts = await check(
-    `import { ensures, invariant, requires } from '@rattlescript/core';
-import type { int } from '@rattlescript/core';
+    `import { ensures, invariant, requires } from '@verifyscript/core';
+import type { int } from '@verifyscript/core';
 export function range(n: int): readonly int[] {
   requires(0 <= n && n <= 1000);
   ensures((result: readonly int[]) => result.length === n);

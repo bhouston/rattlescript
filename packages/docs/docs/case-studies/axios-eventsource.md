@@ -15,7 +15,7 @@ The package uses its own `tsconfig.json`. To repeat the study, run these command
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli rts check --project packages/axios-eventsource
+npx --yes verifyscript check --project packages/axios-eventsource
 pnpm exec vitest run packages/axios-eventsource/src
 ```
 
@@ -42,7 +42,7 @@ Does each retry wait **strictly longer** until it reaches the maximum? We tried 
 The [replay command](../cli-guide.md) loads and runs the source file. Use it only on code you trust.
 
 ```sh
-npx --yes --package=@rattlescript/cli rts replay packages/axios-eventsource/src/reconnect.ts --json
+npx --yes verifyscript replay packages/axios-eventsource/src/reconnect.ts --json
 ```
 
 The solver chose a current delay of 0 ms. Replay called `getNextDelay(0, 100)` and confirmed a result of 0. Doubling zero keeps it at zero. The original contract allows this, so the example refutes our stronger claim. It adds no bug to the count.

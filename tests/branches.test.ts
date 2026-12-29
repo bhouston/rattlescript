@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-branches-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-branches-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let index = 0;
 function check(body: string, ensures: string) {
@@ -111,7 +111,7 @@ test.each(same)('both arms can assign the same value: %s', async (body, right, w
     const requires = '@requires c > -100 && c < 100';
     writeFileSync(
       path,
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
 /** ${requires}
  * @ensures ${ensures} */
 export function f(c: int, d: int): int { ${body} }`,

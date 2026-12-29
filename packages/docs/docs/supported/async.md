@@ -34,7 +34,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
 - **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
 - **[`Promise.all`](#promiseall) waits for several calls.**
-- **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
+- **Loops need a measure as in any function.** VerifyScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
 
 ### Promise.all
 
@@ -87,7 +87,7 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 
 - **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map`, a `Set` or a value of type `unknown`. All of them except a promise can be `null` or `undefined`, and after an `await` the check still knows whether there is a value. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `any` are rejected.
 - **Values of type `unknown`.** After an `await`, the check still knows a scalar and what `typeof x` gives, but nothing that can change in an object, such as the `length` of an array or the time of a `Date`. Parse the value with a [Zod schema](../contracts.md#zod-schemas) to use its fields, as in `async (x: unknown) => S.parse(x).q`.
-- **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
+- **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/verifyscript/issues/1017)).
 - **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
 - **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`. The result of a parse with a Zod schema stays as it is too, with the objects and arrays in it. A `@trusted` function or a function of a package that gets one of these is trusted not to change it, neither during the call nor later. This also holds if it gets only a part of the value, or gets it through another checked function. The check relies on that in `const ys = [1n]; keep(ys); await null; return ys.length;`.
 - **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` or a `return Promise.all(...)` follows in its scope. Write `const x = items[i].x`.

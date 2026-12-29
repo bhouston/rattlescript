@@ -7,7 +7,7 @@ import { afterAll, expect, test } from 'vitest';
 import { loadProject, verify } from '../packages/core/src/index.js';
 
 // Imports without a file extension. The file that TypeScript reads must be the only one that can run.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-paths-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-paths-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 type Files = Record<string, string>;

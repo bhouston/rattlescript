@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // Any assignment may state the type of a field, so every one of them counts.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-nested-field-types-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-nested-field-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, isolated = true, ext = 'js', others: Record<string, string> = {}) {

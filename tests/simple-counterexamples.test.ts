@@ -6,7 +6,7 @@ import { resourceLimits } from '../packages/core/src/solver-limits.js';
 import { verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
 import { sharedContext } from './shared-context.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-simple-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-simple-'));
 const limits = { ...resourceLimits };
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(() => Object.assign(resourceLimits, limits));

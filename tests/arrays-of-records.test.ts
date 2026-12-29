@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-arrays-of-records-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-arrays-of-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext = 'ts') {
@@ -12,7 +12,7 @@ function save(source: string, ext = 'ts') {
   writeFileSync(path, source);
   return path;
 }
-const prelude = `import { decreases, ensures, forall, invariant, requires, type int, type uint8 } from '@rattlescript/core';
+const prelude = `import { decreases, ensures, forall, invariant, requires, type int, type uint8 } from '@verifyscript/core';
 interface S { readonly a: int; readonly b: int }
 interface Item { readonly price: int; readonly name: string; readonly on: boolean; readonly w: number; readonly pos: { readonly x: int }; readonly note?: string; readonly alt: int | null }
 function one(p: S): int { ensures((r: int) => r === p.a); return p.a; }

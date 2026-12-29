@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { type Options, verifyWithAssumptions, verifyWithTests } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-routing-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-routing-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 let count = 0;
 
@@ -127,7 +127,7 @@ test('does not try the rewriters after a failed proof', async () => {
 
 test('lowers a loop over fields and does not try the rewriters after it fails', async () => {
   const loop = (ensures: string) => ({
-    'c.js': `import { invariant } from '@rattlescript/core';
+    'c.js': `import { invariant } from '@verifyscript/core';
 export class C {
   /** @type {int} */
   n = 1;
@@ -148,7 +148,7 @@ export class C {
 
 test('lowers a loop in a TypeScript class, and a counter is an integer without numeric types', async () => {
   const loop = (ensures: string) => ({
-    'c.ts': `import { invariant } from '@rattlescript/core';
+    'c.ts': `import { invariant } from '@verifyscript/core';
 export class C {
   private x: number = 0;
   /** @requires n >= 0
@@ -170,7 +170,7 @@ test('lists the fields that the annotations of a loop read, because they run', a
       '@returns {void}\n@ensures this.byte <= 255',
       'f()',
       'for (let i = 0; i < 3; i++) { invariant(0 <= i && i <= 3 && this.byte >= 0); this.n = 1; }',
-      "import { invariant } from '@rattlescript/core';",
+      "import { invariant } from '@verifyscript/core';",
     ),
     { isolated: true },
   );

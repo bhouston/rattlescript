@@ -369,7 +369,7 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   return (
     (clause.phaseModifier === ts.SyntaxKind.TypeKeyword || binding.isTypeOnly) &&
     ts.isStringLiteral(source) &&
-    source.text === '@rattlescript/core' &&
+    source.text === '@verifyscript/core' &&
     (binding.propertyName ?? binding.name).text === (generic ? 'GrowingStep' : 'IncreasingBigInt')
   );
 }
@@ -1253,7 +1253,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         ts.isParenthesizedExpression(arg.condition) &&
         arg.whenTrue.kind === ts.SyntaxKind.TrueKeyword &&
         arg.whenFalse.kind === ts.SyntaxKind.FalseKeyword &&
-        call.expression.getText().startsWith('__rattlescript_js_') &&
+        call.expression.getText().startsWith('__verifyscript_js_') &&
         arg.condition.expression;
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
@@ -2040,8 +2040,8 @@ export function lower(
           fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
-    if (use.module?.text === '@rattlescript/core')
-      fail(node, 'Import the names of @rattlescript/core directly, not through another file');
+    if (use.module?.text === '@verifyscript/core')
+      fail(node, 'Import the names of @verifyscript/core directly, not through another file');
     // A constant can share the name of a type.
     let declaration = type
       ? use.symbol?.declarations?.find((d) => d !== use.symbol!.valueDeclaration || ts.isClassDeclaration(d))
@@ -2195,7 +2195,7 @@ export function lower(
           if (!specifier) return;
           const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
           // Only the types of the file matter, and TypeScript has found those.
-          if (typesOnly && specifier.text !== '@rattlescript/core' && !(target && isNative(target))) return;
+          if (typesOnly && specifier.text !== '@verifyscript/core' && !(target && isNative(target))) return;
           const bare = ts.isImportDeclaration(node) && !node.importClause;
           const unnamed = 'An import without a name is unsupported, because it only runs the code of the module';
           if (bare && (!target || isNative(file))) fail(node, unnamed);

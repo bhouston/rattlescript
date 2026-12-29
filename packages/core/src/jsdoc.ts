@@ -46,7 +46,7 @@ import { fail, findJsx } from './unsupported.js';
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
 const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
-const prefix = '__rattlescript_js_';
+const prefix = '__verifyscript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';
 /** A function or method with a contract, and the node that has its comment. */
@@ -424,7 +424,7 @@ export function methodContracts(source: ts.SourceFile) {
   const relations = [...sequenceRelations, ...viewRelations].filter((name) => !bound(name)).map((name) => name + ', ');
   const imports = relations.join('') + contractImports(bound);
   const text =
-    inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@rattlescript/core';\n";
+    inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@verifyscript/core';\n";
   return { text, origin: inserted.origin };
 }
 
@@ -636,7 +636,7 @@ export function annotate(
     contractImports(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
-    " } from '@rattlescript/core';\n" +
+    " } from '@verifyscript/core';\n" +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
     (projected || !/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''

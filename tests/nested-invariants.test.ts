@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-nested-invariants-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-nested-invariants-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 async function check(text: string, isolated = true) {

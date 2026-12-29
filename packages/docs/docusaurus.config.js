@@ -13,11 +13,11 @@ function codeTheme(dark) {
 }
 
 module.exports = {
-  title: 'RattleScript',
+  title: 'VerifyScript',
   tagline: 'Write a contract in a comment. Get an input that breaks it.',
   favicon: 'img/logo.svg',
-  url: 'https://bhouston.github.io',
-  baseUrl: '/rattlescript/',
+  url: 'https://verifyscript.org',
+  baseUrl: '/',
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
   markdown: { format: 'md' },
@@ -47,7 +47,7 @@ module.exports = {
         hideBreadcrumbs: true,
       },
     ],
-    [clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }],
+    [clidoc, { input: 'verifyscript.json', outputDir: 'docs/cli', basePath: '/cli' }],
   ],
   themeConfig: {
     colorMode: { respectPrefersColorScheme: true },
@@ -55,12 +55,12 @@ module.exports = {
     metadata: [
       {
         property: 'og:image:alt',
-        content: 'A JavaScript contract and the counterexample RattleScript found: price = 1, coupon = 1, credit = 1.',
+        content: 'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.',
       },
     ],
     prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
     navbar: {
-      title: 'RattleScript',
+      title: 'VerifyScript',
       logo: { alt: '', src: 'img/logo.svg' },
       items: [
         { to: '/docs/tutorial', label: 'Tutorial' },
@@ -81,13 +81,13 @@ module.exports = {
             { to: '/docs/api', label: 'API' },
           ],
         },
-        { href: 'https://github.com/bhouston/rattlescript', label: 'GitHub', position: 'right' },
+        { href: 'https://github.com/bhouston/verifyscript', label: 'GitHub', position: 'right' },
       ],
     },
     footer: {
       style: 'dark',
-      links: [{ label: 'Contributing', href: 'https://github.com/bhouston/rattlescript/blob/main/CONTRIBUTING.md' }],
-      copyright: 'RattleScript · MIT · Ben Houston · Independent project, not affiliated with Anthropic',
+      links: [{ label: 'Contributing', href: 'https://github.com/bhouston/verifyscript/blob/main/CONTRIBUTING.md' }],
+      copyright: 'VerifyScript · MIT · Ben Houston · Independent project, not affiliated with Anthropic',
     },
   },
 };

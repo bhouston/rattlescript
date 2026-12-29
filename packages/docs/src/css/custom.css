@@ -1,9 +1,9 @@
 /* Warm palette, with higher-contrast variants for text on light surfaces. */
 :root {
-  --rattle-ink: #141413;
-  --rattle-paper: #faf9f5;
-  --rattle-clay: #d97757;
-  --rattle-glow: #d977571c;
+  --verify-ink: #141413;
+  --verify-paper: #faf9f5;
+  --verify-clay: #d97757;
+  --verify-glow: #d977571c;
   --ifm-color-primary: #993f24;
   --ifm-color-primary-dark: #893820;
   --ifm-color-primary-darker: #82351f;
@@ -11,9 +11,9 @@
   --ifm-color-primary-light: #a84528;
   --ifm-color-primary-lighter: #b04929;
   --ifm-color-primary-lightest: #c7522f;
-  --ifm-background-color: var(--rattle-paper);
+  --ifm-background-color: var(--verify-paper);
   --ifm-background-surface-color: #fffefa;
-  --ifm-font-color-base: var(--rattle-ink);
+  --ifm-font-color-base: var(--verify-ink);
   --ifm-heading-color: var(--ifm-font-color-base);
   --ifm-font-family-base: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ifm-code-font-size: 0.92rem;
@@ -28,17 +28,17 @@
 }
 
 html[data-theme='dark'] {
-  --rattle-glow: #d9775714;
+  --verify-glow: #d9775714;
   --ifm-color-primary: #f19b7e;
   --ifm-color-primary-dark: #e98c6d;
   --ifm-color-primary-darker: #e48363;
-  --ifm-color-primary-darkest: var(--rattle-clay);
+  --ifm-color-primary-darkest: var(--verify-clay);
   --ifm-color-primary-light: #f6aa91;
   --ifm-color-primary-lighter: #f8b39c;
   --ifm-color-primary-lightest: #fbcab9;
-  --ifm-background-color: var(--rattle-ink);
+  --ifm-background-color: var(--verify-ink);
   --ifm-background-surface-color: #21211f;
-  --ifm-font-color-base: var(--rattle-paper);
+  --ifm-font-color-base: var(--verify-paper);
   --ifm-color-emphasis-300: #45443e;
   --ifm-color-emphasis-600: #b0aea5;
   --ifm-pre-background: #2c2b28;
@@ -51,15 +51,15 @@ html[data-theme='dark'] {
 }
 
 .button.button--primary:not(.button--outline) {
-  --ifm-button-background-color: var(--rattle-clay);
-  --ifm-button-border-color: var(--rattle-clay);
-  --ifm-button-color: var(--rattle-ink);
+  --ifm-button-background-color: var(--verify-clay);
+  --ifm-button-border-color: var(--verify-clay);
+  --ifm-button-color: var(--verify-ink);
 }
 
 .button.button--primary:not(.button--outline):hover {
   --ifm-button-background-color: #e68a6b;
   --ifm-button-border-color: #e68a6b;
-  color: var(--rattle-ink);
+  color: var(--verify-ink);
 }
 
 .button.button--outline:hover {
@@ -67,6 +67,6 @@ html[data-theme='dark'] {
 }
 
 .footer {
-  background: var(--rattle-ink);
-  color: var(--rattle-paper);
+  background: var(--verify-ink);
+  color: var(--verify-paper);
 }

@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-scalar-unions-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scalar-unions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, ext = 'ts') {
@@ -22,7 +22,7 @@ const load = async (javascript: string) =>
     string,
     (...args: unknown[]) => unknown
   >;
-const types = `import type { FiniteNumber, int, uint8 } from '@rattlescript/core';
+const types = `import type { FiniteNumber, int, uint8 } from '@verifyscript/core';
 type Gap = 'auto' | number;
 type Size = 'small' | 'large' | 1 | 2;
 interface Props { readonly gap: string | number; readonly pad?: Gap | null; readonly size: number }
@@ -668,7 +668,7 @@ test.each([
 });
 
 // A field with only null or undefined, or with one of several types, in the other forms of a record.
-const nested = `import type { int } from '@rattlescript/core';
+const nested = `import type { int } from '@verifyscript/core';
 type P = { x: null; y?: undefined; u: string | number; n: number };
 type Keys = { [key: string]: null };
 type Item = { id: number; size: number };

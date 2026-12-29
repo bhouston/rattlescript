@@ -2,7 +2,7 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
-import { compile } from '@rattlescript/core';
+import { compile } from '@verifyscript/core';
 
 export const command = defineCommand({
   command: 'build [files..]',

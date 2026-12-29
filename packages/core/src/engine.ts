@@ -632,7 +632,7 @@ function select(
 }
 
 const named = (e: Expr) =>
-  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? withIndexes(sourceNames(e.name)) : 'The value';
+  e.kind === 'var' && !/^(?:#|__verifyscript)/.test(e.name) ? withIndexes(sourceNames(e.name)) : 'The value';
 
 interface Live {
   object: ObjectTerm;

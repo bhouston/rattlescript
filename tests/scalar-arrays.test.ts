@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-scalar-arrays-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-scalar-arrays-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function source(code: string) {

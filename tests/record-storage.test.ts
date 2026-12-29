@@ -6,11 +6,11 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { runCases } from './record-cases.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-record-storage-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-record-storage-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const head = `/// <reference lib="es2023" />
-import { ensures, forall, invariant, requires, type int, type uint8 } from '@rattlescript/core';
+import { ensures, forall, invariant, requires, type int, type uint8 } from '@verifyscript/core';
 type Item = { readonly id: int; readonly price: int };
 type B = { readonly id: uint8; readonly price: int };
 type F = { readonly v: number; readonly s: string };
@@ -1281,7 +1281,7 @@ export async function f(xs: readonly V[], ns: readonly N[]): Promise<boolean> { 
   const path = join(dir, 'waiting.ts');
   writeFileSync(
     path,
-    `/// <reference lib="es2023" />\nimport { ensures, requires } from '@rattlescript/core';\n${code}`,
+    `/// <reference lib="es2023" />\nimport { ensures, requires } from '@verifyscript/core';\n${code}`,
   );
   const { outputText } = ts.transpileModule('const requires = (..._: unknown[]) => {}, ensures = requires;\n' + code, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },

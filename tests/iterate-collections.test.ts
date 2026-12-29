@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-iterate-collections-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-iterate-collections-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;

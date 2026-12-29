@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-filter-reduce-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-filter-reduce-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
@@ -242,7 +242,7 @@ test('rejects unsupported folds', async () => {
   }
   expect(
     await messages(
-      `import { invariant } from '@rattlescript/core';
+      `import { invariant } from '@verifyscript/core';
     export function f(xs: readonly bigint[]): bigint {
       return xs.reduce((a, x) => {
         invariant(x >= 0n);
@@ -276,7 +276,7 @@ test('reduce callbacks allow local constants while checking their initializers',
 
 test('supports invariant helpers in JavaScript and TypeScript', async () => {
   const js = await check(
-    `import { invariant } from '@rattlescript/core';
+    `import { invariant } from '@verifyscript/core';
 /**
  * @param {readonly number[]} xs
  * @returns {number}
@@ -294,7 +294,7 @@ export function sum(xs) {
   );
   expect(js.diagnostics).toEqual([]);
   const ts = await check(
-    `import { ensures, invariant, forall } from '@rattlescript/core';
+    `import { ensures, invariant, forall } from '@verifyscript/core';
 export function allPositive(xs: readonly number[]): boolean {
   ensures((result: boolean) => result === xs.every((x) => x > 0));
   return xs.reduce((ok, x, i) => {

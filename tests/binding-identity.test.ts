@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // A name in a proof must mean the binding that TypeScript resolves.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-binding-identity-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-binding-identity-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 function check(code: string, ext = 'ts', compilerOptions = {}) {
@@ -18,7 +18,7 @@ function check(code: string, ext = 'ts', compilerOptions = {}) {
 
 // The arrow reads the inner x, which is not initialized yet, so Node throws.
 // TypeScript reports early reads only outside nested functions.
-const early = (declaration: string) => `import { ensures } from '@rattlescript/core';
+const early = (declaration: string) => `import { ensures } from '@verifyscript/core';
 export function f(xs: readonly bigint[], x: bigint): boolean {
   ensures((result: boolean) => result === xs.some((v) => v === x));
   let found = false;
@@ -40,7 +40,7 @@ test('does not read an outer binding in place of a later local', async () => {
 
 // The DOM pack bounds startOffset. A plain object can hold -1.
 const range = '{ readonly startOffset: number; readonly endOffset: number }';
-const ts = (declaration: string) => `import { ensures } from '@rattlescript/core';
+const ts = (declaration: string) => `import { ensures } from '@verifyscript/core';
 ${declaration}
 export function first(r: Range): number {
   ensures((result: number) => result >= 0);
@@ -84,7 +84,7 @@ test('applies a contract pack to the global type', async () => {
 });
 
 test('does not let a module pose as the default library', async () => {
-  const source = `import { ensures } from '@rattlescript/core';
+  const source = `import { ensures } from '@verifyscript/core';
 export function f(Math: { readonly PI: number }): number {
   ensures((result: number) => result > 3);
   return Math.PI;
@@ -205,8 +205,8 @@ export function good(): Byte { return 255n; }
   });
 
   test.each([
-    ['ts', "import { type int, ensures } from '@rattlescript/core';\n"],
-    ['js', "/** @import { int } from '@rattlescript/core' */\n"],
+    ['ts', "import { type int, ensures } from '@verifyscript/core';\n"],
+    ['js', "/** @import { int } from '@verifyscript/core' */\n"],
   ])('keeps an imported numeric type in .%s', async (ext, imported) => {
     const code = (value: string) =>
       ext === 'ts'

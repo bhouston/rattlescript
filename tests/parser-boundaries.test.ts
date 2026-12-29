@@ -14,7 +14,7 @@ test('static guarantees and termination measures have no runtime effects', () =>
 });
 
 test.each([
-  ['__rattlescript_assert(true);', 'Reserved or escaped identifier'],
+  ['__verifyscript_assert(true);', 'Reserved or escaped identifier'],
   [String.raw`const \u0061 = 1;`, 'Reserved or escaped identifier'],
   ['type Age = object where valid;', 'Expected type Name = scalar where predicate;'],
   ['type Age = number where valid; type Age = number where older;', 'Expected type Name = scalar where predicate;'],
@@ -38,7 +38,7 @@ test('distinguishes detached markers from text in comments and strings', () => {
   expect(annotate('f.js', '/** @requires true */')).toMatchObject({
     message: expect.stringContaining('top-level function'),
   });
-  expect(annotate('f.js', '/** @requires true */ function f(__rattlescript_js_arg) {}')).toMatchObject({
+  expect(annotate('f.js', '/** @requires true */ function f(__verifyscript_js_arg) {}')).toMatchObject({
     message: 'Reserved JSDoc helper identifier',
   });
   expect(annotate('f.js', 'function f( {', true)).toMatchObject({
@@ -55,7 +55,7 @@ test('generated wrapper diagnostics map to the named tag, body diagnostics stay 
     expect(parsed.text).toContain(token);
     return parsed.original({ file: 'f.js', line: 1, column: parsed.text.indexOf(token) + 1, message: 'invalid' });
   };
-  for (const token of ['__rattlescript_js_ensures', ');']) {
+  for (const token of ['__verifyscript_js_ensures', ');']) {
     expect(original(token)).toMatchObject({ column: input.indexOf('@ensures') + 1, clause: 'ok' });
   }
   expect(original('return 1')).toEqual({

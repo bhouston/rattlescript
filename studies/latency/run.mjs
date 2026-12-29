@@ -51,7 +51,7 @@ function sample(report, edit, expected, ms, peakKiB) {
 }
 
 async function measure(warm, roots, file, expected, external) {
-  const session = warm && (await import('@rattlescript/core')).createVerificationSession();
+  const session = warm && (await import('@verifyscript/core')).createVerificationSession();
   const options = { numericMode: external ? 'float64' : 'safe-integer' };
   const rows = {};
   const variants = external ? { unchanged: null } : edits;

@@ -1,6 +1,6 @@
 # Library study protocol
 
-Freeze the verifier at [8693762](https://github.com/bhouston/rattlescript/commit/869376274214628d4b7f897bf6c7e9039d12df2f) before inspecting or checking the sample. No hits for these packages in existing study or test code. Use exact npm releases, with no dependency install scripts.
+Freeze the verifier at [8693762](https://github.com/bhouston/verifyscript/commit/869376274214628d4b7f897bf6c7e9039d12df2f) before inspecting or checking the sample. No hits for these packages in existing study or test code. Use exact npm releases, with no dependency install scripts.
 
 ## Fixed sample
 

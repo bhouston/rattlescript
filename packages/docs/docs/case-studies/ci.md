@@ -6,13 +6,13 @@ title: Bugs found while adding contracts to CI
 
 A compression library promised a dictionary of at most 64 bytes and returned 256. A chart could loop forever on the smallest positive JavaScript number. A router registered a route that the application had excluded.
 
-The nine cases below came from projects where adding contracts led us to a bug. We selected them for that reason, so the study cannot estimate how often verification finds bugs. The work included reading the callers, trying boundary values and running tests. Each example separates the part that RattleScript verifies from the behavior checked by a regression test.
+The nine cases below came from projects where adding contracts led us to a bug. We selected them for that reason, so the study cannot estimate how often verification finds bugs. The work included reading the callers, trying boundary values and running tests. Each example separates the part that VerifyScript verifies from the behavior checked by a regression test.
 
 ## How they were integrated
 
 We added JSDoc contracts to production functions and a `pnpm verify` command to each repository. A GitHub Action runs the check on pull requests. The default branch also publishes a verified coverage badge.
 
-RattleScript verifies **98 of 1,067 functions** across eleven projects. The counts include the [study contracts](#contracts-for-the-study) applied locally to HDRify, zstdify and ies-tools. The last two projects serve as controls where we found no runtime bug.
+VerifyScript verifies **98 of 1,067 functions** across eleven projects. The counts include the [study contracts](#contracts-for-the-study) applied locally to HDRify, zstdify and ies-tools. The last two projects serve as controls where we found no runtime bug.
 
 | Project revision                                                                                                                | Project directory                         |                                                      Project changes |  Verified |
 | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------: | --------: |
@@ -81,7 +81,7 @@ In `packages/zstdify/src/entropy/huffman.ts`, `weightsToNumBits` produces one bi
 
 ### ies-tools annotations
 
-In `packages/core/src/charts.ts`, `wrapped` computes `((angle % 360) + 360) % 360`. For example, −90° becomes 270°. RattleScript uses the [precondition](../numbers.md#integer-division) to prove that the dividend is a safe integer at each step. The result is in range and differs from the input by a whole number of turns. This proof covers integer degrees from −720 to 720. Callers that pass fractional degrees remain unchecked.
+In `packages/core/src/charts.ts`, `wrapped` computes `((angle % 360) + 360) % 360`. For example, −90° becomes 270°. VerifyScript uses the [precondition](../numbers.md#integer-division) to prove that the dividend is a safe integer at each step. The result is in range and differs from the input by a whole number of turns. This proof covers integer degrees from −720 to 720. Callers that pass fractional degrees remain unchecked.
 
 The validator returns one of its options, the text formatter removes carriage returns and line feeds, and any nonzero spacing comes from the first two angles. The spacing check leaves open whether later angles are equally spaced.
 
@@ -103,13 +103,13 @@ The validator returns one of its options, the text formatter removes carriage re
 /** @ensures result === 0 || (angles.length >= 2 && result === angles[1] - angles[0]) */
 ```
 
-We also tried a deliberately wrong postcondition for each of the nine functions. RattleScript verified none. Eight produced counterexamples. For example, changing the lower bound on `wrapped` to `result > 0` failed at 0°. The wrong claim about `spacing` reached the solver limit. These deliberately wrong claims test the contracts. They add no bugs to the count.
+We also tried a deliberately wrong postcondition for each of the nine functions. VerifyScript verified none. Eight produced counterexamples. For example, changing the lower bound on `wrapped` to `result > 0` failed at 0°. The wrong claim about `spacing` reached the solver limit. These deliberately wrong claims test the contracts. They add no bugs to the count.
 
 ## What still stops a proof
 
 A simple getter can read a [numeric constructor parameter property](../unsupported.md#parameter-properties). In jest-gpu and vitest-gpu, the canvas passes `this` to its context during initialization. The [type check](../tsconfig.md) therefore keeps the full dependency. Asking the checker to prove `result === this.width` on `clientWidth` in either project still reports TS2717. The DOM and `@webgpu/types` disagree on whether `maxStorageBuffersInVertexStage` can be `undefined`.
 
-The zstdify little-endian readers still reach [a solver limit](https://github.com/bhouston/rattlescript/issues/1295) in the default numeric mode when checking a byte at `offset + 1` with a `number` offset.
+The zstdify little-endian readers still reach [a solver limit](https://github.com/bhouston/verifyscript/issues/1295) in the default numeric mode when checking a byte at `offset + 1` with a `number` offset.
 
 ## What the contracts prove
 
@@ -210,7 +210,7 @@ The [root command test](https://github.com/bhouston/yargs-file-commands/pull/114
 
 **Error.** A simulated backend failure in `unmap()` left the destruction count at zero. The exception skipped the next cleanup call.
 
-**Correction.** A nested `finally` destroys the buffer even if unmapping throws. The [regression test](https://github.com/bhouston/jest-gpu/pull/81/files) observes one destruction and the original exception. RattleScript verifies the row layout, usage flags and channel order. Cleanup is tested with an injected failure.
+**Correction.** A nested `finally` destroys the buffer even if unmapping throws. The [regression test](https://github.com/bhouston/jest-gpu/pull/81/files) observes one destruction and the original exception. VerifyScript verifies the row layout, usage flags and channel order. Cleanup is tested with an injected failure.
 
 ### tanstack-router-ga4
 
@@ -226,17 +226,17 @@ Each correction above links to the changed files and regression tests. To reprod
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-npx --yes --package=@rattlescript/cli rts check --project packages/hdrify --safe-integer --json
+npx --yes verifyscript check --project packages/hdrify --safe-integer --json
 ```
 
 For a successful check, the `verified` array names the verified functions. Add its length, the number of trusted functions, `unchecked` and `withoutContract` for the denominator. Missing counts are zero. The [GitHub Action](../tutorial.md#8-run-it-in-ci) reports the percentage directly.
 
-## RattleScript's own coverage check {#rattlescripts-own-coverage-check}
+## VerifyScript's own coverage check {#verifyscripts-own-coverage-check}
 
-RattleScript [verifies 33 of 1,799 declarations](inventories.md#checking-its-own-helpers) in its core and CLI packages. One [proof](https://github.com/bhouston/rattlescript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
+VerifyScript [verifies 33 of 1,799 declarations](inventories.md#checking-its-own-helpers) in its core and CLI packages. One [proof](https://github.com/bhouston/verifyscript/pull/1227/files) checks the difference between two 32-bit solver counters even when the counter wraps around. For example, advancing from 4,294,967,295 to zero costs one step.
 
 **Contract.** Moving a function between source files without changing it should leave project coverage unchanged.
 
 **Error.** With one verified function and one unverified function, moving the latter into a file of its own raised the score from 50% to 100%. Writing an unverified function as `export default () => 1` could also hide it.
 
-**Correction.** [The CLI regression tests](https://github.com/bhouston/rattlescript/pull/1200/files) require a 100% threshold to fail in both cases. An imported helper must count only once. A check with an explicit file list still measures just that selection. These tests exercise the coverage report. The self-check does not prove its own accuracy.
+**Correction.** [The CLI regression tests](https://github.com/bhouston/verifyscript/pull/1200/files) require a 100% threshold to fail in both cases. An imported helper must count only once. A check with an explicit file list still measures just that selection. These tests exercise the coverage report. The self-check does not prove its own accuracy.

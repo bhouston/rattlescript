@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-constants-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-constants-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 writeFileSync(join(root, 'package.json'), '{"type":"module"}');
 let count = 0;

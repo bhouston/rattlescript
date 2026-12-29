@@ -9,7 +9,7 @@ We added contracts, as JSDoc comments, to a [fork of the ES module build of loda
 - **Verified:** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
 - **Found:** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
-[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
+[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before VerifyScript. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
 ## How it was integrated
 
@@ -20,12 +20,12 @@ git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
 cd lodash
 git checkout f35254a68bab355bdb5817645367f9a575ee1815
 # Apply the edits below, then run
-npx -p @rattlescript/cli rts check -p rattlescript.tsconfig.json
+npx verifyscript check -p rattlescript.tsconfig.json
 ```
 
 The check ends with `107 verified, 11 trusted, 0 diagnostics`.
 
-A trusted helper is a function whose contract is assumed and not proved, because RattleScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
+A trusted helper is a function whose contract is assumed and not proved, because VerifyScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
 
 ### The contracts
 
@@ -201,7 +201,7 @@ function lastIndexOf(array, value, fromIndex) {
 **The error.**
 
 ```console
-$ rts check -p rattlescript.tsconfig.json
+$ verifyscript check -p rattlescript.tsconfig.json
 lastIndexOf.js:52:7  Precondition failed calling strictLastIndexOf
   52 |     ? strictLastIndexOf(array, value, index)
      |       ^
@@ -230,7 +230,7 @@ The bug is reported as [lodash issue 6320](https://github.com/lodash/lodash/issu
 
 We made 403 copies across a sample of 104 functions with one small change each, such as `<=` changed to `<`, and compared the verdict with running the code on edge values. **No copy that breaks its contract was verified.**
 
-| Copies | RattleScript | Running the code                                                                           |
+| Copies | VerifyScript | Running the code                                                                           |
 | -----: | ------------ | ------------------------------------------------------------------------------------------ |
 |    290 | Rejected     | Breaks the contract                                                                        |
 |      2 | No answer    | Breaks the contract                                                                        |
@@ -238,7 +238,7 @@ We made 403 copies across a sample of 104 functions with one small change each, 
 |     61 | Verified     | No violation. The contract allows the change, or the inputs that it covers never reach it. |
 |     49 | Rejected     | No violation on the values tried                                                           |
 
-This is evidence for these functions, not a proof that RattleScript is sound. The 61 verified copies also show where a contract is weak: a changed `isFunction` that is wrong for functions still satisfies it.
+This is evidence for these functions, not a proof that VerifyScript is sound. The 61 verified copies also show where a contract is weak: a changed `isFunction` that is wrong for functions still satisfies it.
 
 ## Limits of this study
 

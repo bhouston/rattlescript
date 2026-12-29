@@ -1,6 +1,6 @@
 # Objects in the intermediate representation
 
-This is the design for [#422](https://github.com/bhouston/rattlescript/issues/422), which every method uses. The choices are listed [at the end](#decisions).
+This is the design for [#422](https://github.com/bhouston/verifyscript/issues/422), which every method uses. The choices are listed [at the end](#decisions).
 
 **In short:** lower methods from the syntax tree to an IR with object references, field reads and field writes. Let `Execution` in the engine keep one map per field name, as it already keeps locals, and give each entry value a scalar symbol. Do not use SMT arrays for fields.
 
@@ -51,7 +51,7 @@ A method is an `Fn` whose first parameter is `this`. A call of a method is an or
 
 **Fields.** The state has one map per field name, from object to value. A field name has one sort and one declared type in the whole method, whichever class it belongs to. Two references of different declared classes can therefore alias, which allows for subclasses and duck typing and can only make a proof harder.
 
-**Reads.** `x.f` reads the current map of `f` at the object `x`. Reading `x.f.g` reads the map of `g` at the object that `x.f` holds now. If `x.f` and `a` are the same object, then `x.f.g` and `a.g` are the same value. This is what [#410](https://github.com/bhouston/rattlescript/issues/410) needs, and it holds without comparing paths.
+**Reads.** `x.f` reads the current map of `f` at the object `x`. Reading `x.f.g` reads the map of `g` at the object that `x.f` holds now. If `x.f` and `a` are the same object, then `x.f.g` and `a.g` are the same value. This is what [#410](https://github.com/bhouston/verifyscript/issues/410) needs, and it holds without comparing paths.
 
 **Writes.** `x.f = v` makes a new map that answers `v` for `x` and asks the previous map for any other object. JavaScript evaluates the object before the value, and so does the lowering. If the value contains a call, the write applies to the state after the call. A write to a refined type such as `uint8` first asserts its domain.
 
@@ -89,7 +89,7 @@ Such an object differs from every other one only while the tag holds. `scratch.t
 
 Methods and functions share `lowerBody` in `frontend.ts`, with the `lower-*` modules it calls. [method-lowering.ts](../../packages/core/src/method-lowering.ts) describes the method to it, with `this` as the first parameter, and gives it an `ObjectForms`: the lowering of `this`, `null`, fields, array elements, assignments to them, references and method calls. `lowerBody` tries these forms first. Everything else, such as arithmetic, locals, `Math` and strings, is lowered as in a function.
 
-`lowerBody` needs symbols, for example to tell a local from a global. [method-source.ts](../../packages/core/src/method-source.ts) makes a program for one file. Its text is the original with each contract inserted into the body of its method as calls, as `jsdoc.ts` does for functions, and a position map leads back to the original. Imports other than `@rattlescript/core` do not resolve, and type errors are not reported. So no rule relies on a type:
+`lowerBody` needs symbols, for example to tell a local from a global. [method-source.ts](../../packages/core/src/method-source.ts) makes a program for one file. Its text is the original with each contract inserted into the body of its method as calls, as `jsdoc.ts` does for functions, and a position map leads back to the original. Imports other than `@verifyscript/core` do not resolve, and type errors are not reported. So no rule relies on a type:
 
 - The sorts of fields, parameters and results come from their annotations, and a type of the checker that is `any` has no sort.
 - A class, a field or a call target comes only from `Methods`. A name that is not a known class is not the type of an object, because it could stand for a number.
@@ -205,7 +205,7 @@ The tests compare 40 random programs with execution on every heap of four object
 
 The unit is Z3's resource count, which does not depend on the load of the machine unless a query times out. Each method has its own process and only its own contract. The Three.js files are those of the submodule.
 
-The verifier has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/rattlescript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir).
+The verifier has only the scalar encoding. The code for all the encodings, and the scripts that produced these numbers, are in commit [3c711fc](https://github.com/bhouston/verifyscript/tree/3c711fc26bd3f8090b4392f5bd73f081dcecf9c8/studies/object-ir).
 
 - **Rewriter** prints the method as a plain function: scalars with one Boolean per pair of objects.
 - **Scalars** gives each entry value a symbol. If two objects are equal, their values are equal. The engine resolves reads over writes.

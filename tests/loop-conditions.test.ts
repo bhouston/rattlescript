@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // A condition runs once before each pass and once more at the end. Each evaluation of a call in it is a new one.
-const dir = mkdtempSync(join(tmpdir(), 'rattle-loop-conditions-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-loop-conditions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, ext = 'ts') {

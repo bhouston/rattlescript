@@ -353,7 +353,7 @@ export function misplaced(
         if (part === place || ofLibrary(place)) return [];
         // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
         const [made, as] = [madeBy(part), madeBy(place)];
-        // RattleScript checks no class of a package.
+        // VerifyScript checks no class of a package.
         const classes = classesOf(made && as ? as : place, checker).filter((c) => !c.getSourceFile().isDeclarationFile);
         const value = made && as ? made : part;
         const wrong = classes.length && !classes.some((c) => isInstance(value, c, checker));

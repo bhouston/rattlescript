@@ -1,6 +1,6 @@
 # Numeric modes
 
-In JavaScript, `x + 1 > x` is not always true. Save this as `next.js` and run `rts check next.js`. The check fails.
+In JavaScript, `x + 1 > x` is not always true. Save this as `next.js` and run `verifyscript check next.js`. The check fails.
 
 ```js
 /**
@@ -39,7 +39,7 @@ A plain `number` can also be a fraction, NaN or an infinity, and the checker con
 In TypeScript, import the types. They are only names for `number`, so TypeScript itself treats them alike:
 
 ```ts
-import type { uint8 } from '@rattlescript/core';
+import type { uint8 } from '@verifyscript/core';
 
 export function average(a: uint8, b: uint8): uint8 {
   return Math.floor((a + b) / 2);
@@ -90,7 +90,7 @@ pick.ts:6:13  Conversion to int requires a safe integer
 
 If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
 
-To find the numbers that have no numeric type yet, run `rts check --warn-number-types`:
+To find the numbers that have no numeric type yet, run `verifyscript check --warn-number-types`:
 
 ```text
 pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
@@ -100,7 +100,7 @@ pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, fl
 Look at what the number stands for, and take its type from the table above. A count is whole and never negative, so `count: number` becomes:
 
 ```ts
-import type { int, NonNegativeInteger } from '@rattlescript/core';
+import type { int, NonNegativeInteger } from '@verifyscript/core';
 
 /** @ensures result >= 0 */
 export function pages(count: NonNegativeInteger): int {
@@ -130,9 +130,9 @@ export function sample(values: readonly float64[], index: int, gain: float32): f
 }
 ```
 
-Save it as `samples.rts` and run `rts build samples.rts`. The [full example](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
+Save it as `samples.rts` and run `verifyscript build samples.rts`. The [full example](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.rts) sums binary64 values using an integer loop counter and termination measure.
 
-| Declaration | What RattleScript checks                                                                                                            |
+| Declaration | What VerifyScript checks                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `int`       | A JavaScript safe integer, including either sign of zero. Integer addition, subtraction and multiplication must each stay in range. |
 | `float64`   | A JavaScript number with IEEE 754 binary64 rounding and special values.                                                             |
@@ -162,11 +162,11 @@ The rounded binary64 quotient always equals the rounded real quotient here. An i
 For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other. The divisor must be the literal `1` or a constant equal to it.
 For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer. It then uses integer remainder, preserving negative zero. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
 
-[Normalizing an angle](https://github.com/bhouston/rattlescript/blob/main/examples/normalize-angle.ts) shows how to keep a parameter typed as `number`. With `Number.isSafeInteger(angle)` and bounds of −360 through 360, the checker proves that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. A positive safe integer literal divisor works here because the checker proves each dividend is a safe integer, including sums and differences. The bounds keep `angle - result` safe in the contract. Fractional angles are outside that proof.
+[Normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts) shows how to keep a parameter typed as `number`. With `Number.isSafeInteger(angle)` and bounds of −360 through 360, the checker proves that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. A positive safe integer literal divisor works here because the checker proves each dividend is a safe integer, including sums and differences. The bounds keep `angle - result` safe in the contract. Fractional angles are outside that proof.
 
 Multiplying or dividing by a positive power-of-two literal is exact unless it overflows or underflows. A safe integer scaled by at most 2⁶⁴ either way does neither, so the checker tracks `a / 2` exactly and proves `a / 2 * 2 === a` for an `int` without floating-point reasoning. For a binary64 `a` the claim fails: halving a value below 2⁻¹⁰²¹ can round. Multiplying or dividing a `float32` or integer value by `1` returns it unchanged, and `Math.fround` returns a `float32` value unchanged.
 
-The repository has a [binary search](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) you can download and check with `rts check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
+The repository has a [binary search](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) you can download and check with `verifyscript check search.js`. It uses `Math.floor((lo + hi) / 2)` over `readonly number[]`, with `@numeric int` making plain numbers safe integers. The midpoint `(lo + hi) >>> 1` fails without `@requires values.length < 2147483648`, since the sum can exceed 32 bits.
 
 ### 32-bit operators
 
@@ -214,9 +214,9 @@ export function high(address) {
 
 The count of a shift must be a literal or a module constant from `0n` to `1024n`. `>>>` throws a `TypeError` for a `bigint` and is rejected. `<<=` and `>>=` follow the same rules.
 
-JavaScript rounds `Number(x)` for a large `x`, and RattleScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call. For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`. Proofs are fastest for an `int` and after `Number.isSafeInteger(x)`. Those that need the size of a larger number can reach the solver limit.
+JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call. For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`. Proofs are fastest for an `int` and after `Number.isSafeInteger(x)`. Those that need the size of a larger number can reach the solver limit.
 
-`Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`. `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`. `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
+`Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`. `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`. `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
 
 ### Select a default for each function
 
@@ -224,11 +224,11 @@ Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @num
 
 The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer. Where arithmetic on such a local can leave the safe range, the checker treats it as a `float64` as well, unless the code needs an integer or you pass `--require-certificates`. Where `number` means an integer, as with `@numeric int`, it reports the arithmetic instead. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
 
-Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. Ordinary modules use mixed checking by default.
+Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@verifyscript/core'`. Ordinary modules use mixed checking by default.
 
 ## Numeric types in JavaScript
 
-Use the short names directly in JSDoc. Save this as `sample.js` and run `rts check sample.js`.
+Use the short names directly in JSDoc. Save this as `sample.js` and run `verifyscript check sample.js`.
 
 ```js
 /**
@@ -248,7 +248,7 @@ export function sample(values, index, gain) {
 
 The index type supplies the lower bound. The explicit precondition supplies the upper bound. If you remove `Math.fround` from the return statement, the product may fall between two binary32 values.
 
-In addition to `int`, `float32` and `float64`, the verifier recognizes these narrower domains in JSDoc and as type imports from `@rattlescript/core` in TypeScript.
+In addition to `int`, `float32` and `float64`, the verifier recognizes these narrower domains in JSDoc and as type imports from `@verifyscript/core` in TypeScript.
 
 | Type                 | Allowed values                                    |
 | -------------------- | ------------------------------------------------- |
@@ -287,7 +287,7 @@ class Palette {
 
 Changing the assignment to `this.red = value + 1` fails the field check at `value = 255`, even if you also change the postcondition to expect the increment. Simple read-only methods can take readonly arrays. Fixed buffer checks require known safe values for integer offsets. Specialized checks reject annotations they cannot enforce. Strided Float64Array stores accept `NonNegativeInteger` indices with the existing layout requirements.
 
-To enable the short names in TypeScript-aware editors, add `"@rattlescript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, preserving any other entries. Alternatively use qualified types such as `@param {import('@rattlescript/core').uint8} value`. Editors see aliases of `number`. Run RattleScript to check the ranges. Avoid declaring competing typedefs with these names.
+To enable the short names in TypeScript-aware editors, add `"@verifyscript/core/jsdoc"` to `compilerOptions.types` in your JavaScript project, preserving any other entries. Alternatively use qualified types such as `@param {import('@verifyscript/core').uint8} value`. Editors see aliases of `number`. Run VerifyScript to check the ranges. Avoid declaring competing typedefs with these names.
 
 ## Check floating-point code
 
@@ -307,7 +307,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 
 Fractions round as they do at runtime. Adding `0.1` and `0.2` produces `0.30000000000000004`, so a postcondition `result === 0.3` on that sum fails.
 
-Save the next example as `clamp-unit.rts` and run `rts check clamp-unit.rts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
+Save the next example as `clamp-unit.rts` and run `verifyscript check clamp-unit.rts`. It permits infinities and excludes NaN. It requires the implementation to return a finite number in the unit interval.
 
 ```text
 // Accept infinities, exclude NaN, and guarantee a finite normalized result.
@@ -321,11 +321,11 @@ export function clampUnit(x: number): number
 }
 ```
 
-In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/rattlescript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
+In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFinite(result)` when the output must be finite. Use `Object.is` to distinguish `-0` from `+0` or to compare NaNs. See [reciprocal.js](https://github.com/bhouston/verifyscript/blob/main/examples/float64/reciprocal.js) for JSDoc examples.
 
 - Supported scalar operations include `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`. The ES pack is always loaded. The model assumes correctly rounded IEEE 754 square root. Executable `Math.sqrt(x)` requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
 - The global `isNaN(x)` and `isFinite(x)` are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
-- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. RattleScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
+- Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. VerifyScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints. For example, `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`. Later arithmetic with constants and rounding by `Math.floor`, `Math.ceil`, `Math.trunc` or `Math.round` keep the bounds.
 - `Math.floor(t * n)` with `0 <= t && t < 1` and a safe integer `n >= 1` is a whole number from 0 to `n - 1`. So `xs[Math.floor(Math.random() * xs.length)]` is in bounds if `xs` is not empty.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-boundaries-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-boundaries-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let index = 0;
 /** The first problem, or what verifies. */

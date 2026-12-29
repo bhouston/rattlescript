@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
-import { suggestAnnotations, suggestContracts } from '@rattlescript/core';
+import { suggestAnnotations, suggestContracts } from '@verifyscript/core';
 import { codeFrame, model, projectOf, sourceOptions, verificationOptions } from '../cli-shared.js';
 
 const at = (d: { file: string; line: number; column: number }) =>

@@ -5,12 +5,12 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
 // find, includes, indexOf, slice and spread on readonly arrays.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-array-methods-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-methods-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(body: string, options?: Options) {
   const file = join(dir, `input${++id}.${options?.isolated ? 'js' : 'ts'}`);
-  const imports = "import { assert, type float32, type int } from '@rattlescript/core';\n";
+  const imports = "import { assert, type float32, type int } from '@verifyscript/core';\n";
   writeFileSync(file, (options?.isolated ? '' : imports) + body);
   const { verified, diagnostics } = await verify([file], options);
   return { verified, messages: diagnostics.map((d) => d.message) };

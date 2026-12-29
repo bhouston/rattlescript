@@ -1,6 +1,6 @@
 # Platform contracts
 
-A contract pack gives RattleScript a small, trusted model of an external API.
+A contract pack gives VerifyScript a small, trusted model of an external API.
 The `es` pack is always loaded. As in TypeScript, `lib` selects `dom` and
 `types` selects `node`. The verifier assumes the ranges and
 read behavior you declare. It cannot check that the host honors them.
@@ -10,15 +10,15 @@ library declares the same field, your code keeps that type. The pack only says
 what a checked function can rely on. Code that assigns `element.textContent` has
 no type error, but a checked function cannot contain such an assignment.
 
-Install the CLI with `npm install -g @rattlescript/cli`. The `node` pack also needs
+Install the CLI with `npm install -g verifyscript`. The `node` pack also needs
 `npm install --save-dev @types/node` in your project.
 
 ```sh
-rts check --lib es2022,dom --types node webgpu.rts buffer.rts
+verifyscript check --lib es2022,dom --types node webgpu.rts buffer.rts
 ```
 
 ```ts
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 
 const report = await verify(['buffer.rts'], { compilerOptions: { types: ['node'] } });
 ```
@@ -69,7 +69,7 @@ Other supported fields include the following.
 Use the same `dom` pack for both APIs.
 
 ```sh
-rts check --lib es2022,dom draw.rts webgpu.rts
+verifyscript check --lib es2022,dom draw.rts webgpu.rts
 ```
 
 [WebGL](https://registry.khronos.org/webgl/specs/latest/1.0/) and
@@ -101,7 +101,7 @@ message locations), the caller must supply values within JavaScript's safe
 integer range. Only use fields exposed by the target browser.
 
 [The drawing example](../../../examples/platform/draw.rts) sets a viewport and
-draws one triangle. RattleScript checks signed 32-bit coordinates and nonnegative
+draws one triangle. VerifyScript checks signed 32-bit coordinates and nonnegative
 signed 32-bit sizes for `viewport` and `scissor`. For `drawArrays`, it checks
 the seven primitive modes and nonnegative signed 32-bit values for `first` and
 `count`. `GPUComputePassEncoder.dispatchWorkgroups(x, y, z)` takes one to
@@ -137,13 +137,13 @@ all bytes fit and bounds the result by the selected width. Only the fixed-width
 readers above model the exact value from the underlying bytes.
 
 As a [Uint8Array subclass](https://nodejs.org/api/buffer.html#buffer),
-a Buffer also supports indexed reads with values from 0 to 255. RattleScript
+a Buffer also supports indexed reads with values from 0 to 255. VerifyScript
 requires `0 <= index && index < length` before each read.
 [The PCM audio example](../../../examples/platform/audio.rts) combines two
 indexed bytes with a signed high byte to decode a 24-bit sample.
 
 [The buffer example](../../../examples/platform/buffer.rts) combines two reads
-into a 24-bit value. RattleScript checks both offsets and the result range.
+into a 24-bit value. VerifyScript checks both offsets and the result range.
 The final postcondition gives the exact value in terms of three indexed bytes.
 Swapping LE and BE breaks the proof. Reads on the same receiver share stable bytes.
 
@@ -177,7 +177,7 @@ interface Sensor {
 ### Specify allowed method arguments
 
 Add a method to an ambient interface in a pack. Each `@requires` is an
-obligation for the caller. After proving those obligations, RattleScript can
+obligation for the caller. After proving those obligations, VerifyScript can
 use each `@ensures` as a trusted fact about the return value.
 
 ```ts
@@ -211,7 +211,7 @@ The verifier reports a counterexample when it finds one.
 - Use named numeric, `boolean`, `string` or `bigint` parameters. A numeric parameter type is a caller obligation. An optional parameter, as in `end?: uint32`, is `undefined` when the caller omits it. Compare it with `undefined` before a clause uses it, as in `@requires end === undefined || end > 0`. A caller cannot pass `undefined` itself. A result type is a trusted guarantee. Instance methods with explicit numeric types such as `setStencilReference(reference: uint32): void` can omit additional clauses. Otherwise put at least one clause on the method, one expression per JSDoc line. Overloads are unsupported.
 - Refer to parameters by name, fields as `this.field`, and the return value as
   `result` in postconditions. Clauses cannot read a field that can be null. Scalar literals, arithmetic, comparisons, boolean
-  operators and conditional expressions follow RattleScript's usual rules.
+  operators and conditional expressions follow VerifyScript's usual rules.
   A string has `.length` and can be compared with a string literal.
   Calls and indexing inside these clauses are unsupported.
 - Call methods directly in executable code. Each call gets a fresh result.

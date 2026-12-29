@@ -6,7 +6,7 @@ import { verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
 // False contracts that once verified, found by the second review before launch.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-false-proofs-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-false-proofs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 function check(code: string, isolated: boolean, extension = '.js') {
@@ -275,7 +275,7 @@ export class C extends B {
 });
 
 test('the default of a method in TypeScript', async () => {
-  const source = `import { type uint8 } from '@rattlescript/core';
+  const source = `import { type uint8 } from '@verifyscript/core';
 export class C {
   /** <<|||@requires a < 255
    *  >>@requires b > a

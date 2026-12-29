@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { verify, verifyBounds, type Binary64Domain } from '@rattlescript/core';
+import { verify, verifyBounds, type Binary64Domain } from '@verifyscript/core';
 
 const load = (name: string) => import(pathToFileURL('submodules/three.js/src/math/' + name + '.js').href);
 const { Vector3 } = await load('Vector3');
@@ -53,7 +53,7 @@ cases.push(
   { expression: 'x*x + y*y + z*z', domains: { x: [1, 2], y: [2, 3], z: 0 }, min: 0, max: 16 },
 );
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bounds-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-bounds-'));
 try {
   const file = join(dir, 'comparison.js');
   const code = cases

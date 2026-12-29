@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
 // One rejected function or method does not stop the others of the file, but it stops whatever runs it.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-rejected-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-rejected-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, options: Options = { isolated: true }) {

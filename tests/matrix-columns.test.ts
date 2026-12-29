@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-matrix-columns-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-matrix-columns-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 

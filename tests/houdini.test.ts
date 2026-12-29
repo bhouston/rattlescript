@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-houdini-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-houdini-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(body: string) {
   const file = join(dir, 'case' + ++id + '.ts');
-  writeFileSync(file, "import { requires, ensures, forall, exists, type int } from '@rattlescript/core';\n" + body);
+  writeFileSync(file, "import { requires, ensures, forall, exists, type int } from '@verifyscript/core';\n" + body);
   return file;
 }
 

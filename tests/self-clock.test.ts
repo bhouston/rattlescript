@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 import { queryDuration, sampleClock, supportDeadline } from '../packages/core/src/verified-clock.js';
 
 test('the real Node clock satisfies the sample contract and keeps its receiver', () => {

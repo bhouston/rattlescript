@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const check = checker('rattlescript-array-reads-');
+const check = checker('verifyscript-array-reads-');
 const modes: Options[] = [{}, { isolated: true }];
 
 const reads = `
@@ -111,7 +111,7 @@ export function both(xs: number[]): number { return size(xs, ["a"]); }`,
     'ts',
   );
   expect(typed.verified).toEqual(['size']);
-  const dir = mkdtempSync(join(tmpdir(), 'rattlescript-array-reads-native-'));
+  const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-reads-native-'));
   try {
     const file = join(dir, 'size.rts');
     writeFileSync(file, 'export function size(xs: number[]): int ensures result === xs.length; { return xs.length; }');

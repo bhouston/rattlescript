@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-await-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-await-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -171,7 +171,7 @@ export async function g(): Promise<bigint> { return await f(1n); }`;
 
 test('the numeric type of a promise in the type of a constant is checked', async () => {
   const f = (fn: string) =>
-    `import type { uint8 } from '@rattlescript/core';\nexport const f: (x: number) => Promise<uint8> = ${fn};`;
+    `import type { uint8 } from '@verifyscript/core';\nexport const f: (x: number) => Promise<uint8> = ${fn};`;
   expect(await check(f('async (x) => 255'))).toMatchObject({ verified: ['f'], messages: [] });
   expect((await check(f('async (x) => 256'))).messages).toEqual(['Return type invariant failed: uint8']);
   expect((await check(f('async (x: number): Promise<number> => 256'))).messages).toEqual([
@@ -872,19 +872,19 @@ export async function f(o: P): Promise<boolean> { const a = o.x; const b = await
 test.each([
   [
     'an int field after an await',
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
      /** @ensures result */ (o: { n: int }): Promise<boolean> { await null; return Number.isInteger(o.n); }`,
     'o.n has the type int, but TypeScript does not stop other code from storing another value there while the function waits. Read it into a constant before the first await',
   ],
   [
     'a uint8 array after an await',
-    `import type { uint8 } from '@rattlescript/core';
+    `import type { uint8 } from '@verifyscript/core';
      /** @ensures result */ (xs: readonly uint8[]): Promise<boolean> { await null; return xs.length === 0 || xs[0]! <= 255; }`,
     'xs has the type uint8[], but TypeScript does not stop',
   ],
   [
     'an int field in a loop that waits',
-    `import type { int } from '@rattlescript/core';
+    `import type { int } from '@verifyscript/core';
      /** @ensures result */ (o: { n: int }): Promise<boolean> { for (let i = 0; i < 2; i++) { const n = o.n; await null; } return true; }`,
     'o.n has the type int',
   ],
@@ -1183,7 +1183,7 @@ export async function fib(n: bigint): Promise<bigint> {
 });
 
 test('the values of Promise.all can get a wider type', async () => {
-  const text = `import type { int } from '@rattlescript/core';
+  const text = `import type { int } from '@verifyscript/core';
 /** @ensures result === x */
 export async function same(x: int): Promise<int> { return x; }
 /** @ensures result.length === old(xs.length) */
@@ -1559,7 +1559,7 @@ export async function f(xs: readonly bigint[]): Promise<bigint[]> { return await
 });
 
 test('an async arrow function can have rest parameters and a default that reads an earlier parameter', async () => {
-  const source = (wrong: boolean) => `import type { uint8 } from '@rattlescript/core';
+  const source = (wrong: boolean) => `import type { uint8 } from '@verifyscript/core';
 /** @requires a < 255
  * @ensures result === a + b */
 export const add = async (a: uint8, b: uint8 = a + 1): Promise<number> => { await null; return a + b; };

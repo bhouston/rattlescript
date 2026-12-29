@@ -732,7 +732,7 @@ test('a parameter can be an array of numbers', async () => {
 
 const span = (body: string, { params = '', contract = '@ensures true', result = 'void', invariants = '' } = {}) => {
   const names = [...params.matchAll(/\} (\w+)/g)].map((match) => match[1]).join(', ');
-  return `import { invariant } from '@rattlescript/core';
+  return `import { invariant } from '@verifyscript/core';
 /** @invariant this.x >= 0 */
 class Leaf {
   constructor() {
@@ -1148,7 +1148,7 @@ describe('string fields', () => {
 });
 
 describe('constants of modules', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'rattlescript-lowering-'));
+  const folder = mkdtempSync(join(tmpdir(), 'verifyscript-lowering-'));
   afterAll(() => rmSync(folder, { force: true, recursive: true }));
   const library = join(folder, 'library.js');
   writeFileSync(library, "export const K = 2, D = Math.PI / 180, N = 0 * (0 - 1), S = 's';\nexport let M = 3;");
@@ -1192,7 +1192,7 @@ let changing = 5;
 });
 
 describe('two modules that name the classes of each other', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'rattlescript-modules-'));
+  const folder = mkdtempSync(join(tmpdir(), 'verifyscript-modules-'));
   afterAll(() => rmSync(folder, { force: true, recursive: true }));
   writeFileSync(
     join(folder, 'Ball.js'),
@@ -1878,7 +1878,7 @@ describe('a new object', () => {
     members = cell,
     tags = '',
     rest = '',
-  ) => `import { invariant } from '@rattlescript/core';
+  ) => `import { invariant } from '@verifyscript/core';
 ${rest}
 class Point {
   /**
@@ -2194,7 +2194,7 @@ class Model {
 });
 
 describe('a private object of the module', () => {
-  const source = (contract: string, body: string, rest = '') => `import { invariant } from '@rattlescript/core';
+  const source = (contract: string, body: string, rest = '') => `import { invariant } from '@verifyscript/core';
 class Point {
   constructor(x = 0, y = 0) {
     this.x = x;
@@ -3012,7 +3012,7 @@ const counter = (
   contract: string,
   body: string,
   members = '',
-) => `import { decreases, invariant } from '@rattlescript/core';
+) => `import { decreases, invariant } from '@verifyscript/core';
 class Counter {
   constructor() {
     /** @type {int} */

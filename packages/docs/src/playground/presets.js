@@ -44,7 +44,7 @@ export function progress(x: number): number {
     name: 'Integer overflow (counterexample)',
     language: 'ts',
     expect: { message: 'Unsafe integer arithmetic', counterexample: { count: '9007199254740991' } },
-    source: `import { type int, ensures, requires } from '@rattlescript/core';
+    source: `import { type int, ensures, requires } from '@verifyscript/core';
 
 export function increment(count: int): int {
   // Try: requires(count >= 0 && count < Number.MAX_SAFE_INTEGER);
@@ -72,7 +72,7 @@ export function abs(x: bigint): bigint
     name: 'Binary search (verified)',
     language: 'js',
     expect: { verified: ['lowerBound'] },
-    source: `import { decreases, forall, invariant } from '@rattlescript/core';
+    source: `import { decreases, forall, invariant } from '@verifyscript/core';
 
 /**
  * Return the first index whose value is at least \`target\`, or the length

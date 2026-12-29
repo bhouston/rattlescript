@@ -4,28 +4,28 @@ title: 'Three.js: 885 of 3,909 declarations'
 
 # Three.js: 885 of 3,909 declarations
 
-We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with RattleScript.
+We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with VerifyScript.
 
 - **Verified:** 885 of 3,909 eligible declarations (22.6%), among them 377 of the 541 functions and methods in `src/math` (69.7%).
 - **Found:** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-We call these findings because the Three.js maintainers may consider a separate target a reasonable requirement. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) includes programs to reproduce the contract failures.
+We call these findings because the Three.js maintainers may consider a separate target a reasonable requirement. The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) includes programs to reproduce the contract failures.
 
 We also reproduced [six shared-input cases](#shared-inputs-to-try-in-node) and [a rounding error](#why-the-upper-bound-matters) by running unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1).
 
 ## How it was integrated
 
-The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the RattleScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
+The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the VerifyScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
 
 - **Contracts.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
-- **The check.** `rts check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
+- **The check.** `verifyscript check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
 Of the 885, 411 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted. Read the figures with these limits in mind:
 
-- **The contracts were written for this project, not inferred by RattleScript.** Upstream Three.js has none of them.
+- **The contracts were written for this project, not inferred by VerifyScript.** Upstream Three.js has none of them.
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
 - **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
@@ -57,7 +57,7 @@ console.log(b.at(0.5, b.start).x); // 4
  */
 ```
 
-In words: the answer is computed from the line as it was when the method was called. Nothing in the contract mentions sharing. RattleScript considers whether any of the objects might be the same one.
+In words: the answer is computed from the line as it was when the method was called. Nothing in the contract mentions sharing. VerifyScript considers whether any of the objects might be the same one.
 
 **The error.** This is the upstream body of `at`, and the `Line3.at` part of the output when it is checked under that contract. The long source line is cut.
 
@@ -66,7 +66,7 @@ return this.delta(target).multiplyScalar(t).add(this.start);
 ```
 
 ```console
-$ pnpm rts check --isolated --float64 build/three/math/Line3.js
+$ pnpm verifyscript check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:160:14  Postcondition failed
   160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
       | 	            ^
@@ -112,7 +112,7 @@ this.end.copy(end);
 ```
 
 ```console
-$ pnpm rts check --isolated --float64 build/three/math/Line3.js
+$ pnpm verifyscript check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:55:14  Postcondition failed
   55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
      | 	            ^
@@ -156,10 +156,10 @@ console.log(m.elements[0], m.determinant()); // undefined NaN
  */
 ```
 
-**The error.** RattleScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
+**The error.** VerifyScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
 
 ```console
-$ pnpm rts check --isolated --float64 build/three/math/Matrix3.js
+$ pnpm verifyscript check --isolated --float64 build/three/math/Matrix3.js
 build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
   114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
       | 		          ^
@@ -174,7 +174,7 @@ Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are
 
 ## Study annotations for four files
 
-The total uses the [full check](https://github.com/bhouston/rattlescript/actions/runs/52397269451) for every file except the four below. For those files we count only the results with these JSDoc edits. Each file is checked in isolation.
+The total uses the [full check](https://github.com/bhouston/verifyscript/actions/runs/52397269451) for every file except the four below. For those files we count only the results with these JSDoc edits. Each file is checked in isolation.
 
 To reproduce the check, copy `submodules/three.js/src` to `build/three`. Make these edits in the copy.
 
@@ -198,7 +198,7 @@ function euclideanModulo(n, m) {
 ```
 
 ```sh
-pnpm rts check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
+pnpm verifyscript check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
   build/three/nodes/core/Node.js build/three/renderers/common/nodes/NodeManager.js
 ```
 
@@ -206,7 +206,7 @@ The four files give `27 verified, 0 diagnostics`. JavaScript gives a negative re
 
 ### Why the upper bound matters
 
-With `m` at most 2⁵², the sum in the middle is at most 2⁵³ − 1, the largest safe integer. Change the precondition to just `@requires m > 0` and RattleScript reports `Unsafe integer arithmetic` for `n = 1` and `m = 9007199254740991`. The sum is still exactly representable for that input. Increasing `n` by one shows the first lost unit.
+With `m` at most 2⁵², the sum in the middle is at most 2⁵³ − 1, the largest safe integer. Change the precondition to just `@requires m > 0` and VerifyScript reports `Unsafe integer arithmetic` for `n = 1` and `m = 9007199254740991`. The sum is still exactly representable for that input. Increasing `n` by one shows the first lost unit.
 
 ```js
 import { MathUtils } from './src/Three.Core.js';
@@ -263,11 +263,11 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [b17c999](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72).
 
-- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
+- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
-Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks the fixes in the full report.
+Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/verifyscript/issues/871) tracks the fixes in the full report.
 
 ## What was not proved
 
@@ -275,17 +275,17 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 
-To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
+To try shared objects at runtime on your own code, `verifyscript explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
 ## Run it yourself
 
-From a [RattleScript checkout](https://github.com/bhouston/rattlescript/tree/main):
+From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
 
 ```sh
 git submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
 pnpm build
-pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
+pnpm verifyscript check --isolated --float64 submodules/three.js/src/math/Line3.js
 ```
 
 It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.

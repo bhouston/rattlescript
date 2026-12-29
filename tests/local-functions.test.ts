@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { createVerificationSession, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-local-functions-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-local-functions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, ext = 'ts', isolated = false) {
@@ -197,7 +197,7 @@ const cases: Case[] = [
     'result === (n > 3n ? 3n : n)',
     'result === n',
     [5n],
-    "import { invariant, decreases } from '@rattlescript/core';",
+    "import { invariant, decreases } from '@verifyscript/core';",
   ],
   [
     'a let that changes between two calls of a function with statements',
@@ -459,7 +459,7 @@ const cases: Case[] = [
     'result >= 0n',
     'result === 0n',
     [[1n]],
-    "import { invariant } from '@rattlescript/core';",
+    "import { invariant } from '@verifyscript/core';",
   ],
   [
     'a checked function as an argument',
@@ -617,7 +617,7 @@ const cases: Case[] = [
 ];
 
 const program = ([, f, , , , prelude = '']: Case, ensures: string) =>
-  `import { forall } from '@rattlescript/core';\n${prelude}\n/** ${f.startsWith('f(g') ? '@pure g\n * ' : ''}@ensures ${ensures} */\nexport function ${f}\n`;
+  `import { forall } from '@verifyscript/core';\n${prelude}\n/** ${f.startsWith('f(g') ? '@pure g\n * ' : ''}@ensures ${ensures} */\nexport function ${f}\n`;
 
 /** Whether a guarantee holds for the result that Node gives. */
 function holds(c: Case, ensures: string): boolean {
@@ -714,7 +714,7 @@ test('the arguments of a function with statements run in the order of the source
 });
 
 test('a numeric type on a parameter or the result of a function with statements is proved at each call', async () => {
-  const source = (g: string, call: string) => `import type { int } from '@rattlescript/core';
+  const source = (g: string, call: string) => `import type { int } from '@verifyscript/core';
     /** @ensures true */
     export function f(x: number): number {
       const g = ${g};
@@ -789,7 +789,7 @@ test('a function with statements has no contract of its own', async () => {
     }`);
   expect(contract.verified).toEqual([]);
   expect(contract.messages).toContain('@requires has no meaning inside a function body');
-  const marker = await check(`import { requires } from '@rattlescript/core';
+  const marker = await check(`import { requires } from '@verifyscript/core';
     /** @ensures result === x */
     export function f(x: bigint): bigint {
       function g(k: bigint): bigint { requires(k > 0n); const t = k; return t; }
@@ -805,7 +805,7 @@ const stubs = `function assert(c: boolean) { if (!c) throw new Error('false'); }
 const invariant = assert;
 function decreases(m: bigint) {}
 `;
-const marks = "import { assert, decreases, invariant } from '@rattlescript/core';\n";
+const marks = "import { assert, decreases, invariant } from '@verifyscript/core';\n";
 const head = `/** @requires 0n <= n && n <= 10n
  * @ensures result >= 0n */
 export function f(n: bigint): bigint {`;
@@ -1422,7 +1422,7 @@ test.each([
     lost,
   ],
 ])('rejects %s', async (_, body, message) => {
-  const source = `import { assert } from '@rattlescript/core';
+  const source = `import { assert } from '@verifyscript/core';
     ${apply}
     declare const mystery: (n: bigint) => bigint;
     declare function make(): (n: bigint) => bigint;

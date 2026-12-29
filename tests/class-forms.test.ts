@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-class-forms-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-class-forms-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 writeFileSync(
   join(directory, 'point.js'),

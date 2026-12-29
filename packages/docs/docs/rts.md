@@ -1,6 +1,6 @@
-# RattleScript modules (.rts)
+# VerifyScript modules (.rts)
 
-A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. `rts build` checks the module, then writes plain JavaScript and a `.d.ts` file. This page takes one function from source to a call in JavaScript.
+A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. `verifyscript build` checks the module, then writes plain JavaScript and a `.d.ts` file. This page takes one function from source to a call in JavaScript.
 
 ## Write the module
 
@@ -26,11 +26,11 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ## Check and build it
 
 ```sh
-rts check clamp.rts
-rts build clamp.rts
+verifyscript check clamp.rts
+verifyscript build clamp.rts
 ```
 
-`rts build` verifies the module too, and writes nothing if a check fails. It writes to a `build` folder in the current directory, or to the folder given with `--outDir`, and prints the path of each file it writes. The folder of a source does not matter: `rts build /tmp/e.rts` writes `build/e.js` here too. Two sources with the same name in one build are an error, but a later build replaces the files of an earlier one.
+`verifyscript build` verifies the module too, and writes nothing if a check fails. It writes to a `build` folder in the current directory, or to the folder given with `--outDir`, and prints the path of each file it writes. The folder of a source does not matter: `verifyscript build /tmp/e.rts` writes `build/e.js` here too. Two sources with the same name in one build are an error, but a later build replaces the files of an earlier one.
 
 Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
 
@@ -65,9 +65,9 @@ node --input-type=module -e "import { clamp } from './build/clamp.js'; console.l
 
 This prints `10n`.
 
-A project that installs the result gets [checked calls](contracts.md#contracts-of-packages) with no further setup: `rts check` there proves `low <= high` at each call of `clamp` and uses the four guarantees after it.
+A project that installs the result gets [checked calls](contracts.md#contracts-of-packages) with no further setup: `verifyscript check` there proves `low <= high` at each call of `clamp` and uses the four guarantees after it.
 
-Other callers are not checked. Default builds do not check contracts at runtime, so `clamp(1n, 3n, 0n)` returns a value that the contract says nothing about. Build with `rts build --checked-exports clamp.rts` and the same call throws a `TypeError` identifying the file, line, column and function. See [Validate callers of a native module](rts/publishing.md#validate-callers-of-a-native-module).
+Other callers are not checked. Default builds do not check contracts at runtime, so `clamp(1n, 3n, 0n)` returns a value that the contract says nothing about. Build with `verifyscript build --checked-exports clamp.rts` and the same call throws a `TypeError` identifying the file, line, column and function. See [Validate callers of a native module](rts/publishing.md#validate-callers-of-a-native-module).
 
 ## Go further
 

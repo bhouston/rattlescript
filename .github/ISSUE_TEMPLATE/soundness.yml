@@ -1,5 +1,5 @@
 name: Soundness bug
-description: RattleScript says "verified" but a permitted input breaks the contract
+description: VerifyScript says "verified" but a permitted input breaks the contract
 title: 'Soundness: '
 labels: [bug]
 body:
@@ -34,6 +34,6 @@ body:
     id: version
     attributes:
       label: Versions
-      description: Output of `rts --version` and `node --version`, and your operating system.
+      description: Output of `verifyscript --version` and `node --version`, and your operating system.
     validations:
       required: true

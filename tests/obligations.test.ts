@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import { verify, verifyWithTests } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-obligations-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-obligations-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 function fixture(code: string, suffix = '.js') {

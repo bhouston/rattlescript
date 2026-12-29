@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithAssumptions, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-assumptions-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-assumptions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test('lists only used decoding methods and their source declarations', () => {

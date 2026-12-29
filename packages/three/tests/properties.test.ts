@@ -8,7 +8,7 @@ import { threeSuggesters } from '../src/suggesters.js';
 
 const options = { suggesters: threeSuggesters };
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-properties-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-properties-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function fixture(input: string) {
   const file = join(dir, 'case.js');

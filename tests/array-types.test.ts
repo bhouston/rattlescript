@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-array-types-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-array-types-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 /** Save a project and return the path of its first file. */
@@ -23,7 +23,7 @@ async function check(files: Record<string, string> | string) {
 }
 const failed = { verified: [], messages: ['Postcondition failed'] };
 
-const types = `import type { uint8 } from '@rattlescript/core';
+const types = `import type { uint8 } from '@verifyscript/core';
 type Row = readonly number[];
 type Same = Row;
 type Mutable = number[];
@@ -154,7 +154,7 @@ test('the type of a value is not that of an alias with the same name', async () 
     'a.ts': `import type * as b from './b.js';
 /** @requires xs.length > 0\n * @ensures result <= 255 */
 export function f(xs: ${type}): number { return xs[0]!; }`,
-    'b.ts': `import type { uint8 } from '@rattlescript/core';
+    'b.ts': `import type { uint8 } from '@verifyscript/core';
 export type Row = readonly uint8[];
 export const Row = [300];`,
   });
@@ -289,7 +289,7 @@ describe('class methods', () => {
   const typescript = (type: string, method: Method) => {
     const { tags, result, code } = method(type);
     return {
-      'a.ts': `import type { uint8 } from '@rattlescript/core';
+      'a.ts': `import type { uint8 } from '@verifyscript/core';
 import type { Bytes, Far } from './b.js';
 type Row = readonly number[];
 type Mutable = number[];
@@ -301,7 +301,7 @@ export class A {
 /** ${tags.join('\n * ')} */
 m(xs: ${type}): ${result} { ${code} }
 }`,
-      'b.ts': `import type { uint8 as byte } from '@rattlescript/core';
+      'b.ts': `import type { uint8 as byte } from '@verifyscript/core';
 export type Far = readonly number[];
 export type Bytes = Readonly<byte[]>;
 `,
@@ -540,7 +540,7 @@ export class A {
   });
 
   test('parentheses around the elements mean nothing', async () => {
-    const code = (post: string) => `import type { uint8 } from '@rattlescript/core';
+    const code = (post: string) => `import type { uint8 } from '@verifyscript/core';
 export class A {
   /** @requires xs.length === 1
    * @ensures ${post} */
@@ -599,7 +599,7 @@ export class A {
    * @ensures ${post} */
   m(xs: ${type}): number { return xs[0]; }
 }`,
-        'b.ts': "import type { uint8 } from '@rattlescript/core'; export type Bytes = readonly uint8[];",
+        'b.ts': "import type { uint8 } from '@verifyscript/core'; export type Bytes = readonly uint8[];",
       });
       expect(await check(code('result <= 255'))).toEqual(verified);
       expect(await check(code('result <= 254'))).toEqual(failed);

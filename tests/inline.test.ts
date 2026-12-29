@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-inline-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-inline-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const file = join(dir, 'inline.rts');
 const options = { inlineCalls: true };

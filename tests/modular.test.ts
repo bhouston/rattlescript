@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-modular-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-modular-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
   const file = join(dir, 'calls.ts');
-  writeFileSync(file, "import { requires, ensures, assert } from '@rattlescript/core';\n" + source);
+  writeFileSync(file, "import { requires, ensures, assert } from '@verifyscript/core';\n" + source);
   return verify([file]);
 }
 

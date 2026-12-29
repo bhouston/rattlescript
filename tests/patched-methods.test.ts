@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // Programs that replace a method or a built-in, or that give the name of a built-in another meaning.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-patched-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-patched-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(source: string) {

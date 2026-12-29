@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // TypeScript takes any number for a type such as uint8, so the proof has to show that the value fits.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-callback-types-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-callback-types-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, ext = 'ts', isolated = false) {
@@ -16,7 +16,7 @@ async function check(code: string, ext = 'ts', isolated = false) {
 }
 
 const imports =
-  "import { ensures, requires, invariant, forall, exists, type int, type uint8, type float32, type FiniteNumber } from '@rattlescript/core';\n";
+  "import { ensures, requires, invariant, forall, exists, type int, type uint8, type float32, type FiniteNumber } from '@verifyscript/core';\n";
 const numbers = 'xs: readonly number[]';
 const bytes = 'xs: readonly uint8[]';
 const f = (params: string, type: string, result: string, clauses = '') =>
@@ -144,7 +144,7 @@ test.each<[string, RegExp?]>([
   const files = {
     'package.json': '{"name":"shop","type":"module"}',
     'node_modules/acme/package.json': '{"name":"acme","version":"1.0.0","type":"module","types":"./index.d.ts"}',
-    'node_modules/acme/index.d.ts': `import type { int } from '@rattlescript/core';\n/** @ensures result === xs.every(${callback}) */\nexport declare function zero(xs: readonly number[]): boolean;\n`,
+    'node_modules/acme/index.d.ts': `import type { int } from '@verifyscript/core';\n/** @ensures result === xs.every(${callback}) */\nexport declare function zero(xs: readonly number[]): boolean;\n`,
     'main.ts': `import { zero } from 'acme';\n/** @ensures result === xs.every((x) => x === 0) */\nexport function f(xs: readonly number[]): boolean { return zero(xs); }\n`,
   };
   mkdirSync(join(project, 'node_modules/acme'), { recursive: true });

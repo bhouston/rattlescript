@@ -1,39 +1,39 @@
-# RattleScript
+# VerifyScript
 
 > An experimental static contract verifier for a subset of JavaScript and TypeScript. Contracts are JSDoc tags such as @requires and @ensures on ordinary functions. The Z3 solver runs locally and reports an input that breaks a contract. There is also a language, .rts, that compiles to JavaScript.
 
-Install with `npm install -g @rattlescript/cli`. Check an existing JavaScript file with `rts check --isolated file.js`, adding `--json` for machine-readable output. Exit codes are 0 for verified, 1 for a failed check and 2 for a usage error. "Verified" means the stated contract holds within the tool's model. RattleScript is independent of Anthropic's Rattle, which inspired it, and has no verified backend.
+Install with `npm install -g verifyscript`. Check an existing JavaScript file with `verifyscript check --isolated file.js`, adding `--json` for machine-readable output. Exit codes are 0 for verified, 1 for a failed check and 2 for a usage error. "Verified" means the stated contract holds within the tool's model. VerifyScript is independent of Anthropic's Rattle, which inspired it, and has no verified backend.
 
 ## Start here
 
-- [Get started](https://bhouston.github.io/rattlescript/docs): Install and check one function
-- [Tutorial](https://bhouston.github.io/rattlescript/docs/tutorial): Find a bug, fix it, strengthen the contract and run in CI
-- [Common functions](https://bhouston.github.io/rattlescript/docs/common-functions): Complete verified examples to copy
-- [Supported JavaScript](https://bhouston.github.io/rattlescript/docs/supported): What works, what is rejected and what to do instead
-- [FAQ](https://bhouston.github.io/rattlescript/docs/faq): Trust, speed, limits and alternatives
+- [Get started](https://verifyscript.org/docs): Install and check one function
+- [Tutorial](https://verifyscript.org/docs/tutorial): Find a bug, fix it, strengthen the contract and run in CI
+- [Common functions](https://verifyscript.org/docs/common-functions): Complete verified examples to copy
+- [Supported JavaScript](https://verifyscript.org/docs/supported): What works, what is rejected and what to do instead
+- [FAQ](https://verifyscript.org/docs/faq): Trust, speed, limits and alternatives
 
 ## For coding agents
 
-- [Use it with AI agents](https://bhouston.github.io/rattlescript/docs/ai-agents): Workflow, JSON report and contract patterns
-- [Skill file](https://raw.githubusercontent.com/bhouston/rattlescript/main/skills/rattlescript/SKILL.md): Instructions to load into an agent
+- [Use it with AI agents](https://verifyscript.org/docs/ai-agents): Workflow, JSON report and contract patterns
+- [Skill file](https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md): Instructions to load into an agent
 
 ## Guides
 
-- [JSDoc contracts](https://bhouston.github.io/rattlescript/docs/jsdoc): Tags, arrays, loops and helpers
-- [.rts modules](https://bhouston.github.io/rattlescript/docs/rts): The language and its proof features
-- [Numbers](https://bhouston.github.io/rattlescript/docs/numbers): int, float64, float32 and bigint
-- [Strings](https://bhouston.github.io/rattlescript/docs/strings): Supported string operations and regular expressions
-- [Classes](https://bhouston.github.io/rattlescript/docs/classes): Methods, fields and isolated mode
-- [Diagnostics](https://bhouston.github.io/rattlescript/docs/diagnostics): Read failures, review contracts and generate tests
+- [JSDoc contracts](https://verifyscript.org/docs/jsdoc): Tags, arrays, loops and helpers
+- [.rts modules](https://verifyscript.org/docs/rts): The language and its proof features
+- [Numbers](https://verifyscript.org/docs/numbers): int, float64, float32 and bigint
+- [Strings](https://verifyscript.org/docs/strings): Supported string operations and regular expressions
+- [Classes](https://verifyscript.org/docs/classes): Methods, fields and isolated mode
+- [Diagnostics](https://verifyscript.org/docs/diagnostics): Read failures, review contracts and generate tests
 
 ## Reference
 
-- [How verification works](https://bhouston.github.io/rattlescript/docs/verification): What is checked and what is trusted
-- [CLI](https://bhouston.github.io/rattlescript/docs/cli): Commands and options
-- [Core API](https://bhouston.github.io/rattlescript/docs/api): Use the verifier from Node.js
-- [Library contracts](https://bhouston.github.io/rattlescript/docs/contracts): Trusted descriptions of library behavior
+- [How verification works](https://verifyscript.org/docs/verification): What is checked and what is trusted
+- [CLI](https://verifyscript.org/docs/cli): Commands and options
+- [Core API](https://verifyscript.org/docs/api): Use the verifier from Node.js
+- [Library contracts](https://verifyscript.org/docs/contracts): Trusted descriptions of library behavior
 
 ## Optional
 
-- [Case studies](https://bhouston.github.io/rattlescript/docs/case-studies): Results on real code
-- [Source](https://github.com/bhouston/rattlescript): Code, examples and issues
+- [Case studies](https://verifyscript.org/docs/case-studies): Results on real code
+- [Source](https://github.com/bhouston/verifyscript): Code, examples and issues

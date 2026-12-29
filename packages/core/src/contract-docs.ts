@@ -60,9 +60,9 @@ const literal: Replace = (node) => {
 export const commentText = (node: ts.Node) => print(node, literal);
 
 const markers = new Map([
-  ['__rattlescript_requires', 'requires'],
-  ['__rattlescript_ensures', 'ensures'],
-  ['__rattlescript_decreases', 'decreases'],
+  ['__verifyscript_requires', 'requires'],
+  ['__verifyscript_ensures', 'ensures'],
+  ['__verifyscript_decreases', 'decreases'],
 ]);
 
 export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, input: ContractSource) {
@@ -91,7 +91,7 @@ export function contractDocs(source: ts.SourceFile, checker: ts.TypeChecker, inp
       if (binding && ts.isImportSpecifier(binding)) {
         const name = (binding.propertyName ?? binding.name).text;
         const module = (binding.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
-        if (module !== '@rattlescript/core') return `import('${module}').${name}`;
+        if (module !== '@verifyscript/core') return `import('${module}').${name}`;
         if (name !== 'IncreasingBigInt' && name !== 'GrowingStep') return name;
         const args = child.typeArguments ? `<${child.typeArguments.map((a) => typeText(a, false)).join(', ')}>` : '';
         return `import('${module}').${name}${args}`;

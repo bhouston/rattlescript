@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-notification-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-notification-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 const effect = '@requires preservesState( this.notify )';
 let index = 0;

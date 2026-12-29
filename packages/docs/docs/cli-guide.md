@@ -1,15 +1,15 @@
 # CLI guide
 
-Three `rts` commands read your code without running it. The others run a counterexample or a fixture that you write.
+Three `verifyscript` commands read your code without running it. The others run a counterexample or a fixture that you write.
 
-| Command                                               | What it does                                                               | Runs your code |
-| ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
-| [`rts check`](cli/rts-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
-| [`rts build`](cli/rts-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
-| [`rts replay`](cli/rts-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
-| [`rts suggest`](cli/rts-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
-| [`rts explore-aliases`](cli/rts-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
-| [`rts explore-numerics`](cli/rts-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
+| Command                                                                 | What it does                                                               | Runs your code |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
+| [`verifyscript check`](cli/verifyscript-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
+| [`verifyscript build`](cli/verifyscript-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`verifyscript replay`](cli/verifyscript-replay.md)                     | Checks contracts and runs scalar counterexamples on the actual exports.    | Yes            |
+| [`verifyscript suggest`](cli/verifyscript-suggest.md)                   | Suggests preconditions, postconditions or loop annotations.                | No             |
+| [`verifyscript explore-aliases`](cli/verifyscript-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
+| [`verifyscript explore-numerics`](cli/verifyscript-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
 
 Each link opens the full list of flags, which is generated from the program. [Install the CLI](tutorial.md#1-install) first.
 
@@ -20,10 +20,10 @@ Each link opens the full list of flags, which is generated from the program. [In
 Checks contracts and built-in rules. A failure can include a concrete input or an abstract model. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) for the status of each clause, including any the checker could not reach.
 
 ```sh
-rts check search.js
+verifyscript check search.js
 ```
 
-[search.js](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) is a binary search from the repository that you can download.
+[search.js](https://github.com/bhouston/verifyscript/blob/main/examples/search.js) is a binary search from the repository that you can download.
 
 - With files, `check` checks those files. They can be JavaScript, TypeScript and `.rts` files together.
 - Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
@@ -32,23 +32,23 @@ rts check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
-To add a loop invariant without editing a TypeScript function, use `rts check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `rts check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
+To add a loop invariant without editing a TypeScript function, use `verifyscript check file.ts --init-proof file.proof.json` to generate a template. Fill it in and run `verifyscript check file.ts --proof file.proof.json`. [Loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file) shows a complete example.
 
 ### build
 
 Checks `.rts` modules and writes a `.js` and a `.d.ts` file for each one.
 
 ```sh
-rts build samples.rts
+verifyscript build samples.rts
 ```
 
-[samples.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) is in the repository too.
+[samples.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/samples.rts) is in the repository too.
 
 - The files go to `build/` by default. Use `--outDir` for another folder.
 - Without files, `build` takes the `.rts` files of the nearest `tsconfig.json`.
 - **If any check fails, `build` writes nothing for that run.** Files from an earlier build stay on disk, so a `build/` folder can hold output that is older than the source. Look at the exit code before you use the output.
 
-See [RattleScript modules](rts.md).
+See [VerifyScript modules](rts.md).
 
 ### suggest
 
@@ -61,7 +61,7 @@ export function average(total: bigint, count: bigint): bigint {
 ```
 
 ```console
-$ rts suggest average.ts
+$ verifyscript suggest average.ts
 average.ts:2:10  average: Division by zero
   2 |   return total / count;
     |          ^
@@ -70,9 +70,9 @@ average.ts:2:10  average: Division by zero
 1 suggestions, 0 not checked
 ```
 
-Use `rts suggest --ensures bounds.ts` for independently checked postconditions or `rts suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
+Use `verifyscript suggest --ensures bounds.ts` for independently checked postconditions or `verifyscript suggest --loops scan.ts` for proved loop annotations. You can combine both flags. See [suggest postconditions and loop annotations](diagnostics.md#suggest-postconditions-and-loop-annotations).
 
-`suggest` needs at least one file. It writes nothing to disk. A later `rts check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
+`suggest` needs at least one file. It writes nothing to disk. A later `verifyscript check` uses only the annotations you actually add. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
 
 ### Exit codes
 
@@ -84,7 +84,7 @@ Use `rts suggest --ensures bounds.ts` for independently checked postconditions o
 
 ## Replay a counterexample
 
-**Use `rts replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `rts check` never runs it.
+**Use `verifyscript replay` only on trusted code.** It loads source modules and their dependencies with your user permissions. A separate Node process limits the time per replay and gives each call fresh module state. It does not sandbox the code. Ordinary `verifyscript check` never runs it.
 
 ```ts title="next.ts"
 /** @ensures grows: result > x */
@@ -93,7 +93,7 @@ export function next(x: bigint): bigint {
 }
 ```
 
-Run `rts replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
+Run `verifyscript replay next.ts`. The checker reports the failed `grows` clause at zero. Replay checks the preconditions, calls `next(0n)` once and reports `confirmed  result = 0n`.
 
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`. Results use text to preserve values such as `0n`, `NaN` and `-0`.
 - `confirmed` means the same clause failed at runtime. `not-reproduced` means the result met that clause. An abstract model can supply concrete input values even if its intermediate state is unreachable.
@@ -111,7 +111,7 @@ A verifier diagnostic still gives exit code 1 for every replay outcome. A succes
 Calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output, which goes wrong if both are one object.
 
 ```sh
-rts explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
+verifyscript explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
 node --test regression.mjs
 ```
 
@@ -122,7 +122,7 @@ The repository has a complete fixture in `packages/three/scripts/box3-aliases.mj
 Tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
 
 ```sh
-rts explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
+verifyscript explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
 node --test repro.mjs
 ```
 

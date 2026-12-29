@@ -47,7 +47,7 @@ test('skip non-exports, abstract inputs, native modules and unsupported predicat
   const other = files.source + '.ts';
   writeFileSync(
     other,
-    `import { ensures, forall } from '@rattlescript/core';
+    `import { ensures, forall } from '@verifyscript/core';
 export function bad(x: number): number {
   ensures((y: number) => forall(0, 2, i => y > i));
   return x;

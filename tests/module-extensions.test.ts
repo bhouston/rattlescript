@@ -8,7 +8,7 @@ import { watch } from '../packages/cli/src/watch.js';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
 import { compile, suggestProperties, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-extensions-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-extensions-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 

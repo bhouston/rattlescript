@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
 // A constant that names a function of Math or Number can be called as that function (#550).
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-math-constants-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-math-constants-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 async function check(text: string, more: Record<string, string> = {}) {

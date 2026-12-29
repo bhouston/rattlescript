@@ -705,7 +705,7 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
       for (const binding of (type && resolveSymbol(type, checker)?.declarations) ?? []) {
         if (ts.isImportTypeNode(node) && node.isTypeOf) checkDeclaration(binding);
         if (generatedType(binding))
-          fail(node, 'The module does not export this type. Import numeric types from @rattlescript/core');
+          fail(node, 'The module does not export this type. Import numeric types from @verifyscript/core');
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
         if (ts.isTypeParameterDeclaration(binding)) {
           const constraint = ts.getEffectiveConstraintOfTypeParameter(binding);

@@ -17,7 +17,7 @@ import {
   type Options,
 } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-library-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-library-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
@@ -126,7 +126,7 @@ export declare function split(n: bigint): { readonly low: bigint; readonly high:
 `,
       'main.ts': `
 import { raise, restock, split, type Stock } from 'acme';
-import { ensures, requires, type int } from '@rattlescript/core';
+import { ensures, requires, type int } from '@verifyscript/core';
 export function one(s: Stock): int {
   requires(s.count >= 0 && s.count < 9 && s.name.length > 3);
   ensures((r: number) => r === s.count + 5);
@@ -156,7 +156,7 @@ export function parts(n: bigint): bigint { ensures((r: bigint) => r === n); cons
     const files = {
       'acme/index.d.ts': '/** @ensures result >= 0 */\nexport declare function low(x: number): number;',
       'main.ts': `import { low } from 'acme';
-import type { int } from '@rattlescript/core';
+import type { int } from '@verifyscript/core';
 export function f(x: int): int { return low(x); }`,
     };
     for (const numericMode of ['mixed', 'safe-integer', 'float64'] as const)
@@ -462,7 +462,7 @@ describe('unsupported declarations', () => {
     ],
     [
       'a proof callback',
-      "import type { IncreasingBigInt } from '@rattlescript/core';\n/** @ensures true */ export declare function half(x: IncreasingBigInt): bigint;",
+      "import type { IncreasingBigInt } from '@verifyscript/core';\n/** @ensures true */ export declare function half(x: IncreasingBigInt): bigint;",
       'must be the first parameter of a private',
     ],
     ['a type predicate', '/** @ensures true */ export declare function half(x: bigint): asserts x;', 'type predicates'],
@@ -515,7 +515,7 @@ describe('unsupported declarations', () => {
   test('a proof callback in an ambient module', async () => {
     const { verified, messages } = await check({
       'a.d.ts': `declare module 'zeta' {
-import type { IncreasingBigInt } from '@rattlescript/core';
+import type { IncreasingBigInt } from '@verifyscript/core';
 /** @ensures true */
 function half(step: IncreasingBigInt): bigint; }`,
       'main.ts': `/// <reference path="./a.d.ts" />
@@ -803,7 +803,7 @@ test('an alias in @param cannot hide the element type of an array', async () => 
  * @ensures result <= 255 */
 export declare function first(xs: readonly number[]): number;`,
     'main.ts': `import { first } from 'acme';
-import type { int, uint8 } from '@rattlescript/core';
+import type { int, uint8 } from '@verifyscript/core';
 /** @ensures result <= 255 */
 export function bytes(xs: readonly uint8[]): number { return first(xs); }
 export function integers(xs: readonly int[]): number { return first(xs); }
@@ -984,7 +984,7 @@ export function invert(channel) { return 255 - channel; }
     'src/half.ts': `/**\n * @requires x >= 0n\n * @ensures result * 2n <= x\n */\nexport function half(x: bigint): bigint { return x / 2n; }`,
     'main.ts': `import { boxes as pack, invert } from 'acme/index.js';
 import { half } from 'acme/half.js';
-import type { uint8 } from '@rattlescript/core';
+import type { uint8 } from '@verifyscript/core';
 /**
  * @requires items >= 0n
  * @ensures result * 12n >= items
@@ -1047,7 +1047,7 @@ export function positive(n: number): number {
   };
   const main = (body: string, ensures = 'true', params = 'n: int', result = 'int') => ({
     ...acme,
-    'main.ts': `import { assert, ensures, requires, type int } from '@rattlescript/core';
+    'main.ts': `import { assert, ensures, requires, type int } from '@verifyscript/core';
 import { positive } from 'acme';
 function through(n: int): int { ensures((r: int) => r === n); return positive(n); }
 export function f(${params}): ${result} { ${body.replace('ENSURES', `ensures((r: int) => ${ensures});`)} }`,
@@ -1123,8 +1123,8 @@ export function f(n: int): int ensures result > 0; { assert ${name}(n) === n; re
 describe('a destructured parameter of a package function', () => {
   const run = (declaration: string, main: string) =>
     check({
-      'acme/index.d.ts': `import type { int, uint8 } from '@rattlescript/core';\n${declaration}`,
-      'main.ts': `import { f } from 'acme';\nimport type { int } from '@rattlescript/core';\n${main}`,
+      'acme/index.d.ts': `import type { int, uint8 } from '@verifyscript/core';\n${declaration}`,
+      'main.ts': `import { f } from 'acme';\nimport type { int } from '@verifyscript/core';\n${main}`,
     });
 
   test.each([

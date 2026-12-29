@@ -4,7 +4,7 @@ import { isNative } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
-const contracts = '@rattlescript/core';
+const contracts = '@verifyscript/core';
 
 // `var` is hoisted: it belongs to the whole function or module, and it holds `undefined` until its declaration runs.
 // A `var` for which that makes no difference is lowered like `let`, or like a constant at the top level.
@@ -133,7 +133,7 @@ const emitted = (d: ts.Declaration) =>
 
 /**
  * Whether a file is an ES module in every environment. The checker reads each file as one, so TypeScript does not
- * say, and the rewritten contracts import `@rattlescript/core`. In TypeScript, this counts only imports and exports
+ * say, and the rewritten contracts import `@verifyscript/core`. In TypeScript, this counts only imports and exports
  * that no compiler leaves out.
  */
 export function isModule(file: ts.SourceFile, checker: ts.TypeChecker) {

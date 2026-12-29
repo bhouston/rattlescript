@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-imports-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 // Each case gets its own directory so that module names can repeat.

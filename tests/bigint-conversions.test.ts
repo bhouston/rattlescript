@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bigint-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-bigint-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function file(source: string, ext = 'js') {

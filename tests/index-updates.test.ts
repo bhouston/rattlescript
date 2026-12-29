@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-index-updates-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-index-updates-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, isolated = false) {
@@ -203,7 +203,7 @@ test('a guess about a loop gets a small part of the steps that a proof can take'
   const path = join(dir, 'steps.ts');
   writeFileSync(
     path,
-    `import { forall, type int } from '@rattlescript/core';
+    `import { forall, type int } from '@verifyscript/core';
 /** @requires xs.length <= 1000
  * @ensures result.length === xs.length && forall(0, xs.length, (k) => result[k] === xs[k]) */
 export function f(xs: readonly int[]): readonly int[] {
@@ -246,7 +246,7 @@ export function f(xs) {
 
 test('many guesses do not displace the ones that prove a contract', async () => {
   const path = join(dir, 'many.ts');
-  const code = (highest: string) => `import { forall, type int } from '@rattlescript/core';
+  const code = (highest: string) => `import { forall, type int } from '@verifyscript/core';
 /** @requires xs.length <= 1000
  * @ensures forall(0, xs.length, (k) => xs[k]! <= result) */
 export function largest(xs: readonly int[]): int {

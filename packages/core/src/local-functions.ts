@@ -268,7 +268,7 @@ export const isScalar = (sort: Param['sort'] | undefined) =>
 export function unreadComments(lowering: Lowering) {
   const called = calledFunctions(lowering);
   const visit = (node: ts.Node, unread: boolean): void => {
-    if (unread && ts.isCallExpression(node) && node.expression.getText().startsWith('__rattlescript_js_'))
+    if (unread && ts.isCallExpression(node) && node.expression.getText().startsWith('__verifyscript_js_'))
       fail(
         node,
         'Nothing calls the function that this comment is in, so nothing checks it. Remove it or call the function',

@@ -1,14 +1,14 @@
 {
-  "name": "@rattlescript/three",
+  "name": "@verifyscript/three",
   "private": true,
-  "description": "Three.js verification checks, reports and property suggesters for RattleScript (not published)",
+  "description": "Three.js verification checks, reports and property suggesters for VerifyScript (not published)",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "check:three": "cd ../.. && tsx packages/three/scripts/check-three.ts && tsx packages/three/scripts/check-three-regressions.ts"
   },
   "dependencies": {
-    "@rattlescript/core": "workspace:*",
+    "@verifyscript/core": "workspace:*",
     "typescript": "~6.0.3"
   }
 }

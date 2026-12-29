@@ -1,9 +1,9 @@
-const branch = 'heads/rattlescript-badges';
+const branch = 'heads/verifyscript-badges';
 
 export async function publish(coverage, request) {
   if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(coverage) || Number(coverage) > 100)
-    throw new Error('Expected a RattleScript coverage percentage from 0 to 100');
-  const label = `RattleScript verified ${coverage}%`;
+    throw new Error('Expected a VerifyScript coverage percentage from 0 to 100');
+  const label = `VerifyScript verified ${coverage}%`;
   const content = `<svg xmlns="http://www.w3.org/2000/svg" width="186" height="20" role="img" aria-label="${label}">
   <title>${label}</title>
   <clipPath id="corners"><rect width="186" height="20" rx="3"/></clipPath>
@@ -12,7 +12,7 @@ export async function publish(coverage, request) {
     <rect x="126" width="60" height="20" fill="#096a74"/>
   </g>
   <g fill="white" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
-    <text x="63" y="14">RattleScript verified</text>
+    <text x="63" y="14">VerifyScript verified</text>
     <text x="156" y="14">${coverage}%</text>
   </g>
 </svg>\n`;
@@ -27,7 +27,7 @@ export async function publish(coverage, request) {
   });
   if (tree.sha === base) return;
   const { sha } = await request('commits', 'POST', {
-    message: 'Update RattleScript verified coverage to ' + coverage + '%',
+    message: 'Update VerifyScript verified coverage to ' + coverage + '%',
     tree: tree.sha,
     parents: parent ? [parent] : [],
   });

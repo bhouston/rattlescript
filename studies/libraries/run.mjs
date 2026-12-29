@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { verify } from '@rattlescript/core';
+import { verify } from '@verifyscript/core';
 
 const curve = (mid) => [
   [[0], 0],

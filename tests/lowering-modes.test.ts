@@ -118,7 +118,7 @@ test('admits error budgets only in proofs', () => {
   const near = 'withinAbsolute(x, x, 1)';
   const program = (body: string) =>
     lowered(
-      `import { assert, decreases, requires, withinAbsolute } from '@rattlescript/core';
+      `import { assert, decreases, requires, withinAbsolute } from '@verifyscript/core';
       function f(x: number): number { ${body} }`,
       undefined,
       true,

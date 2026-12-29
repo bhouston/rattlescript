@@ -7,7 +7,7 @@ const packages = ['packages/core', 'packages/cli', 'packages/typescript-plugin']
 
 export default {
   branches: ['main'],
-  repositoryUrl: 'https://github.com/bhouston/rattlescript.git',
+  repositoryUrl: 'https://github.com/bhouston/verifyscript.git',
   tagFormat: 'v${version}',
   plugins: [
     [

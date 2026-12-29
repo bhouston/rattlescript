@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-buffers-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-buffers-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function check(text: string) {
@@ -480,7 +480,7 @@ test.each([
   ],
   [
     'a loop with an invariant',
-    `import { decreases, invariant } from '@rattlescript/core';\n` +
+    `import { decreases, invariant } from '@verifyscript/core';\n` +
       views(
         ['@param {NonNegativeInteger} n', '@requires n <= 4', '@ensures true'],
         'm(n) { let i = 0; while (i < n) { invariant(i >= 0 && i <= n); decreases(n - i); this.a[i] = 1; i++; } }',

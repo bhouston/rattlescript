@@ -6,7 +6,7 @@ import { verify, type Options } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
 // `@invariant` and `@decreases` before a loop, and `@assert` before a statement or the closing brace of a block.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-body-comments-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-body-comments-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 async function check(text: string, ext = 'ts', options: Options = {}) {
@@ -15,7 +15,7 @@ async function check(text: string, ext = 'ts', options: Options = {}) {
   const { verified, diagnostics } = await verify([file], options);
   return { verified, problems: diagnostics.map((d) => `${d.line}:${d.column} ${d.message}`) };
 }
-const helpers = "import { assert, decreases, invariant, requires } from '@rattlescript/core';\n";
+const helpers = "import { assert, decreases, invariant, requires } from '@verifyscript/core';\n";
 
 // The comment starts on line 6.
 const count = (comment: string, loop = 'while (i !== n) { i += 1n; k += 1n; }') => `/** @requires n >= 0n
@@ -359,7 +359,7 @@ test('an assertion before the closing brace of a block is checked there', async 
 });
 
 // Without the lemma the check is inconclusive. A use at the end of a block holds after the block.
-const lastLemma = (block: string) => `import type { int } from '@rattlescript/core';
+const lastLemma = (block: string) => `import type { int } from '@verifyscript/core';
 /**
  * @lemma
  * @requires 0 <= i && i <= j && j < a.length
@@ -582,7 +582,7 @@ test('an assertion does not narrow a type', async () => {
   expect(problems[0]).toContain('4:9 TS2322');
 });
 
-const counter = `import type { int } from '@rattlescript/core';
+const counter = `import type { int } from '@verifyscript/core';
 /** @invariant this.total >= 0 */
 export class Counter {
   total: int = 0;
@@ -862,7 +862,7 @@ const method = (inner: string) => `export class A {
 const place = (
   body: string,
   call: boolean,
-) => `${call ? "import { assert, decreases, invariant } from '@rattlescript/core';\n" : ''}${method(
+) => `${call ? "import { assert, decreases, invariant } from '@verifyscript/core';\n" : ''}${method(
   call
     ? 'if (b > 3n) { assert(b > 3n); s = b; } else { assert(b <= 3n); s = 1n; }'
     : 'if (b > 3n)\n      /** @assert b > 3n */\n      s = b;\n    else\n      /** @assert b <= 3n */\n      s = 1n;',
@@ -972,7 +972,7 @@ test.each([
 });
 
 // #1069: the place of the fact is HERE. The body starts on line 6.
-const withFact = (body: string, fact: string) => `import { assert, decreases, invariant } from '@rattlescript/core';
+const withFact = (body: string, fact: string) => `import { assert, decreases, invariant } from '@verifyscript/core';
 /** @lemma
  * @ensures n === n */
 export function known(n: bigint): void {}

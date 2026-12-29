@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { suggestContracts } from '../packages/core/src/suggest-contracts.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-suggest-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-suggest-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
@@ -122,7 +122,7 @@ export function clamp(x: number, low: number): number {
   return x;
 }
 `);
-  // A failure in a function with a contract is for rts check. An early return handles valid input.
+  // A failure in a function with a contract is for verifyscript check. An early return handles valid input.
   expect(await suggestContracts([file])).toEqual({ suggestions: [], unsupported: [] });
 });
 

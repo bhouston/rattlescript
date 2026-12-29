@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-subclasses-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-subclasses-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 /** Check the first of the files. */

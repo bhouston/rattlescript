@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-contracts-only-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-contracts-only-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
@@ -75,7 +75,7 @@ test('nothing is reported for the code that no contract needs', async () => {
 
 test('a file in which no function has a contract is fine beside others, but not alone', async () => {
   const body =
-    "import type { int } from '@rattlescript/core';\nexport const f = () => { const x: int = 1; return x; };\n";
+    "import type { int } from '@verifyscript/core';\nexport const f = () => { const x: int = 1; return x; };\n";
   expect(await check({ 'a.ts': one, 'b.ts': body })).toMatchObject({
     verified: ['one'],
     problems: [],
@@ -121,7 +121,7 @@ export class Counter {
 }
 `;
 const plain = counter.replace(/.*@invariant.*\n/, '');
-const small = `import type { uint8 } from '@rattlescript/core';
+const small = `import type { uint8 } from '@verifyscript/core';
 export class Small {
   n: uint8 = 0;
   /** @ensures result <= 255 */
@@ -794,7 +794,7 @@ test('the report counts the contracts that depend on each type error', async () 
   expect((await check({ 'use.ts': one })).errors).toBeUndefined();
 });
 
-test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
+test('verifyscript check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {
     const { stdout, stderr, status } = spawnSync(
@@ -914,7 +914,7 @@ export function set(b: B, x: number): void { ${value} }
 
 test('an integer field can get the length of an array, but no sum with any number', async () => {
   // As the pool of PixiJS.
-  const pool = (add: string) => `import type { NonNegativeInteger } from '@rattlescript/core';
+  const pool = (add: string) => `import type { NonNegativeInteger } from '@verifyscript/core';
 export class Pool {
   private _count: NonNegativeInteger = 0;
   /** @ensures Number.isInteger(result) */
@@ -1068,7 +1068,7 @@ export function read(p: P): number { return p.n; }`;
 });
 
 test('a function reading a class field needs the range to hold at stores', async () => {
-  const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+  const source = (value: number) => `import type { uint8 } from '@verifyscript/core';
 export class Byte { n: uint8 = 1; }
 export function put(p: Byte) { p.n = ${value}; }
 /** @ensures result <= 255 */
@@ -1100,7 +1100,7 @@ export function change(s: Box) { ${body} }`;
 test.each([true, false])(
   'a numeric field is independent of the same name on the other side of the class (static %s)',
   async (isStatic) => {
-    const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+    const source = (value: number) => `import type { uint8 } from '@verifyscript/core';
 export class Byte {
   ${isStatic ? 'static ' : ''}n: uint8 = ${value};
   ${isStatic ? '' : 'static '}n: number = 300;

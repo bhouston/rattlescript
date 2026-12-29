@@ -148,7 +148,7 @@ export function hasContract(file: string): boolean {
   const text = ts.sys.readFile(file) ?? '';
   // A misspelled or misplaced tag also counts, so that it is reported.
   if (annotate(file, text)) return true;
-  if (!/@(?:rattlescript|snapshot|reads|writes|preserves|requires|ensures|invariant)\b/.test(text)) return false;
+  if (!/@(?:verifyscript|snapshot|reads|writes|preserves|requires|ensures|invariant)\b/.test(text)) return false;
   return ts
     .createSourceFile(file, text, ts.ScriptTarget.ES2022, true)
     .statements.some(
@@ -156,7 +156,7 @@ export function hasContract(file: string): boolean {
         (ts.isClassDeclaration(node) && hasContractTag(node)) ||
         (ts.isImportDeclaration(node) &&
           ts.isStringLiteral(node.moduleSpecifier) &&
-          node.moduleSpecifier.text === '@rattlescript/core' &&
+          node.moduleSpecifier.text === '@verifyscript/core' &&
           !!node.importClause?.namedBindings &&
           ts.isNamedImports(node.importClause.namedBindings) &&
           node.importClause.namedBindings.elements.some((e) => markers.has((e.propertyName ?? e.name).text))),
@@ -172,7 +172,9 @@ function projectHint(config: string) {
     ['*/tsconfig.json', '*/*/tsconfig.json'],
     3,
   );
-  const example = candidate ? ' For example, rts check --project ' + relative(process.cwd(), dirname(candidate)) : '';
+  const example = candidate
+    ? ' For example, verifyscript check --project ' + relative(process.cwd(), dirname(candidate))
+    : '';
   return '\nUse --project to select a package folder or tsconfig.json.' + example;
 }
 
@@ -254,7 +256,7 @@ function locate(files: string[], project: string | undefined): string | undefine
  * @throws Error for an invalid configuration, or for files that belong to different projects.
  * @example
  * ```ts
- * import { loadProject, verify } from '@rattlescript/core';
+ * import { loadProject, verify } from '@verifyscript/core';
  *
  * const { files, compilerOptions, skipped } = loadProject();
  * const report = await verify(files, { compilerOptions, otherFiles: skipped });
@@ -302,7 +304,7 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   return { files: [...checked, ...declarations], compilerOptions, skipped, tests, configFiles };
 }
 
-const core = '@rattlescript/core';
+const core = '@verifyscript/core';
 
 /**
  * Resolve imports as TypeScript does, except that this package always means the running verifier and an

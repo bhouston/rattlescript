@@ -1,6 +1,6 @@
 # Contracts one function at a time in five projects
 
-This study adds one contract at a time to code that was not written for a verifier, and runs `rts check` with the project's own `tsconfig.json`. [date-fns.json](date-fns.json) and [es-toolkit.json](es-toolkit.json) cover whole projects. The [results for all five projects](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
+This study adds one contract at a time to code that was not written for a verifier, and runs `verifyscript check` with the project's own `tsconfig.json`. [date-fns.json](date-fns.json) and [es-toolkit.json](es-toolkit.json) cover whole projects. The [results for all five projects](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
 
 ## Projects
 
@@ -99,9 +99,9 @@ node studies/projects/select.mjs ../study/hono/tsconfig.build.json ../study/hono
 
 ## All of es-toolkit
 
-[es-toolkit.json](es-toolkit.json) covers 641 functions: every exported top-level function with a body in `src`, except the `fp` folder and the empty `function/noop` and `function/asyncNoop`. The contracts are in the [`rattlescript-contracts` branch](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) of a fork of v1.54.0. The file names the commit and the RattleScript release.
+[es-toolkit.json](es-toolkit.json) covers 641 functions: every exported top-level function with a body in `src`, except the `fp` folder and the empty `function/noop` and `function/asyncNoop`. The contracts are in the [`rattlescript-contracts` branch](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) of a fork of v1.54.0. The file names the commit and the VerifyScript release.
 
-- `verified` lists the functions with a contract that verifies. `rewritten` marks those whose code was changed to code that RattleScript reads. The others have the code of v1.54.0. `wrong` is a postcondition that is false. `rejected` says how the check rejects it when it replaces the postconditions of the function: with a counterexample, or as inconclusive.
+- `verified` lists the functions with a contract that verifies. `rewritten` marks those whose code was changed to code that VerifyScript reads. The others have the code of v1.54.0. `wrong` is a postcondition that is false. `rejected` says how the check rejects it when it replaces the postconditions of the function: with a counterexample, or as inconclusive.
 - `blocked` lists the other functions with the first message that the check gives when their only postcondition is `@ensures true`. `pure` names the callbacks that also need `@pure`. If the message is about a function that they call, `helper` has that function and its message. A `null` message means that the check does not verify the function and gives no message for it.
 
 A function often has more causes behind the first one. `@ts-ignore` and `@ts-expect-error` in `isBuffer`, `compat/predicate/isPlainObject` and `cloneDeepWith` stop the check for many functions that reach them, so the messages in `blocked` were taken with casts in place of those comments. `compat/string/template` and `isNative` were checked in a run of their own, because their contracts allow built-ins to be replaced, which affects every other function.

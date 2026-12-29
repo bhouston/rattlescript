@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-map-set-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-map-set-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;
@@ -365,7 +365,7 @@ test.each([
   ['element of a Set', 'export function f(): void { const m = new Set<T>(); m.add(1); }'],
 ])('a range is rejected in the type of a %s', async (_, code) => {
   const source = (type: string) =>
-    `import type { FiniteNumber, int, uint8 } from '@rattlescript/core';\n${code.replace(/\bT\b/, type)}`;
+    `import type { FiniteNumber, int, uint8 } from '@verifyscript/core';\n${code.replace(/\bT\b/, type)}`;
   expect(await check(source('int'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
   for (const [range, instead] of [
     ['uint8', 'int'],

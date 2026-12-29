@@ -85,7 +85,7 @@ export function suggestWhole({ params, requires, loc }: Fn): string | undefined 
     const type = sort === 'float64' ? wholeType(name, requires) : undefined;
     if (type) {
       const syntax = /\.[cm]?tsx?$/i.test(loc.file)
-        ? `. Use import type { ${type} } from '@rattlescript/core' and write ${name}: ${type}`
+        ? `. Use import type { ${type} } from '@verifyscript/core' and write ${name}: ${type}`
         : '';
       return `The preconditions say that ${name} is whole. Declare it as ${type}, which can be easier to prove${syntax}`;
     }

@@ -6,7 +6,7 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-generic-fields-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-generic-fields-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, ext = 'ts') {
@@ -15,7 +15,7 @@ async function check(code: string, ext = 'ts') {
   const { verified, diagnostics } = await verify([path]);
   return { verified, messages: diagnostics.map((d) => d.message).join('\n'), diagnostics };
 }
-const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const int = "import type { int, uint8 } from '@verifyscript/core';\n";
 const fn = (ensures: string, code: string, requires = 'true') =>
   `${int}/** @requires ${requires}\n * @ensures ${ensures} */\nexport function ${code}\n`;
 /** The function as Node runs it. */

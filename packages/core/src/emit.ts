@@ -207,7 +207,7 @@ export function emit(
     if (!ts.isImportDeclaration(node)) continue;
     const names = node.importClause?.namedBindings;
     // The compiled module still calls its packages.
-    if (isNative(source) && /^['"](?!@rattlescript\/core['"])[^.]/.test(node.moduleSpecifier.getText())) continue;
+    if (isNative(source) && /^['"](?!@verifyscript\/core['"])[^.]/.test(node.moduleSpecifier.getText())) continue;
     if (!ts.isStringLiteral(node.moduleSpecifier) || !names || !ts.isNamedImports(names) || node.importClause?.name) {
       throw new Error('Only named contract imports can be erased');
     }
@@ -225,7 +225,7 @@ export function emit(
       }
       if (
         !binding ||
-        (node.moduleSpecifier.text === '@rattlescript/core'
+        (node.moduleSpecifier.text === '@verifyscript/core'
           ? !markers.has((spec.propertyName ?? spec.name).text)
           : !checker.getAliasedSymbol(binding).declarations?.some(proofOnly))
       )

@@ -1,4 +1,4 @@
-import { decreases, ensures, invariant, requires } from '@rattlescript/core';
+import { decreases, ensures, invariant, requires } from '@verifyscript/core';
 
 // Move one token per step. The sum stays constant as the source drains.
 export function transfer(source: bigint, destination: bigint): bigint {

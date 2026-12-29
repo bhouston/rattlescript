@@ -1,5 +1,5 @@
 /**
- * Check JavaScript, TypeScript and RattleScript contracts from Node.js.
+ * Check JavaScript, TypeScript and VerifyScript contracts from Node.js.
  *
  * Start with {@link verify} to check existing code or {@link compile} to build
  * a native module. Use {@link requires} and {@link ensures} inside TypeScript

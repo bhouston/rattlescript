@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-continue-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-continue-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function write(name: string, source: string) {
@@ -193,7 +193,7 @@ test('counts functions in a JavaScript module rejected before isolated projectio
 });
 
 // If the callee were trusted, its postcondition would prove the caller.
-const callee = `import { requires, ensures } from '@rattlescript/core';
+const callee = `import { requires, ensures } from '@verifyscript/core';
 function broken(n: bigint): bigint {
   ensures((r: bigint) => r > 0n);
   let s = 0n;
@@ -225,7 +225,7 @@ test('treats a mutual recursion group with an unsupported member as unverified',
   const report = await verify([
     write(
       'group.ts',
-      `import { requires, ensures, decreases } from '@rattlescript/core';
+      `import { requires, ensures, decreases } from '@verifyscript/core';
 function even(n: bigint): boolean {
   requires(n >= 0n);
   decreases(n);

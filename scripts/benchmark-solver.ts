@@ -1,7 +1,7 @@
 // Start each cold run in a fresh process, with exactly one active verifier.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createVerificationSession, type QueryTiming } from '@rattlescript/core';
+import { createVerificationSession, type QueryTiming } from '@verifyscript/core';
 
 const cases = {
   three: ['submodules/three.js/src/math/Box3.js', 'submodules/three.js/src/math/Sphere.js'],

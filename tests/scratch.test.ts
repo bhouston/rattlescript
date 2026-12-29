@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-scratch-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-scratch-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let index = 0;
 const temp = '/** @scratch */\nconst tmp = new Point();';

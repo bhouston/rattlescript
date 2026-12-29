@@ -4,10 +4,10 @@ import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/index.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-number-warnings-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-number-warnings-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const imported = `import type { int, float64, uint8 } from '@rattlescript/core';\n`;
+const imported = `import type { int, float64, uint8 } from '@verifyscript/core';\n`;
 /** The warnings of the first file, as `line:column subject has the type …`. */
 async function warnings(files: Record<string, string>, options: Options = {}) {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);

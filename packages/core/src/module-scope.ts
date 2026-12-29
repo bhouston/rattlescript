@@ -611,12 +611,12 @@ export function checkModule(
   const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
   if (!module) fail(node, 'Expected the name of a module');
   const path = module.text;
-  const contracts = path === '@rattlescript/core';
+  const contracts = path === '@verifyscript/core';
   const source = node.getSourceFile();
   const bindings = clause?.namedBindings;
   const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
   if ((contracts || isNative(source)) && !named)
-    fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
+    fail(node, 'Only named value imports are supported from @verifyscript/core and in .rts files');
   const declared = checker.getSymbolAtLocation(module)?.declarations;
   const target = declared?.find(ts.isSourceFile);
   const relative = relativePath(path);
@@ -624,7 +624,7 @@ export function checkModule(
   const alias =
     !contracts && !relative && !isNative(source) && !!target && !isNative(target) && sources.includes(target);
   if (!contracts && !relative && !alias && (!library || path.startsWith('/')))
-    fail(node, 'Only @rattlescript/core, packages and relative imports are supported');
+    fail(node, 'Only @verifyscript/core, packages and relative imports are supported');
   if (relative) {
     const requested = resolve(dirname(source.fileName), path);
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
@@ -732,7 +732,7 @@ export function importUse(id: ts.Identifier, sources: ts.SourceFile[], checker: 
     ? checker.getShorthandAssignmentValueSymbol(id.parent)
     : checker.getSymbolAtLocation(id);
   const statement = binding?.declarations?.map((d) => ts.findAncestor(d, ts.isImportDeclaration)).find(Boolean);
-  if (statement?.getSourceFile() !== id.getSourceFile() || moduleSpecifier(statement)?.text === '@rattlescript/core')
+  if (statement?.getSourceFile() !== id.getSourceFile() || moduleSpecifier(statement)?.text === '@verifyscript/core')
     return;
   let node: ts.Node = id;
   let symbol = unalias(binding, checker, id);

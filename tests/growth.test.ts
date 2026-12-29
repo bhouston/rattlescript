@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-growth-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-growth-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const boundary = 2 ** 53;
 

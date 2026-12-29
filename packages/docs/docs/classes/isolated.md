@@ -5,13 +5,13 @@ sidebar_label: 'Isolated checks'
 
 # Isolated checks of class methods
 
-`rts check --isolated` checks only the annotated functions and methods of a JavaScript file. This page covers read-only methods, branches and loops in a method, named entry values, and tests for the fields that a proof assumes. The first example of a method that changes fields is in [check class methods in isolation](../classes.md#check-class-methods-in-isolation).
+`verifyscript check --isolated` checks only the annotated functions and methods of a JavaScript file. This page covers read-only methods, branches and loops in a method, named entry values, and tests for the fields that a proof assumes. The first example of a method that changes fields is in [check class methods in isolation](../classes.md#check-class-methods-in-isolation).
 
 This page belongs to the guide to [class methods](../classes.md), which starts with a first example.
 
 ## Check a read-only method
 
-Use `rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
+Use `verifyscript check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
 
 ```js
 /** @typedef {{ x: number }} Point */
@@ -29,11 +29,11 @@ class Box {
 }
 ```
 
-RattleScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. RattleScript checks the classes it can find, as described in [getters and replaced methods](accessors.md#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
+VerifyScript reports `Box.containsX`. In a read-only method each distinct dotted path rooted at `this` or a named object parameter becomes a numeric input. Repeated reads of a path have the same value. The caller must supply stable numeric fields and valid intermediate objects. VerifyScript checks the classes it can find, as described in [getters and replaced methods](accessors.md#getters-setters-and-replaced-methods). A method that reads or writes a field through a class name that it cannot find is rejected, since the field could be a getter. Import the class with `import`, or with `/** @import { Point } from './Point.js' */` if only comments use it, or list the fields in a `@typedef` as above. A property that TypeScript's browser declarations give a type, such as `refDistance` of a `PannerNode`, needs no import and is assumed to be a plain numeric field. So is every field of a `@typedef`, of an `Object` or of a built-in type, and an object field that neither the class nor the rest of the module declares or stores. Aliases are not checked in a read-only method. Scalar parameters can use `number`, `bigint` or `boolean`. Methods must be synchronous instance methods with simple required parameters. Optional chaining is unsupported.
 
 ## Branches and loops in a method
 
-A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. RattleScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
+A numeric `switch` can return one receiver field per case or assign a parameter to one field and break, followed by `return this`. Each case needs a distinct safe integer label. A throwing default creates a proof obligation that the selector matches a case. Branches can update different fields, change scalar locals and call other methods. VerifyScript checks the selected path's preconditions and merges writes through aliases. Early returns must yield scalars of matching type or the same object identity. Fixed loops can repeat a single method call in order. Required numeric fields are defined, so a check such as `v.w !== undefined` covers only the numeric-field variant of an API.
 
 A method can also contain the loops of a function. If the checker cannot infer what a loop preserves, write an [`@invariant` in a comment before it](../jsdoc.md#loop-invariants-and-assertions). Add `@decreases` unless an integer counts up to an integer parameter, local, literal or array length.
 
@@ -62,7 +62,7 @@ class Counter {
 
 After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above. The same holds for a class `@invariant`: if the loop writes a field that it uses, repeat it in the invariant of the loop. In a method with a loop, a write to such a field must go through `this`, a parameter, or a field path that the method does not replace.
 
-Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an element or the length of an array. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop RattleScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
+Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an element or the length of an array. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop VerifyScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
 
 ## Name an entry value
 
@@ -87,7 +87,7 @@ class Pair {
 An ordinary object with its own writable data property `x` can accept `this.x = other.x` even when the receiver is nonextensible. If `x` comes from a prototype, the same assignment may need to create a new property and can throw in strict mode. Use `assertDataFields` in a test to check the actual instances before calling a verified method.
 
 ```js
-import { assertDataFields } from '@rattlescript/core';
+import { assertDataFields } from '@verifyscript/core';
 
 const point = Object.preventExtensions({ x: 2, y: 7 });
 const source = point;
@@ -101,7 +101,7 @@ Both lists require own data properties. Reads allow read-only fields, while writ
 Use `--isolated` with `--assumptions` or `--evidence` to get these lists from a verified method. Both `verifyWithAssumptions` and `verifyWithEvidence` expose the same field requirements. For the `Point.swapFrom` example, bind both names even when they refer to the same object.
 
 ```js
-import { verifyWithAssumptions } from '@rattlescript/core';
+import { verifyWithAssumptions } from '@verifyscript/core';
 
 const report = await verifyWithAssumptions(['point.js'], { isolated: true });
 const fields = report.assumptions.find((item) => item.name === 'Point.swapFrom')?.fields;

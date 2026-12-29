@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-jsdoc-arrows-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jsdoc-arrows-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
 let id = 0;
 function check(source: string, options: Options = {}, extension = 'js') {

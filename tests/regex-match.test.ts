@@ -195,7 +195,7 @@ test('rejects flags that change where a match can be', () => {
   for (const flag of ['m', 'g', 'y', 'u', 'v']) expect(() => parseMatch(`/^a/${flag}`)).toThrow(`the ${flag} flag`);
 });
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-regex-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-regex-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 async function check(code: string, options = {}, extension = 'ts') {
@@ -325,7 +325,7 @@ test('search and match agree with Node.js on random inputs', async () => {
     // Without the exact match, only its absence is known, and an index in the empty string.
     if (value === -1 || !search || !s || exactMatch(regex.replace(/g(?=\w*$)/, ''))) exact.push(`right${k}`);
   }
-  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(exact);
 }, 120_000);
 
@@ -383,6 +383,6 @@ test('agrees with Node.js on random inputs', async () => {
       );
     right.push(`right${k}`);
   }
-  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  const report = await check(`import { ensures, requires } from '@verifyscript/core';\n${lines.join('\n')}`);
   expect(report.verified).toEqual(right);
 }, 300_000);

@@ -9,7 +9,7 @@ A [`.rts` module](../rts.md) can name a property with a `spec function`, prove a
 
 ## Specify an algorithm
 
-A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) proves a stronger guarantee by describing the entire prefix before the result.
+A search can return a matching index and still skip the first match. The [first-match example](https://github.com/bhouston/verifyscript/blob/main/examples/native/first.rts) proves a stronger guarantee by describing the entire prefix before the result.
 
 ```text
 // The prefix before the result contains no matches.
@@ -44,7 +44,7 @@ export function firstNonzero(items: readonly bigint[]): int
 
 ## Reuse a proof in a native module
 
-A private `lemma function` proves a property of its inputs. For example, [stride.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/stride.rts) checks that the last component of an interleaved attribute lies within a vertex stride.
+A private `lemma function` proves a property of its inputs. For example, [stride.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/stride.rts) checks that the last component of an interleaved attribute lies within a vertex stride.
 
 ```text
 lemma function fits(stride: bigint, offset: bigint, width: bigint): void
@@ -55,7 +55,7 @@ lemma function fits(stride: bigint, offset: bigint, width: bigint): void
 }
 ```
 
-Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. RattleScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
+Write `fits(stride, offset, width);` as a standalone statement. The verifier checks the precondition at that point and makes the proven guarantee available on that path. VerifyScript checks the lemma independently, even if nobody calls it. The compiler erases both the lemma and its calls.
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
 
@@ -92,7 +92,7 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. VerifyScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
 Files can [repeat function names](../tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
 
@@ -102,7 +102,7 @@ A group of mutually recursive functions or lemmas uses simultaneous induction. G
 
 ## Prove a lemma by induction
 
-A lemma can call itself with an explicit integer measure. In [monotone.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/monotone.rts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
+A lemma can call itself with an explicit integer measure. In [monotone.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/monotone.rts), the lemma proves that the product of two consecutive nonnegative integers grows with the starting value.
 
 ```text
 lemma function monotone(i: bigint, j: bigint): void
@@ -118,7 +118,7 @@ When `i === j`, the two products are equal. On the other path the verifier check
 
 ## Give a scalar type an invariant
 
-[byte.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.
+[byte.rts](https://github.com/bhouston/verifyscript/blob/main/examples/native/byte.rts) defines a byte as a number that satisfies a named predicate.
 
 ```text
 /** @numeric int */
@@ -129,7 +129,7 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 ```
 
-RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct annotations such as `Byte`, also beside `null` or `undefined` as in `Byte | null`, in the file of the type and in files that import it. Any other use is an error, such as a second name in `type Small = Byte` or an array element. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
+VerifyScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct annotations such as `Byte`, also beside `null` or `undefined` as in `Byte | null`, in the file of the type and in files that import it. Any other use is an error, such as a second name in `type Small = Byte` or an array element. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
 ## Use a helper's implementation in a proof
 

@@ -222,7 +222,7 @@ function remedies({ node, params }: Candidate, message: string, offset: number):
  * @throws Error for invalid configuration, including an empty file list.
  * @example
  * ```ts
- * import { suggestContracts } from '@rattlescript/core';
+ * import { suggestContracts } from '@verifyscript/core';
  *
  * const { suggestions } = await suggestContracts(['average.ts']);
  * for (const { name, line, message, requires } of suggestions) {

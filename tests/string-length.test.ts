@@ -6,7 +6,7 @@ import { createVerificationSession, verify } from '../packages/core/src/index.js
 
 // A string has fewer than 2^32 characters. A longer one throws, so code after it does not run, but a contract, a lemma
 // or a ghost can name one.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-string-length-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-string-length-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 async function check(code: string, ext = 'ts', options = {}) {
@@ -176,7 +176,7 @@ test('the limit is the one of arrays, and no smaller', async () => {
 
 describe('a string that is too long', () => {
   test('cannot make a false contract hold', async () => {
-    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+    const { verified, messages } = await check(`import type { int } from '@verifyscript/core';
       /** @ensures false */
       export function constant(): string { return 'ab'.repeat(${2 ** 40}); }
       /** @requires s.length >= ${2 ** 31}\n * @ensures false */
@@ -189,7 +189,7 @@ describe('a string that is too long', () => {
     expect(messages).toEqual(Array.from({ length: 3 }, () => 'Postcondition failed'));
   });
   test('is an error where the length is read and every input makes one', async () => {
-    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+    const { verified, messages } = await check(`import type { int } from '@verifyscript/core';
       /** @ensures false */
       export function constant(): number { return 'ab'.repeat(${2 ** 40}).length; }
       /** @requires n >= ${2 ** 31}\n * @ensures false */
@@ -300,7 +300,7 @@ describe('a string that is too long', () => {
   });
   test('says nothing where an assertion calls a closure that makes it', async () => {
     const { verified, messages } = await check(
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
       /** @pure g
        * @ensures result === g(s).length */
       export function size(g: (s: string) => string, s: string): int { return g(s).length; }
@@ -359,7 +359,7 @@ describe('a string that is too long', () => {
   test('takes few steps where the proof needs the limit', async () => {
     let steps = 0;
     const { verified } = await check(
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
       /** @requires n >= 0
        * @ensures result.length === 2 * n */
       export function f(n: int): string { return 'ab'.repeat(n); }`,
@@ -372,7 +372,7 @@ describe('a string that is too long', () => {
   test('is known for the text of a number', async () => {
     const asked: string[] = [];
     const { verified } = await check(
-      `import type { int } from '@rattlescript/core';
+      `import type { int } from '@verifyscript/core';
       /** @requires Number.isSafeInteger(n) && n >= 10
        * @ensures result >= 0 */
       export function plain(n: number): number { const k = n + ''; return k.length; }
@@ -393,7 +393,7 @@ describe('a string that is too long', () => {
     expect(asked).not.toContain(never);
   });
   test('is not known for the text of a bigint, also where a number has the same value', async () => {
-    const { verified } = await check(`import type { int } from '@rattlescript/core';
+    const { verified } = await check(`import type { int } from '@verifyscript/core';
       /** @requires n > 0n
        * @ensures \`\${n * n}\`.length <= 9007199254740989 */
       export function f(n: bigint): int {
@@ -412,7 +412,7 @@ describe('a string that is too long', () => {
     expect(verified).toEqual(['digits']);
   });
   test('is not needed for what holds without the limit', async () => {
-    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+    const { verified, messages } = await check(`import type { int } from '@verifyscript/core';
       /** @requires n >= 0\n * @ensures result.length === n */
       export function dashes(n: int): string { return '-'.repeat(n); }
       /** @requires n >= 0\n * @ensures result.length === n && n < 2 ** 32 */
@@ -443,7 +443,7 @@ export function asserts(s: string): number
   });
   test('is found again in a session', async () => {
     const path = join(root, 'session.ts');
-    const code = (ensures: string) => `import type { int } from '@rattlescript/core';
+    const code = (ensures: string) => `import type { int } from '@verifyscript/core';
       /** @requires n >= 0\n * @ensures result === n && n < 2 ** 32 */
       function limited(n: int): int { return '-'.repeat(n).length; }
       /** @ensures ${ensures} */
@@ -484,7 +484,7 @@ export function caller(s: string): number
     ]);
   });
   test('leaves no input if it is made of a number', async () => {
-    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+    const { verified, messages } = await check(`import type { int } from '@verifyscript/core';
       /** @ensures false */
       export function convert(n: int): number { return String(n).padEnd(2 ** 32).length; }
       /** @ensures false */
@@ -493,7 +493,7 @@ export function caller(s: string): number
     expect(messages).toEqual([never, never]);
   });
   test('leaves no input, which is reported also where it takes more steps to see', async () => {
-    const code = (bad: string | number, good: string | number) => `import type { int } from '@rattlescript/core';
+    const code = (bad: string | number, good: string | number) => `import type { int } from '@verifyscript/core';
       /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures ${bad === good ? 'result === 6' : 'false'} */
       export function sum(x: number, y: number): number { return '.'.repeat(x + y >= 2 ? ${bad} : 5).length; }
       /** @requires scale >= 1 && scale <= 4\n * @ensures result.length === ${bad === good ? 6 : 3} */
@@ -524,7 +524,7 @@ export function caller(s: string): number
     });
   });
   test('leaves no input for calls of functions that make it from short strings', async () => {
-    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+    const { verified, messages } = await check(`import type { int } from '@verifyscript/core';
       /** @requires n >= 0\n * @ensures result.length === n\n * @decreases n */
       export function pad(n: int): string { return n <= 0 ? '' : pad(n - 1) + 'x'; }
       /** @ensures false */

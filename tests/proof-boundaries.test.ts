@@ -101,7 +101,7 @@ test('proof replay independently checks whether the original query is supported'
   expect(recording.step('a.ts', 'f', 1, [nonlinear], false)).toContain('Unsupported linear proof step');
   expect(recording.recording.steps).toEqual([]);
   const replay = new ProofTape({
-    format: 'rattlescript-linear-v1',
+    format: 'verifyscript-linear-v1',
     steps: [
       {
         file: 'a.ts',

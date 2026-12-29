@@ -10,7 +10,7 @@ import {
   verifyWithTests,
 } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-classes-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-classes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, ext: 'js' | 'ts' = 'js') {
@@ -266,7 +266,7 @@ test.each([
   60_000,
 );
 
-const bag = `import type { int } from '@rattlescript/core';
+const bag = `import type { int } from '@verifyscript/core';
 /** @invariant 0 <= this.n */
 export class Bag {
   /** Number of items. */

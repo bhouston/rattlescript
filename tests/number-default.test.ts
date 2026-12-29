@@ -33,7 +33,7 @@ test('plain TypeScript number includes NaN unless legacy integer semantics are r
   const path = fixture(
     'identity.ts',
     `
-    import { ensures } from '@rattlescript/core';
+    import { ensures } from '@verifyscript/core';
     export function identity(x: number): number {
       ensures((result: number) => result === x);
       return x;

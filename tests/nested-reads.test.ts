@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-nested-reads-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-nested-reads-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 function check(source: string, inner = '', name = 'inner.js') {

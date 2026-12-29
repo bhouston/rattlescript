@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-imports-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function save(name: string, source: string) {
   const path = join(dir, name + '.rts');

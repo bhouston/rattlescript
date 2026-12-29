@@ -90,7 +90,7 @@ function unusedType(node: ts.FunctionDeclaration, checker: ts.TypeChecker): stri
           const file = found.getSourceFile();
           const statement = ts.findAncestor(found, ts.isStatement);
           if (statement && !ts.isModuleDeclaration(statement) && !platformFile(file) && !seen.has(statement))
-            if (owner(file.fileName).name !== '@rattlescript/core') queue.push(statement);
+            if (owner(file.fileName).name !== '@verifyscript/core') queue.push(statement);
         }
       }
       ts.forEachChild(child, visit);
@@ -210,7 +210,7 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
       if (calls && limit) throw new Error(confusedLimit(limit.text));
       // `implies` is replaced by name before the checker could resolve it.
       if (calls && ownImplies && /\bimplies\s*\(/.test(node.getFullText())) throw new Error(ownCall('implies'));
-      entry.contract = !!calls && /\b__rattlescript_js_(?:requires|ensures)\(/.test(calls);
+      entry.contract = !!calls && /\b__verifyscript_js_(?:requires|ensures)\(/.test(calls);
       edits.push(...own);
     } catch (e) {
       entry.problem = (e as Error).message;
@@ -237,7 +237,7 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
     const types = [...new Set(text.match(numericWord))].filter((name) => !names.has(name));
     const imports = [...types.map((name) => 'type ' + name), contractImports((name) => names.has(name))].join(', ');
     const line = end === original.end ? '\n' : ' ';
-    edits.push({ start: end, end, text: `${line}import { ${imports} } from '@rattlescript/core';` });
+    edits.push({ start: end, end, text: `${line}import { ${imports} } from '@verifyscript/core';` });
   };
   if (ts.isExternalModule(original)) add(original.end, [original.statements]);
   for (const node of original.statements)

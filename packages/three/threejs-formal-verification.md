@@ -1,6 +1,6 @@
-# Three.js verification with RattleScript
+# Three.js verification with VerifyScript
 
-RattleScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
+VerifyScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
 
 ## Summary
 
@@ -15,7 +15,7 @@ Every finding in this summary happens in [upstream Three.js at 66e8c9b](https://
 | 3        | [Moves a parent under its own descendant](#a-parent-moved-under-its-descendant)                               | A lost subtree and an endless traversal             | Open                                    | None                                                                                                         |
 | 4        | [Reverses a segment or swaps the vertices of a triangle](#other-shared-inputs-and-outputs)                    | Vertices collapse onto each other                   | Fixed                                   | None                                                                                                         |
 
-The other findings are grouped by what triggers them: [a shared input and output](#other-shared-inputs-and-outputs), [rounding and incomplete data](#rounding-and-incomplete-data), [a parameter that only looks optional](#parameters-that-only-look-optional) and [extreme numbers](#extreme-numbers). [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks the fixes and corrections.
+The other findings are grouped by what triggers them: [a shared input and output](#other-shared-inputs-and-outputs), [rounding and incomplete data](#rounding-and-incomplete-data), [a parameter that only looks optional](#parameters-that-only-look-optional) and [extreme numbers](#extreme-numbers). [Issue #871](https://github.com/bhouston/verifyscript/issues/871) tracks the fixes and corrections.
 
 ### How to read the ratings
 
@@ -192,7 +192,7 @@ The maintainer of the fork decides what is proposed upstream.
 
 ## Coverage and assumptions
 
-RattleScript verifies **881 of 3,909 eligible declarations (22.5%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 408 of 3,178 functions and methods outside math (12.8%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
+VerifyScript verifies **881 of 3,909 eligible declarations (22.5%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 408 of 3,178 functions and methods outside math (12.8%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 
@@ -226,12 +226,12 @@ A passing declaration satisfies its written postconditions for inputs meeting it
 
 | Methods                     | What went wrong                                                                                                                                                           | Change and evidence                                                                                                                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Line3.at`                  | For endpoints (1, 2, 3) and (5, 6, 7), writing the midpoint into the start returned (4, 4, 4) instead of (3, 4, 5). The last addition read the scaled delta as the start. | [Use lerpVectors](https://github.com/bhouston/three.js/commit/d197f0129755e55b4b0407ee66fca1d171d47634). With the coordinates supplied, RattleScript selected the start as the failing target. The corrected component contracts pass. |
+| `Line3.at`                  | For endpoints (1, 2, 3) and (5, 6, 7), writing the midpoint into the start returned (4, 4, 4) instead of (3, 4, 5). The last addition read the scaled delta as the start. | [Use lerpVectors](https://github.com/bhouston/three.js/commit/d197f0129755e55b4b0407ee66fca1d171d47634). With the coordinates supplied, VerifyScript selected the start as the failing target. The corrected component contracts pass. |
 | `Ray.at`                    | Copying the origin into the direction destroyed the direction before scaling it.                                                                                          | Evaluate all three arguments to `target.set` before writing. Same discovery sequence as the line case. The solver selected the direction.                                                                                              |
 | `Line3.closestPointToPoint` | The final interpolation repeated the destructive delta calculation when the target was the start.                                                                         | Delegate to the corrected `at`. The contract covers the projection, the clamping and a target that is an endpoint.                                                                                                                     |
 | `Ray.closestPointToPoint`   | The target held an intermediate displacement, so reusing the origin or direction could change the projection and final addition.                                          | Compute the projection using a scratch vector and call `at` on the forward path. The contract covers both branches.                                                                                                                    |
-| `Line3.set`, `Line3.copy`   | `line.set(line.end, line.start)` collapsed a segment to a point. A source line whose end is the destination start has the same problem.                                   | [Save the second vector's coordinates](https://github.com/bhouston/three.js/commit/8e56c33e070547a70dd3a4feb590bca418d6c580) before writing the first. Delegate copy to set. RattleScript exposed the overlap and verified the fix.    |
-| `Ray.set`, `Ray.copy`       | Writing the origin first destroyed an input direction shared with that origin.                                                                                            | Snapshot direction coordinates, then write the two vectors. Copy delegates to set. RattleScript checked the same entry-value guarantees across calls.                                                                                  |
+| `Line3.set`, `Line3.copy`   | `line.set(line.end, line.start)` collapsed a segment to a point. A source line whose end is the destination start has the same problem.                                   | [Save the second vector's coordinates](https://github.com/bhouston/three.js/commit/8e56c33e070547a70dd3a4feb590bca418d6c580) before writing the first. Delegate copy to set. VerifyScript exposed the overlap and verified the fix.    |
+| `Ray.set`, `Ray.copy`       | Writing the origin first destroyed an input direction shared with that origin.                                                                                            | Snapshot direction coordinates, then write the two vectors. Copy delegates to set. VerifyScript checked the same entry-value guarantees across calls.                                                                                  |
 
 For the setters, the receiver must have two distinct destination vectors. A single object cannot simultaneously store two different values. Arguments may refer to either destination. The key contract is `Object.is(this.end.x, old(end.x))`. Without `old`, the comparison can read the same overwritten coordinate twice. For numbers, `Object.is` accepts a copied NaN and detects a change between positive and negative zero. Object identity uses `===`.
 
@@ -241,7 +241,7 @@ For the setters, the receiver must have two distinct destination vectors. A sing
 
 | Methods                                                                                                    | Failure                                                                                                                                                                                      | Fix                                                                                                                                                                                            |
 | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Vector2`, `Vector3`, `Vector4` methods `lerp` and `lerpVectors`, plus `Color.lerp` and `Color.lerpColors` | For a component going from 1e16 to 1 at weight 1, subtraction rounds to −1e16 and the sum becomes 0. Opposite extreme finite inputs can overflow the difference and produce NaN at weight 0. | Return the chosen component directly at 0 and 1. Preserve the original evaluation order elsewhere. RattleScript confirmed the supplied cancellation example and checked the endpoint branches. |
+| `Vector2`, `Vector3`, `Vector4` methods `lerp` and `lerpVectors`, plus `Color.lerp` and `Color.lerpColors` | For a component going from 1e16 to 1 at weight 1, subtraction rounds to −1e16 and the sum becomes 0. Opposite extreme finite inputs can overflow the difference and produce NaN at weight 0. | Return the chosen component directly at 0 and 1. Preserve the original evaluation order elsewhere. VerifyScript confirmed the supplied cancellation example and checked the endpoint branches. |
 | `MathUtils.mapLinear`                                                                                      | Mapping 1 from [0, 1] to [1e16, 1] loses the final 1. A large intermediate product can also overflow before division.                                                                        | Return the matching output endpoint directly. The contract requires an increasing input interval.                                                                                              |
 | `MathUtils.inverseLerp`                                                                                    | For opposite finite extremes, both differences at the upper endpoint can overflow. Infinity divided by infinity gives NaN.                                                                   | Handle equal bounds and the first endpoint as 0, then the second endpoint as 1.                                                                                                                |
 
@@ -249,7 +249,7 @@ The separate scalar `MathUtils.lerp` uses weighted terms and has a finite-input 
 
 ### Required parameters documented as optional
 
-The tags of `Matrix3.set` and `Matrix4.set` mark every argument as optional, as in `@param {number} [n11]`, but the methods store each argument in `elements` without a default or a test. `new Matrix3().set()` therefore holds nine `undefined` values, and its determinant is NaN. The contracts of both methods do not verify until the JSDoc is corrected, which is how this was found: RattleScript rejects the first store, because a value that may be `undefined` does not fit an array of numbers. The code is right for every caller in the library, so the correction only removes the brackets. It is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), which also corrects `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors test their first argument, so theirs stay optional.
+The tags of `Matrix3.set` and `Matrix4.set` mark every argument as optional, as in `@param {number} [n11]`, but the methods store each argument in `elements` without a default or a test. `new Matrix3().set()` therefore holds nine `undefined` values, and its determinant is NaN. The contracts of both methods do not verify until the JSDoc is corrected, which is how this was found: VerifyScript rejects the first store, because a value that may be `undefined` does not fit an array of numbers. The code is right for every caller in the library, so the correction only removes the brackets. It is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), which also corrects `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors test their first argument, so theirs stay optional.
 
 ## Independent property checks (#110)
 
@@ -281,7 +281,7 @@ We checked temporary copies of the sources with the relevant alias restriction r
 | `Box2.union`, `Box3.union`                   | The receiver has inverted bounds [1, 0] and the other box is [0, 1]. Its maximum shares the receiver minimum. The first write changes 1 to 0, losing the upper bound.   |
 | `Plane.setFromNormalAndCoplanarPoint`        | Pass the old normal (0, 1, 0) as the point and (1, 0, 0) as the new normal. Copying first makes the constant −1 instead of zero.                                        |
 | `Line3.applyMatrix4`                         | Both endpoints refer to the same vector at x = 1. Translating by +1 transforms it twice, yielding 3 instead of 2.                                                       |
-| `MathUtils.smootherstep`                     | With x = 0.999999, min = 0, max = 1, RattleScript refuted `result <= 1` and returned 1.0000000000000018.                                                                |
+| `MathUtils.smootherstep`                     | With x = 0.999999, min = 0, max = 1, VerifyScript refuted `result <= 1` and returned 1.0000000000000018.                                                                |
 
 ## Repairs for those counterexamples
 
@@ -289,18 +289,18 @@ We checked temporary copies of the sources with the relevant alias restriction r
 
 | Methods                                                             | Change and checked guarantee                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Box2` and `Box3` setters, copies, translation, expansion and union | Save the maximum, offset or expansion before modifying the minimum. Copies delegate to the setter. RattleScript checked the original-input component guarantees without the restrictions on source overlap. The two destination vectors must still be distinct.                                                                     |
+| `Box2` and `Box3` setters, copies, translation, expansion and union | Save the maximum, offset or expansion before modifying the minimum. Copies delegate to the setter. VerifyScript checked the original-input component guarantees without the restrictions on source overlap. The two destination vectors must still be distinct.                                                                     |
 | Both boxes' `clampPoint`                                            | Evaluate each clamped coordinate before writing the target. Both bounds are read through `old` in the contract. Either bound can receive the result.                                                                                                                                                                                |
 | `Triangle.set`, `copy`, `getMidpoint`                               | Snapshot the second and third vectors for set, delegate copy, and evaluate the three sums before writing the centroid. The centroid proof allows any vertex as output.                                                                                                                                                              |
 | `Plane.setFromNormalAndCoplanarPoint`, `projectPoint`               | Compute the constant or distance first and evaluate projection coordinates before writing. The proofs allow the old normal as the supplied point or destination.                                                                                                                                                                    |
 | `Line3.applyMatrix4`                                                | Transform the start, then transform the end only if it is a different object. The first component equations also cover the shared endpoint.                                                                                                                                                                                         |
-| `Sphere.clampPoint`                                                 | With radius 1, center (0, 0, 0), point (2, 0, 0) and the center as output, the original outside branch returned x = 0 instead of 1. RattleScript confirmed the error. Compute the displacement before writing and set all coordinates together. The proof covers both branches and the shared target.                               |
-| `Matrix3.transposeIntoArray`                                        | When the array is the matrix storage and cells 1 and 3 hold 1 and 2, the first write destroyed the 1 needed later. RattleScript found that cell 3 became 2. Saving the three coordinates that would be overwritten proves every transposed cell for shared and separate storage. Separate storage also leaves the source unchanged. |
-| `MathUtils.smootherstep`                                            | Clamp the rounded polynomial to [0, 1]. RattleScript checked the exact clamped formula and the independent range guarantee for every non-NaN result. An infinite difference can still make normalization produce NaN.                                                                                                               |
+| `Sphere.clampPoint`                                                 | With radius 1, center (0, 0, 0), point (2, 0, 0) and the center as output, the original outside branch returned x = 0 instead of 1. VerifyScript confirmed the error. Compute the displacement before writing and set all coordinates together. The proof covers both branches and the shared target.                               |
+| `Matrix3.transposeIntoArray`                                        | When the array is the matrix storage and cells 1 and 3 hold 1 and 2, the first write destroyed the 1 needed later. VerifyScript found that cell 3 became 2. Saving the three coordinates that would be overwritten proves every transposed cell for shared and separate storage. Separate storage also leaves the source unchanged. |
+| `MathUtils.smootherstep`                                            | Clamp the rounded polynomial to [0, 1]. VerifyScript checked the exact clamped formula and the independent range guarantee for every non-NaN result. An infinite difference can still make normalization produce NaN.                                                                                                               |
 
 ## Harmonic sampling and angle conversions
 
-The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses an output overlap. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. RattleScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
+The [harmonic sampling change](https://github.com/bhouston/three.js/commit/654a2c30ea2a337a4c6d7c0e31b077a9d73126b9) addresses an output overlap. Both `SphericalHarmonics3.getAt` and `getIrradianceAt` wrote to the target while still reading coefficients. Reusing any of coefficients 1 through 8 could corrupt the sum. The fork computes the weights and evaluates all three weighted sums before the single write. VerifyScript checked the rounded expressions against the original coefficients with no target exclusions. This establishes the evaluation order and preservation of inputs until their last read. It does not establish the physical accuracy of the coefficients.
 
 The matrix contracts include element equations and, where required, a guarantee that input arrays stay unchanged. The degree and radian conversions check signed zero, the half-turn conversion and the rounded scaling expression. `Quaternion.angleTo`, `Vector3.applyNormalMatrix`, `Vector3.transformDirection`, `Ray.applyMatrix4` and `Sphere.applyMatrix4` have checked contracts. For expensive preconditions the checker first tries a concrete satisfying input. That input is used only to establish that the preconditions admit a solution. All postconditions are checked with symbolic inputs.
 
@@ -318,13 +318,13 @@ Ten quaternion methods, including multiplication in both orders, are verified su
 
 ## Box construction and Bézier slopes
 
-RattleScript found the same aliasing bug in `Box2.setFromCenterAndSize` and `Box3.setFromCenterAndSize`. Let the center, size and lower bound be the same vector of ones and use a distinct upper bound. Writing the lower bound first changed the center to 0.5 on each axis. The upper bound became 1 instead of 1.5. Both methods now snapshot the center before updating either bound. The contracts still require distinct lower and upper bound vectors, since one vector cannot hold two different results.
+VerifyScript found the same aliasing bug in `Box2.setFromCenterAndSize` and `Box3.setFromCenterAndSize`. Let the center, size and lower bound be the same vector of ones and use a distinct upper bound. Writing the lower bound first changed the center to 0.5 on each axis. The upper bound became 1 instead of 1.5. Both methods now snapshot the center before updating either bound. The contracts still require distinct lower and upper bound vectors, since one vector cannot hold two different results.
 
 In `Box3`, the existing `_vector` is passed to an external `getVertexPosition` implementation. The verified methods use the private `_v0` instead. This avoids assuming that a vector passed to an external callback remains private.
 
 The proofs assume that a declared temporary object stays private and that no callback reenters while it is in use. Each read must follow initialization during the call.
 
-RattleScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
+VerifyScript also refuted the endpoint slope guarantee for the internal helper `cubicBezierSlope(0, 0, 0, 1e308, -1e308)`. Subtracting the two distant controls overflows. Multiplication by the zero weight then gives NaN instead of the expected slope of zero. The fork evaluates the endpoint derivative directly at 0 and 1, and preserves the original formula elsewhere. Both endpoint derivatives and the cubic value helper's finite-input endpoints were checked. This does not establish that ordinary public interpolation calls can reach this extreme input.
 
 ### Endpoint projection at extreme scales
 
@@ -346,12 +346,12 @@ The initial parameter estimate equals the query time. Its time derivative is `3 
 
 ## Branches, early returns and fixed loops
 
-RattleScript follows each branch with its own record of writes and merges values through object aliases. An early return bypasses subsequent writes. The `@snapshot` tag names an expression evaluated at method entry. Snapshots can refer to earlier snapshots, so matrix contracts can name minors and cofactors without repeating them or assuming their values.
+VerifyScript follows each branch with its own record of writes and merges values through object aliases. An early return bypasses subsequent writes. The `@snapshot` tag names an expression evaluated at method entry. Snapshots can refer to earlier snapshots, so matrix contracts can name minors and cofactors without repeating them or assuming their values.
 
-- **Box intersection.** In `Box2.intersect` and `Box3.intersect`, let `this.min` and `box.max` be the same vector with x = −0. Give `box.min` x = +0 and `this.max` x = 1. The first update computes max(−0, +0), changing the second input to +0. The upper bound then becomes +0 instead of −0. The geometric extent is unchanged, but `Object.is` detects the lost sign. The fork reads the incoming maximum before either update. RattleScript checked both the component equations and the empty-box fallback for non-NaN bounds and distinct destination vectors.
+- **Box intersection.** In `Box2.intersect` and `Box3.intersect`, let `this.min` and `box.max` be the same vector with x = −0. Give `box.min` x = +0 and `this.max` x = 1. The first update computes max(−0, +0), changing the second input to +0. The upper bound then becomes +0 instead of −0. The geometric extent is unchanged, but `Object.is` detects the lost sign. The fork reads the incoming maximum before either update. VerifyScript checked both the component equations and the empty-box fallback for non-NaN bounds and distinct destination vectors.
 - **Matrix inversion.** The contracts for `Matrix3.invert`, `Matrix4.invert` and `Matrix3.getNormalMatrix` check each output cell against the rounded cofactor calculation. When the computed determinant is zero, the result must be the zero matrix. These checks do not establish that a floating-point product with the original matrix is exactly the identity or bound error for ill-conditioned inputs.
 - **Projection and normalization.** The proofs for `Vector3.projectOnVector` and `Quaternion.normalize` distinguish the zero denominator or norm from the regular calculation. Quaternion normalization still requires a state-preserving notification.
-- **Harmonic coefficients.** `SphericalHarmonics3.zero` permits repeated coefficient references. The `scale` contract requires nine distinct vectors. If a caller replaces the second coefficient with the first and scales by 2, an initial coordinate of 1 becomes 4 instead of 2. RattleScript confirmed the double update. The constructor creates distinct vectors. The contract records that requirement for externally modified arrays.
+- **Harmonic coefficients.** `SphericalHarmonics3.zero` permits repeated coefficient references. The `scale` contract requires nine distinct vectors. If a caller replaces the second coefficient with the first and scales by 2, an initial coordinate of 1 becomes 4 instead of 2. VerifyScript confirmed the double update. The constructor creates distinct vectors. The contract records that requirement for externally modified arrays.
 
 ## Inference on a strided box scan
 
@@ -365,15 +365,15 @@ Run `pnpm exec vitest run tests/strides.test.ts tests/inferred-loops.test.ts`. S
 
 ## Euler angle and order preservation
 
-RattleScript treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.
+VerifyScript treats explicitly declared string fields and parameters as opaque values. It can check strict equality, copying and entry values without enumerating the six standard orders. The contracts for `Euler.set`, `copy` and `setFromVector3` check the returned receiver, each angle with `Object.is`, and the order. They assume the change callback preserves state. The supplied or defaulted order is the parameter value at entry. The proof of `equals` requires agreement on all three angles and the order, using JavaScript strict equality.
 
 A deliberately incomplete equality check in a checker fixture admits a counterexample with matching angles and unequal orders. The annotated Three.js implementation passed. These proofs do not establish that an order is valid or that rotation conversions are correct.
 
 ## Overflow in linear interpolation at extreme finite times
 
-The original `LinearInterpolant.interpolate_` used `(t - t0) / (t1 - t0)`. A contract that restates this formula passes even when the formula is wrong. We instead asked RattleScript to prove an independent midpoint value for the first component. With `t0 = -1e308`, `t1 = 1e308`, `t = 0` and samples `[0, 0, 0]` and `[1, 0, 0]`, the solver rejected the expected value 0.5. A second check proved the original result was 0. The denominator overflows to positive infinity while the numerator remains finite.
+The original `LinearInterpolant.interpolate_` used `(t - t0) / (t1 - t0)`. A contract that restates this formula passes even when the formula is wrong. We instead asked VerifyScript to prove an independent midpoint value for the first component. With `t0 = -1e308`, `t1 = 1e308`, `t = 0` and samples `[0, 0, 0]` and `[1, 0, 0]`, the solver rejected the expected value 0.5. A second check proved the original result was 0. The denominator overflows to positive infinity while the numerator remains finite.
 
-The [fork fix](https://github.com/bhouston/three.js/commit/9141713b4f1d) keeps the original operation order for finite spans. When the span is nonfinite, it halves each time coordinate before subtraction. RattleScript verified the corrected first component at three positions.
+The [fork fix](https://github.com/bhouston/three.js/commit/9141713b4f1d) keeps the original operation order for finite spans. When the span is nonfinite, it halves each time coordinate before subtraction. VerifyScript verified the corrected first component at three positions.
 
 | Time   | Expected and verified |
 | ------ | --------------------- |
@@ -420,7 +420,7 @@ The scanner counts top-level JavaScript functions and methods of top-level class
 
 ### Layer 31 has two numeric representations
 
-Stronger trial contracts asked whether `set` always stores the signed shift and whether `enable` always stores an unsigned word. RattleScript rejected both with initial mask zero and layer 31. The first method stores 2147483648 and the second stores −2147483648. Both represent the same bit. The membership contracts passed, so the fork keeps the behavior. Compare masks after `>>> 0` when unsigned equality is intended. We corrected the `disable` parameter description, which said “enable”.
+Stronger trial contracts asked whether `set` always stores the signed shift and whether `enable` always stores an unsigned word. VerifyScript rejected both with initial mask zero and layer 31. The first method stores 2147483648 and the second stores −2147483648. Both represent the same bit. The membership contracts passed, so the fork keeps the behavior. Compare masks after `>>> 0` when unsigned equality is intended. We corrected the `disable` parameter description, which said “enable”.
 
 ### Cancellation during image decoding (#118)
 
@@ -430,7 +430,7 @@ Run `pnpm exec vitest run packages/three/tests/three-runtime.test.ts`. The runti
 
 ### Limits of camera and keyframe proofs
 
-RattleScript reads the imported angle conversion constant and treats tangent as a deterministic abstract function. The focal-length proof checks the expression and the call to `getFilmHeight`. It gives no accuracy bound for tangent. Proving the arctangent precondition for effective field of view exceeded the solver budget.
+VerifyScript reads the imported angle conversion constant and treats tangent as a deterministic abstract function. The focal-length proof checks the expression and the call to `getFilmHeight`. It gives no accuracy bound for tangent. Proving the arctangent precondition for effective field of view exceeded the solver budget.
 
 Wider symbolic length claims for `KeyframeTrack.getValueSize` exceed the solver budget. The checked case describes a two-key vector track.
 
@@ -440,7 +440,7 @@ Reads and scalar writes on `BufferAttribute` are checked for a stable Float64Arr
 
 ### Spline cancellation and signed zero
 
-We asked whether the original `CatmullRom(t, p0, p1, p2, p3)` always returns the exact selected control point at each endpoint. RattleScript rejected the claim even with small finite inputs.
+We asked whether the original `CatmullRom(t, p0, p1, p2, p3)` always returns the exact selected control point at each endpoint. VerifyScript rejected the claim even with small finite inputs.
 
 | Arguments             | Original result     | Required result |
 | --------------------- | ------------------- | --------------- |
@@ -448,7 +448,7 @@ We asked whether the original `CatmullRom(t, p0, p1, p2, p3)` always returns the
 | `(1, 0, 1e16, 1, 0)`  | 4                   | 1               |
 | `(0, 0, 1e308, 0, 0)` | NaN                 | 1e308           |
 
-At the upper endpoint, rounding prevents the cubic terms from cancelling exactly. At the lower endpoint, overflow creates an infinite coefficient that is multiplied by zero. The quadratic and cubic Bézier functions also lost the sign of a first control point of −0 when the remaining points were 1 and `t` was zero. RattleScript established a result of +0 for both. This difference is observable with `Object.is` and reciprocal arithmetic.
+At the upper endpoint, rounding prevents the cubic terms from cancelling exactly. At the lower endpoint, overflow creates an infinite coefficient that is multiplied by zero. The quadratic and cubic Bézier functions also lost the sign of a first control point of −0 when the remaining points were 1 and `t` was zero. VerifyScript established a result of +0 for both. This difference is observable with `Object.is` and reciprocal arithmetic.
 
 The fork now returns the corresponding control point directly at zero and one. Both endpoint contracts pass for each exported function. The interior calculations are unchanged. There is no proof of a general interpolation error bound.
 
@@ -485,9 +485,9 @@ Runtime comparisons cover three (length, stride, offset, width) layouts (1, 1, 0
 
 ### GPU buffer layout, interleaving and update ranges
 
-**Vector length units.** The upstream description of `getVectorLength` promises a byte count without specifying the input unit. We asked RattleScript whether the result always covers `count * vectorLength * 4` bytes if vector length counts 32-bit components. The checker rejected it with one vector of length five. A separate proof established that `getVectorLength(2, 4)` returns 16. Two four-component float32 vectors need 32 bytes. The function rounds each input length to a multiple of four and the total to a multiple of sixteen. It performs no component-to-byte conversion. The fork now states that the input and output use the same units. We found no renderer call site using this helper to allocate from component counts, so we retained the arithmetic. This is a documentation ambiguity with a possible allocation consequence, not an observed GPU overwrite.
+**Vector length units.** The upstream description of `getVectorLength` promises a byte count without specifying the input unit. We asked VerifyScript whether the result always covers `count * vectorLength * 4` bytes if vector length counts 32-bit components. The checker rejected it with one vector of length five. A separate proof established that `getVectorLength(2, 4)` returns 16. Two four-component float32 vectors need 32 bytes. The function rounds each input length to a multiple of four and the total to a multiple of sixteen. It performs no component-to-byte conversion. The fork now states that the input and output use the same units. We found no renderer call site using this helper to allocate from component counts, so we retained the arithmetic. This is a documentation ambiguity with a possible allocation consequence, not an observed GPU overwrite.
 
-**Alignment domain.** The direct length functions accept integers from zero through 4,294,967,295 in these proofs. The vector calculation covers counts through 4,000,000 and lengths through 1,024. These conservative bounds let the checker discharge both helper preconditions and prove that every intermediate is a safe integer. RattleScript verifies minimal four-unit stride padding and sixteen-unit total padding. This does not certify a complete GPU layout standard or the size limits of a particular device.
+**Alignment domain.** The direct length functions accept integers from zero through 4,294,967,295 in these proofs. The vector calculation covers counts through 4,000,000 and lengths through 1,024. These conservative bounds let the checker discharge both helper preconditions and prove that every intermediate is a safe integer. VerifyScript verifies minimal four-unit stride padding and sixteen-unit total padding. This does not certify a complete GPU layout standard or the size limits of a particular device.
 
 **Interleaved storage.** The checked layout is a stable 12-cell Float64Array with stride six, offset one and four components per vertex, with normalization disabled. Index one selects the second vertex. Generic component access selects component two. Every contract checks the return value and all twelve cells, including padding on each side. Dropping or shifting the offset in checker fixtures failed the contract.
 
@@ -501,14 +501,14 @@ The test is in `packages/three/tests/three-runtime.test.ts`. The method has no c
 
 ## Reproduce the checks
 
-From the RattleScript repository root, use the pinned submodule and run the source checker.
+From the VerifyScript repository root, use the pinned submodule and run the source checker.
 
 ```sh
 git-dedup submodule update --init --depth 1 submodules/three.js
 pnpm install --frozen-lockfile
 pnpm build
 pnpm check:three
-pnpm rts check --isolated --float64 submodules/three.js/src/math/Triangle.js
+pnpm verifyscript check --isolated --float64 submodules/three.js/src/math/Triangle.js
 ```
 
 To reproduce the centroid failure at 0152311, copy the math source directory to a temporary directory. In the copy, replace the precondition on `Triangle.getMidpoint` with the following line and check the copied file with the same flags.
@@ -569,13 +569,13 @@ To reproduce the proof, copy the documented function into a temporary JS file an
  */
 ```
 
-Run `pnpm rts check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
+Run `pnpm verifyscript check --isolated --float64 --json` with the file path. The failed clause is `midpoint`. For the other rows, bind each parameter to the corresponding table argument and check the expected result with `Object.is`. These checks ask for an independent mathematical value. Restating the implemented formula as a contract permits all four errors.
 
 A possible repair is to normalize before multiplying and rescale the inputs when the span overflows. Check subnormal spans, signed zeros and endpoint behavior separately before changing the implementation.
 
 ### Adversarial replay at a0914b2
 
-Run `pnpm rts explore-numerics packages/three/scripts/three-numerics.mjs --seed 114 --budget 128 --gen-tests repro.mjs`, then `node --test repro.mjs`. Both commands intentionally fail on the pinned revision. The four MathUtils probes reuse the source bodies with fixed-input midpoint contracts. Bounded Node comparisons exercise those four methods, degenerate Box2 and Box3 centers, and a Vector3 interpolation endpoint. These probes add zero direct proofs.
+Run `pnpm verifyscript explore-numerics packages/three/scripts/three-numerics.mjs --seed 114 --budget 128 --gen-tests repro.mjs`, then `node --test repro.mjs`. Both commands intentionally fail on the pinned revision. The four MathUtils probes reuse the source bodies with fixed-input midpoint contracts. Bounded Node comparisons exercise those four methods, degenerate Box2 and Box3 centers, and a Vector3 interpolation endpoint. These probes add zero direct proofs.
 
 Shrinking exposed underflow in addition to the known overflow. With `u = Number.MIN_VALUE`, `mapLinear(u, 0, 2*u, 0, 2*u)` returns zero on the fork. The identity map should return `u`. Its intermediate product rounds to zero.
 
@@ -607,7 +607,7 @@ Both checks refuted the original extreme-coordinate cases. This one run measures
 
 ## Open box failures
 
-Run `pnpm exec tsx packages/three/scripts/audit-three.ts` from the RattleScript root. The audit verifies a record-valued reference calculation for the three specific segments below, then compares its emitted JavaScript with calls to the actual fork. It prints discrepancies so that fixes can be retested without requiring a known bug to persist. These are runtime reproductions with a bounded reference proof. The general Three.js methods have no such proof.
+Run `pnpm exec tsx packages/three/scripts/audit-three.ts` from the VerifyScript root. The audit verifies a record-valued reference calculation for the three specific segments below, then compares its emitted JavaScript with calls to the actual fork. It prints discrepancies so that fixes can be retested without requiring a known bug to persist. These are runtime reproductions with a bounded reference proof. The general Three.js methods have no such proof.
 
 ### A shared center halves the bounding sphere radius
 
@@ -632,6 +632,6 @@ The `Box3.getBoundingSphere` caller stops at the assignment to `target.radius`. 
 
 ## Pairwise alias exploration (#108)
 
-Run `pnpm rts explore-aliases packages/three/scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
+Run `pnpm verifyscript explore-aliases packages/three/scripts/box3-aliases.mjs --budget 64 --gen-tests box3.test.mjs`, then `node --test box3.test.mjs`. Both commands intentionally exit 1 on the pinned fork at `a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7`. The fresh sphere passes. Sharing the center with either endpoint changes the radius from the expected 2 to 1 on the original segment. The fixture snapshots the midpoint and half-distance before the call. It rejects coincident endpoint identities. Four configurations were considered, one excluded by that precondition, and both failures still reproduce after reducing the segment length to 1 and starting radius to 0. Reading the size before writing the center passes both regressions in the adapted test implementation.
 
 This runtime experiment independently reproduces the existing Box3 finding. It adds no formally verified declarations or new bugs.

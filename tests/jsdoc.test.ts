@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { annotate } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-jsdoc-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jsdoc-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(code: string) {
@@ -62,7 +62,7 @@ export function broken() { return positive(0n); }`);
 });
 
 test('combines comments, helper imports and a recursive termination measure', async () => {
-  const path = fixture(`import { requires as assume } from '@rattlescript/core';
+  const path = fixture(`import { requires as assume } from '@verifyscript/core';
 /**
  * @param {bigint} x
  * @returns {bigint}
@@ -286,7 +286,7 @@ test('checks imported TypeScript preconditions and recursive contracts alongside
   const lib = join(dir, 'countdown.ts');
   writeFileSync(
     lib,
-    `import { requires } from '@rattlescript/core';
+    `import { requires } from '@verifyscript/core';
 /**
  * @requires x >= 0n
  * @ensures result === 0n
@@ -332,7 +332,7 @@ test('still verifies TypeScript that uses helpers and plain JSDoc', async () => 
   const path = join(dir, 'helpers' + ++id + '.ts');
   writeFileSync(
     path,
-    `import { requires } from '@rattlescript/core';
+    `import { requires } from '@verifyscript/core';
 /** Clamp a value. @param value the input */
 export function clamp(value: number, min: number, max: number): number {
   requires(min <= max);
@@ -518,7 +518,7 @@ export function f(xs) { ${body} }
       'the array functions',
       '@requires noNaN(xs) && validCapacity(xs.length)\n * @ensures !someAtLeast(xs, 1) || xs.length > 0',
     ],
-    ['an import', positive, "import { forall } from '@rattlescript/core';\n"],
+    ['an import', positive, "import { forall } from '@verifyscript/core';\n"],
     ['a local of the body', positive, '', 'const forall = 1; return xs.every((x) => x > 0) && forall === 1;'],
   ])('%s', async (_name, clause, before = '', body?: string) => {
     expect(await run(clause, before, body)).toEqual([]);

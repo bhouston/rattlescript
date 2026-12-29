@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // Built-ins, prototypes and methods count as fixed at run time. A statement that names what it changes is rejected.
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-fixed-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-fixed-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function save(files: Record<string, string>) {

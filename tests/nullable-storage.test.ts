@@ -6,7 +6,7 @@ import { compile, verify } from '../packages/core/src/verify.js';
 import { runCases, type Case } from './record-cases.js';
 
 // New arrays of objects, and names for them, where an element can be null or undefined.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-nullable-storage-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-nullable-storage-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 const save = (source: string) => {
@@ -16,7 +16,7 @@ const save = (source: string) => {
 };
 
 const head = `/// <reference lib="es2023" />
-import { ensures, invariant, requires, type int, type uint8 } from '@rattlescript/core';
+import { ensures, invariant, requires, type int, type uint8 } from '@verifyscript/core';
 type I = { readonly id: int; readonly n?: string };
 type B = { readonly v: uint8 };
 type W = { readonly v: int };

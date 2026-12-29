@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, reviewContracts } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-lemma-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-lemma-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
   const file = join(dir, 'test.rts');

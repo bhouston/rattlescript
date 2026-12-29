@@ -3,7 +3,7 @@
 The [ES pack](index.d.ts) is always loaded. It describes the supported JavaScript built-ins.
 
 ```sh
-rts check es.rts pixel.rts
+verifyscript check es.rts pixel.rts
 ```
 
 The [audio example](../../../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak. The [date example](../../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
@@ -25,7 +25,7 @@ The [audio example](../../../../examples/platform/es.rts) reads the last two byt
 
 This table describes the explicit safe-integer mode. For floating-point values, see [binary64 mode](../../../docs/docs/numbers.md#check-floating-point-code).
 
-With `--safe-integer`, RattleScript assumes every `number` input is a safe integer. Validate this assumption at the JavaScript boundary. A proof of `Number.isSafeInteger(x)` inside a verified function relies on this assumption. The verifier checks intermediate arithmetic even inside predicates, so testing `Number.isSafeInteger(x + 1)` still requires proof that the addition stays in range.
+With `--safe-integer`, VerifyScript assumes every `number` input is a safe integer. Validate this assumption at the JavaScript boundary. A proof of `Number.isSafeInteger(x)` inside a verified function relies on this assumption. The verifier checks intermediate arithmetic even inside predicates, so testing `Number.isSafeInteger(x + 1)` still requires proof that the addition stays in range.
 
 | Expression                                                    | Model                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -38,11 +38,11 @@ With `--safe-integer`, RattleScript assumes every `number` input is a safe integ
 | `Math.imul`                                                   | Low 32 bits of the product interpreted as a signed integer               |
 | `Math.clz32`                                                  | Leading zero bits in the low 32 bits, including 32 for zero              |
 
-The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` are also modeled without this pack. These expressions work in contracts. RattleScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.
+The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` are also modeled without this pack. These expressions work in contracts. VerifyScript assumes the global objects and methods are unchanged. Signed zeros compare equally. Empty calls to `Math.min` and `Math.max` would produce infinities and are unsupported.
 
 ### Floating-point Math calls
 
-In float64 and mixed mode, RattleScript checks these additional calls in executable code. Every argument must exclude NaN, except for `tan`. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
+In float64 and mixed mode, VerifyScript checks these additional calls in executable code. Every argument must exclude NaN, except for `tan`. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
 
 | Method on `Math`                | Input domain            | Result guarantee                                                                        |
 | ------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
@@ -140,7 +140,7 @@ The model assumes valid attached buffers, stable sizes and offsets, and ordinary
 
 The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one argument, and searches also take an optional start index. An index is a safe integer. A search value is a safe integer for integer arrays, a number for floating-point arrays and a bigint for BigInt arrays. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
 
-| Call                               | What RattleScript checks or proves                                                                                                                                                                                                                 |
+| Call                               | What VerifyScript checks or proves                                                                                                                                                                                                                 |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range.                                                                                                                                                             |
 | `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array, NaN, or a value outside an integer or BigInt element range gives −1. With a start index `s`, a match from `indexOf` is not before `s`, and a match from `lastIndexOf` is not after a nonnegative `s`. |

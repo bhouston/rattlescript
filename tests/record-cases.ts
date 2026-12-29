@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { afterAll, expect } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-record-cases-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-record-cases-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));

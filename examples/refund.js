@@ -1,4 +1,4 @@
-import { ensures, requires } from '@rattlescript/core';
+import { ensures, requires } from '@verifyscript/core';
 
 /**
  * Refund at most the outstanding balance, in cents.

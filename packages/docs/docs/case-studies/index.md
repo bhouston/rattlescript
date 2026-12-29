@@ -4,7 +4,7 @@ title: Case studies
 
 # Case studies
 
-Each result counts what RattleScript verifies with the contracts shown in the study. The studies distinguish failed proofs from bugs we reproduced by reading or testing the code. Checkout is a worked example with planted bugs.
+Each result counts what VerifyScript verifies with the contracts shown in the study. The studies distinguish failed proofs from bugs we reproduced by reading or testing the code. Checkout is a worked example with planted bugs.
 
 | Project                                                | How it was integrated                                     | Verified                                 | Bugs found                                                                                                                                                                                                   |
 | ------------------------------------------------------ | --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -25,7 +25,7 @@ Each result counts what RattleScript verifies with the contracts shown in the st
 | [fastify-file-router](ci.md#fastify-file-router)       | JSDoc in CI                                               | 8 of 30 functions                        | Excluded routes could be registered. Mounts gained a second slash.                                                                                                                                           |
 | [jest-gpu](ci.md#jest-gpu)                             | JSDoc in CI                                               | 3 of 26 functions                        | An unmap failure leaked a staging buffer.                                                                                                                                                                    |
 | [tanstack-router-ga4](ci.md#tanstack-router-ga4)       | JSDoc in CI                                               | 4 of 11 functions                        | Page views could reach a previously configured stream.                                                                                                                                                       |
-| [RattleScript](ci.md#rattlescripts-own-coverage-check) | Self-check in CI                                          | 33 of 1,799 declarations                 | Moving an unverified function could raise coverage to 100%.                                                                                                                                                  |
+| [VerifyScript](ci.md#verifyscripts-own-coverage-check) | Self-check in CI                                          | 33 of 1,799 declarations                 | Moving an unverified function could raise coverage to 100%.                                                                                                                                                  |
 | [Checkout](checkout.md)                                | Five functions written for this site, with contracts      | 5 of 5 functions                         | 5 that we planted. A worked example, not someone else's code                                                                                                                                                 |
 
 Across the [five TypeScript forks](open-source.md), **588 of 5,500 functions** verify. Of those, 436 need only comments or numeric type annotations.
@@ -49,4 +49,4 @@ Each page has the call to run.
 The [inventories](inventories.md) hold the tables behind these studies, and two smaller checks:
 
 - [A fixed sample](inventories.md#a-fixed-sample). Twelve functions from d3-ease, simple-statistics and lodash-es, chosen before we looked at their implementations. Eleven verify in the default numeric mode.
-- [RattleScript itself](inventories.md#checking-its-own-helpers). The 33 proofs contain 163 goals, including 50 with independently checked arithmetic certificates.
+- [VerifyScript itself](inventories.md#checking-its-own-helpers). The 33 proofs contain 163 goals, including 50 with independently checked arithmetic certificates.

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-map-parameters-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-map-parameters-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let count = 0;

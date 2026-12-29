@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-recursion-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-recursion-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {
   const file = join(dir, 'recursion.ts');
-  writeFileSync(file, "import { requires, ensures, decreases, assert } from '@rattlescript/core';\n" + source);
+  writeFileSync(file, "import { requires, ensures, decreases, assert } from '@verifyscript/core';\n" + source);
   return verify([file]);
 }
 
@@ -116,7 +116,7 @@ test.each([
 test('checks every call site and publishes no partial evidence when the second member fails', async () => {
   const file = join(dir, 'edges.ts');
   const source = parity.replace('even(n-1n)', '(n===5n ? even(n) : even(n-1n))');
-  writeFileSync(file, "import { requires, ensures, decreases } from '@rattlescript/core';\n" + source);
+  writeFileSync(file, "import { requires, ensures, decreases } from '@verifyscript/core';\n" + source);
   const result = await verifyWithEvidence([file], { inlineCalls: true });
   expect(result.evidence).toEqual([]);
   expect(result.verified).toEqual([]);

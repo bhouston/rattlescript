@@ -7,7 +7,7 @@ import { parseMatch, parseRegex, regexTerm } from '../packages/core/src/regex.js
 import { stringLiteral } from '../packages/core/src/terms.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattle-regex-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-regex-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(text: string, ext = 'ts') {
@@ -15,7 +15,7 @@ function fixture(text: string, ext = 'ts') {
   writeFileSync(file, text);
   return file;
 }
-const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
+const prelude = "import { ensures, requires } from '@verifyscript/core';\n";
 async function check(body: string) {
   const report = await verify([fixture(prelude + body)]);
   return {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-limits-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(source: string, extension = '.js') {

@@ -7,7 +7,7 @@ import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, type CompileOptions } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-checked-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-checked-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
@@ -33,7 +33,7 @@ async function build(files: Record<string, string>, options: CompileOptions = {}
   }
   // An output can import the contract functions, so the project has the package installed, as a user's has.
   const load = (name = report.outputs[0]!.name) => {
-    const scope = join(dir, 'node_modules', '@rattlescript');
+    const scope = join(dir, 'node_modules', '@verifyscript');
     if (!existsSync(join(scope, 'core'))) {
       mkdirSync(scope, { recursive: true });
       symlinkSync(resolve('packages/core'), join(scope, 'core'), 'junction');
@@ -80,7 +80,7 @@ describe('valid and invalid calls', () => {
   test('every form of export, and no other function', async () => {
     const { messages, outputs, load } = await build({
       'forms.ts': `
-        import { ensures, requires, type int } from '@rattlescript/core';
+        import { ensures, requires, type int } from '@verifyscript/core';
         const LIMIT = 10;
         /** @requires n < LIMIT */
         const next = (n: int): int => n + 1;
@@ -117,7 +117,7 @@ describe('valid and invalid calls', () => {
   test('records, refined types and contracts written as calls', async () => {
     const { messages, load } = await build({
       'records.ts': `
-        import { ensures, requires, type int, type uint8 } from '@rattlescript/core';
+        import { ensures, requires, type int, type uint8 } from '@verifyscript/core';
         interface Pair { readonly a: uint8; readonly b: int }
         /** @ensures result.low <= result.high */
         export function order(p: Pair): { readonly low: int; readonly high: int } {
@@ -383,8 +383,8 @@ describe('unsupported forms', () => {
     ],
     [
       'a.js',
-      contract('@ensures true', '/** @type {int} */ __rattlescript_result'),
-      'Checked exports cannot shadow __rattlescript_result',
+      contract('@ensures true', '/** @type {int} */ __verifyscript_result'),
+      'Checked exports cannot shadow __verifyscript_result',
     ],
     [
       'a.mts',

@@ -9,11 +9,11 @@ Checkout is a worked example, not someone else's project. We wrote five short fu
 - **Verified:** all five functions, in their fixed versions.
 - **Found:** the five bugs that we planted, each with an input that shows it. This study found no bug in anyone else's code, because it checked none.
 
-**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript.
+**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. VerifyScript finds that input from one line of contract. The counterexamples on this page are real output from VerifyScript.
 
 ## How it was integrated
 
-A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. Each rule is a line of contract in the comment above a function, in JavaScript or TypeScript. There is no configuration: `rts check` takes the file.
+A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. Each rule is a line of contract in the comment above a function, in JavaScript or TypeScript. There is no configuration: `verifyscript check` takes the file.
 
 `@requires` is what the caller must provide. `@ensures` is what the function promises, and a name such as `addsUp` before a promise is optional. Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
 
@@ -56,7 +56,7 @@ expect(splitInTwo(0n)).toEqual({ first: 0n, second: 0n });
 ```
 
 ```console
-$ rts check split.ts
+$ verifyscript check split.ts
 split.ts:6:21  Postcondition failed [addsUp]
   6 |  * @ensures addsUp: result.first + result.second === total
     |                     ^
@@ -98,7 +98,7 @@ expect(percentOff(5000n, 100n)).toBe(0n);
 ```
 
 ```console
-$ rts check percent-off.js
+$ verifyscript check percent-off.js
 percent-off.js:11:28  Postcondition failed [withinOneCent]
   11 |  * @ensures withinOneCent: price * percent < (price - result + 1n) * 100n
      |                            ^
@@ -140,7 +140,7 @@ expect(discountShare(100n, 100n, 300n)).toBe(33n);
 ```
 
 ```console
-$ rts check discount-share.js
+$ verifyscript check discount-share.js
 discount-share.js:15:10  Division by zero
   15 |   return (discount * line) / order;
      |          ^
@@ -183,7 +183,7 @@ expect(refundable(5000n, 2000n, 1000n)).toBe(1000n);
 ```
 
 ```console
-$ rts check refundable.js
+$ verifyscript check refundable.js
 refundable.js:10:28  Postcondition failed [neverOverpays]
   10 |  * @ensures neverOverpays: refunded + result <= paid
      |                            ^
@@ -226,7 +226,7 @@ expect(reserve(10, 10, 1)).toBe(0);
 ```
 
 ```console
-$ rts check reserve.js
+$ verifyscript check reserve.js
 reserve.js:10:22  Postcondition failed [bounded]
   10 |  * @ensures bounded: 0 <= result && result <= wanted
      |                      ^
@@ -234,7 +234,7 @@ reserve.js:10:22  Postcondition failed [bounded]
 0 verified, 1 diagnostics
 ```
 
-More units are held than exist, which can happen after a stock count is corrected downwards. The function then reserves a negative number. There are two possible fixes. If `held <= onHand` really always holds, say so in `@requires`, and RattleScript will check the callers it verifies. Otherwise handle it:
+More units are held than exist, which can happen after a stock count is corrected downwards. The function then reserves a negative number. There are two possible fixes. If `held <= onHand` really always holds, say so in `@requires`, and VerifyScript will check the callers it verifies. Otherwise handle it:
 
 ```js
 const available = Math.max(0, onHand - held);
@@ -243,10 +243,10 @@ return Math.min(wanted, available);
 
 ## Where the contracts and fixes are
 
-The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout) of the RattleScript repository: the fixed versions with their contracts in `checkout.js` and `split.ts`, and the buggy versions in `failing/`. All five fixes verify:
+The code is in [examples/checkout](https://github.com/bhouston/verifyscript/tree/main/examples/checkout) of the VerifyScript repository: the fixed versions with their contracts in `checkout.js` and `split.ts`, and the buggy versions in `failing/`. All five fixes verify:
 
 ```console
-$ rts check checkout.js split.ts
+$ verifyscript check checkout.js split.ts
 ✓ percentOff
   1 precondition, 3 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 ✓ discountShare
@@ -265,11 +265,11 @@ The proofs cover every permitted input, not a sample, under the [stated model an
 ## What this does not show
 
 - **These bugs are not beyond testing.** One more well-chosen test would catch each of them, and so might a property-based test. The contract saves you from having to think of the input.
-- **A proof is only as good as its contract.** A function that must only return at least zero could always return zero. `rts check --review` looks for [simple replacements like that](../diagnostics.md#check-whether-a-contract-permits-a-simpler-implementation).
+- **A proof is only as good as its contract.** A function that must only return at least zero could always return zero. `verifyscript check --review` looks for [simple replacements like that](../diagnostics.md#check-whether-a-contract-permits-a-simpler-implementation).
 - **Only these functions are covered.** `discountShare` rounds each share down, so the shares can add up to less than the discount. Its contract says nothing about who gets the leftover cents. Databases, currencies, concurrent requests and unverified callers are also outside the proof.
 
-From `examples/checkout`, run `rts check --require-clause-coverage --json checkout.js split.ts`. The [clause report](../diagnostics.md#find-clauses-that-did-not-get-a-proof) lists 13 proved postconditions and six preconditions that callers must meet.
+From `examples/checkout`, run `verifyscript check --require-clause-coverage --json checkout.js split.ts`. The [clause report](../diagnostics.md#find-clauses-that-did-not-get-a-proof) lists 13 proved postconditions and six preconditions that callers must meet.
 
-After reviewing the examples, try `rts replay failing/*.js failing/split.ts`. [Replay](../cli-guide.md#replay-a-counterexample) executes code in Node. It confirms the percentage, refund and reservation failures. It skips the division by zero and the predicate on the two fields of the split result. All five still fail the static check.
+After reviewing the examples, try `verifyscript replay failing/*.js failing/split.ts`. [Replay](../cli-guide.md#replay-a-counterexample) executes code in Node. It confirms the percentage, refund and reservation failures. It skips the division by zero and the predicate on the two fields of the split result. All five still fail the static check.
 
-The [test for this page](https://github.com/bhouston/rattlescript/blob/main/tests/checkout-example.test.ts) runs the unit tests above against both versions, and checks that each buggy version fails at the contract shown.
+The [test for this page](https://github.com/bhouston/verifyscript/blob/main/tests/checkout-example.test.ts) runs the unit tests above against both versions, and checks that each buggy version fails at the contract shown.

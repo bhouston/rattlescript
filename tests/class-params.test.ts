@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-class-params-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-class-params-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 /** Check the first file of a project, or a single TypeScript file. */
@@ -62,7 +62,7 @@ export function height(view: View): number { return view.height; }`;
   });
 
   test('a field that can be undefined, a literal and a range', async () => {
-    const report = await check(`import type { uint8 } from '@rattlescript/core';
+    const report = await check(`import type { uint8 } from '@verifyscript/core';
 export class View { a?: bigint; b: bigint | undefined; readonly kind = 'view'; level: uint8 = 1; }
 /** @ensures result === (v.a ?? v.b ?? 0n) */
 export function either(v: View): bigint { return v.a ?? v.b ?? 0n; }
@@ -227,7 +227,7 @@ export function q({ q: { x } }: A): bigint { return x; }`);
   });
 
   test('a call proves the ranges of the fields', async () => {
-    const report = await check(`import type { int, uint8 } from '@rattlescript/core';
+    const report = await check(`import type { int, uint8 } from '@verifyscript/core';
 export class Wide { level: int = 1; }
 export class Byte { level: uint8 = 1; }
 /** @ensures result <= 255 */
@@ -312,7 +312,7 @@ export function level(v: View): number { return v.level; }
 /** @ensures result <= 254 */
 export function other(v: views.Other): number { return v.level; }
 export function height(b: Box): number { return b.height; }`,
-    'view.ts': `import type { uint8 } from '@rattlescript/core';
+    'view.ts': `import type { uint8 } from '@verifyscript/core';
 export default class { level: uint8 = 1; }
 export class Other { level: uint8 = 1; }`,
     'node_modules/acme/package.json': '{ "name": "acme", "version": "1.0.0", "types": "index.d.ts" }',

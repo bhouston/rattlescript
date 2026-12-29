@@ -1,4 +1,4 @@
-import { decreases, forall, invariant } from '@rattlescript/core';
+import { decreases, forall, invariant } from '@verifyscript/core';
 
 /**
  * Return the first index whose value is at least `target`, or the length

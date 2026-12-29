@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { TypedStore } from '@rattlescript/core';
+import { TypedStore } from '@verifyscript/core';
 
 test('Float32 writes follow binary32 rounding including ties and signed zero', () => {
   const cell = new TypedStore('Float32', 4).view();

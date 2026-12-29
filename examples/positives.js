@@ -1,4 +1,4 @@
-import { invariant } from '@rattlescript/core';
+import { invariant } from '@verifyscript/core';
 
 /**
  * @param {readonly number[]} xs

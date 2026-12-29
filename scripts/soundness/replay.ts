@@ -94,7 +94,7 @@ interface Clause {
   text: string;
   result?: string;
 }
-/** The name a contract helper has in @rattlescript/core. */
+/** The name a contract helper has in @verifyscript/core. */
 function imported(callee: ts.Expression) {
   const name = callee.getText();
   for (const node of callee.getSourceFile().statements) {
@@ -221,7 +221,7 @@ function instrument(module: Module, locate: (from: string, name: string) => stri
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
       const { text } = node.moduleSpecifier;
-      const target = text === '@rattlescript/core' ? runtime : text.startsWith('.') && locate(module.path, text);
+      const target = text === '@verifyscript/core' ? runtime : text.startsWith('.') && locate(module.path, text);
       if (target)
         edits.push({
           at: node.moduleSpecifier.getStart(),
@@ -718,7 +718,7 @@ export async function replay(checked: Checked, seed = 1, inputs = 60): Promise<R
   const packs = !!checked.options?.compilerOptions;
   const modules = new Map<string, Module>();
   const before = builtins();
-  const directory = mkdtempSync(join(tmpdir(), 'rattle-replay-'));
+  const directory = mkdtempSync(join(tmpdir(), 'verifyscript-replay-'));
   function locate(from: string, name: string) {
     const target = resolve(dirname(from), name);
     for (const path of [target, target.replace(/\.js$/, '.ts'), target + '.ts', target + '.js']) {

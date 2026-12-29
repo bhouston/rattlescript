@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-index-signatures-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-index-signatures-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 function save(source: string, extension = '.ts') {
@@ -17,7 +17,7 @@ async function check(source: string, extension?: string) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
-const types = `import { forall } from '@rattlescript/core';
+const types = `import { forall } from '@verifyscript/core';
 type Text = Record<string, string>;
 type License = { name: string; url?: string } & { [key: \`x-\${string}\`]: unknown };
 interface Link { rel: string; [key: string]: unknown }
@@ -290,7 +290,7 @@ export function f(${param}): boolean { ${body} }`;
 });
 
 describe('an argument that can be missing', () => {
-  const source = (param: string, body: string, post: string) => `import type { int } from '@rattlescript/core';
+  const source = (param: string, body: string, post: string) => `import type { int } from '@verifyscript/core';
 interface User { id: bigint; name: string }
 /** @ensures u === undefined ? result === 'none' : result === u.name */
 export function label(u: User | undefined): string { return u === undefined ? 'none' : u.name; }
@@ -537,7 +537,7 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
 });
 
 describe('an index with a call, and a test that chooses an object, run in their place', () => {
-  const source = (body: string, requires = 'true') => `import type { int } from '@rattlescript/core';
+  const source = (body: string, requires = 'true') => `import type { int } from '@verifyscript/core';
 interface U { n: int }
 /** @requires y >= 0
  * @ensures result === y */
@@ -627,7 +627,7 @@ test('inline readonly string results preserve the returned value', async () => {
 });
 
 test('an index runs once across the presence test and fields of an object argument', async () => {
-  const source = `import type { int } from '@rattlescript/core';
+  const source = `import type { int } from '@verifyscript/core';
 interface User { readonly id: bigint; readonly name: string }
 /** @ensures result >= 0 */
 export function ix(): int { return 0; }
@@ -655,7 +655,7 @@ export function array(us: readonly User[]): readonly string[] { return list(us[i
 });
 
 test('an index inside a literal follows the written order even when the fields are declared in reverse', async () => {
-  const source = (fields: string) => `import type { int } from '@rattlescript/core';
+  const source = (fields: string) => `import type { int } from '@verifyscript/core';
 interface U { n: int }
 /** @requires y >= 0
  * @ensures result === y */

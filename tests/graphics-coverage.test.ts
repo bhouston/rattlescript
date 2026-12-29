@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 import { dom } from './platforms.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-graphics-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-graphics-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(source: string) {

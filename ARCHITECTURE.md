@@ -1,6 +1,6 @@
 # Architecture
 
-RattleScript turns a function and its contract into logical formulas, then asks [Z3](https://github.com/Z3Prover/z3) for an input that breaks the contract. If Z3 shows that no such input exists, the function is reported as verified.
+VerifyScript turns a function and its contract into logical formulas, then asks [Z3](https://github.com/Z3Prover/z3) for an input that breaks the contract. If Z3 shows that no such input exists, the function is reported as verified.
 
 This document is for people about to read or change `packages/core/src`. For what a successful check means to a user, see [How verification works](packages/docs/docs/verification.md).
 
@@ -9,7 +9,7 @@ This document is for people about to read or change `packages/core/src`. For wha
 | Path                                                         | Contents                                                                                                        |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | [packages/core](packages/core/src)                           | The verifier, the `.rts` compiler and the contract packs                                                        |
-| [packages/cli](packages/cli/src)                             | The `rts` command. It parses options, calls core and prints the report                                          |
+| [packages/cli](packages/cli/src)                             | The `verifyscript` command. It parses options, calls core and prints the report                                 |
 | [packages/typescript-plugin](packages/typescript-plugin/src) | Shows the results in editors. `index.ts` runs in `tsserver` and `verifier.mts` calls core in a separate process |
 | [packages/docs](packages/docs/docs)                          | The documentation site                                                                                          |
 | [packages/three](packages/three)                             | A private package that checks a contract-annotated fork of Three.js                                             |
@@ -37,7 +37,7 @@ export function clamp(x, low, high) {
 ```
 
 ```console
-$ pnpm rts check clamp.js
+$ pnpm verifyscript check clamp.js
 clamp.js:7:22  Postcondition failed [inRange]
   7 |  * @ensures inRange: low <= result && result <= high
     |                      ^
@@ -53,8 +53,8 @@ Here is how the source becomes that diagnostic. Every step is driven by `analyze
 
 ```js
 export function clamp(x, low, high) {
-  __rattlescript_js_requires(low <= high);
-  __rattlescript_js_ensures(
+  __verifyscript_js_requires(low <= high);
+  __verifyscript_js_ensures(
     /** @param {ReturnType<typeof clamp>} result */ (result) => low <= result && result <= high,
   );
   if (x < low) return low;
@@ -95,7 +95,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 | Missing return              | Can execution reach the end of the body without returning?            | `unsat` |
 | Postcondition failed        | Can a permitted input return a value outside `low <= result <= high`? | `sat`   |
 
-The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm rts check --trace-solver clamp.js` to see each attempt as JSON on stderr.
+The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm verifyscript check --trace-solver clamp.js` to see each attempt as JSON on stderr.
 
 At a call, the caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed. A `throw` ends the path without a result, so the caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them, and `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns. Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method. `attempt` joins them for the `catch` and the `finally` block. At the root of a method, the class invariants must hold on each of them. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns, and in a method each field that the loop or a method called in it can write, in every object. The engine checks any guessed loop invariant like one the user wrote and drops those it cannot prove.
 
@@ -111,7 +111,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
-For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+For `verifyscript build`, `analyze` continues only if there are no diagnostics. `emit` in [emit.ts](packages/core/src/emit.ts) erases contracts and proof-only code from the `.rts` module and prints JavaScript and declarations. [contract-docs.ts](packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs. With `--checked-exports`, `guardExports` in [guards.ts](packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
 
 ## Module groups
 
@@ -129,7 +129,7 @@ For `rts build`, `analyze` continues only if there are no diagnostics. `emit` in
 | Classes and isolated checks | `isolated`, `methods`, `module-writes`, `accessors`, `ts-classes`, `field-access`, `scratch`, `null-guard`, `component-switch`, `notifications`, `string-tokens`, `method-lowering`, `method-source`, `class-types`, `subclasses`                                                                | Resolve the classes, fields and methods of a file, and lower a method with the objects it uses                                        |
 | Output                      | `emit`, `contract-docs`, `guards`, `regression`, `method-replay`, `review`, `properties`                                                                                                                                                                                                         | Compiled modules with their contracts, runtime guards, generated regression tests, contract review and property suggestions           |
 | Separate checkers           | `bounds`, `typed-view`                                                                                                                                                                                                                                                                           | Self-contained APIs that do not use the pipeline above                                                                                |
-| Checked helpers             | `verified-*.js`                                                                                                                                                                                                                                                                                  | Small production helpers whose contracts RattleScript checks in CI                                                                    |
+| Checked helpers             | `verified-*.js`                                                                                                                                                                                                                                                                                  | Small production helpers whose contracts VerifyScript checks in CI                                                                    |
 
 Lowering starts at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each function, which lowers the contract and the body. `statement` and `expression` lower the simple forms and pass every other form to the module of its feature: `lower-loops`, `lower-locals` (declarations and assignments), `lower-arrays` (arrays and their callbacks), `lower-collections` (`Map` and `Set`), `lower-strings`, `lower-records`, `lower-objects` (library objects), `lower-calls`, `lower-math`, `lower-await` (async functions, whose promise parameters are functions without arguments in the IR), `local-functions` (a function inside a function, whose call is lowered as its body if that is one expression and otherwise as a call of a function of its own, which the engine runs there and which is listed in `Fn.locals`, and a function that a call passes, which the engine evaluates wherever the callee calls its parameter) or `lower-unknown` (`typeof`, `instanceof` and casts). The functions in these modules take the `Lowering` of the current function, defined in `lowering.ts`, which holds the names, locals and other state that the features share. They lower a nested expression through it. A `Mode` passed with each expression says whether it is in a contract, an assertion, a loop test, a quantifier or an array callback, and so what it may contain. Other modules check top-level declarations and imports (`module-scope.ts`), map type annotations to IR sorts (`declared-sorts.ts`) and guess loop bounds and invariants (`loop-inference.ts`).
 
@@ -141,18 +141,18 @@ A class in an ordinary module takes a second pass. The first pass skips it, then
 
 ## What is trusted
 
-RattleScript has no verified backend and no proof that its translation is correct. A bug in any of the following can produce a wrong "verified".
+VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of the following can produce a wrong "verified".
 
 - **Translation to formulas.** The TypeScript parser and type checker, the modules in the contract syntax and isolated groups, the lowering of methods, the frontend and the engine, including its models of numbers, strings, regular expressions and arrays.
 - **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
 - **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For `Schema.parse`, it assumes that Zod enforces the rules of the schema as `zod-schemas.ts` reads them.
 - **Proof reuse.** A verification session trusts the comparison in [incremental.ts](packages/core/src/incremental.ts) when it reuses a result.
-- **Output and runtime.** For `rts build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
+- **Output and runtime.** For `verifyscript build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
 - **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
 
 The following can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.
 
-`pnpm check:core` checks the contracts of the `verified-*.js` helpers with RattleScript itself. That covers a few arithmetic functions, not the pipeline. [CONTRIBUTING.md](CONTRIBUTING.md#self-verification) explains its limits.
+`pnpm check:core` checks the contracts of the `verified-*.js` helpers with VerifyScript itself. That covers a few arithmetic functions, not the pipeline. [CONTRIBUTING.md](CONTRIBUTING.md#self-verification) explains its limits.
 
 ## Where to make a change
 
@@ -184,7 +184,7 @@ Say what was found and what to write instead. Report the position in the text yo
 
 ## Tests
 
-Vitest runs the files in [tests](tests) and [packages/three/tests](packages/three/tests). Most are named after a feature or a source module, write short programs to a temporary folder and call `verify` from source. Some tests import `@rattlescript/core` by name, which resolves to `dist`, so build first. Useful groups:
+Vitest runs the files in [tests](tests) and [packages/three/tests](packages/three/tests). Most are named after a feature or a source module, write short programs to a temporary folder and call `verify` from source. Some tests import `@verifyscript/core` by name, which resolves to `dist`, so build first. Useful groups:
 
 | Files                                                          | What they check                                                                   |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------- |

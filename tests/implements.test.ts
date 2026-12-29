@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-implements-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-implements-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 /** Check the first of the files. */

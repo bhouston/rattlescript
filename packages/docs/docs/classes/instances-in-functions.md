@@ -11,7 +11,7 @@ This page belongs to the guide to [class methods](../classes.md), which starts w
 
 ## Read an instance in a function
 
-A checked function can take an instance of a class and read its fields, as it does for an [object of an interface](../rts/records.md#pass-a-record). The class does not need contracts. RattleScript [reports a class](../supported/files.md#code-that-is-not-checked) with methods or accessors but without contracts in a file that it checks, and `import type` does not add the file of the class to the check:
+A checked function can take an instance of a class and read its fields, as it does for an [object of an interface](../rts/records.md#pass-a-record). The class does not need contracts. VerifyScript [reports a class](../supported/files.md#code-that-is-not-checked) with methods or accessors but without contracts in a file that it checks, and `import type` does not add the file of the class to the check:
 
 ```ts
 // view.ts

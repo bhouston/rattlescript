@@ -7,7 +7,7 @@ import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
 // A `var` is accepted where it behaves like `let`, or like a constant at the top level (#547).
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-var-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-var-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 /** The files share a folder, so each check gives them names of their own. Only the first is passed to the checker. */
@@ -269,7 +269,7 @@ return s;`,
   const code = (post: string) =>
     extension === 'js'
       ? int(post, body)
-      : `import type { int, uint8 } from '@rattlescript/core';\n/** @ensures ${post} */\nexport function f(xs: readonly int[]): int {\n${body}\n}`;
+      : `import type { int, uint8 } from '@verifyscript/core';\n/** @ensures ${post} */\nexport function f(xs: readonly int[]): int {\n${body}\n}`;
   const right = await check({ ['a.' + extension]: code(ensures) });
   expect(right).toMatchObject({ verified: ['f'], diagnostics: [] });
   const { f } = (await import(pathToFileURL(right.path).href)) as { f: (xs: number[]) => number };
@@ -289,7 +289,7 @@ return s;`,
 });
 
 test('each of several var declarations has its own numeric type', async () => {
-  const types = (first: string, second: string) => `import type { int, uint8 } from '@rattlescript/core';
+  const types = (first: string, second: string) => `import type { int, uint8 } from '@verifyscript/core';
 /** @ensures result === 300 */
 export function f(): int {
   { var k: ${first} = 3; }

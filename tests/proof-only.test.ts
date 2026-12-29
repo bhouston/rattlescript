@@ -5,7 +5,7 @@ import { afterAll, test, expect } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
 import { forall, exists } from '../packages/core/src/index.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-spec-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-spec-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function build(text: string) {
   const file = join(dir, 'test.rts');
@@ -18,9 +18,9 @@ test('the emitted first-match code is independent of every proof construct', asy
   expect(diagnostics).toEqual([]);
   const { javascript, declarations } = outputs[0];
   // Contracts stay in comments, without the specifications they use.
-  expect(javascript + declarations).not.toMatch(/before|allZero|rattlescript|ghost/);
+  expect(javascript + declarations).not.toMatch(/before|allZero|verifyscript|ghost/);
   expect((javascript + declarations).replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
-    /before|allZero|forall|exists|rattlescript|ghost/,
+    /before|allZero|forall|exists|verifyscript|ghost/,
   );
   const { firstNonzero } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   for (let length = 0; length <= 8; length++) {

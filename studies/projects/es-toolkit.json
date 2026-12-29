@@ -9,7 +9,7 @@
   },
   "tsconfig": "tsconfig.json",
   "source": "src",
-  "rattlescript": "0.0.15",
+  "verifyscript": "0.0.15",
   "blockedFrom": "0.0.14",
   "verified": [
     {

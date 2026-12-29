@@ -782,8 +782,8 @@ export function generate(seed: number): Program {
   let prelude = '';
   if (typed && extension === 'ts')
     prelude +=
-      "import { type int, type float64, type float32, type FiniteNumber, type uint8, type NonNegativeInteger, invariant, decreases } from '@rattlescript/core';\n";
-  if (!typed && !isolated) prelude += "import { invariant, decreases } from '@rattlescript/core';\n";
+      "import { type int, type float64, type float32, type FiniteNumber, type uint8, type NonNegativeInteger, invariant, decreases } from '@verifyscript/core';\n";
+  if (!typed && !isolated) prelude += "import { invariant, decreases } from '@verifyscript/core';\n";
   if (!isolated && chance(0.2)) {
     constant = true;
     prelude += `const LIMIT = ${small()};\n`;
@@ -1311,7 +1311,7 @@ export function generate(seed: number): Program {
         (typed ? '' : `/** @param {${type}} v\n * @returns {${type}} */\n`) +
           `${callee}(v${typed ? `: ${type}` : ''})${typed ? `: ${type}` : ''} { this.${pick(fields)} ${pick(['=', '+='])} v; ${throwing && more() < 0.6 ? `if (v > ${Math.floor(more() * 4)}) throw new Error('v'); ` : ''}return this.${pick(fields)}; }`,
       );
-    let prelude = extension === 'ts' ? "import type { int } from '@rattlescript/core';\n" : '';
+    let prelude = extension === 'ts' ? "import type { int } from '@verifyscript/core';\n" : '';
     let members = [...fieldLines, ...extra].join('\n');
     if (base) {
       // Move part of the class into a base class, sometimes with an override.

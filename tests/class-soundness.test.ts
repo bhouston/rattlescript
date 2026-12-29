@@ -11,7 +11,7 @@ import { verify } from '../packages/core/src/verify.js';
 // must keep verifying.
 type Case = { name: string; isolated?: boolean; ext?: 'ts'; source: string; extra?: Record<string, string> };
 
-const directory = mkdtempSync(join(tmpdir(), 'rattlescript-class-soundness-'));
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-class-soundness-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
 function check({ isolated = false, ext, source, extra = {} }: Case) {
@@ -3685,7 +3685,7 @@ export class C {
   }
 }`,
     extra: {
-      'p.ts': `import type { uint8 } from '@rattlescript/core';
+      'p.ts': `import type { uint8 } from '@verifyscript/core';
 export interface P {
   x: number;
   s: 'a' | 'b';

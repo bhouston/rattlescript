@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { reviewContracts, verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-hints-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-hints-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 function fixture(code: string, ext = '.js') {
@@ -109,7 +109,7 @@ test('an array sum of floats verifies under @numeric int', async () => {
 
 test('a reduce that starts at an integer literal can hold any number', async () => {
   const code = (ensures: string) =>
-    `import { invariant } from '@rattlescript/core';\n` +
+    `import { invariant } from '@verifyscript/core';\n` +
     `${header('number', '@requires prices.every((p) => p >= 0)', `@ensures ${ensures}`)}\n` +
     `export function total(prices) {\n  return prices.reduce((sum, p) => {\n    invariant(sum >= 0);\n    return sum + p;\n  }, 0);\n}\n`;
   expect(await messages(fixture(code('result >= 0')))).toEqual([]);
@@ -176,7 +176,7 @@ test('suggests the time value for a new Date in another value', async () => {
 
 test('explains imports in isolated functions', async () => {
   const path = fixture(
-    `import './setup.js';\nimport { invariant } from '@rattlescript/core';\n${fn('number', 'number', 'result === x', 'invariant(true); return x;')}`,
+    `import './setup.js';\nimport { invariant } from '@verifyscript/core';\n${fn('number', 'number', 'result === x', 'invariant(true); return x;')}`,
   );
   expect(await messages(path, { isolated: true })).toEqual([
     'invariant is imported, and isolated functions cannot use imports. Try checking this file without --isolated',
@@ -222,7 +222,7 @@ test.each([
 
 test('says that an input is a directory', async () => {
   const [message] = await messages(dir);
-  expect(message).toMatch(/^This is a directory\. Pass files instead, for example .*rattlescript-hints-.*\*\.js$/);
+  expect(message).toMatch(/^This is a directory\. Pass files instead, for example .*verifyscript-hints-.*\*\.js$/);
 });
 
 const config = (type: string) =>

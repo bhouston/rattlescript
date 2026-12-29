@@ -325,7 +325,7 @@ export const numberOnly =
 /** The text of a value that has one of these kinds. */
 function anyText(operand: Expr, kinds: Kind[]): Expr {
   const { loc } = operand;
-  const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
+  const value: Expr = { kind: 'var', name: '__verifyscript_text', loc };
   const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
   const as = (sort: Scalar): Expr => {
     const message = `Conversion to string requires a value of type ${kinds.map(kindOf).join(' | ')}`;
@@ -355,7 +355,7 @@ function anyText(operand: Expr, kinds: Kind[]): Expr {
 /** `Number(x)` or `String(x)` of a value that can be anything. Only the engine knows whether it can be an object here. */
 export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = false): Expr {
   const { loc } = operand;
-  const value = operand.kind === 'var' ? operand : ({ kind: 'var', name: '__rattlescript_any', loc } as const);
+  const value = operand.kind === 'var' ? operand : ({ kind: 'var', name: '__verifyscript_any', loc } as const);
   const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand: value, loc });
   const as = (sort: Scalar): Typed => ({ sort, expr: { kind: 'convert', target: sort, operand: value, loc } });
   const isNil = (nil: null | undefined): Expr => {

@@ -187,7 +187,7 @@ export function f${signature} { ${body} }`);
 
 test('accepts a value of a wrong literal type where nothing relies on that type', async () => {
   const { verified, messages } = await check(`
-import type { int, uint8 } from '@rattlescript/core';
+import type { int, uint8 } from '@verifyscript/core';
 /** @ensures result === s */
 export function a(s: 'up' | 'down'): string {
   if (s === 'up') return s;

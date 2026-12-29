@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // The global isNaN and isFinite, and the clock.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-global-numbers-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-global-numbers-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function save(name: string, text: string, other = '') {
@@ -138,7 +138,7 @@ test.each([
 });
 
 test('numeric types, loops and helpers', async () => {
-  const source = `import type { float32, int, uint8 } from '@rattlescript/core';
+  const source = `import type { float32, int, uint8 } from '@verifyscript/core';
 /** @ensures !result */
 export function whole(x: int, y: uint8): boolean { return isNaN(x) || isNaN(y) || !isFinite(x); }
 /** @ensures result === (x !== x) */

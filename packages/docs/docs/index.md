@@ -4,15 +4,15 @@ slug: /
 
 # Get started
 
-RattleScript brings [formal verification](formal-verification.md) to TypeScript and JavaScript via JSDoc. Write a contract in a comment and the checker looks for an input that breaks it. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
+VerifyScript brings [formal verification](formal-verification.md) to TypeScript and JavaScript via JSDoc. Write a contract in a comment and the checker looks for an input that breaks it. A precondition (`@requires`) says what callers must provide. A postcondition (`@ensures`) says what the function promises for every permitted input.
 
 It is experimental and handles a [subset of the language](supported.md). You need Node.js 22.12 or later.
 
 ```sh
-npm install -g @rattlescript/cli
+npm install -g verifyscript
 ```
 
-This adds the `rts` command, which you run on files much like `tsc`.
+This adds the `verifyscript` command, which you run on files much like `tsc`.
 
 ## Check a function
 
@@ -33,7 +33,7 @@ export function discount(price, coupon) {
 ```
 
 ```text
-$ rts check discount.js
+$ verifyscript check discount.js
 discount.js:7:13  Postcondition failed
   7 |  * @ensures result >= 0n && result <= price
     |             ^
@@ -48,7 +48,7 @@ return coupon >= price ? 0n : price - coupon;
 ```
 
 ```text
-$ rts check discount.js
+$ verifyscript check discount.js
 ✓ discount
   1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -61,34 +61,34 @@ The contract is a comment, so it adds no runtime cost. To see failures as you ty
 You can also install the command in a project and add it to the `package.json` scripts:
 
 ```sh
-npm install --save-dev @rattlescript/cli
-npm pkg set scripts.verify="rts check"
+npm install --save-dev verifyscript
+npm pkg set scripts.verify="verifyscript check"
 npm run verify -- discount.js
 ```
 
 ## Find the command you need
 
-| I want to…                                              | Start with                                                                                                                                                             | Then read                                                                            |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Check one annotated function in a mixed JavaScript file | `rts check --isolated file.js` checks only the functions with contracts.                                                                                               | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
-| Check a TypeScript file                                 | `rts check file.ts` checks the file as a whole. Every function in it should be typed and supported.                                                                    | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
-| Check a project                                         | `rts check` without files uses the nearest `tsconfig.json`. It checks the functions with contracts and what their proofs use.                                          | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
-| Understand a failure                                    | A `Counterexample` lists inputs you can run. A `Solver model (may be abstract)` is a state the program might never reach. `Inconclusive` is neither a proof nor a bug. | [Diagnostics](diagnostics.md)                                                        |
-| Reproduce a failure in trusted code                     | `rts replay file.ts` runs supported scalar counterexamples on exported functions in Node.                                                                              | [Replay outcomes](cli-guide.md#replay-a-counterexample)                              |
-| Find a useful guarantee or loop invariant               | `rts suggest --ensures --loops file.ts` checks candidate annotations without editing the source.                                                                       | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
-| Check which promises got a proof                        | `rts check --clause-coverage file.ts` reports each explicit clause. Use `--require-clause-coverage` to enforce it in CI.                                               | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
-| Keep a failing example                                  | `rts check --gen-tests pages.test.mjs pages.js` writes the failing input to a Node test. `node --test` runs it.                                                        | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
-| Review a suspiciously easy pass                         | `rts check --review file.ts` tries trivial replacements, such as returning a constant. A line marked `allowed` means the contract would accept that replacement.       | [Review a contract](ai-agents.md#review-the-contract)                                |
+| I want to…                                              | Start with                                                                                                                                                                | Then read                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Check one annotated function in a mixed JavaScript file | `verifyscript check --isolated file.js` checks only the functions with contracts.                                                                                         | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
+| Check a TypeScript file                                 | `verifyscript check file.ts` checks the file as a whole. Every function in it should be typed and supported.                                                              | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
+| Check a project                                         | `verifyscript check` without files uses the nearest `tsconfig.json`. It checks the functions with contracts and what their proofs use.                                    | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
+| Understand a failure                                    | A `Counterexample` lists inputs you can run. A `Solver model (may be abstract)` is a state the program might never reach. `Inconclusive` is neither a proof nor a bug.    | [Diagnostics](diagnostics.md)                                                        |
+| Reproduce a failure in trusted code                     | `verifyscript replay file.ts` runs supported scalar counterexamples on exported functions in Node.                                                                        | [Replay outcomes](cli-guide.md#replay-a-counterexample)                              |
+| Find a useful guarantee or loop invariant               | `verifyscript suggest --ensures --loops file.ts` checks candidate annotations without editing the source.                                                                 | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
+| Check which promises got a proof                        | `verifyscript check --clause-coverage file.ts` reports each explicit clause. Use `--require-clause-coverage` to enforce it in CI.                                         | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
+| Keep a failing example                                  | `verifyscript check --gen-tests pages.test.mjs pages.js` writes the failing input to a Node test. `node --test` runs it.                                                  | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
+| Review a suspiciously easy pass                         | `verifyscript check --review file.ts` tries trivial replacements, such as returning a constant. A line marked `allowed` means the contract would accept that replacement. | [Review a contract](ai-agents.md#review-the-contract)                                |
 
 ## Where to go next
 
 - The [tutorial](tutorial.md) finds a bug, fixes it, strengthens a weak contract and sets up CI.
 - [Will it work on my code?](supported.md) lists what is supported and what to do about the rest.
-- [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy. Give your agent the [RattleScript skill (SKILL.md)](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) to use that workflow in your project.
+- [Use it with AI agents](ai-agents.md) covers the workflow and has contract patterns to copy. Give your agent the [VerifyScript skill (SKILL.md)](https://github.com/bhouston/verifyscript/blob/main/skills/verifyscript/SKILL.md) to use that workflow in your project.
 - [Common functions](common-functions.md) has complete examples to copy.
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
-- [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
+- [VerifyScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
 ## Before you rely on a result
 
-A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust). The [FAQ](faq.md) answers the common questions, including [who makes RattleScript](faq.md#is-this-made-by-anthropic).
+A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust). The [FAQ](faq.md) answers the common questions, including [who makes VerifyScript](faq.md#is-this-made-by-anthropic).

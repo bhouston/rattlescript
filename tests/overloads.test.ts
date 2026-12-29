@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-overloads-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-overloads-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
 function fixture(text: string, ext = 'ts') {
@@ -133,7 +133,7 @@ test.each([
     'The checker cannot prove that the value has this type. Return a boolean instead',
   ],
   [
-    `import type { uint8 } from '@rattlescript/core';\nfunction g(n: number): uint8;\nfunction g(n: number, k: number): number;\nfunction g(n: number, k?: number): number { return n; }`,
+    `import type { uint8 } from '@verifyscript/core';\nfunction g(n: number): uint8;\nfunction g(n: number, k: number): number;\nfunction g(n: number, k?: number): number { return n; }`,
     'An overload signature is not checked, so uint8 has no effect here. Write it on the implementation',
   ],
 ])('%s', async (text, message) => {

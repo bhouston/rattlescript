@@ -6,7 +6,7 @@ import { verify } from '../packages/core/src/verify.js';
 
 // A method without a contract can store a value of another type than the declared one. Every proof about the field
 // relies on that type, so the methods that read the field are rejected.
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-field-stores-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-field-stores-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let index = 0;
 async function check(code: string, others: Record<string, string> = {}) {

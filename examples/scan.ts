@@ -1,4 +1,4 @@
-import { type int, decreases, ensures, invariant } from '@rattlescript/core';
+import { type int, decreases, ensures, invariant } from '@verifyscript/core';
 
 // The length is a sentinel for "no match". The short-circuit checks keep
 // the read in bounds even for an empty array.

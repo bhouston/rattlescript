@@ -17,7 +17,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { printReport } from '../packages/cli/src/cli-shared.js';
 import { watch } from '../packages/cli/src/watch.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'rattlescript-output-'));
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-output-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const cli = ['--import', import.meta.resolve('tsx'), resolve('packages/cli/src/cli.ts')];
 
@@ -231,14 +231,14 @@ test('the action passes inputs as data and keeps the exit status', () => {
   const script = action.split('run: |\n')[1]!.replace(/^ {8}/gm, '');
   expect(script).not.toContain('${{');
   const temp = join(dir, 'runner');
-  const bin = join(temp, 'rattlescript/node_modules/.bin');
+  const bin = join(temp, 'verifyscript/node_modules/.bin');
   const work = join(dir, 'work');
   mkdirSync(bin, { recursive: true });
   mkdirSync(work);
   // Stand in for npm, since the package is not published yet.
   for (const [path, body] of [
     [join(temp, 'npm'), 'printf "npm:%s\\n" "$@"'],
-    [join(bin, 'rts'), 'printf "rts:%s\\n" "$@"; exit 1'],
+    [join(bin, 'verifyscript'), 'printf "verifyscript:%s\\n" "$@"; exit 1'],
   ] as const) {
     writeFileSync(path, '#!/bin/sh\n' + body + '\n');
     chmodSync(path, 0o755);
@@ -261,8 +261,8 @@ test('the action passes inputs as data and keeps the exit status', () => {
   );
   expect(result.status, result.stderr).toBe(1);
   expect(existsSync(join(work, 'pwned'))).toBe(false);
-  expect(result.stdout).toContain('npm:@rattlescript/cli@1.2.3; touch pwned\n');
-  const args = [...result.stdout.matchAll(/^rts:(.*)$/gm)].map(([, value]) => value);
+  expect(result.stdout).toContain('npm:verifyscript@1.2.3; touch pwned\n');
+  const args = [...result.stdout.matchAll(/^verifyscript:(.*)$/gm)].map(([, value]) => value);
   expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--lib', 'es2022,*', '`touch', 'pwned`']);
   expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
   expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
-const root = mkdtempSync(join(tmpdir(), 'rattlescript-pairs-'));
+const root = mkdtempSync(join(tmpdir(), 'verifyscript-pairs-'));
 // `zod` resolves only from the repository.
 const folder = resolve(mkdtempSync('pairs-'));
 afterAll(() => [root, folder].forEach((path) => rmSync(path, { recursive: true, force: true })));
@@ -204,7 +204,7 @@ test.each([
 test('the elements of a numeric type', async () => {
   const run = async (body: string) => {
     const { verified, diagnostics } = await verify([
-      save(`import type { uint8 } from '@rattlescript/core';
+      save(`import type { uint8 } from '@verifyscript/core';
 /** @ensures result[0] <= 255 */
 export function f(r: readonly [uint8, uint8], x: number): readonly [uint8, uint8] { return ${body}; }`),
     ]);

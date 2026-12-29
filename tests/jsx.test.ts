@@ -7,7 +7,7 @@ import { afterAll, expect, test } from 'vitest';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-jsx-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-jsx-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
@@ -97,7 +97,7 @@ test.each([
   ['a.tsx', '/** @ensures true */\nexport const f = (n: number) => n > 0 ? <p /> : <b />;\n', '2:41'],
   [
     'a.tsx',
-    "import { ensures } from '@rattlescript/core';\nexport function f(): number {\n  ensures<number>((r) => r === 2);\n  const x = <p />;\n  return 1;\n}\n",
+    "import { ensures } from '@verifyscript/core';\nexport function f(): number {\n  ensures<number>((r) => r === 2);\n  const x = <p />;\n  return 1;\n}\n",
     '4:13',
   ],
   [
@@ -135,7 +135,7 @@ test('isolated mode checks .jsx and ignores its components', async () => {
   expect(bad).toMatchObject({ verified: [], problems: ['a.jsx:4:32 Postcondition failed'] });
 });
 
-const counter = (body: string, render: string) => `import type { int } from '@rattlescript/core';
+const counter = (body: string, render: string) => `import type { int } from '@verifyscript/core';
 export class Counter {
   count: int = 0;
   /**
