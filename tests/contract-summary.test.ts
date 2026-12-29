@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { createVerificationSession, verify, type ContractSummary } from '../packages/core/src/verify.js';
+import { loadProject } from '../packages/core/src/project.js';
+import { createVerificationSession, verify, type ContractSummary, type Options } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'contract-summary-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -53,4 +54,83 @@ test('isolated writes count original method tags, including literal true', async
   });
   expect(report).toEqual({ verified: ['Vector.set'], diagnostics: [] });
   expect(summaries).toMatchObject([{ name: 'Vector.set', postconditions: 3, trivialPostconditions: 1 }]);
+});
+
+/** Each summary with the source text at its location. */
+async function located(files: string[], options: Options = {}) {
+  const found: string[][] = [];
+  const report = await verify(files, {
+    ...options,
+    onSummary: ({ file, line, column, name }) => {
+      const text = readFileSync(file, 'utf8').split('\n')[line - 1]!;
+      found.push([name, basename(file), text.slice(column - 1)]);
+    },
+  });
+  expect(report.diagnostics).toEqual([]);
+  // The CLI pairs the two lists by position.
+  expect(found.map(([name]) => name)).toEqual(report.verified);
+  return found;
+}
+
+test('locates functions and methods of a project in the TypeScript source', async () => {
+  const project = join(dir, 'project');
+  mkdirSync(project);
+  writeFileSync(join(project, 'tsconfig.json'), '{"compilerOptions": {"strict": true}, "include": ["*.ts"]}');
+  writeFileSync(
+    join(project, 'clock.ts'),
+    `/** @ensures Object.is(result, x) */
+export function same(x: number): number { return x }
+export class Clock {
+  private time: number
+  /** @ensures Object.is(this.time, start) */
+  constructor(start: number) { this.time = start }
+  /** @ensures Object.is(result, this.time) */
+  get now(): number { return this.time }
+  /** @ensures Object.is(this.time, value) */
+  set now(value: number) { this.time = value }
+  /** @ensures Object.is(result, this.time) */
+  getTime(): number { return this.time }
+  /** @ensures Object.is(result, x) */
+  static id(x: number): number { return x }
+  /** @ensures Object.is(result, x) */
+  async later(x: number): Promise<number> { return x }
+}`,
+  );
+  writeFileSync(
+    join(project, 'user.ts'),
+    `import { Clock } from './clock.js'
+export class User {
+  /** @ensures Object.is(result, clock.now) */
+  read(clock: Clock): number { return clock.now }
+}`,
+  );
+  const { files, compilerOptions } = loadProject([], { project });
+  expect(await located(files, { compilerOptions, contractsOnly: true })).toEqual([
+    ['same', 'clock.ts', 'export function same(x: number): number { return x }'],
+    ['Clock.constructor', 'clock.ts', 'constructor(start: number) { this.time = start }'],
+    ['Clock.get.now', 'clock.ts', 'get now(): number { return this.time }'],
+    ['Clock.set.now', 'clock.ts', 'set now(value: number) { this.time = value }'],
+    ['Clock.getTime', 'clock.ts', 'getTime(): number { return this.time }'],
+    ['Clock.id', 'clock.ts', 'static id(x: number): number { return x }'],
+    ['Clock.later', 'clock.ts', 'async later(x: number): Promise<number> { return x }'],
+    ['User.read', 'user.ts', 'read(clock: Clock): number { return clock.now }'],
+  ]);
+});
+
+test.each([{}, { isolated: true }])('keeps the locations in a JavaScript file with %o', async (options) => {
+  const file = join(dir, 'clock.js');
+  writeFileSync(
+    file,
+    `export class Clock {
+  constructor() { this.time = 0 }
+  /** @ensures Object.is(result, this.time) */
+  get now() { return this.time }
+  /** @ensures Object.is(result, this.time) */
+  getTime() { return this.time }
+}`,
+  );
+  expect(await located([file], options)).toEqual([
+    ['Clock.get.now', 'clock.js', 'get now() { return this.time }'],
+    ['Clock.getTime', 'clock.js', 'getTime() { return this.time }'],
+  ]);
 });
