@@ -1206,7 +1206,11 @@ test.each([
     'Give each value of this Promise.all a name, as in const [a, b] = await Promise.all([p, 1])',
   ],
   ['Promise.all without await', wrap('Promise.all([p]); return 1;'), 'Promise.all gives a promise. Read its values'],
-  ['the promise of Promise.all', wrap('const q = Promise.all([p]); return 1;'), 'Only a parameter can hold a promise'],
+  [
+    'the promise of Promise.all',
+    wrap('const q = Promise.all([p]); return 1;'),
+    'A local promise needs a direct async call in a const and one await in the next statement',
+  ],
   ...['allSettled', 'race', 'any'].map(
     (name) =>
       [
@@ -1311,9 +1315,9 @@ test.each([
     'A promise of a value of the type float64|null is unsupported. Use number, bigint, boolean or string',
   ],
   [
-    'a promise in a local',
-    one + wrap('const q = one(); return await q;', 'x: number'),
-    'Only a parameter can hold a promise. Read the value with await, as in const q = await ...',
+    'a promise in a local used twice',
+    one + wrap('const q = one(); await q; return await q;', 'x: number'),
+    'A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const q = await ...',
   ],
   ['a promise as a value', wrap('return p === p ? 1 : 1;'), 'p is a promise. Read its value with await p'],
   [
@@ -2134,4 +2138,133 @@ export async function change(${params}):Promise<void> {
 }`);
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain(reason);
+});
+
+test('an immediately awaited call keeps its preconditions and postconditions', async () => {
+  const example = `
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function step(x: bigint): Promise<bigint> { return x; }
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function wait(x: bigint): Promise<bigint> {
+  const p = step(x);
+  return await p;
+}`;
+  expect(await check(example)).toMatchObject({ verified: ['step', 'wait'], messages: [] });
+  expect((await check(example.replace('step(x);', 'step(-1n);'))).messages).toContain(
+    'Precondition failed calling step',
+  );
+  expect((await check(example.replace('step(x);', 'step(x + 1n);'))).messages).toContain('Postcondition failed');
+  for (const code of ['return p;', 'return x;', 'await null; return await p;'])
+    expect((await check(example.replace('return await p;', code))).messages[0]).toContain('A local promise needs');
+});
+
+test('an immediately awaited rejection reaches catch and a fulfilled call forgets shared fields', async () => {
+  const example = `
+/** @ensures result === x */
+export async function step(x: bigint): Promise<bigint> {
+  if (x < 0n) throw new Error('negative');
+  return x;
+}
+/** @ensures result */
+export async function wait(o: { x: bigint }): Promise<boolean> {
+  const before = o.x;
+  try {
+    const p = step(before);
+    const resultOfStep = await p;
+    return resultOfStep === before;
+  } catch { return true; }
+}`;
+  expect((await check(example)).messages).toEqual([]);
+  expect((await check(example.replace('return true;', 'return false;'))).messages).toContain('Postcondition failed');
+  expect((await check(example.replace('=== before', '=== o.x'))).messages).toContain('Postcondition failed');
+  expect(await run(example, 'wait').wait({ x: -1n })).toBe(true);
+});
+
+const bounded = `
+/** @ensures result >= 0n */
+export async function collect(events: AsyncIterable<bigint>): Promise<bigint> {
+  let total = 0n;
+  let left = 3n;
+  /** @invariant total >= 0n && left >= 0n
+   * @decreases left */
+  for await (const event of events) {
+    left--;
+    if (event > 0n) total += event;
+    if (left <= 0n) break;
+  }
+  return total;
+}`;
+
+test('for await checks the consumer bound and invariant even if the source never ends', async () => {
+  expect(await check(bounded)).toMatchObject({ verified: ['collect'], messages: [], mayThrow: ['collect'] });
+  const wrong = bounded.replace('+= event', '-= event');
+  expect((await check(wrong)).messages.join()).toContain('Loop invariant not preserved');
+  expect((await check(bounded.replace('left--;', ''))).messages.join()).toContain(
+    'Loop measure did not strictly decrease',
+  );
+  let closed = false;
+  async function* values() {
+    try {
+      yield 3n;
+      yield -1n;
+      yield 4n;
+      throw new Error('one read too many');
+    } finally {
+      closed = true;
+    }
+  }
+  expect(await run(bounded, 'collect').collect(values())).toBe(7n);
+  expect(closed).toBe(true);
+  expect(await run(wrong, 'collect').collect(values())).toBe(-7n);
+});
+
+test('for await handles rejection of next and of close after break', async () => {
+  const caught = bounded
+    .replace('  let total', '  try { let total')
+    .replace('return total;', 'return total; } catch { return 0n; }');
+  expect((await check(caught)).messages).toEqual([]);
+  const wrong = caught.replace('return 0n;', 'return -1n;');
+  expect((await check(wrong)).messages).toContain('Postcondition failed');
+  async function* rejected(close: boolean) {
+    try {
+      if (close) {
+        yield 1n;
+        yield 2n;
+        yield 3n;
+      }
+    } finally {
+      await Promise.reject(new Error('rejected'));
+    }
+  }
+  const { collect } = run(wrong, 'collect');
+  expect(await collect(rejected(false))).toBe(-1n);
+  expect(await collect(rejected(true))).toBe(-1n);
+});
+
+test('for await forgets shared state before the first body and on completion', async () => {
+  const stale = `
+/** @ensures result */
+export async function same(events: AsyncIterable<bigint>, o: { id: bigint }): Promise<boolean> {
+  const before = o.id;
+  /** @invariant true
+   * @decreases 1n */
+  for await (const event of events) {
+    if (event > 0n) return before === o.id;
+    break;
+  }
+  return true;
+}`;
+  expect((await check(stale)).messages).toContain('Postcondition failed');
+  expect(
+    (await check(stale.replace('return before === o.id;', 'break;').replace('return true;', 'return before === o.id;')))
+      .messages,
+  ).toContain('Postcondition failed');
+  const o = { id: 1n };
+  async function* events() {
+    o.id++;
+    yield 1n;
+  }
+  expect(await run(stale, 'same').same(events(), o)).toBe(false);
 });

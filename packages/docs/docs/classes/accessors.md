@@ -33,9 +33,23 @@ export class Cart {
 
 With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`. If a subclass overrides the getter, only [its contract](inheritance.md#override-a-method) says what a read gives.
 
+A getter may also calculate one local constant from plain fields and return it. Give it a postcondition as in this replacement for `Cart.total`:
+
+```js
+/** @returns {number}
+ * @ensures Object.is(result, this.quantity * this.price)
+ */
+get total() {
+  const cost = this.quantity * this.price;
+  return cost;
+}
+```
+
+In executable code outside callbacks, a read then uses only the checked postcondition, with the fields as they are at the read. If you save the result and then change the quantity, the saved total still describes the old quantity. Write the field expression directly in contracts. The initializer can use direct field reads, numeric literals, parentheses, arithmetic and negation. It cannot call a function, read another getter or write a field.
+
 **Limits.** VerifyScript rejects a file when a name may not mean what its declaration says:
 
-- **A getter that does more than return an expression over fields,** such as updating a counter or calling a method.
+- **A getter with other statements or effects,** such as updating a counter or calling a method.
 - **A getter that gives its result without reading a field,** such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - **An assignment to a getter without a setter,** or to a setter that a subclass can override.
 - **A read such as `this.data.count` of an object that VerifyScript cannot identify.** Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.

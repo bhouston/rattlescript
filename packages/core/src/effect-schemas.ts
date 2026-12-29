@@ -110,7 +110,7 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
     onlyText(notes);
     // It gets the value itself, which it cannot change if it is not an object.
     if (inner.scalars) return { ...inner, node: given };
-    const condition = inner.nil.undefined || !inner.fields ? undefined : conditionOf(test, checker);
+    const condition = inner.nil.null || inner.nil.undefined || !inner.fields ? undefined : conditionOf(test, checker);
     if (!condition)
       fail(
         given,
@@ -205,9 +205,12 @@ export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: 
     case 'NonEmptyArray':
       if (given.length !== 1) fail(call, 'Schema.NonEmptyArray is read only with one schema');
       return { ...made, element: inner(first!), size: { least: 1 } };
-    case 'NullOr':
+    case 'NullOr': {
       if (given.length !== 1) fail(call, 'Schema.NullOr is read only with one schema');
-      return union([inner(first!), { node, nil: { ...none, null: true }, scalars: [] }], call);
+      const own = inner(first!);
+      if (own.fields) return { ...own, node, open: undefined, nil: { ...own.nil, null: true } };
+      return union([own, { node, nil: { ...none, null: true }, scalars: [] }], call);
+    }
     case 'Array':
       if (given.length !== 1) fail(call, 'Schema.Array is read only with one schema');
       return { ...made, element: inner(first!) };

@@ -1317,6 +1317,17 @@ class Execution {
   /** The date of a time in UTC. */
   private civil(time: Arith): Civil {
     const day = dayOf(time);
+    if (this.ctx.isIntVal(time)) {
+      const date = new Date(Number(time.value()));
+      if (Number.isFinite(+date)) {
+        const { Int } = this.ctx;
+        return {
+          year: Int.val(date.getUTCFullYear()),
+          month: Int.val(date.getUTCMonth()),
+          date: Int.val(date.getUTCDate()),
+        };
+      }
+    }
     const { civil: dates } = this.defined;
     return this.define(dates, { z: time }, () => {
       const id = this.fresh++;
@@ -1525,6 +1536,17 @@ class Execution {
       time: true,
     });
     if (value.views.string) {
+      // Preserve a canonical literal's integer timestamp instead of asking the solver to recover
+      // it from a conditional binary64 parse before doing calendar arithmetic.
+      const input = e.operand.kind === 'convert' ? e.operand.operand : e.operand;
+      if (this.wholeTimes && input.kind === 'literal' && typeof input.value === 'string') {
+        const ms = utcLiteral(input.value);
+        if (ms !== undefined)
+          return {
+            ...fp.fromWhole({ valid: this.ctx.Bool.val(true), z: this.ctx.Int.val(ms), limit: maxTime }),
+            time: true,
+          };
+      }
       // Other strings may use the time zone of the host, which can change.
       // Keep their parses independent even for equal inputs.
       const text = (value.views.string as StringTerm).z;
@@ -3745,7 +3767,30 @@ class Execution {
           // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
           const invalid = digits.z.le(-1).or(digits.z.ge(101));
           this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
-          // Keep equal calls consistent, but leave the actual digits unspecified.
+          // Use the host's binary64 formatting, including ties, signed zero and nonfinite values.
+          // Keep the range obligation above even when both arguments are constants.
+          const literal = (expr: Expr): number | undefined => {
+            if (expr.kind === 'literal' && typeof expr.value === 'number') return expr.value;
+            if (expr.kind === 'unary' && expr.op === '-') {
+              const operand = literal(expr.operand);
+              if (operand !== undefined) return -operand;
+            }
+          };
+          const known = (term: fp.FloatTerm | fp.IntegerTerm) =>
+            term.sort === 'float64'
+              ? fp.constant(term.z)
+              : this.ctx.isIntVal(term.z)
+                ? Number(term.z.value())
+                : undefined;
+          const value = literal(e.args[0]!) ?? known(x);
+          const precision = literal(e.args[1]!) ?? known(digits);
+          if (
+            value !== undefined &&
+            precision !== undefined &&
+            (Number.isNaN(precision) || (precision > -1 && precision < 101))
+          )
+            return { sort: 'string', z: stringLiteral(this.ctx, value.toFixed(precision)) };
+          // Keep equal symbolic calls consistent, but leave the actual digits unspecified.
           const { ctx } = this;
           const z = ctx.Function.declare('#toFixed', x.z.sort, digits.z.sort, ctx.String.sort()).call(
             x.z,
@@ -3855,6 +3900,17 @@ class Execution {
       }
       case 'apply': {
         const args = e.args.map((x) => evaluate(x));
+        // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
+        if (e.name.startsWith('.') && isNullable(e.sort)) {
+          const missing = this.apply({ ...e, name: '.?' + e.name, sort: 'boolean' }, args);
+          return {
+            sort: 'nullable',
+            type: e.sort,
+            null: this.ctx.Bool.val(false),
+            undefined: missing.z as Bool,
+            value: this.apply({ ...e, sort: sortParts(e.sort).base! }, args),
+          };
+        }
         const given = this.passed(e);
         if (!given) return this.apply(e, args);
         return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
@@ -4593,6 +4649,18 @@ class Execution {
         source: { kind: 'external', name: spec.name },
         assume: path.implies(result.z.eq(fp.fround(result.z))),
       });
+    if (
+      this.options.smallAngleTrigImplementation &&
+      abstractTrig &&
+      (method === 'sin' || method === 'cos') &&
+      result.sort === 'float64'
+    ) {
+      const x = env.get(spec.params[0].name) as fp.FloatTerm;
+      this.queries.push({
+        source: { kind: 'external', name: spec.name },
+        assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
+      });
+    }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(same) });
@@ -5176,7 +5244,7 @@ class Execution {
         if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);
       }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
-      if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'date' && (e.of === 'own' || e.of === 'get')) this.wholeTimes = true;
       if (e.kind === 'binary' && e.left.kind === 'date' && e.right.kind === 'date') {
         if (e.op === '-') this.wholeTimes = true;
         // A Date returned by a call can be related to its argument through

@@ -79,14 +79,13 @@ export function firstWithin(xs: readonly (int | null)[], options: Options): int 
 }
 ```
 
-- Write the element type in the array type, as in `(int | null)[]`. A local array that starts with `null` needs a type too.
+- Write `(int | null)[]` or use a local or imported alias such as `type Maybe = int | null` and `Maybe[]`. The same works with `undefined`. A local array that starts with `null` needs a type too.
 - `xs.filter((x) => x !== null)` gives an array without `null`. For a test with more conditions, write the type, as in `xs.filter((x): x is int => x !== null && x > 0)`. The check proves the claim, and otherwise reports `An element can be null where this filter keeps it`.
 - An `int[]` can stand for a `readonly (int | null)[]`, as an argument, as a result and in a `const` with that type.
 - A field that is absent and one that holds `undefined` are the same in a proof, with or without `exactOptionalPropertyTypes`, so handle both.
 
 **Limits.**
 
-- An alias for `int | null` is rejected as the element type.
 - An array has no [holes](older-javascript.md#arrays-with-holes). The proof assumes that callers pass none, and [runtime checks](../jsdoc.md#check-calls-at-run-time) reject one.
 - A filter that removes only one of `null` and `undefined` keeps the type of `xs`.
 - In `xs.reduce((n: int, x) => ..., 0)` give the first parameter a type. TypeScript would give it the type of the elements.

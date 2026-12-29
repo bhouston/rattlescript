@@ -472,7 +472,7 @@ The schema method .transform() is unsupported. It can change the value or its ty
 - **`.refine(...)` on an array, a `Date` or an object that can be null or undefined.** Its function gets the object and can change it. Write it before `.optional()` or `.nullable()`.
 - **`z.literal(0)`,** because Zod accepts `-0` for it.
 - **`.default(...)` with another value than a literal, `null` or `[]`,** because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse.
-- **Nested shapes.** An object in an array cannot be optional or nullable. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
+- **Nested shapes.** An object in an array can be nullable but cannot be optional. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - **A `Date` in an array, and `parseAsync` of a schema with `z.date`.** Zod 4 gives the `Date` of the input, not a copy, so other code can change it during an `await`. After `parse` in an async function, read the time into a constant before the next `await`, as in `const time = Order.parse(input).at.getTime();`.
 - **A schema type in a field of another type,** as in `{ order: Order }`. Put that object in a schema too.
 - **A pattern as a parameter of the type of a schema.**
@@ -529,6 +529,8 @@ export function order(total: number): Order {
 
 - **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together or declare an unannotated top-level `const decode = Schema.decodeUnknownSync(Order)` and call `decode(input)` in the same file.
 - **A parameter of type `typeof Order.Type`** or `Schema.Schema.Type<typeof Order>` has the rules as preconditions, and a result has them as postconditions.
+
+An array can hold records and `null`, as in `Schema.Array(Schema.NullOr(Schema.Struct({ id: Schema.String })))` or Zod's `z.array(z.object({ id: z.string() }).nullable())`. A nonempty array may start with `null`. Test `items[0] !== null` before reading its fields. Rules on the fields hold for each present element.
 
 ### Rules that give facts in Effect
 

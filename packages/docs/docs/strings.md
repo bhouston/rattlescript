@@ -341,7 +341,7 @@ export function label(n: int): string {
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
 - A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. Converting one reports `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition. Non-integer values are not modeled.
 - `toString(radix)` is unsupported. So is `toString()` on an object, or on a value that can be `null` or `undefined`: compare it with them first.
-- `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity, whose text is unknown. So you can prove `result.length > 0` but not specific decimal digits. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
+- `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. For symbolic inputs the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
 
 ## Encode a URI component
 

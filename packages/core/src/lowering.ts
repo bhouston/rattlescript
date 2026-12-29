@@ -193,6 +193,8 @@ export interface ObjectForms {
 
 // Signatures are keyed by the name that functionNames gives each function.
 export interface Signature {
+  /** Present only when the result is an opaque JSX element or null. */
+  jsxFactory?: string;
   policy: Policy;
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
@@ -338,6 +340,7 @@ export function plainName(node: ts.Expression): ts.Expression {
  * as their first argument. They lower a nested expression or statement through it.
  */
 export class Lowering {
+  readonly jsxFactory?: string;
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -384,6 +387,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
+  /** An immediately awaited local has no independent promise value in the IR. */
+  readonly localAwaits = new Map<ts.Expression, ts.CallExpression>();
   /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
@@ -455,6 +460,7 @@ export class Lowering {
       projected: this.projected,
     } = environment);
     ({
+      jsxFactory: this.jsxFactory,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -881,7 +887,10 @@ export class Lowering {
 
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
-    return name ? this.signatures.get(name) : undefined;
+    const signature = name ? this.signatures.get(name) : undefined;
+    // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
+    return signature;
   }
 
   /** The values that a type, or the type of the elements, lists, or the kinds of a union of scalars. A specification is defined for each value of the sort. */

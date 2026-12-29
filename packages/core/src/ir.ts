@@ -678,6 +678,8 @@ export interface FunctionType {
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
   promise?: true;
+  /** An AsyncIterable<T> parameter supplies a fresh scalar at each successful step. */
+  asyncIterable?: true;
 }
 
 export interface Fn {

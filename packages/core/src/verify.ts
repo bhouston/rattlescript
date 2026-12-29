@@ -107,6 +107,8 @@ export interface Options {
    * return an object with an array, unless this option is set.
    */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
+  /** Name a runtime whose sin and cos have absolute error at most 2^-52 for |x| <= 2^-10 radians. */
+  smallAngleTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
@@ -294,6 +296,7 @@ export function createVerificationSession() {
         queryResourceLimit: config.queryResourceLimit,
         queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
+        smallAngleTrigImplementation: config.smallAngleTrigImplementation,
         isolated: config.isolated,
         contractsOnly: config.contractsOnly,
         warnNumberTypes: config.warnNumberTypes,

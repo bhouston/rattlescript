@@ -1,3 +1,4 @@
+import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
@@ -190,7 +191,7 @@ import {
   withUnions,
   takesNever,
 } from './tagged-unions.js';
-import { fail, findJsx, jsxUnsupported, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
+import { fail, findJsx, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
 import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -284,6 +285,7 @@ import { parsed, readCondition } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
+  asyncIterableType,
   awaited,
   checkAsync,
   checkNarrow,
@@ -809,7 +811,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
   const ofParameter = genericField(lowering, node, scope, mode);
-  if (ofParameter) return ofParameter;
+  if (ofParameter) return narrowed(lowering, node, ofParameter, mode);
   // Read one scalar from a trusted result in place. Keep the call on its original path,
   // including the right of ??, so neither throws nor preconditions are hoisted.
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isCallExpression(node.expression)) {
@@ -1306,6 +1308,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     if (returnsVoid && node.expression) return returnedNothing(lowering, node.expression, scope, loc);
     if (!node.expression) fail(node, 'Return value does not match the function return type');
     const value = node.expression;
+    if (lowering.jsxFactory) {
+      const result = returnedJsx(lowering, value, scope, lowering.jsxFactory);
+      if (result) return result;
+    }
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
@@ -1914,6 +1920,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               ...resultPath(result, fn.recordResult, param, inner),
               ...(fn.collectionResult && { map: true }),
             });
+          if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
             fail(call, 'Void functions have no result for ensures');
@@ -1922,6 +1929,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           // The sort of a method comes from its @returns type.
           if (
             !methods &&
+            !signature.jsxFactory &&
             !returnsVoid &&
             !fn.fields &&
             !fn.arrayResult &&
@@ -2086,6 +2094,7 @@ export function lower(
   mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean = () => true,
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
+  options: ts.CompilerOptions = {},
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2380,11 +2389,14 @@ export function lower(
           (ts.isClassDeclaration(node) && !contractClass(node));
         const trusts = !external && !!trustedBody(node);
         const jsx = component && !trusts && findJsx(node);
+        let factory: string | undefined;
         if (jsx) {
           if (contracted(node, checker) || (ts.isClassDeclaration(node) && hasContractTag(node)))
-            fail(jsx, jsxUnsupported);
-          components.push(node);
-          return;
+            factory = jsxFactory(node, jsx, checker, options);
+          else {
+            components.push(node);
+            return;
+          }
         }
         const distrust = untrusted.get(topLevel(node));
         // An import from a package has no effect but the names it brings.
@@ -2652,7 +2664,9 @@ export function lower(
           }
           const called = trusted
             ? undefined
-            : (promiseType(param, checker, general) ?? functionType(param, checker, general));
+            : (promiseType(param, checker, general) ??
+              asyncIterableType(param, checker, general) ??
+              functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
             functions[id] = called;
@@ -2824,7 +2838,14 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const plain = !(uncallable || trusted || callback || proofOnly(node) || (float64 && !numericPolicy.mixed));
+        const plain = !(
+          factory ||
+          uncallable ||
+          trusted ||
+          callback ||
+          proofOnly(node) ||
+          (float64 && !numericPolicy.mixed)
+        );
         const object = plain && !hasDate(result) ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
         // With 'results', a claim about the array changes the mode.
@@ -2860,20 +2881,22 @@ export function lower(
           projected && node.flags & ts.NodeFlags.JavaScriptFile && !trusted && !callback && !proofOnly(node)
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
-        const fields = uncallable
-          ? undefined
-          : object
-            ? resultFields(object)
-            : missing
-              ? [{ name: presenceOf(''), sort: missing }]
-              : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
+        const fields =
+          factory || uncallable
+            ? undefined
+            : object
+              ? resultFields(object)
+              : missing
+                ? [{ name: presenceOf(''), sort: missing }]
+                : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
-        const arrayResult = uncallable
-          ? undefined
-          : plain && !written && !external && !givesPromise(node)
-            ? inferredArray(result, checker, numericPolicy)
-            : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
+        const arrayResult =
+          factory || uncallable
+            ? undefined
+            : plain && !written && !external && !givesPromise(node)
+              ? inferredArray(result, checker, numericPolicy)
+              : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
@@ -2890,8 +2913,9 @@ export function lower(
           !freshFields && !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
           fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
-        const sort =
-          arrayResult || recordsResult
+        const sort = factory
+          ? nullable('boolean', { null: true, undefined: false })
+          : arrayResult || recordsResult
             ? 'number'
             : returnsVoid || fields
               ? (object?.nil ?? 'boolean')
@@ -2904,6 +2928,7 @@ export function lower(
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
+          ...(factory && { jsxFactory: factory }),
           ...(trusted && { trusted }),
           preconditions: 0,
           objects,

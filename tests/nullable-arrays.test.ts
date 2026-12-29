@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -439,4 +439,27 @@ function len(xs: readonly bigint[] | null): number {return xs?.length ?? 7;}
 function probe(xs?: readonly bigint[] | null): number {return len(xs ?? null);}`;
   expect((await verify([save(code(7))])).verified).toContain('probe');
   expect((await verify([save(code(0))])).diagnostics[0]?.message).toContain('Postcondition failed');
+});
+
+test.each(['null', 'undefined'])('scalar element aliases preserve %s', async (missing) => {
+  const union = `bigint | ${missing}`;
+  const file = save(`export type Imported = ${union};`);
+  const name = `./${basename(file, '.ts')}.js`;
+  for (const element of [`(${union})`, 'Maybe', 'Imported']) {
+    const xs = `xs: readonly ${element}[]`;
+    const { verified, messages } = await check(`import type { Imported } from '${name}';
+type Maybe = ${union};
+/** @ensures result >= 0 */
+export function size(${xs}): number { return xs.length; }
+/** @requires xs.length > 0
+ * @ensures result === (xs[0] ?? 0n) */
+export function first(${xs}): bigint { return xs[0] ?? 0n; }
+/** @requires xs.length > 0
+ * @ensures xs[0] !== ${missing} */
+export function wrong(${xs}): number { return xs.length; }
+/** @requires xs.length > 0 */
+export function unsafe(${xs}): bigint { return xs[0]!; }`);
+    expect(verified.toSorted()).toEqual(['first', 'size']);
+    expect(messages.toSorted()).toEqual(['Postcondition failed', `The value can be ${missing}`]);
+  }
 });

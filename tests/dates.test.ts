@@ -78,6 +78,13 @@ test.each([
     'result === -0.25 || result === 77.25',
     'result === 0.25 || result === 77.25',
   ],
+  ['', "return new Date('2024-02-29').getUTCDate();", 'result === 29', 'result === 28'],
+  ['', "return new Date('2024-03-01').getUTCMonth();", 'result === 2', 'result === 1'],
+  ['', 'return (new Date(-1)).getUTCFullYear();', 'result === 1969', 'result === 1970'],
+  ['', 'return new Date(NaN).getUTCDate();', 'Number.isNaN(result)', 'result === 1'],
+  ['d: Date', 'return new Date(d).getUTCDate();', '+d !== 0 || result === 1', '+d !== 0 || result === 2'],
+  ['d: Date', 'return d.getUTCDate();', '+d !== 0 || result >= 1', '+d !== 0 || result === 1'],
+  ['', 'return new Date(0).getDate();', 'result >= 1', 'result === 1'],
   // new Date(x) clips a number and copies a Date.
   ['', 'return +new Date(-1.9);', 'result === -1', 'result === -2'],
   ['', 'return +new Date(-0.5);', 'Object.is(result, 0)', 'Object.is(result, -0)'],

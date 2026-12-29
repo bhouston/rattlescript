@@ -12,6 +12,8 @@ import {
   fulfilled,
   givesPromise,
   immutable,
+  immediateAwait,
+  isAsync,
   promiseAll,
   reachesTrusted,
   refuseShared,
@@ -222,6 +224,16 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     );
   };
   return list.declarations.flatMap((d) => {
+    if (!ghost && isAsync(lowering.declaration) && fulfilled(checker.getTypeAtLocation(d), checker)) {
+      const pair = immediateAwait(d, checker);
+      if (pair) {
+        const target = lowering.signatureOf(pair.call.expression);
+        if (!target || !givesPromise(target.declaration) || !immutable(checker.getTypeAtLocation(pair.value)))
+          fail(d, 'Await a direct call of an async function returning a scalar value');
+        lowering.localAwaits.set(pair.value, pair.call);
+        return [];
+      }
+    }
     const made = !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d);
     noteArrays(lowering, made);
     checkLocal(lowering, d);
