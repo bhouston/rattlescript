@@ -41,7 +41,7 @@ import {
   sequencePaths,
 } from './lower-sequences.js';
 import { builtInText } from './lower-strings.js';
-import { mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
+import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
 import {
   convert,
@@ -781,7 +781,9 @@ function lowerWith(
   // Two unrelated classes may declare the same scalar field with different
   // types. Only split read-only slots with explicit, disjoint owners.
   const owners = new Map<string, Map<Sort, Set<ClassRef | undefined>>>();
+  let nonArrayLength = false;
   function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node, owner?: ClassRef) {
+    if (name === 'length' && declared !== lengthField) nonArrayLength = true;
     const byType = owners.get(name) ?? new Map<Sort, Set<ClassRef | undefined>>();
     owners.set(name, byType);
     const classes = byType.get(declared.sort) ?? new Set<ClassRef | undefined>();
@@ -3079,11 +3081,13 @@ function lowerWith(
     if (
       absent.size ||
       lowered.some(({ views }) => views.views.size) ||
-      heap.some((f) => f.keys || isHidden(f.name) || /^(?:\d+|length)$/.test(f.name))
+      // Array lengths are heap fields, but a fixed index can rely on a precondition invalidated by a wait.
+      nonArrayLength ||
+      heap.some((f) => !isMapSlot(f.name) && (f.keys || isHidden(f.name) || /^\d+$/.test(f.name)))
     )
       fail(
         waiting,
-        'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, a field with the name length, and a field without a type that a precondition says is null, are unsupported there',
+        'An async method can use fields with numbers, bigints, booleans, strings, maps, sets or objects of classes. Reading an array element, a field with the name length on a non-array, and a field without a type that a precondition says is null, are unsupported there',
       );
   }
   if (found.loop || waiting) {

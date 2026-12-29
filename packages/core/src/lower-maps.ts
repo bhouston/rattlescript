@@ -65,6 +65,9 @@ const sizeField = '#map size';
 const hasField = (key: Sort) => '#has ' + key;
 const valueField = (key: Sort, value: Sort) => `#value ${key} ${value}`;
 
+/** Map entries and size are heap cells, so a wait invalidates them together with their owner. */
+export const isMapSlot = (name: string) => name === sizeField || name.startsWith('#has ') || name.startsWith('#value ');
+
 /** The size of any map. */
 function sizeOf(slot: MapSlot) {
   // No engine has a map with 2^32 entries.
