@@ -24,7 +24,16 @@ export function findCounterexample<T>(
   generate: (integer: (min: number, max: number) => number) => T,
   property: (input: T) => boolean,
   options: GenerationOptions<T> = {},
-): { input: T; seed: number; trial: number } | undefined {
+):
+  | {
+      /** The generated value that failed the property. */
+      input: T;
+      /** The initial random seed for replay. */
+      seed: number;
+      /** One-based attempt number, including rejected inputs. */
+      trial: number;
+    }
+  | undefined {
   const { seed = sampleSeed, numRuns = 100, accepts } = options;
   if (!validSeed(seed)) throw new RangeError('Expected a uint32 seed');
   if (!Number.isSafeInteger(numRuns) || numRuns <= 0) throw new RangeError('Expected a positive integer attempt limit');
