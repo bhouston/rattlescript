@@ -5,7 +5,7 @@ sidebar_label: tanstack-router-ga4
 
 # Verifying tanstack-router-ga4 with VerifyScript
 
-[tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4. It sends a page view when a visitor navigates between routes in a single-page application.
+[tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4. It sends a page view when a visitor navigates to a different pathname. As [documented](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/docs/docs/behavior-and-consent.md), changing only the query string or fragment does not trigger another view.
 
 We added and verified contracts on **4 of 11 functions**.
 
@@ -18,7 +18,27 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-See the [contract changes](https://github.com/bhouston/tanstack-router-ga4/pull/100/files) for the implementation.
+The pinned VerifyScript 0.0.19 and [8532e430](https://github.com/bhouston/verifyscript/commit/8532e430) both verified `isDuplicatePageView`, `pageViewParams`, `isGtagLoader` and `loaderUrl`. The [earlier contracts](https://github.com/bhouston/tanstack-router-ga4/pull/100/files) covered 13 postconditions. [PR #104](https://github.com/bhouston/tanstack-router-ga4/pull/104) raised that to 16 without changing the implementation.
+
+## Checking the loader URL
+
+The loader detector accepts the exact script URL, a query or a fragment. The earlier contract allowed the detector to reject an existing script whose URL ended in `#`. This clause covers every fragment, including the empty one.
+
+```ts
+/**
+ * @ensures !src.startsWith(loader + '#') || result
+ */
+```
+
+We tried three temporary changes. Both verifier versions gave the same results.
+
+| Change                                  | Earlier contract | Strengthened contract                |
+| --------------------------------------- | ---------------- | ------------------------------------ |
+| Stop recognizing fragments              | Passed           | Failed for `/gtag/js#`               |
+| Append `A` to the measurement ID        | Passed           | Failed for ID `-`, which became `-A` |
+| Accept every URL with the loader prefix | Failed           | Failed for `/gtag/jsA`               |
+
+The ID check requires the exact URL for nonempty IDs made of ASCII letters, digits, underscores and hyphens. For other IDs, the contract rules out raw `&`, `#` and `+` characters on a normal return. A mocked component test also checks that a literal plus becomes `%2B`.
 
 ## Bugs found
 
@@ -38,4 +58,4 @@ Each automatic page view must target the active measurement ID. The verified eve
 
 ## Limits to further coverage
 
-The contracts cover the event and loader URL. Delivery depends on the external analytics service.
+The contracts check event construction, duplicate detection and loader URLs. They leave the React effects and delivery to the external analytics service unchecked. The local tests use mocks and send no analytics events to Google.

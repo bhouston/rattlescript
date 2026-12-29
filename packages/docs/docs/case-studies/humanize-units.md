@@ -7,7 +7,7 @@ sidebar_label: humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table. With thresholds of 1,000 for kilometres and 1 for metres, it formats 1,500 as `1.5km`. What happens if a custom table gives metres a threshold of −1?
 
-We added and verified a contract on **1 of 3 functions**, `selectUnit`.
+We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`.
 
 ## How it was integrated
 
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Checking the selection rule
 
-To check **every possible match**, including intermediate entries, insert these clauses after `@requires units.length > 0` in the comment on `selectUnit` and run the project command.
+At [0707b77](https://github.com/bhouston/humanize-units/tree/0707b770f327468752e23ef4a97aee9c181fd74c), the project verified one of three functions. [PR #82](https://github.com/bhouston/humanize-units/pull/82) extracted the scaling calculation and added three clauses to check intermediate entries in `selectUnit`.
 
 ```text
  * @ensures units.every(unit => Number.isFinite(unit.value) && unit.value >= 0)
@@ -29,6 +29,8 @@ To check **every possible match**, including intermediate entries, insert these 
 ```
 
 All six postconditions verified. On a normal return, every scale is valid and the returned scale and label match the first entry whose threshold fits, or the last entry when none fits. Changing `find` to `findLast` in the implementation made the scale check fail. For example, for a value of 50 and thresholds of 100, 10 and 1, both 10 and 1 fit. The correct scale is 10.
+
+The new `scaleValue` contract checks that a zero threshold leaves the value unchanged and a positive threshold divides it by the scale. Replacing the fallback divisor 1 with 2 failed for a value of 1 and a scale of 0. Both the pinned VerifyScript 0.0.19 and [9d27becb](https://github.com/bhouston/verifyscript/commit/9d27becb) reproduced the two checks and rejected both mutations.
 
 ## Bugs found
 
@@ -83,7 +85,13 @@ humanizeVolume(1000); // '1km^3'
 
 The [two helpers](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61dba0284963d3872554a35487530/src/helpers.ts) reuse the linear SI table. The selector correctly picks `k` at 1,000. The formatter divides by 1,000 and appends `m^2` or `m^3`. That changes the meaning of the prefix.
 
-**The correct behavior.** Both calls can keep the original unit and display `1000m^2` and `1000m^3`. A table for square metres should square the scale for each prefix. A table for cubic metres should cube it. The selector's contract alone cannot tell whether the caller supplied the right table.
+**The correct behavior.** Both calls can keep the original unit and display `1000m^2` and `1000m^3`. A table for square metres should square the scale for each prefix. A table for cubic metres should cube it. [PR #84](https://github.com/bhouston/humanize-units/pull/84) applies these thresholds to area, volume, volume flow and molar volume. The table builder scales the decimal exponent. Cubing `1e-9` directly gives `1.0000000000000002e-27`, just above the input for one cubic nanometre. A regression test checks that `humanizeVolume(1e-27)` returns `1nm^3`.
+
+### Kilograms pick up a second prefix
+
+On the same baseline, `humanizeMassFlowRate(1000)` returned `1kkg/s`. The table inserted a kilo prefix before the existing kilogram symbol. The density helper made the same mistake. Both functions accept kilogram inputs, so [PR #81](https://github.com/bhouston/humanize-units/pull/81) expresses the thresholds for grams in kilograms. The same flow rate now renders as `1Mg/s`, and `humanizeDensity(0.001)` returns `1g/m^3`.
+
+Regression tests caught both table errors. The selector's contract alone cannot tell whether the caller supplied the right table.
 
 ## Where the contracts and the fix are
 
@@ -91,4 +99,4 @@ The [two helpers](https://github.com/bhouston/humanize-units/blob/e321f6de9dc61d
 
 ## Limits to further coverage
 
-The proof covers the selection helper on normal returns. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback.
+The proof covers selection and scaling on normal returns. The helper factory, the new table builder and the public formatter remain unchecked. The postconditions leave open which inputs throw and whether the public formatter prints the right string. The regression tests call the public formatter to check rejection and the zero fallback.

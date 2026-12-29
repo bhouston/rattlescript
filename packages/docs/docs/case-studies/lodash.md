@@ -9,10 +9,10 @@ sidebar_label: lodash
 
 We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/rattlescript-contracts) and checked them with one project file.
 
-- **Verified** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
+- **Verified** 108 functions (22.6% of the original 478). This excludes 11 trusted helpers.
 - **Found** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
-Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
+Each proof covers every input that satisfies its types and preconditions. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
 ## How it was integrated
 
@@ -23,7 +23,15 @@ npm ci
 npm run verify
 ```
 
-The verification assumes contracts for 11 trusted helpers.
+The pinned VerifyScript 0.0.19 and [9d27becb](https://github.com/bhouston/verifyscript/commit/9d27becb) both checked 104 functions at [976feaf](https://github.com/bhouston/lodash/tree/976feaf1ec71e5c7b11ddff9671883c283fc2c08). The previous figure of 107 was reached after adding [three array contracts](https://github.com/bhouston/lodash/pull/4). Both versions checked 108 with the [sum contract](https://github.com/bhouston/lodash/pull/5).
+
+To reproduce the denominator, count named top-level function declarations in the [original ES module build](https://github.com/bhouston/lodash/tree/d85490ebfb8f49ddc1eab84892aa33a3ef547894). The study branch has 479 such declarations because it wraps the `Array.isArray` alias in a function. Comparing JavaScript tokens while ignoring comments and whitespace shows executable changes in 15 files, including 14 verified functions and `_root.js`. The four new checks add only JSDoc and project file entries.
+
+## What the new contracts check
+
+For dense numeric arrays with a pure callback, the left and right reducers select the only element as the seed for a singleton. When using an element as the seed for a pair, the checks also cover callback argument order and index. Reversing the arguments in the left reducer broke its loop invariant on a pair. The `arrayAggregator` proof covers only observers that leave the accumulator untouched.
+
+The numeric `sum` contract rules out `undefined` and checks exact results for lengths zero through two. For example, `Object.is(sum([-0]), -0)` holds. Replacing addition with subtraction in `baseSum` failed its loop invariant at length two. These clauses leave the precise sum of longer arrays open.
 
 ## Bugs found
 
@@ -80,7 +88,7 @@ function lastIndexOf(array, value, fromIndex) {
 }
 ```
 
-**The error.**
+**The error.** The original 104-function project reported this failure with the optional start position.
 
 ```console
 $ vsc check -p verifyscript.tsconfig.json
@@ -111,7 +119,7 @@ The bug is reported as [lodash issue 6320](https://github.com/lodash/lodash/issu
 ## Limits to further coverage
 
 - The functions come from trying candidates, not from a complete search, so more may verify.
-- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 13 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
+- For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. The single file `lodash.js` cannot be checked, because all its functions are inside another function.
 
 See [callback and closure support](https://github.com/bhouston/verifyscript/issues/491).

@@ -7,18 +7,20 @@ sidebar_label: HDRify
 
 [HDRify](https://github.com/bhouston/hdrify) reads and writes high dynamic range images in JavaScript. It converts formats such as OpenEXR and Radiance HDR through a common representation of the pixels.
 
-We added and verified contracts on **32 of 580 functions**.
+We added and verified contracts on **33 of 580 functions**.
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/hdrify`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/hdrify`. GitHub Actions checks pull requests.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-See the [contract changes](https://github.com/bhouston/hdrify/pull/297/files) for the implementation.
+The earlier study listed 32 functions. At [e03e169](https://github.com/bhouston/hdrify/tree/e03e169e48f02d5515fadc11abb9f34f818820bf), which includes the [original contracts](https://github.com/bhouston/hdrify/pull/297/files), the pinned VerifyScript 0.0.19 and [9d27becb](https://github.com/bhouston/verifyscript/commit/9d27becb) both verified 28. After [PR #301](https://github.com/bhouston/hdrify/pull/301) both verified 33. The other 547 functions are outside that count.
+
+The new contracts cover EXR block counts, Radiance run-length markers and three JPEG XL helpers. For example, reflecting a coordinate just outside an image maps `-1` to `0` and the width to the last column. The permutation context must reach 7 starting at 64. Lowering the cap to 6 failed for input 64 on both verifier versions.
 
 ## Bugs found
 
