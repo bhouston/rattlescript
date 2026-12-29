@@ -347,3 +347,53 @@ test('a subclass can construct another instance through explicit or implicit sup
   const missing = await check(code.replace('new Derived(3)', 'new Derived()'));
   expect(missing.diagnostics[0]?.message).toContain('Expected every argument of Derived');
 });
+
+test('a void entry point checks the effects and preconditions of a nested mutating call', async () => {
+  const source = `
+class Vector {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /** @param {Vector} v */
+  copy(v) { this.x = v.x; return this; }
+}
+class Ray {
+  constructor() {
+    /** @type {Vector} */
+    this.origin = new Vector();
+    /** @type {Vector} */
+    this.direction = new Vector();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @requires this.origin !== this.direction
+   * @ensures Object.is(this.origin.x, old(origin.x)) */
+  set(origin, direction) {
+    this.origin.copy(origin);
+    this.direction.copy(direction);
+    return this;
+  }
+}
+export class Raycaster {
+  constructor() {
+    /** @type {Ray} */
+    this.ray = new Ray();
+  }
+  /** @param {Vector} origin
+   * @param {Vector} direction
+   * @returns {void}
+   * @requires this.ray.origin !== this.ray.direction
+   * @ensures Object.is(this.ray.origin.x, old(origin.x)) */
+  set(origin, direction) { this.ray.set(origin, direction); }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Ray.set', 'Raycaster.set'], diagnostics: [] });
+  for (const change of ['', 'this.ray.set(direction, origin);']) {
+    const report = await check(source.replace('this.ray.set(origin, direction);', change));
+    expect(report.verified).toEqual(['Ray.set']);
+    expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+  }
+  const unchecked = await check(source.replace('@requires this.ray.origin !== this.ray.direction', ''));
+  expect(unchecked.verified).toEqual(['Ray.set']);
+  expect(unchecked.diagnostics[0]?.message).toContain('Precondition failed calling Ray.set');
+});
