@@ -359,10 +359,10 @@ export function stepImplies(op: string, sum: FP, bound: FP): Bool | undefined {
 // the rounded operations at the corners of the input range. The largest double
 // below 1 is 1 - 2^-53, and -0 satisfies 0 <= unit.
 export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatTerm['scaledUnit'] {
-  const apply = operations.get(op)!;
+  const apply = operations.get(op);
   const a = constant(left.z);
   const b = constant(right.z);
-  if ((a === undefined) === (b === undefined)) return;
+  if (!apply || (a === undefined) === (b === undefined)) return;
   const term = a === undefined ? left : right;
   const input =
     term.scaledUnit ??

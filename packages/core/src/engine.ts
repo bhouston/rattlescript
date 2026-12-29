@@ -3395,6 +3395,7 @@ class Execution {
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           if (e.op === '**') {
+            if (floatingLiteral(e.right) !== 2) throw new Unsupported(loc, 'Unsupported floating-point operation **');
             this.fresh++;
             return fp.square(a);
           }

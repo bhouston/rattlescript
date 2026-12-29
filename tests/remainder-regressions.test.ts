@@ -490,3 +490,12 @@ test('does not take a square for a product, and rejects other powers', async () 
   for (const returned of ['x ** 3', 'x ** 0.5', 'x ** x', '2 ** x', 'x ** -2'])
     expect((await messages(returned))[0], returned).toContain('A power works only on integer constants');
 });
+
+test('checks the remainder of a scaled value', async () => {
+  const messages = async (ensures: string) =>
+    (await verify([source(remainder('(x * 10) % 3', `!(x >= 0 && x < 1) || ${ensures}`))])).diagnostics.map(
+      (d) => d.message,
+    );
+  expect(await messages('result < 3')).toEqual([]);
+  expect(await messages('result < 2')).toEqual(['Postcondition failed']);
+});
