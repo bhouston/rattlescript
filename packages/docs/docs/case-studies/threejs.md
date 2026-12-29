@@ -293,7 +293,7 @@ What a proof means here:
 - **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
 - **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
 - **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
-- **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
+- **The object model is simplified.** Getters that only return an expression over fields are expanded. A getter that first computes a local constant needs a [checked contract](../classes/accessors.md). The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
 To try shared objects at runtime on your own code, `vsc explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
