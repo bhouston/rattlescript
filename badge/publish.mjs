@@ -1,19 +1,24 @@
 const branch = 'heads/verifyscript-badges';
 
-export async function publish(coverage, request) {
+export async function publish(coverage, request, label = 'VerifyScript verified', file = 'verified.svg') {
   if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(coverage) || Number(coverage) > 100)
-    throw new Error('Expected a VerifyScript coverage percentage from 0 to 100');
-  const label = `VerifyScript verified ${coverage}%`;
-  const content = `<svg xmlns="http://www.w3.org/2000/svg" width="186" height="20" role="img" aria-label="${label}">
-  <title>${label}</title>
-  <clipPath id="corners"><rect width="186" height="20" rx="3"/></clipPath>
+    throw new Error('Expected a coverage percentage from 0 to 100');
+  if (!/^[\w ]+$/.test(label)) throw new Error('Expected a label of letters, digits and spaces');
+  if (!/^[\w-]+\.svg$/.test(file)) throw new Error('Expected the name of an SVG file');
+  const title = `${label} ${coverage}%`;
+  // About 6 pixels a character, with padding.
+  const left = 6 * label.length;
+  const width = left + 60;
+  const content = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" role="img" aria-label="${title}">
+  <title>${title}</title>
+  <clipPath id="corners"><rect width="${width}" height="20" rx="3"/></clipPath>
   <g clip-path="url(#corners)">
-    <rect width="126" height="20" fill="#464d55"/>
-    <rect x="126" width="60" height="20" fill="#096a74"/>
+    <rect width="${left}" height="20" fill="#464d55"/>
+    <rect x="${left}" width="60" height="20" fill="#096a74"/>
   </g>
   <g fill="white" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
-    <text x="63" y="14">VerifyScript verified</text>
-    <text x="156" y="14">${coverage}%</text>
+    <text x="${left / 2}" y="14">${label}</text>
+    <text x="${left + 30}" y="14">${coverage}%</text>
   </g>
 </svg>\n`;
 
@@ -23,11 +28,11 @@ export async function publish(coverage, request) {
   const base = parent && (await request('commits/' + parent)).tree.sha;
   const tree = await request('trees', 'POST', {
     base_tree: base,
-    tree: [{ path: 'verified.svg', mode: '100644', type: 'blob', content }],
+    tree: [{ path: file, mode: '100644', type: 'blob', content }],
   });
   if (tree.sha === base) return;
   const { sha } = await request('commits', 'POST', {
-    message: 'Update VerifyScript verified coverage to ' + coverage + '%',
+    message: `Update ${file} to ${coverage}%`,
     tree: tree.sha,
     parents: parent ? [parent] : [],
   });
