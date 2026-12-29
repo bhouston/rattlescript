@@ -28,21 +28,22 @@ const ofObject = (callee: ts.Expression) =>
   (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
   globalName(callee.expression) === 'Object';
 
+/** The value that an initializer writes out, also inside a call of the built-in `Object.freeze`. */
+export function frozenValue(initializer: ts.Expression) {
+  const node = unwrap(initializer);
+  if (reflected(node) !== 'freeze') return { node, frozen: false };
+  const { expression, arguments: args } = node as ts.CallExpression;
+  return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
 export function tableOf(
   { initializer }: ts.VariableDeclaration,
   numericKey?: (key: ts.Expression) => string | undefined,
 ): Table | string | undefined {
-  let node = initializer && unwrap(initializer);
-  let frozen = false;
-  if (node && reflected(node) === 'freeze') {
-    const { expression, arguments: args } = node as ts.CallExpression;
-    const [value] = args;
-    if (!ofObject(expression) || args.length !== 1) return;
-    frozen = true;
-    node = unwrap(value!);
-  }
-  if (!node) return;
+  const value = initializer && frozenValue(initializer);
+  if (!value) return;
+  const { node, frozen } = value;
   const elements = (list: ts.ArrayLiteralExpression) =>
     list.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e)) ? undefined : list.elements;
   const found = (kind: Table['kind'], entries: Table['entries'] | undefined): Table | string => {

@@ -387,6 +387,11 @@ test.each([
   ['a property', 'const re = /\\s/;', 'export const o = { re };'],
   ['an export', 'export const re = /\\s/;', ''],
   ['a later export', 'const re = /\\s/;', 'export { re };'],
+  ['a frozen one with a state', 'export const re = Object.freeze(/\\s/g);', ''],
+  ['another Object', 'const Object = { freeze: () => /x*/ };\nexport const re = Object.freeze(/\\s/);', ''],
+  ['compile of a frozen one', 'export const re = Object.freeze(/\\s/);', "re.compile('x*');"],
+  ['another name of a frozen one', 'const re = Object.freeze(/\\s/);', 'export const other = re;'],
+  ['eval next to a frozen one', 'export const re = Object.freeze(/\\s/);', 'eval("re.compile(\'x*\')");'],
   ['eval', 'const re = /\\s/;', "eval('re.test = () => true');"],
 ])('a regular expression that can change is no constant: %s', async (_, declaration, rest) => {
   expect(await verified(named(declaration, rest))).toEqual([]);

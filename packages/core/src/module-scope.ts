@@ -1,7 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
-import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import { frozenValue, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -20,6 +20,7 @@ import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
+import { bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
@@ -172,29 +173,44 @@ function constructedRegex(node: ts.Expression, checker: ts.TypeChecker, constant
   }
 }
 
+/** The regular expression that a value writes out, also in `Object.freeze(/a/)`. */
+function writtenRegex(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  const node = frozenValue(given)?.node;
+  if (!node) return;
+  return ts.isRegularExpressionLiteral(node) ? node : constructedRegex(node, checker, constants);
+}
+
 /** The regular expression literal that a top-level constant holds. */
 export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
   const node = unwrap(given);
   if (ts.isRegularExpressionLiteral(node)) return node;
-  const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
-  const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer && unwrap(d.initializer);
-  if (!value) return;
-  return ts.isRegularExpressionLiteral(value) ? value : constructedRegex(value, checker, constants);
+  const initializer = namedConstant(node, checker, constants)?.initializer;
+  return initializer && writtenRegex(initializer, checker, constants);
 }
 
-const isRegex = (d: ts.Declaration): boolean =>
-  ts.isVariableDeclaration(d) &&
-  ts.isIdentifier(d.name) &&
-  !!d.initializer &&
-  ts.isRegularExpressionLiteral(unwrap(d.initializer));
+const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, constants: Constants) =>
+  ts.isIdentifier(d.name) && d.initializer ? writtenRegex(d.initializer, checker, constants) : undefined;
 
 // Each of them leaves lastIndex alone, or sets it to 0 for the g flag, which `test` does not take.
 const readers = new Set(['replace', 'replaceAll', 'split', 'search', 'match']);
 
-/** Why a regular expression can be another one, or match in another way, than its literal says. */
-function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+/**
+ * Why a regular expression can be another one, or match in another way, than its literal says. `running` has the files
+ * of the project that run. `Object.freeze` protects an exported one from all changes but `compile`, so none of these
+ * files may give it to other code.
+ */
+function regexProblem(
+  d: ts.VariableDeclaration,
+  { text: literal }: ts.RegularExpressionLiteral,
+  checker: ts.TypeChecker,
+  running: readonly ts.SourceFile[] = [],
+) {
   const file = d.getSourceFile();
   const name = d.name as ts.Identifier;
+  const isConst = !!(d.parent.flags & ts.NodeFlags.Const);
+  const frozen = !!frozenValue(d.initializer!)?.frozen;
+  if (frozen && /[gy][a-z]*$/.test(literal))
+    return `${name.text} is a frozen regular expression with the g or y flag, which has to change its lastIndex, so a use of it throws a TypeError. Remove the flag or Object.freeze`;
   // In JavaScript, `re.x = 1` counts as a declaration of `re` too.
   const means = (node: ts.Identifier) => {
     if (node === name || node.text !== name.text) return false;
@@ -203,12 +219,15 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
       : checker.getSymbolAtLocation(node);
     return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
   };
+  // The type of `s` in `s.search(re)` can hide another object, whose method gets the regular expression.
+  const namesCompile = (other: ts.SourceFile) =>
+    contains(other, (node) => (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'compile');
   // A call of any other function could change the object.
   const reads = (node: ts.Node) => {
     let use = node;
     while (wrapper(use.parent)) use = use.parent;
     const { parent } = use;
-    if (ts.isTypeOfExpression(parent)) return !!(d.parent.flags & ts.NodeFlags.Const);
+    if (ts.isTypeOfExpression(parent)) return isConst;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
       return (
         (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
@@ -219,15 +238,96 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
       parent.arguments[0] === use &&
       ts.isPropertyAccessExpression(parent.expression) &&
       readers.has(parent.expression.name.text) &&
-      !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike)
+      !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike) &&
+      !(frozen && running.some(namesCompile))
     );
   };
+  const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s)`;
+  const inStrings = `s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text})`;
+  // Another script can use the names of a script.
+  const open = !isModule(file, checker) || contains(file, (node) => ts.isIdentifier(node) && node.text === 'eval');
+  if (frozen && isConst && !open && running.includes(file)) {
+    const use = otherUse(d, checker, running, reads);
+    if (!use) return;
+    const { line } = use.getSourceFile().getLineAndCharacterOfPosition(use.getStart());
+    return `${name.text} is a regular expression that other code could change. See ${use.parent.getText().split('\n')[0]} in line ${line + 1} of ${basename(use.getSourceFile().fileName)}. Object.freeze does not protect it from compile, so the files of the project can only use it in ${direct} and, if none of them has the name compile, in ${inStrings}`;
+  }
   return (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) !== 0 ||
-    // Another script can use the names of a script.
-    !isModule(file, checker) ||
-    contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
-    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.source, typeof ${name.text}, ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
+    open ||
+    contains(file, (node) => ts.isIdentifier(node) && means(node) && !reads(node))
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${direct}, ${inStrings}, and cannot be exported, unless it is a const with Object.freeze(...) around the value`
     : undefined;
+}
+
+/** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
+function otherUse(
+  d: ts.VariableDeclaration,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  reads: (node: ts.Node) => boolean,
+): ts.Node | undefined {
+  const isIt = (symbol: ts.Symbol | undefined) =>
+    !!symbol &&
+    !!(symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol).declarations?.includes(d);
+  const exportsOf = (node: ts.Node) => {
+    const module = checker.getSymbolAtLocation(node);
+    return module && module.flags & ts.SymbolFlags.Module ? checker.getExportsOfModule(module).filter(isIt) : [];
+  };
+  const names = new Set([d.name.getText(), ...files.flatMap(exportsOf).map((symbol) => symbol.name)]);
+  const typeOnly = (node: ts.Node) =>
+    !!ts.findAncestor(node, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n));
+  for (const file of files) {
+    const { imports = [] } = file as { imports?: readonly ts.StringLiteralLike[] };
+    // Its text can use the names of the file.
+    const text = namesOf(file).get('eval')?.[0];
+    if (text) return text;
+    const local = new Set(names);
+    for (const specifier of imports) {
+      const { parent } = specifier;
+      if (!exportsOf(specifier).length || typeOnly(specifier) || ts.isJSDocImportTag(parent)) continue;
+      // The object of a whole module can lead to the constant under any name.
+      if (ts.isExportDeclaration(parent) && !(parent.exportClause && ts.isNamespaceExport(parent.exportClause)))
+        continue;
+      if (!ts.isImportDeclaration(parent)) return specifier;
+      const { name, namedBindings } = parent.importClause ?? {};
+      if (name) local.add(name.text);
+      if (namedBindings && ts.isNamedImports(namedBindings))
+        for (const element of namedBindings.elements) local.add(element.name.text);
+      else if (namedBindings)
+        for (const id of namesOf(file).get(namedBindings.name.text) ?? [])
+          if (
+            id !== namedBindings.name &&
+            !typeOnly(id) &&
+            bindingsOf(id).includes(namedBindings.name) &&
+            !(
+              (ts.isPropertyAccessExpression(id.parent) || ts.isPropertyAssignment(id.parent)) &&
+              id.parent.name === id
+            ) &&
+            !(ts.isPropertyAccessExpression(id.parent) && id.parent.expression === id)
+          )
+            return id;
+    }
+    for (const id of [...local].flatMap((name) => namesOf(file).get(name) ?? [])) {
+      const { parent } = id;
+      const isMember = ts.isPropertyAccessExpression(parent) && parent.name === id;
+      if (
+        id === d.name ||
+        typeOnly(id) ||
+        ts.isImportSpecifier(parent) ||
+        ts.isImportClause(parent) ||
+        ts.isExportSpecifier(parent) ||
+        ts.isExportAssignment(parent)
+      )
+        continue;
+      const symbol = ts.isShorthandPropertyAssignment(parent)
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : checker.getSymbolAtLocation(id);
+      // An object of type `any` can be the module.
+      const unknown =
+        (isMember || ts.isBindingElement(parent)) && !!(checker.getTypeAtLocation(id).flags & ts.TypeFlags.Any);
+      if ((isIt(symbol) || unknown) && !reads(isMember ? parent : id)) return id;
+    }
+  }
 }
 
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
@@ -237,6 +337,7 @@ export function moduleValue(
   imported: boolean,
   checker: ts.TypeChecker,
   constants: Constants,
+  running?: readonly ts.SourceFile[],
 ) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
   if (declaration && ts.isEnumDeclaration(declaration)) return enumUnsupported(name);
@@ -251,7 +352,8 @@ export function moduleValue(
   if (lost) return lost;
   const table =
     kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && moduleTable(declaration, checker, constants);
-  const regex = isRegex(declaration) && regexProblem(declaration as ts.VariableDeclaration, checker);
+  const literal = ts.isVariableDeclaration(declaration) && regexConstant(declaration, checker, constants);
+  const regex = literal && regexProblem(declaration, literal, checker, running);
   if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
   if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
@@ -582,6 +684,8 @@ export function constant(
   constants: Constants,
   unknown: (d: ts.VariableDeclaration, reason: string) => void,
   files?: ReadonlySet<ts.SourceFile>,
+  /** All files of the project that run with these. */
+  running?: readonly ts.SourceFile[],
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -590,6 +694,7 @@ export function constant(
     const known = !!d.initializer && closed(d.initializer, checker, constants);
     const type = d.type ?? ts.getJSDocType(d);
     const table = !known && moduleTable(d, checker, constants, files);
+    const regex = regexConstant(d, checker, constants);
     if (kind === ts.NodeFlags.Let) {
       if (!ts.isIdentifier(d.name) || (d.initializer && !known))
         unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');
@@ -597,11 +702,8 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (
-      isRegex(d) ||
-      (ts.isIdentifier(d.name) && d.initializer && constructedRegex(unwrap(d.initializer), checker, constants))
-    ) {
-      const problem = regexProblem(d, checker);
+    else if (regex) {
+      const problem = regexProblem(d, regex, checker, running);
       if (problem) unknown(d, problem);
       else constants.add(d);
     } else if (table && ts.isIdentifier(d.name)) {

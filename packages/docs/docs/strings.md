@@ -225,6 +225,7 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 
 - Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`.
 - A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own.
+- To export it, write `export const slug = Object.freeze(/^[a-z]+$/)`, without the `g` or `y` flag. Functions in other files can then use it, also under another name, through a re-export or as `m.slug`. `Object.freeze` does not stop the old method [`compile`](verification.md#changes-to-built-ins-prototypes-and-methods), so no file that the check reads can use `slug` in another way, such as `const other = slug` or `find(slug)`, pass on the module as a whole, load it with `import('./slug.js')` or use `eval`. `s.search(slug)` and the other methods of a string also need a project without the name `compile`, because a type such as `string` can hide another object.
 - With the `g` or `y` flag, `test` depends on earlier calls and is rejected.
 - Class methods and `--isolated` functions need the literal.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
