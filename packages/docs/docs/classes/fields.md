@@ -75,6 +75,10 @@ Unsupported here are:
 - The `size` of an object without a known class in a method that changes a map in a field, because the object can be that map. Declare the type of the object as a class or a map
 - A field for a `Map` where a file of the check, also one that no import connects with the class, has a class or a value that TypeScript accepts as a `Map` but that has another type, such as `class Quiet extends Map` or a package value of such a class. Its methods could do something else. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts too, and so does code that replaces a method, such as `m.set = f` or `Object.defineProperty(m, 'set', { value: f })`. The same holds for the other collections. With `--isolated`, only a class whose `extends` names `Map` is found, directly or through a variable of its file such as `const { Map: Base } = globalThis`, and a method that the checked file replaces
 
+## Read a scalar array field
+
+A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type or return a copy such as `this.xs.slice()`. If the method or a callee changes the field or the array between reads, this model is unavailable. The verifier rejects the method in that case.
+
 ## Read an array of objects in a method
 
 A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](../vts/collections.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`. For another form, such as `[...this.items]`, use a function.

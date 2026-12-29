@@ -24,6 +24,7 @@ import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
 import {
+  arrayOf,
   nullable as nullableSort,
   presenceOf,
   declaredName,
@@ -351,6 +352,33 @@ function nullableScalar(param: ts.ParameterDeclaration): boolean {
   const type = ts.getJSDocType(param);
   const value = type && unionMembers(type).includes('null') && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
+}
+
+/** A method that reads an array as a sequence of values. */
+function arrayRead({ parent }: ts.PropertyAccessExpression) {
+  return (
+    ts.isPropertyAccessExpression(parent) &&
+    ts.isCallExpression(parent.parent) &&
+    parent.parent.expression === parent &&
+    /^(?:some|every|includes|indexOf|lastIndexOf|find(?:Last)?(?:Index)?|map|flatMap|filter|slice|join|reduce)$/.test(
+      parent.name.text,
+    )
+  );
+}
+
+/** Keep just plain scalars. Nothing checks numeric refinements on stores through another reference. */
+function storedScalars(declared: ts.TypeNode, number: 'number' | 'float64') {
+  const type =
+    ts.isTypeOperatorNode(declared) && declared.operator === ts.SyntaxKind.ReadonlyKeyword ? declared.type : declared;
+  const item = ts.isArrayTypeNode(type)
+    ? type.elementType
+    : ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Array'
+      ? type.typeArguments?.[0]
+      : undefined;
+  if (item?.kind === ts.SyntaxKind.NumberKeyword) return arrayOf(number);
+  if (item?.kind === ts.SyntaxKind.StringKeyword) return arrayOf('string');
+  if (item?.kind === ts.SyntaxKind.BooleanKeyword) return arrayOf('boolean');
+  if (item?.kind === ts.SyntaxKind.BigIntKeyword) return arrayOf('bigint');
 }
 
 /** The arrays that stand for an array of plain objects. */
@@ -1107,16 +1135,44 @@ function lowerWith(
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
     // So is `this.items` with such objects, if the method uses more of it than the length.
-    const storedArrays = new Map<ts.PropertyAccessExpression, NonNullable<Fn['records']>[number]>();
+    const storedArrays = new Map<
+      ts.PropertyAccessExpression,
+      {
+        name: string;
+        record?: NonNullable<Fn['records']>[number];
+      }
+    >();
+    const scalarArrays: Param[] = [];
     const uses = isMethod && !constructs && !expanded && !part && !code ? ownFields(declaration) : [];
     const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
     for (const key of new Set(uses.map(({ name }) => name.text))) {
       const nodes = uses.filter(({ name }) => name.text === key);
       if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent))) continue;
       const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
-      if (!array) continue;
-      records.push(array);
-      for (const node of nodes) storedArrays.set(node, array);
+      if (array) {
+        records.push(array);
+        for (const node of nodes) storedArrays.set(node, { name: array.name, record: array });
+        continue;
+      }
+      // Use the existing read-only parameter model when a method reads the contents as an array.
+      // Leave fixed-width indexed reads and writes to the heap model.
+      if (
+        !nodes.some(arrayRead) &&
+        !(
+          nodes.some(({ parent }) => ts.isReturnStatement(parent)) &&
+          arraySort(returnType(declaration), checker, policy)
+        )
+      )
+        continue;
+      const declared = methods.fieldTypeNode(type, key);
+      const sort = declared && methods.arrayField(type, key) && storedScalars(declared, plainSort);
+      if (!sort) continue;
+      if (waits) fail(method, 'An array in a field is unsupported in an async method');
+      const name = 'this.' + key;
+      stableKeys.add(key);
+      stableKeys.add('length');
+      scalarArrays.push({ name, sort });
+      for (const node of nodes) storedArrays.set(node, { name });
     }
     // An object of a class that extends Array can be the array too.
     if (records.length) stableKeys.add('length');
@@ -1289,7 +1345,7 @@ function lowerWith(
       });
     }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
-    params.push(...stored.flatMap(arrayInputs));
+    params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
     // An array is a sequence of integer length, and its index is an integer.
     const hasArrays = !!arrayResult || params.some(({ sort }) => isArray(sort) || isCollection(sort));
     found.numeric ||= policy.mixed || hasArrays;
@@ -3036,13 +3092,16 @@ function lowerWith(
         kind: 'binary',
         op: '===',
         left: load(array, 'length', use(array, 'length', node), loc).expr,
-        right: { kind: 'length', name: arrayInputs(stored)[0]!.name, loc },
+        right: { kind: 'length', name: stored.record ? arrayInputs(stored.record)[0]!.name : stored.name, loc },
         loc,
       });
     }
     const captured = ({ parts }: Lowering) => {
       for (const [node, stored] of storedArrays)
-        parts.set(node, { name: stored.name, records: { name: stored.name, sort: stored.sort, array: true } });
+        parts.set(node, {
+          name: stored.name,
+          ...(stored.record && { records: { name: stored.name, sort: stored.record.sort, array: true } }),
+        });
     };
     const again = lowerOnce(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map(), captured },
