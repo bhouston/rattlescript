@@ -249,6 +249,8 @@ export interface Problem {
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
   relaxFacts: Bool[];
+  /** Tests of a calculated float64 for zero, each with a test of its operands, and these. See `zeroTest`. */
+  zeroTests: { tests: [Bool, Bool][]; inputs: FP[] };
   limits: Limit[];
   /** Whether to use the limits before the solver, for a loop that no written invariant helps with. */
   eager: boolean;
@@ -577,12 +579,41 @@ export class Answering {
             )) === 'sat'
           );
         };
+        // Test the operands of a value in place of the rounded value. The tests only add models, so unsat proves the
+        // goal. The inputs of a model can show a violation of the original formula.
+        const zeros = async (): Promise<Answer> => {
+          const { tests, inputs } = problem.zeroTests;
+          if (!tests.length || requireCertificates || q.expectSat) return 'unknown';
+          const facts = [...solver.assertions(), q.formula];
+          const relaxed = facts.map((fact) => this.ctx.substitute(fact, ...tests) as Bool);
+          if (relaxed.at(-1)!.eqIdentity(q.formula)) return 'unknown';
+          const operands = new this.ctx.Solver();
+          try {
+            limitSolver(operands, resourceLimits.fresh, timeoutMs);
+            operands.add(...relaxed);
+            const outcome = await attempt('boolean', resourceLimits.fresh, () => operands.check(), operands);
+            if (outcome !== 'sat' || tape) return outcome === 'unsat' ? outcome : 'unknown';
+            const model = modelOf(operands);
+            if (!model) return 'unknown';
+            const chosen = inputs.map((z): [Z3Expr, Z3Expr] => [z, model.eval(z, true)]);
+            model.release();
+            const found = await search(
+              [
+                ...facts.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool),
+                ...chosen.map(([z, value]) => z.eq(value) as Bool),
+                ...(problem.sets ? [problem.sets] : []),
+              ],
+              resourceLimits.fresh,
+            );
+            return found === 'sat' ? found : 'unknown';
+          } finally {
+            operands.release();
+          }
+        };
         const { eager, limits } = problem;
-        const first = (await sample(false))
-          ? 'sat'
-          : (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat
-            ? await relax(eager ? limits : [])
-            : 'unknown';
+        let first = (await sample(false)) ? 'sat' : await zeros();
+        if (first === 'unknown' && (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat)
+          first = await relax(eager ? limits : []);
         if (first === 'unsat') {
           if (goals || q.coverage) await record(q);
           continue;

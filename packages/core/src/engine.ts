@@ -697,6 +697,7 @@ class Execution {
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
   /** Whether this is the test of a loop. */
@@ -3298,6 +3299,15 @@ class Execution {
             return bool(e.op === '===' ? rest.zeroCondition : rest.zeroCondition.not());
           const own = equalsSource(e.op, a, b);
           if (own) return bool(own);
+          if (e.op === '===' || e.op === '!==' || e.op === 'is') {
+            const [value, literal] = fp.constant(b.z) === 0 ? [a.z, b.z] : [b.z, a.z];
+            const known = fp.constant(literal) === 0 ? fp.zeroTest(value, this.zeroTests.inputs) : undefined;
+            if (known && e.op === 'is') {
+              const minus = Object.is(fp.constant(literal), -0);
+              this.zeroTests.tests.push([a.z.eq(b.z), minus ? known.minus : known.zero.and(known.minus.not())]);
+            } else if (known)
+              this.zeroTests.tests.push([value.isZero(), known.zero], [fp.compare('===', a.z, b.z)!, known.zero]);
+          }
           // Structural equality lets the solver propagate literal inputs.
           // Strict equality admits either signed zero and never matches NaN.
           if ((e.op === '===' || e.op === '!==') && e.right.kind === 'literal' && e.right.floating) {
@@ -5422,6 +5432,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      zeroTests,
       universals,
       free,
       parsed,
@@ -5441,6 +5452,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      zeroTests,
       relaxFacts: this.relaxFacts,
       limits,
       eager: this.eager && limits.length > 0,

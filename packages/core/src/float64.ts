@@ -201,6 +201,80 @@ export function constant(x: FP): number | undefined {
   return value === undefined ? undefined : -value;
 }
 
+/** When a value is 0 or -0, and when it is -0. */
+interface Zero {
+  zero: Bool;
+  minus: Bool;
+  /** Whether the value is at least 0, or NaN. */
+  nonnegative: boolean;
+  /** Whether the value is calculated, so that `zero` says more than the value itself. */
+  calculated: boolean;
+}
+
+/**
+ * The test of a calculated value for zero, as a test of its operands. Nothing for a value that is not calculated. It
+ * holds for all inputs, NaN, infinities and both zeros included. Whether a product of other numbers underflows to 0 is
+ * a free constant, so that the solver need not expand it. Hence this only proves goals, and a model proves nothing. The
+ * operands that are not calculated themselves go to `inputs`.
+ */
+export function zeroTest(value: FP, inputs: FP[]): Omit<Zero, 'calculated'> | undefined {
+  const { ctx } = value;
+  const no = ctx.Bool.val(false);
+  const finite = (x: FP) => x.isInf().or(x.isNaN()).not();
+  const cache = new Map<number, Zero>();
+  function find(z: FP): Zero {
+    const known = cache.get(z.id());
+    if (known) return known;
+    const negative = ctx.Float.zero(ctx.Float.sort64(), true);
+    const found = calculated(z);
+    const literal = found ? undefined : constant(z);
+    if (!found && literal === undefined) inputs.push(z);
+    const result = found
+      ? { ...found, calculated: true }
+      : { zero: z.isZero(), minus: z.eq(negative), nonnegative: literal! >= 0, calculated: false };
+    cache.set(z.id(), result);
+    return result;
+  }
+  function calculated(z: FP): Omit<Zero, 'calculated'> | undefined {
+    if (!ctx.isApp(z)) return;
+    const op = z.decl().kind();
+    if (op === Op.Z3_OP_FPA_ABS) return { zero: find(z.arg(0) as FP).zero, minus: no, nonnegative: true };
+    if (z.numArgs() < 2 || !z.arg(0).eqIdentity(ctx.FloatRM.RNE())) return;
+    const x = z.arg(1) as FP;
+    // The square root of -0 is -0, and that of the smallest double is far from 0.
+    if (op === Op.Z3_OP_FPA_SQRT) return { ...find(x), nonnegative: true };
+    if (![Op.Z3_OP_FPA_ADD, Op.Z3_OP_FPA_SUB, Op.Z3_OP_FPA_MUL].includes(op)) return;
+    const y = z.arg(2) as FP;
+    const [a, b] = [find(x), find(y)];
+    if (op === Op.Z3_OP_FPA_MUL) {
+      const underflow = ctx.Bool.const('#underflow' + z.id());
+      if (x.eqIdentity(y)) return { zero: a.zero.or(underflow), minus: no, nonnegative: true };
+      const zero = a.zero
+        .and(finite(y))
+        .or(b.zero.and(finite(x)))
+        .or(underflow);
+      return { zero, minus: zero.and(ctx.Bool.const('#negative' + z.id())), nonnegative: false };
+    }
+    // Addition does not underflow. In round to nearest a zero sum is -0 only as -0 + -0 or -0 - 0.
+    const both = a.zero.and(b.zero);
+    const cancel = finite(x).and(compare('===', x, op === Op.Z3_OP_FPA_SUB ? y : y.neg())!);
+    const zero = a.calculated || b.calculated ? both.or(cancel) : cancel;
+    if (op === Op.Z3_OP_FPA_SUB)
+      return {
+        zero,
+        minus: a.minus.and(b.zero).and(b.minus.not()),
+        nonnegative: false,
+      };
+    const nonnegative = a.nonnegative && b.nonnegative;
+    return {
+      zero: nonnegative ? both : zero,
+      minus: a.minus.and(b.minus),
+      nonnegative,
+    };
+  }
+  return calculated(value);
+}
+
 function roundedProduct(x: FP) {
   return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_FPA_MUL && x.arg(0).eqIdentity(x.ctx.FloatRM.RNE());
 }
