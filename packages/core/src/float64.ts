@@ -689,6 +689,19 @@ export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
   return floating(fn);
 }
 
+// Given absolute implementation error <= 2^-52 on |x| <= 2^-10 radians,
+// |sin(x)-x| <= |x|^3/6 and 1-cos(x) <= x^2/2 leave slack for both
+// implementation error and endpoint rounding (at most 2^-63 here).
+export function smallAngleBound(method: 'sin' | 'cos', x: FP, result: FP): Bool {
+  const ctx = x.ctx;
+  const radius = ctx.Float.val(2 ** -10, ctx.Float.sort64());
+  const within = x.abs().le(radius);
+  if (method === 'cos') return within.implies(result.ge(ctx.Float.val(1 - 2 ** -20, ctx.Float.sort64())));
+  const delta = ctx.Float.val(2 ** -32, ctx.Float.sort64());
+  const rm = ctx.FloatRM.RNE();
+  return within.implies(result.ge(x.sub(rm, delta)).and(result.le(x.add(rm, delta))));
+}
+
 // In exponential interpolation the weight t and its complement 1-t
 // are both in [0,1]. Multiplying a finite value by either cannot overflow.
 export function interpolationFacts(op: string, x: FP, y: FP, z: FP): Bool[] | undefined {

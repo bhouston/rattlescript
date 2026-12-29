@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify, compile, verifyWithTests } from '../packages/core/src/verify.js';
+import {
+  verify,
+  compile,
+  verifyWithTests,
+  verifyWithEvidence,
+  createVerificationSession,
+} from '../packages/core/src/verify.js';
 
 const literal = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 const options = { numericMode: 'float64' } as const;
@@ -452,3 +458,45 @@ test('absolute value preserves a two-sided unit bound but requires both sides', 
   expect(report.verified).toEqual(['angle']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);
 }, 120000);
+
+test('small-angle accuracy is an explicit, local and revocable runtime assumption', async () => {
+  const runtime = { ...options, smallAngleTrigImplementation: 'example runtime v1' };
+  const file = fixture(`
+    function near(x: number): number
+      requires -0.0009765625 <= x && x <= 0.0009765625;
+      ensures result >= 0.9999990463256836;
+    { return Math.cos(x); }
+    function linear(): number
+      ensures result >= 0.0009765622671693563;
+    { return Math.sin(0.0009765625); }
+  `);
+  const report = await verifyWithEvidence([file], runtime);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.evidence.map((e) => e.smallAngleTrig)).toEqual(
+    Array(2).fill({
+      implementation: runtime.smallAngleTrigImplementation,
+      maxAbsInput: 2 ** -10,
+      maxAbsError: 2 ** -52,
+    }),
+  );
+  const session = createVerificationSession();
+  expect((await session.verify([file], runtime)).verified).toHaveLength(2);
+  expect((await session.verify([file], options)).verified).toEqual([]);
+  const bad = await verify(
+    [
+      fixture(`
+    function tight(): number ensures result >= 0.9999999; { return Math.cos(0.0009765625); }
+    function outside(): number ensures result >= 0.9; { return Math.cos(0.001); }
+    function infinite(): number { return Math.sin(Infinity); }
+    function nan(): number { return Math.cos(NaN); }
+  `),
+    ],
+    runtime,
+  );
+  expect(bad.diagnostics.map((d) => d.message)).toEqual([
+    'Postcondition failed',
+    'Postcondition failed',
+    'Precondition failed calling Math.sin',
+    'Precondition failed calling Math.cos',
+  ]);
+});

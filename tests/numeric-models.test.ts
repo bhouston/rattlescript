@@ -120,3 +120,23 @@ export function arbitrary(x:number){return x.toFixed(2);}`);
     'Postcondition failed',
   ]);
 });
+
+test('toFixed on known binary64 values matches Node at rounding boundaries', async () => {
+  const values = [1.25, -1.25, 1.2499999999999998, 1.2500000000000002, -0, -0.01, 2.5, NaN, Infinity, -Infinity];
+  const cases = values.flatMap((value, i) =>
+    [0, 1].map((digits) => {
+      const source = Object.is(value, -0) ? '-0' : String(value);
+      return `/** @ensures result === "${value.toFixed(digits)}" */
+export function fixed${i}_${digits}(): string { return (${source}).toFixed(${digits}); }`;
+    }),
+  );
+  const report = await check(
+    cases.join('\n') +
+      `
+/** @ensures result === '1.2' */
+export function wrong(): string { return (1.25).toFixed(1); }
+export function invalid(): string { return (1.25).toFixed(101); }`,
+  );
+  expect(report.verified).toHaveLength(cases.length);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'toFixed precision out of range']);
+});

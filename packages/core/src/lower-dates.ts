@@ -243,7 +243,10 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     fail(node, `Date.${method} is unsupported. Use getTime, or a getter such as getMonth or getUTCHours`);
   if (node.arguments.length) fail(node, `Expected no arguments for Date.${method}`);
   if (exact) return { sort: 'float64', expr: date };
-  const utc = own && /^getUTC(.*)$/.exec(method)?.[1];
+  // A temporary has ordinary UTC methods even when its time was copied from a subclass.
+  let source: ts.Expression = receiver;
+  while (ts.isParenthesizedExpression(source)) source = source.expression;
+  const utc = (own || isDateCall(source, checker)) && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
     return { sort: 'float64', expr: { kind: 'date', of: 'get', name: utc, operand: date, args: [], loc } };
   if (lowering.proofContext(mode) || mode.quantified)
