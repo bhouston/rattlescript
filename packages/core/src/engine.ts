@@ -1768,7 +1768,9 @@ class Execution {
     const own = given.sort === 'float64' && !fp.wholeOf(given) && !given.time ? fp.shifted(given.z) : undefined;
     if (!own || this.checked(own.input) || this.integerTests.has(own.input.id())) {
       const scope = new Map(env).set('#position', given);
-      const operand: Expr = { kind: 'var', name: '#position', loc: e.operand.loc };
+      // Messages use the name of a variable.
+      const operand: Expr =
+        e.operand.kind === 'var' ? e.operand : { kind: 'var', name: '#position', loc: e.operand.loc };
       return slicePosition(this.expr({ ...e, operand }, scope, path).z as Arith, length);
     }
     const { z: x } = given as fp.FloatTerm;
