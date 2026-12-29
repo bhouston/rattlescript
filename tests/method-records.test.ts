@@ -335,13 +335,22 @@ export class Cart {
   for (const message of messages) expect(message).toContain('Elements that can be null or undefined are unsupported');
 }, 200_000);
 
-test('toSorted says what is missing', async () => {
-  const { messages } = await check(`/// <reference lib="es2023" />
-${head}  /** @ensures result.length === items.length */
+test('toSorted in a method checks order and keeps all elements', async () => {
+  const { verified, messages } = await check(`/// <reference lib="es2023" />
+${head}  /** @requires items.every(i => !Number.isNaN(i.price))
+   * @ensures result.length === items.length
+   * @ensures result.length < 2 || result[0].price <= result[1].price */
   sorted(items: readonly Item[]): Item[] { return items.toSorted((a, b) => a.price - b.price); }
+  /** @requires this.items.every(i => !Number.isNaN(i.id))
+   * @ensures result.length === this.items.length */
+  byId(): Item[] { return this.items.toSorted((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
+  /** @requires items.length === 2 && items[0].price > items[1].price
+   * @ensures result[0] === items[0] */
+  wrong(items: readonly Item[]): Item[] { return items.toSorted((a,b) => a.price - b.price); }
 }
 `);
-  expect(messages.join('\n')).toContain('The type of the elements of this array is not known here');
+  expect(verified).toEqual(['Cart.sorted', 'Cart.byId']);
+  expect(messages.join('\n')).toContain('Postcondition failed');
 }, 200_000);
 
 test('elements that can have a getter, and a field with a numeric type', async () => {
