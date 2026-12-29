@@ -707,21 +707,22 @@ export function use(d) { return d.m(); }
   expect((await check(importing, { isolated: true })).verified).toEqual([]);
 });
 
-test('a method cannot run a trusted body', async () => {
+test('a method uses a trusted contract without running the body', async () => {
   const code = `/** @trusted
  * @returns {number}
  * @ensures result === 1 */
-function one() { return 1; }
+function one() { return Number('1'); }
 export class C {
   /** @returns {number}
    * @ensures result === 1 */
   m() { return one(); }
 }
 `;
-  for (const isolated of [false, true])
-    expect((await check({ 'a.js': code }, { isolated })).problems).toEqual([
-      '8 A method runs the body of a function that it calls, so it cannot call one, which has @trusted. Take its result as a parameter',
-    ]);
+  for (const isolated of [false, true]) {
+    const report = await verifyWithAssumptions(project({ 'a.js': code }), { isolated });
+    expect(report).toMatchObject({ verified: ['C.m'], trusted: ['one'], diagnostics: [] });
+    expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'one', line: 4 }]);
+  }
 });
 
 test('approved contracts name the file', async () => {
@@ -1414,4 +1415,109 @@ interface Options { start?: number | undefined }
  * @ensures true */
 export function getOptions(): Options { return {}; }`);
   expect(report.problems).toEqual([expect.stringContaining('readonly data field')]);
+});
+
+test('a class checks scalar arguments and lists the trusted helper in its assumptions', async () => {
+  const body = `/** @trusted
+ * @requires n >= 0n
+ * @ensures result === n + 1n */
+function next(n: bigint): bigint { return BigInt(String(n + 1n)); }
+export class Box {
+  n: bigint = 0n;
+  /** @ensures result === 2n */
+  good(): bigint { return next(1n); }
+  /** @ensures result === 3n */
+  wrong(): bigint { return next(1n); }
+  /** @ensures true */
+  illegal(): bigint { return next(-1n); }
+}`;
+  const report = await verifyWithAssumptions(project({ 'a.ts': body }));
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Postcondition failed',
+    'Precondition failed calling next',
+  ]);
+  expect(report.verified).toEqual(['Box.good']);
+  expect(report.trusted).toEqual(['next']);
+  expect(report.mayThrow).toEqual(['Box.good']);
+  expect(report.assumptions[0]?.trusted).toMatchObject([{ name: 'next', line: 4 }]);
+  expect((await check(body, { approvedContracts: [] })).verified).toEqual([]);
+});
+
+test('a trusted helper may throw while a method has broken an invariant', async () => {
+  const body = `/** @trusted
+ * @ensures result === 1n */
+function one(): bigint { if (Math.random() > 0.5) throw new Error(); return 1n; }
+/** @invariant this.n >= 0 */
+export class Box {
+  n: number = 0;
+  /** @ensures result === 1n */
+  bad(): bigint { this.n = -1; const v = one(); this.n = 0; return v; }
+  /** @ensures result === 1n */
+  good(): bigint { this.n = -1; this.n = 0; return one(); }
+}`;
+  const report = await check(body);
+  expect(report.problems).toEqual(['8 The class invariant of Box can be broken where this throws']);
+  expect(report.verified).toContain('Box.good');
+  expect(report.verified).not.toContain('Box.bad');
+});
+
+test('a trusted helper assumes no writes but may read through a shared reference', async () => {
+  const code = `/** @trusted
+ * @ensures result === 1n */
+function one(): bigint { return 1n; }
+export class Box {
+  n: bigint = 0n;
+  /** @writes none
+   * @ensures this.n === old(this.n) && result === 1n */
+  good(): bigint { return one(); }
+  /** @reads none
+   * @ensures result === 1n */
+  bad(): bigint { return one(); }
+}`;
+  const report = await check(code);
+  expect(report.verified).toEqual(['Box.good']);
+  expect(report.problems.join()).toContain('Cannot name the object in a read of any field');
+});
+
+test('methods cannot assume extra facts about trusted calls, or prove a claim with impossible results', async () => {
+  const body = (clause: string) => `/** @trusted
+ * @returns {number}
+ * @ensures ${clause} */
+function choose() { return Math.random(); }
+export class Box {
+  /** @returns {boolean}
+   * @ensures result */
+  test() { return choose() === choose(); }
+}`;
+  for (const isolated of [false, true]) {
+    const run = (clause: string) => check({ 'a.js': body(clause) }, { isolated });
+    expect((await run('result >= 0')).problems).toEqual(['7 Postcondition failed']);
+    expect((await run('result < 0 && result > 0')).problems.join()).toContain(
+      'No result can satisfy the contract of choose',
+    );
+    expect((await check({ 'a.js': body('result === 1') }, { isolated, approvedContracts: [] })).verified).toEqual([]);
+  }
+});
+
+test('a trusted helper cannot take the receiver or be shadowed in a method', async () => {
+  for (const isolated of [false, true]) {
+    const run = (param: string, call: string) =>
+      check(
+        {
+          'a.js': `/** @trusted
+ * ${param}
+ * @returns {number}
+ * @ensures result === 1 */
+function one(${param ? 'o' : ''}) { return 1; }
+export class Box {
+  /** @returns {number}
+   * @ensures result === 1 */
+  test() { ${call} }
+}`,
+        },
+        { isolated },
+      );
+    expect((await run('@param {Box} o', 'return one(this);')).verified).toEqual([]);
+    expect((await run('', 'const one = () => 2; return one();')).verified).toEqual([]);
+  }
 });

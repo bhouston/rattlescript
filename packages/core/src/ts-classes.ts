@@ -3,7 +3,7 @@ import { numericConstructor } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
@@ -208,6 +208,28 @@ function context(
   const { bindings, properties, accessors, redefined } = moduleWrites(source);
   for (const c of program.statements)
     if (ts.isClassDeclaration(c) && c.name && kept.has(c.name.text)) classes.set(c.name.text, c);
+  // Keep only the signature of a synchronous scalar trusted helper. The projection links to
+  // the approved contract from the original TypeScript program, never to this stub's body.
+  const scalar = (type?: ts.TypeNode) => type && /^(number|bigint|string|boolean)$/.test(type.getText());
+  for (const fn of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.name ||
+      !trustedBody(fn) ||
+      !scalar(fn.type) ||
+      fn.asteriskToken ||
+      fn.typeParameters ||
+      fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+      bindings.has(fn.name.text) ||
+      !/^[a-zA-Z_]\w*$/.test(fn.name.text) ||
+      fn.parameters.some(
+        (p) => !ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer || p.questionToken || !scalar(p.type),
+      )
+    )
+      continue;
+    const params = fn.parameters.map((p, i) => ` * @param {${p.type!.getText()}} arg${i}\n`).join('');
+    text += `/** @trusted\n${params} * @returns {${fn.type!.getText()}} */\nfunction ${fn.name.text}(${fn.parameters.map((_, i) => 'arg' + i).join(',')}) { throw 0; }\n`;
+  }
   const writes = [
     ...[...accessors.keys()].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
     ...[...redefined.keys()].map(
