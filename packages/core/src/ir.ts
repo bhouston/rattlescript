@@ -100,7 +100,7 @@ export const elementName = (name: string, index: string) =>
   name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
-// readonly; locals are created empty and never escape. A Set parameter of a function is an array instead, see `Param`.
+// readonly. Locals start empty and can leave through a return. A Set parameter is an array instead, see Param.
 type CollectionKey = Scalar | `${Scalar}|${Nil}`;
 export type CollectionSort = `Map<${CollectionKey},${string}>` | `Set<${CollectionKey}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
@@ -310,8 +310,8 @@ export type Expr = { loc: Location } & (
   // records: the values are the arrays of the fields, and `elements` is the array of `identities`.
   | { kind: 'record'; sort: Generic; values: Expr[]; elements?: string }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
-  // With `of`, the keys or the values that a local Map or Set has now, in an unknown order.
-  | { kind: 'array'; name: string; of?: 'key' | 'value' }
+  // With `of`, the keys, values or entry identities of a local Map or Set, in an unknown order.
+  | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
@@ -621,6 +621,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** A collection field uses the same inputs as a collection parameter. */
+  collection?: 'Map' | 'Set';
   /** An array of these. Only the type of a schema gives a field that is one. See `zod-schemas.ts`. */
   array?: true;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
@@ -699,6 +701,8 @@ export interface Fn {
   callbackObligations?: { contract: CallbackContract; loc: Location }[];
   // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  /** The returned arrays stand for the entries of a Map or the values of a Set. */
+  collectionResult?: 'Map' | 'Set';
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
   /** A call gives a promise, and the contract describes its value. */

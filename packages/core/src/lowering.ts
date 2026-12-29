@@ -388,6 +388,7 @@ export class Lowering {
   readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
+  readonly setResults = new Set<ts.Symbol>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
   /** A let can receive another array, so its presence must be checked on every read. */
@@ -605,6 +606,7 @@ export class Lowering {
         field && {
           name: object.name + '.' + field.name,
           sort: field.sort,
+          ...(field.collection === 'Map' && { map: true as const }),
           // `missing` says whether an array is there.
           ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
           ...(when && { when }),
@@ -625,7 +627,9 @@ export class Lowering {
   /** Whether an expression is the name of a parameter that is a Set. */
   isSet(node: ts.Expression) {
     const id = plainName(node);
-    return ts.isIdentifier(id) && this.fn.params.some((p) => p.set && p.name === this.nameOf(id));
+    if (ts.isIdentifier(id) && this.setResults.has(this.checker.getSymbolAtLocation(id)!)) return true;
+    const name = ts.isIdentifier(id) ? this.nameOf(id) : this.fieldPath(id)?.name;
+    return !!name && this.fn.params.some((p) => p.set && p.name === name);
   }
 
   /** The entries of a parameter that is a Map, for code that reads them. */
@@ -638,8 +642,12 @@ export class Lowering {
   /** The same for a look at what the name stands for, which reads nothing. */
   mapNamed(node: ts.Expression) {
     const name = plainName(node);
-    const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
-    return path && path.array && this.isMap(path) ? path : undefined;
+    const path = ts.isIdentifier(name)
+      ? this.recordParams.get(this.checker.getSymbolAtLocation(name)!)
+      : this.fieldPath(name);
+    if (!path?.array || !this.isMap(path)) return;
+    if (path.when) fail(node, unprovedArray(node));
+    return path;
   }
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
