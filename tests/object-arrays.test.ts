@@ -224,3 +224,29 @@ test('two arrays of the same length can have different elements at the same inde
     messages: [],
   });
 });
+
+test('a point target is fresh only when omitted and can otherwise be an element of the path', async () => {
+  const body = `
+  /** @param {int} i
+   * @param {Point} optionalTarget
+   * @requires 0 <= i && i < this.points.length
+   * @returns {Point}
+   * @ensures result === optionalTarget
+   * @ensures Object.is(result.x, old(this.points[i].x) + 1) */
+  getPoint(i, optionalTarget = new Point()) {
+    const points = this.points;
+    optionalTarget.x = points[i].x + 1;
+    return optionalTarget;
+  }
+  /** @param {int} i
+   * @requires 0 <= i && i < this.points.length
+   * @ensures Object.is(this.points[i].x, old(this.points[i].x)) */
+  sample(i) { this.getPoint(i); }`;
+  expect(await indexed(body)).toEqual({ verified: ['Path.getPoint', 'Path.sample'], messages: [] });
+  expect((await indexed(body.replace('this.getPoint(i)', 'this.getPoint(i, this.points[i])'))).messages).toContain(
+    'Postcondition failed',
+  );
+  expect((await indexed(body.replace('return optionalTarget;', 'return new Point();'))).verified).not.toContain(
+    'Path.getPoint',
+  );
+});
