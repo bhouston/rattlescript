@@ -99,7 +99,7 @@ test.each(['(number[])', 'Mutable', '(Mutable)', 'Array<number>'])('%s is number
       `(): number { const r: ${array} = [1]; const s = r; s.push(1); return r.length; }`,
     ].map((rest) => check(`${types}/** @ensures true */\nexport function f${rest}`));
   const plain = await Promise.all(sources('number[]'));
-  expect(plain.map(({ verified }) => verified.length)).toEqual([1, 0, 0, 0, 0, 1, 0]);
+  expect(plain.map(({ verified }) => verified.length)).toEqual([1, 0, 0, 0, 1, 1, 0]);
   expect(await Promise.all(sources(type))).toEqual(plain);
   const { verified, messages } = await check(
     `${types}export function f(xs: readonly number[]): ${type} { return xs.map((x) => x); }`,
