@@ -188,7 +188,13 @@ export function stringOperation(
     case 'slice': {
       const from = slicePosition(int(1), n);
       const end = optional(2);
-      const to = end ? slicePosition(end, n) : n;
+      // The start is clamped to [0, n]. Without an end the slice is always a suffix, even at n.
+      if (!end) {
+        const suffix = s.extract(from, n.sub(from));
+        lemma(suffix.suffixOf(s));
+        return str(suffix);
+      }
+      const to = slicePosition(end, n);
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substring': {

@@ -30,6 +30,19 @@ async function check(body: string, numericMode?: Mode) {
 }
 const js = (value: string) => JSON.stringify(value);
 
+test('a slice after the last separator is a suffix within a small solver budget', async () => {
+  const file = fixture(
+    prelude +
+      `export function f(s: string): string {
+        ensures((r: string) => s.endsWith(r));
+        const dot = s.lastIndexOf('.');
+        return dot >= 0 ? s.slice(dot + 1) : s;
+      }`,
+  );
+  const report = await verify([file], { numericMode: 'safe-integer', queryResourceLimit: 50_000 });
+  expect(report).toMatchObject({ verified: ['f'], diagnostics: [] });
+});
+
 test.each([
   [
     'astral literals have two code units',
@@ -154,6 +167,7 @@ test.each([
 // Node on the solver's counterexample to confirm the model matches JavaScript.
 const wrong: [string, string[], string, string, string][] = [
   // [name, params, return type, body expression, postcondition over r]
+  ['a bounded slice can end before the suffix', ['s'], 'string', 's.slice(0, 1)', 's.endsWith(r)'],
   ['negative slice', ['s'], 'string', 's.slice(-2)', 'r.length === 2'],
   [
     'clamped slice',
