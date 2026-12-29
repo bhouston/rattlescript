@@ -801,7 +801,8 @@ class Execution {
     return new Heap(
       {
         ctx: this.ctx,
-        symbol: (sort, name) => this.symbol(this.termSort(sort), name),
+        symbol: (sort, name) =>
+          sort === 'float32' ? fp.singleInput(this.ctx, name) : this.symbol(this.termSort(sort), name),
         same: (a, b) => {
           const equal = (a.z as Bool).eq(b.z as Bool);
           return a.sort === 'number' && b.sort === 'number' ? equal.and(minusZero(a).eq(minusZero(b))) : equal;
@@ -811,7 +812,6 @@ class Execution {
         domain: (field, value) => {
           const facts: Bool[] = [];
           if (value.sort === 'number') facts.push(safe(value.z));
-          if (field.sort === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
           const loc = { file: '', line: 0, column: 0 };
           const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
@@ -2938,7 +2938,9 @@ class Execution {
           this.queries.push({
             loc,
             message: 'Conversion to float32 loses precision. Use Math.fround',
-            formula: (small ? path.and(small.not()) : path).and(value.neq(fp.fround(value))),
+            formula: (small ? path.and(small.not()) : path).and(
+              (source.sort === 'float64' ? source.binary32Loss : undefined) ?? value.neq(fp.fround(value)),
+            ),
           });
         }
         // Conversion preserves the JS value. Retain the original term so
