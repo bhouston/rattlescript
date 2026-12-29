@@ -3747,14 +3747,21 @@ class Execution {
           this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
           // Use the host's binary64 formatting, including ties, signed zero and nonfinite values.
           // Keep the range obligation above even when both arguments are constants.
+          const literal = (expr: Expr): number | undefined => {
+            if (expr.kind === 'literal' && typeof expr.value === 'number') return expr.value;
+            if (expr.kind === 'unary' && expr.op === '-') {
+              const operand = literal(expr.operand);
+              if (operand !== undefined) return -operand;
+            }
+          };
           const known = (term: fp.FloatTerm | fp.IntegerTerm) =>
             term.sort === 'float64'
               ? fp.constant(term.z)
               : this.ctx.isIntVal(term.z)
                 ? Number(term.z.value())
                 : undefined;
-          const value = known(x);
-          const precision = known(digits);
+          const value = literal(e.args[0]!) ?? known(x);
+          const precision = literal(e.args[1]!) ?? known(digits);
           if (
             value !== undefined &&
             precision !== undefined &&
