@@ -88,7 +88,7 @@ This is the Houdini algorithm. The verifier checks every guess on entry and acro
 **Limits.**
 
 - Apart from `count === r.length`, only loops without an explicit `invariant` get guesses.
-- A loop gets at most 24 guesses, apart from at most four relations between counters, and a function at most 8 rounds. Over budget, all guesses are dropped.
+- A loop gets at most 24 guesses, apart from at most four relations between counters, and a function at most 40 rounds. Over budget, all guesses are dropped.
 - When a proof still fails, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 - A NaN element fails every comparison, so over `number` data a postcondition about a maximum or a search can be false. Use `int` elements or account for NaN in the contract.
 - Exact sums are guessed only for `bigint` and for safe integers such as `int`. A `number` accumulator with a literal step such as `s += 0.1` gets only `s >= s0`, because a rounded sum can equal its previous value.
