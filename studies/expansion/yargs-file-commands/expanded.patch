@@ -1,0 +1,17 @@
+--- a/packages/yargs-file-commands/src/lib/importCommand.ts
++++ b/packages/yargs-file-commands/src/lib/importCommand.ts
+@@ -74,4 +74,6 @@
+  * @ensures name !== '$default' || result === '$0'
+  * @ensures name === '$default' || result === name
++ * @ensures name !== '$0' && name !== '$default' || result === '$0'
++ * @ensures result !== '$default'
+  */
+ function commandNameFromFile(name: string): string {
+--- a/packages/yargs-file-commands/src/lib/validatePositionals.ts
++++ b/packages/yargs-file-commands/src/lib/validatePositionals.ts
+@@ -88,4 +88,5 @@
+  * @ensures result.every(name => !declared.includes(name) && registered.includes(name))
+  * @ensures registered.every(name => declared.includes(name) || result.includes(name))
++ * @ensures declared.length !== 0 || result.length === registered.length
+  */
+ function missingPositionals(registered: readonly string[], declared: readonly string[]): string[] {

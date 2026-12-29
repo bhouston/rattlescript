@@ -1,0 +1,16 @@
+--- a/packages/fastify-file-router/src/defineRouteZod.ts
++++ b/packages/fastify-file-router/src/defineRouteZod.ts
+@@ -164,4 +164,5 @@
+  * @param component - Which part of the request failed, such as `params` or `body`.
+  * @returns The `Bad Request: ...` message, with each issue prefixed by its property path.
++ * @ensures result.startsWith('Bad Request: ' + component + ' - ')
+  */
+ export function formatJsonSchemaError(
+--- a/packages/fastify-file-router/src/routeConverter.ts
++++ b/packages/fastify-file-router/src/routeConverter.ts
+@@ -31,4 +31,5 @@
+  * @ensures result.length <= segments.length
+  * @ensures result.every(s => s.length > 0)
++ * @ensures segments.length !== 0 || result.length === 0
+  */
+ function mergeLiteralDots(segments: string[], fullPath: string): string[] {
