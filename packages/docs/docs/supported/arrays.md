@@ -58,7 +58,7 @@ The input bound leaves room for the initial zero. The verifier tracks the first 
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element, and a `const` can hold the read until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
 
 ```ts
 /** @ensures result === (n === 1 ? 'st' : 'th') */

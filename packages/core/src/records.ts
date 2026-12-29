@@ -18,10 +18,12 @@ import {
   declared,
   generic,
   hidesNumeric,
+  knownSort,
   literalValues,
   nilIn,
   nilOf,
   onlyNil,
+  plain,
   primitive,
   refuseObjects,
   refuseRestricted,
@@ -40,7 +42,7 @@ import {
   presenceOf,
   sortParts,
 } from './ir.js';
-import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
+import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Presence, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -1347,6 +1349,26 @@ export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   return others.length ? undefined : object;
 }
 
+/**
+ * The array in a union with scalars, such as `string | readonly string[] | undefined`, and the kinds of all members for
+ * `predicate`. There is none for more than one array, or for elements of any other type than one plain scalar.
+ */
+export function arrayUnion(
+  type: ts.TypeNode | undefined,
+  given: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): { sort: ArraySort; kinds: string } | undefined {
+  const kinds = type && scalarUnion(given, nilOf(given), false, true);
+  if (!kinds) return;
+  const arrays = membersOf(type, checker).flatMap((member) => arrayType(member, checker) ?? []);
+  const element = arrays.length === 1 && checker.getTypeFromTypeNode(arrays[0]!.element);
+  if (!element || !knownSort(element) || !plain(element)) return;
+  refuseRestricted(type, checker, policy);
+  const sort = arraySort(arrays[0]!.type, checker, policy, 'parameter');
+  return sort && { sort, kinds };
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -1418,7 +1440,11 @@ export const objectLeaves = (
     : leaves(name, sort, outer);
 
 /** The condition for the fields of an object that can be missing. */
-export const whenThere = (name: string, nil: Nullable): When => ({ tag: name, sort: nil, values: '' });
+export const whenThere = (name: string, nil: Presence): When => ({
+  tag: name,
+  sort: nil,
+  values: nil === 'unknown' ? 'Array' : '',
+});
 
 /**
  * The arrays of an array of records: one for each leaf field, and one with a number for each object, which says where

@@ -7,27 +7,28 @@ sidebar_label: Values and types
 
 This page lists the types that a checked function can use and shows how to handle `null`, `undefined`, literal types, unions, `unknown` and `any`.
 
-| Feature                      | Status      | Notes                                                                                                                                                |
-| ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                     | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
-| `int` (safe integers)        | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
-| `bigint`                     | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
-| `boolean`                    | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
-| `string`                     | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
-| Regular expressions          | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
-| `null` and `undefined`       | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
-| Optional parameters          | Partial     | Scalars, [defaults](functions.md#parameter-defaults) and [records](../vts/records.md#pass-a-record-that-can-be-missing)                              |
-| Records                      | Partial     | [Object parameters](../vts/records.md#pass-a-record) and [instances of a class](../classes/instances-in-functions.md#read-an-instance-in-a-function) |
-| Changing an object parameter | Partial     | [Assign to fields](../vts/records.md#change-a-record) in a top-level function                                                                        |
-| Unions of object types       | Partial     | [Parameters, elements and fields with a tag](../vts/records.md#pass-a-tagged-union) such as `kind`                                                   |
-| Literal unions               | Partial     | [Literal types](#literal-types)                                                                                                                      |
-| `string \| number`           | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
-| Generic functions            | Partial     | [Type parameters](generics.md)                                                                                                                       |
-| `unknown` and `any`          | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
-| Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
-| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
-| `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`, which the checker must prove. On a literal, `as const`.                                  |
-| Enums                        | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
+| Feature                       | Status      | Notes                                                                                                                                                |
+| ----------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                      | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
+| `int` (safe integers)         | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
+| `bigint`                      | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
+| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
+| `string`                      | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
+| Regular expressions           | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
+| `null` and `undefined`        | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
+| Optional parameters           | Partial     | Scalars, [defaults](functions.md#parameter-defaults) and [records](../vts/records.md#pass-a-record-that-can-be-missing)                              |
+| Records                       | Partial     | [Object parameters](../vts/records.md#pass-a-record) and [instances of a class](../classes/instances-in-functions.md#read-an-instance-in-a-function) |
+| Changing an object parameter  | Partial     | [Assign to fields](../vts/records.md#change-a-record) in a top-level function                                                                        |
+| Unions of object types        | Partial     | [Parameters, elements and fields with a tag](../vts/records.md#pass-a-tagged-union) such as `kind`                                                   |
+| Literal unions                | Partial     | [Literal types](#literal-types)                                                                                                                      |
+| `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
+| `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter                                                                                         |
+| Generic functions             | Partial     | [Type parameters](generics.md)                                                                                                                       |
+| `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
+| Zod schemas                   | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
+| Effect 3 schemas              | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
+| `as` casts                    | Partial     | On a value of type `unknown` or `any`, as in `x as number`, which the checker must prove. On a literal, `as const`.                                  |
+| Enums                         | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
 
 ## Values that can be `null` or `undefined`
 
@@ -206,9 +207,36 @@ export function css(value: string | bigint): string {
 
 - A default value works only if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
-- Unsupported members are objects other than `Date`, a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
+- Unsupported members are objects other than `Date` and [an array in a parameter](#a-scalar-or-an-array), a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
 - A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
+
+### A scalar or an array
+
+A parameter of a function can be a scalar or an array of scalars. Literals, `null` and `undefined` can be part of the union:
+
+```ts
+/**
+ * @ensures typeof command === 'string' ? result === command : true
+ * @ensures Array.isArray(command) && command.length > 0 ? result === command[0] : true
+ */
+export function first(command: string | readonly string[] | undefined): string {
+  if (!command) return '';
+  const cmd = Array.isArray(command) ? command[0] : command;
+  return typeof cmd === 'string' ? cmd : '';
+}
+```
+
+- **Tests.** Use `Array.isArray(x)`, `typeof x` or a comparison. Where TypeScript then finds an array, the parameter works like [any other array that a function only reads](arrays.md). The check proves that the value is the array, and reports `x can be a value that is not an array` otherwise.
+- **Empty arrays.** An empty array is true as a condition, so its first read needs a [test for a missing element](arrays.md#element-reads) of its own.
+- **Calls.** A checked function can pass a value of one scalar type, or a parameter of its own with the same array type.
+
+**Limits.**
+
+- The union can have one array type. Its elements are strings, numbers, bigints or booleans, which `null` or `undefined` can join. Literal types and names such as `int` are unsupported as elements.
+- After `Array.isArray`, TypeScript gives the elements of a `readonly` array the type `any`. Test an element, or test the parameter with `typeof x === 'string'` instead.
+- The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object or an array parameter.
+- A checked function cannot pass an array literal or another array for such a parameter. Results, locals, fields and parameters of methods cannot have such a type.
 
 ## Values of any type
 

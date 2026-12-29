@@ -1283,7 +1283,7 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
       ts.findAncestor(node, (n) => ts.isIterationStatement(n, false))
     )
       fail(node, 'Only direct assignments outside loops can replace an optional array');
-    const nil = lowering.optionalArrays.get(name)!;
+    const nil = lowering.optionalArrays.get(name) as Nullable;
     const temp = hidden(lowering, 'array');
     const loc = location(node);
     // Evaluate both parts before replacing either, even for x = x?.slice(1).
