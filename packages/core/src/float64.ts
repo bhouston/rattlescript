@@ -126,6 +126,23 @@ export function sqrt(input: FloatTerm): FloatTerm {
   };
 }
 
+// Compare a rounded square root to a power of two p without expanding
+// the operation. Keep p² and both its neighbours normal. With e = 2^-52,
+// the lower rounding midpoint at p has square p²(1 - e/2 + e²/16),
+// strictly above the predecessor of p². The upper midpoint has square
+// p²(1 + e + e²/4), strictly between its first and second successors.
+// Neither tie is representable. Negative inputs and NaN fail both tests.
+export function rootLowerBound(op: string, left: FP, right: FP): Bool | undefined {
+  if (op !== '>' && op !== '>=' && op !== '<' && op !== '<=') return;
+  const [root, bound] = op === '>' || op === '>=' ? [left, right] : [right, left];
+  if (!root.ctx.isApp(root) || root.decl().kind() !== Op.Z3_OP_FPA_SQRT) return;
+  if (!root.arg(0).eqIdentity(root.ctx.FloatRM.RNE())) return;
+  const p = constant(bound);
+  if (p === undefined || !(p >= 2 ** -510 && p <= 2 ** 511) || p !== 2 ** Math.round(Math.log2(p))) return;
+  const threshold = op === '>' || op === '<' ? p * p * (1 + 2 * Number.EPSILON) : p * p;
+  return (root.arg(1) as FP).ge(threshold);
+}
+
 export function sharedEquality(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   if (op !== '===' && op !== '!==') return;
   const { ctx } = a.z;
