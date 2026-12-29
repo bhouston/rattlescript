@@ -3,8 +3,11 @@
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 
-export const entryOnly =
-  'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter';
+export const entryOnly = 'old() is available only in @ensures';
+
+/** For `old(e)` in a function without a state at entry, where `e` reads more than scalar parameters. */
+export const entryScalars =
+  'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter';
 
 /** The declaration of `old`, as the last statement of a file. */
 export const entryDeclaration = (file: string) =>
@@ -30,8 +33,10 @@ export function isEntryDeclaration(statement: ts.Node | undefined): boolean {
   if (!statement) return false;
   const source = statement.getSourceFile();
   if (statement !== source.statements.at(-1)) return false;
-  const text = entryDeclaration(source.fileName);
-  return source.text.endsWith(text) && statement.getStart(source, true) === source.text.length - text.length;
+  // Only the comments with the numeric types of a JavaScript file can follow it.
+  return (
+    source.text.slice(statement.getStart(source, true), statement.end) + '\n' === entryDeclaration(source.fileName)
+  );
 }
 
 /** Whether a call is `old(e)` with the `old` that `annotate` declares. */

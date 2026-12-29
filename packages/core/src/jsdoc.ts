@@ -819,7 +819,7 @@ export function annotate(
     ) +
     " } from '@verifyscript/core';\n" +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
-    (projected || !/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
+    (!/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''
       : entryDeclaration(file));
   let generated: ts.SourceFile | undefined;

@@ -7,7 +7,7 @@ import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
-import { functionArgument } from './local-functions.js';
+import { functionArgument, isScalar } from './local-functions.js';
 import { collectionFields, holdsArray, inputsOf, parameterKey } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
@@ -29,7 +29,7 @@ import {
 } from './ir.js';
 import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { entryOnly, isEntryCall } from './entry-value.js';
+import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
@@ -49,7 +49,7 @@ import {
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
-import type { CheckedFunction } from './module-scope.js';
+import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import {
   convert,
   hasCall,
@@ -493,6 +493,22 @@ function repeatableArgument(expr: Expr): boolean {
   }
 }
 
+/**
+ * The first name in `old(e)` that is no scalar parameter of the function. A postcondition reads such a parameter as it is
+ * at entry, also if the body assigns it. An object or a collection is read as it is at the return.
+ */
+function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts.Node | undefined {
+  const { checker, declaration } = lowering;
+  if (ts.isIdentifier(node)) {
+    const own = valueSymbol(node, checker)?.valueDeclaration;
+    if (!own || !ts.findAncestor(own, (at) => at === declaration)) return;
+    return ts.isParameter(own) && own.parent === declaration && isScalar(scope.get(lowering.irName(node)))
+      ? undefined
+      : node;
+  }
+  return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -517,10 +533,12 @@ export function functionCall(
   if (applied) return applied;
   const target = lowering.signatureOf(node.expression);
   // A postcondition reads the parameters as they are at entry, so the value is that of the argument.
-  if (isEntryCall(node, checker))
-    return givesPromise(declaration) && mode.inContract
-      ? lowering.expression(node.arguments[0]!, scope, mode, use)
-      : fail(node, entryOnly);
+  if (isEntryCall(node, checker)) {
+    if (!mode.inContract) fail(node, entryOnly);
+    const value = node.arguments[0]!;
+    const other = givesPromise(declaration) ? undefined : unlikeEntry(lowering, value, scope);
+    return other ? fail(other, entryScalars) : lowering.expression(value, scope, mode, use);
+  }
   if (!target) {
     const alias = aliasCall(lowering, node, scope, mode);
     if (alias) return alias;

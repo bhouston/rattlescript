@@ -171,7 +171,7 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 | `@typedef {0 \| 1} Bit`                     | Name a type for reuse in other annotations.                                |
 | `@import { int } from '@verifyscript/core'` | Import a type without a runtime dependency on the module.                  |
 
-Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
+Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
 
 You may see `@structural` in generated code. VerifyScript adds it internally when translating TypeScript object shapes for the class checker. In source, declare the interface or object type directly.
 

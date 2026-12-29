@@ -42,8 +42,8 @@ test.each([
     'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
   [
-    fn('number', 'number', 'result === old(x)', 'return x;'),
-    'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter',
+    fn('readonly number[]', 'number', 'result === old(x.length)', 'return x.length;'),
+    'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
     fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
