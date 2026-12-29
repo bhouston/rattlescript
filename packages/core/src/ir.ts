@@ -550,6 +550,9 @@ export type Stmt = {
   | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
+  // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
+  // before the consumer has it. The statements after it say what the consumer can do.
+  | { kind: 'yield'; expr: Expr }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -583,6 +586,8 @@ export function expressions(s: Stmt): Expr[] {
       return s.facts;
     case 'external':
       return [s];
+    case 'yield':
+      return [s.expr];
     case 'return':
     case 'assert':
       return [s.expr, ...(s.fields ?? [])];
@@ -736,6 +741,11 @@ export interface Fn {
   sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
+  /**
+   * An async generator. It has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
+   * consumer has a call where it gets one, and a return of the generator only ends its body.
+   */
+  generator?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.

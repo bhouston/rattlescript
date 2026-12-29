@@ -44,6 +44,18 @@ import { isParse, parsesDate, unnamedParse } from './schemas.js';
 export const isAsync = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) && !!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
 
+/** Whether a function is declared with `async function*`. */
+export const isGenerator = (node: ts.Node): boolean =>
+  isAsync(node) && ts.isFunctionDeclaration(node) && !!node.asteriskToken;
+
+/** `T` in the annotation `AsyncGenerator<T>`. */
+export const yielded = (node: ts.TypeNode) =>
+  ts.isTypeReferenceNode(node) &&
+  ts.isIdentifier(node.typeName) &&
+  ['AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
+    ? node.typeArguments?.[0]
+    : undefined;
+
 /** The type that a promise of the standard library is fulfilled with. A thenable or a class of the project is none. */
 export function fulfilled(type: ts.Type, checker: ts.TypeChecker): ts.Type | undefined {
   const symbol = type.getSymbol();
@@ -73,9 +85,14 @@ const values =
 export const immutable = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.every(immutable) : !!(type.flags & values);
 
-/** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
+/**
+ * The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. For an
+ * async generator, it is the one of the values that it yields.
+ */
 export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
   const written = resultType(node, checker);
+  if (isGenerator(node))
+    return (written && yielded(written)) ?? fail(written ?? node, 'Write the result type as AsyncGenerator<T>');
   if (!written || !givesPromise(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
 }
@@ -87,7 +104,7 @@ const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
  * function with `@trusted` or of a package, so there the declared type says it.
  */
 export function givesPromise(node: ts.SignatureDeclaration): boolean {
-  if (isAsync(node)) return true;
+  if (isAsync(node)) return !isGenerator(node);
   const written = node.type ?? ts.getJSDocReturnType(node);
   return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
 }
@@ -148,14 +165,7 @@ export function asyncIterableType(
   if (!element) return;
   if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
     fail(param, 'Write a required parameter such as events: AsyncIterable<bigint>');
-  if (
-    ![
-      ts.SyntaxKind.NumberKeyword,
-      ts.SyntaxKind.BigIntKeyword,
-      ts.SyntaxKind.BooleanKeyword,
-      ts.SyntaxKind.StringKeyword,
-    ].includes(element.kind)
-  )
+  if (!scalarKeywords.includes(element.kind))
     fail(element, 'An async iterator must yield number, bigint, boolean or string');
   const sort = scalarSort(checker.getTypeFromTypeNode(element), param, element, checker, policy);
   return { params: [], sort, asyncIterable: true };
@@ -192,7 +202,8 @@ const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
     );
   });
 
-const suspension = (node: ts.Node) => ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
+const suspension = (node: ts.Node) =>
+  ts.isAwaitExpression(node) || ts.isYieldExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
 
 /** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
 const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = suspension): ts.Node | undefined =>
@@ -306,17 +317,8 @@ export function localAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
   if (!otherUse(block)) return { call, value };
 }
 
-/** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
-export function checkAsync(
-  node: ts.SignatureDeclaration,
-  checker: ts.TypeChecker,
-  trusted: boolean,
-  /** The function is lowered with objects of classes: a method, or a function that one calls. */
-  method?: (param: ts.ParameterDeclaration) => boolean,
-) {
-  if (ts.getEffectiveTypeParameterDeclarations(node).length)
-    fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
-  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+/** Reject the result of an async function that other code could change. */
+function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
   const declared = returnType(node, checker);
   const result = checker.getAwaitedType(declared);
   // Only the function that makes an array and the one that gets it know a new array. Other code can have a trusted one.
@@ -340,6 +342,47 @@ export function checkAsync(
       node.type ?? node,
       'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
     );
+}
+
+const scalarKeywords = [
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.StringKeyword,
+];
+
+/**
+ * Reject an async generator that takes or gives an object. Its consumer and other code run between two values, and a
+ * scalar is all that it then still knows.
+ */
+function checkGenerator(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
+  if (trusted) fail(node, 'An async generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
+  const symbol = returnType(node, checker).getSymbol();
+  const item = resultAnnotation(node, checker)!;
+  if (!symbol?.declarations?.length || !symbol.declarations.every(builtIn))
+    fail(node, 'Expected the AsyncGenerator of the standard library');
+  if (!scalarKeywords.includes(item.kind))
+    fail(item, 'An async generator must yield number, bigint, boolean or string');
+  for (const param of node.parameters)
+    if (!ts.isIdentifier(param.name) || !immutable(checker.getTypeAtLocation(param)))
+      fail(param, 'A parameter of an async generator can only be a number, a bigint, a boolean or a string');
+  if (!waits(node.getChildren().at(-1)!, 0, ts.isYieldExpression)) fail(node, 'This async generator never yields');
+}
+
+/** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
+export function checkAsync(
+  node: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  trusted: boolean,
+  /** The function is lowered with objects of classes: a method, or a function that one calls. */
+  method?: (param: ts.ParameterDeclaration) => boolean,
+) {
+  if (ts.getEffectiveTypeParameterDeclarations(node).length)
+    fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
+  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  if (isGenerator(node)) checkGenerator(node, checker, trusted);
+  else checkResult(node, checker, trusted);
+  if (trusted) return;
   if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
@@ -370,10 +413,14 @@ export function checkAsync(
     }
   const held = method ? ['the fields of any object'] : shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
-    if (ts.isForOfStatement(n) && n.awaitModifier) {
+    // `forAwait` checks which function a call runs.
+    if (ts.isForOfStatement(n) && n.awaitModifier && !ts.isCallExpression(n.expression)) {
       const source = ts.isIdentifier(n.expression) && checker.getSymbolAtLocation(n.expression)?.valueDeclaration;
       if (!source || !ts.isParameter(source) || source.parent !== node || !asyncElement(source, checker))
-        fail(n, 'for await is unsupported here. Iterate over an AsyncIterable<T> parameter');
+        fail(
+          n,
+          'for await is unsupported here. Iterate over an AsyncIterable<T> parameter or a call of a checked async generator',
+        );
     }
     if (n !== node && isAsync(n))
       fail(

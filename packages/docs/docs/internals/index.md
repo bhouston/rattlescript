@@ -83,7 +83,7 @@ The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https:
 | Part        | What it holds                                                                                                                                                                |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Functions   | Parameters, preconditions, postconditions, an optional `decreases` measure, and a body                                                                                       |
-| Statements  | Declarations, assignments, `if`, `while`, `switch`, `try`, `throw`, `return`, jumps, assertions, field writes, and the points where an `await` lets other code run           |
+| Statements  | Declarations, assignments, `if`, `while`, `switch`, `try`, `throw`, `return`, jumps, assertions, field writes, the points where an `await` lets other code run, and `yield`  |
 | Expressions | Arithmetic, comparisons, calls, quantifiers, and operations on strings, arrays, maps, dates and fields                                                                       |
 | Sorts       | The kind of each value: `bigint`, `number` for a safe integer, `float64`, `float32`, `boolean`, `string`, `object`, `unknown`, type parameters, and forms that can be `null` |
 

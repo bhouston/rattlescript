@@ -310,12 +310,18 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
 
 /**
  * Read the first result before testing the loop. Every back edge, including continue, waits for another.
- * The consumer proves its own bound. The iterator can finish, reject or yield an arbitrary value at every step.
+ * The consumer proves its own bound. The iterator can finish, reject or yield a value at every step.
  */
 function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
   const list = node.initializer;
   const source = node.expression;
-  const type = ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
+  // The call makes the generator, whose body starts at the first step. It finds the arguments of the call.
+  const call = ts.isCallExpression(source) && !source.questionDotToken ? source : undefined;
+  if (call) lowering.started.set(call, {});
+  const producer = call && lowering.signatureOf(call.expression)?.fn;
+  const type = producer?.generator
+    ? { sort: producer.sort, asyncIterable: true }
+    : ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
   const binding = ts.isVariableDeclarationList(list) && list.declarations.at(0)?.name;
   if (
     !type ||
@@ -326,8 +332,19 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
     !binding ||
     !ts.isIdentifier(binding)
   )
-    return fail(node, 'Write for await (const item of events) with an AsyncIterable<T> parameter');
+    return fail(
+      node,
+      'Write for await (const item of events) with an AsyncIterable<T> parameter or a call of a checked async generator',
+    );
   const loc = location(node);
+  const saved = (call?.arguments ?? []).map((arg): Stmt => {
+    if (ts.isSpreadElement(arg)) fail(arg, 'Pass each argument of an async generator separately');
+    const { sort, expr } = lowering.expression(arg, scope, executable);
+    const name = '#argument' + arg.pos;
+    scope.set(name, sort);
+    lowering.updates.set(arg, { sort, expr: { kind: 'var', name, loc: location(arg) } });
+    return { kind: 'const', name, expr, loc: location(arg) };
+  });
   const more = '#more' + node.pos;
   const test: Expr = { kind: 'var', name: more, loc };
   const fresh = (sort: Sort): Expr => ({
@@ -345,12 +362,15 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   const next = (kind: 'let' | 'assign'): Stmt[] => [...wait(), { kind, name: more, expr: fresh('boolean'), loc }];
   const head = (inner: Scope): Stmt[] => {
     const name = lowering.introduce(binding, inner);
-    inner.set(name, type.sort);
-    return [{ kind: 'const', name, expr: fresh(type.sort), loc: location(binding) }];
+    inner.set(name, type.sort as Sort);
+    // Each value of a checked generator is one that its contract admits for the arguments.
+    const expr = call ? lowering.expression(call, inner, executable).expr : fresh(type.sort as Sort);
+    return [{ kind: 'const', name, expr, loc: location(binding) }];
   };
   const body = loop(lowering, node, scope, test, head, next('assign'));
   // Early exit awaits iterator.return() if present, which can itself reject. A done result needs no close.
   return [
+    ...saved,
     ...next('let'),
     {
       kind: 'try',

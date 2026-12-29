@@ -306,6 +306,7 @@ import {
   fulfilled,
   givesPromise,
   isAsync,
+  isGenerator,
   promiseAll,
   promiseType,
   resultAnnotation,
@@ -1121,6 +1122,34 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
+/**
+ * Lower `yield e;` and `return;` in an async generator. Undefined for any other statement. The consumer can go on with
+ * the next value, stop the generator, which runs each `finally` around it, or throw there.
+ */
+function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
+  const loc = location(node);
+  if (ts.isReturnStatement(node)) {
+    if (node.expression) fail(node, 'A checked async generator can only give values with yield. Write return;');
+    return [complete(loc)];
+  }
+  const given = ts.isExpressionStatement(node) ? unwrap(node.expression) : undefined;
+  if (!given || !ts.isYieldExpression(given)) return;
+  if (given.asteriskToken || !given.expression)
+    return fail(node, 'Yield one value, as in yield x;. For the values of another generator, write a for await loop');
+  const choose = (name: string, yes: Stmt): Stmt => ({
+    kind: 'if',
+    test: { kind: 'apply', name: `#${name}${node.pos}`, sort: 'boolean', args: [], fresh: true, loc },
+    yes: [yes],
+    else: [],
+    loc,
+  });
+  return [
+    { kind: 'yield', expr: lowering.expected(given.expression, scope, executable, lowering.fn.sort), loc },
+    choose('throw', { kind: 'throw', values: [], loc }),
+    choose('stop', complete(loc)),
+  ];
+}
+
 /** `return e` in a function that returns nothing. Only a promise can be `e`, and the function waits for it like `await e;`. */
 function returnedNothing(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { checker, declaration } = lowering;
@@ -1338,6 +1367,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       node,
       'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
     );
+  const given = lowering.fn.generator && yields(lowering, node, scope);
+  if (given) return given;
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
@@ -2092,7 +2123,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (!lowering.outer && !fn.trusted) unreadComments(lowering);
-  if (returnsVoid) fn.body.push(complete(fn.loc));
+  if (returnsVoid || fn.generator) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
   // Leave out the strings and booleans that nothing mentions. Every string input brings its length
@@ -2659,7 +2690,7 @@ export function lower(
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
-          node.asteriskToken ||
+          (node.asteriskToken && (!isAsync(node) || isNative(file) || !!external)) ||
           (!external &&
             node.modifiers?.some(
               (m) =>
@@ -2678,7 +2709,7 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -2976,7 +3007,9 @@ export function lower(
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const declared = returnType(node, checker);
-        const result = (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
+        const result = isGenerator(node)
+          ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
+          : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
@@ -3121,7 +3154,8 @@ export function lower(
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
             ...(trusted && { trusted: true }),
-            ...(givesPromise(node) && { promise: true as const }),
+            ...((isAsync(node) || givesPromise(node)) && { promise: true as const }),
+            ...(isGenerator(node) && { generator: true as const }),
             ...(fresh && { fresh: true as const }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),
