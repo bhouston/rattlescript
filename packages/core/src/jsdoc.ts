@@ -131,6 +131,9 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
 }
 const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
 const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
+/** Every tag that a check reads. */
+const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'pure'];
+const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -166,6 +169,107 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     } else node.getChildren(source).forEach(visit);
   })(source);
   return found;
+}
+
+const lineBreak = /\r\n|[\n\r\u2028\u2029]/;
+/** Tags whose text is prose, where TypeScript reads no type. The second group has none only without a brace. */
+const proseTag =
+  /^(?:example|remarks|see|deprecated|description|summary|privateRemarks|note|todo|typeParam)$|^(?:param|returns?|throws)$/;
+const typed = /^(?:param|returns?|throws)$/;
+
+/** The lines of a comment that are inside a fenced example, if every fence of the comment has its closing one. */
+function fencedLines(lines: readonly string[]) {
+  const fenced = new Map<number, number>();
+  let open: { at: number; fence: string } | undefined;
+  for (const [at, line] of lines.entries()) {
+    const [, fence, info] = /^[\s*]*(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line) ?? [];
+    if (!fence) continue;
+    if (!open) open = { at, fence };
+    else if (fence.startsWith(open.fence)) {
+      // This looks like the start of another example, so the first one can have lost its end.
+      if (info!.trim()) return new Map<number, number>();
+      fenced.set(open.at, at);
+      open = undefined;
+    }
+  }
+  return open ? new Map<number, number>() : fenced;
+}
+
+/** The code spans of one line. Without a clear pair for every backtick, with the code right next to it, there are none. */
+function codeSpans(line: string): { start: number; end: number }[] {
+  if (line.includes('\\`')) return [];
+  const spans: { start: number; end: number }[] = [];
+  const rest = line.replaceAll(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, (span, _, start: number) => {
+    // A space belongs there only before a backtick that is code.
+    if (/^`+\s(?!`)|(?<!`)\s`+$/.test(span)) return span;
+    spans.push({ start, end: start + span.length });
+    return '';
+  });
+  return rest.includes('`') ? [] : spans;
+}
+
+/**
+ * The offsets of the `@` of each contract tag that a JSDoc comment only shows, in a code span or a fenced example.
+ * Where the Markdown leaves a doubt, the tag is a real one: a code span ends on its line, and the text of a contract
+ * tag or of a tag with a type has no examples, because a template literal there looks like one.
+ */
+function shownTags(comment: string): number[] {
+  const shown: number[] = [];
+  const lines = comment.split(lineBreak);
+  const fences = fencedLines(lines);
+  let offset = 0;
+  let prose = true;
+  let until = -1;
+  for (const [at, line] of lines.entries()) {
+    const fenced = at < until;
+    const end = fenced ? undefined : fences.get(at);
+    if (end !== undefined && prose) until = end;
+    const spans = codeSpans(line);
+    for (const { 0: tag, 1: name, index } of line.matchAll(/@(\w+)/g)) {
+      const directive = intended(name!, directives);
+      if (prose && (fenced || spans.some((s) => s.start < index && index < s.end))) {
+        if (directive) shown.push(offset + index);
+        continue;
+      }
+      if (line[index - 1] === '{') continue;
+      const first = /^(?:\/\*\*)?[\s*]*$/.test(line.slice(0, index));
+      // TypeScript can read a type after the name of a parameter too, also on the next line.
+      const text = comment.slice(offset + index + tag.length).split(/[\n\r\u2028\u2029][\s*]*@/, 1)[0]!;
+      const plain = !directive && proseTag.test(name!) && !(typed.test(name!) && text.includes('{'));
+      prose = plain && (prose || first);
+    }
+    offset += line.length;
+    offset += lineBreak.exec(comment.slice(offset, offset + 2))?.[0].length ?? 0;
+  }
+  return shown;
+}
+
+/**
+ * The text of a file without the `@` of the contract tags that its JSDoc comments only show in a code span or a fenced
+ * example, so that no check reads them as tags. Every offset stays the same.
+ */
+export function withoutExamples(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
+  const shown = new Set<number>();
+  const comment = (start: number, end: number) => {
+    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+  };
+  const markup: ts.Node[] = [];
+  (function visit(node: ts.Node) {
+    if (ts.isJSDoc(node)) return;
+    if (ts.isJsxText(node)) markup.push(node);
+    else if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
+      ts.forEachTrailingCommentRange(text, node.end, comment);
+    } else node.getChildren(source).forEach(visit);
+  })(source);
+  // Text between two JSX tags has no comments.
+  const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
+  if (!offsets.length) return;
+  const chars = text.split('');
+  for (const at of offsets) chars[at] = ' ';
+  return chars.join('');
 }
 
 /** Find what is wrong with each `@trusted` tag. */
@@ -522,6 +626,8 @@ export function annotate(
   const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
   if (!project && !tagged && !input.includes(prefix)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
+  const plain = withoutExamples(source);
+  if (plain !== undefined) source = ts.createSourceFile(file, (input = plain), ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };

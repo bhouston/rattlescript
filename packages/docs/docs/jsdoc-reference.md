@@ -181,3 +181,4 @@ You may see `@structural` in generated code. VerifyScript adds it internally whe
 - Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon directly after the tag produces a warning.
 - A named clause has a colon after its name, as in `@ensures positive: result > 0`. A failure then prints [`Postcondition failed [positive]`](diagnostics.md#name-individual-guarantees).
 - A likely misspelling at the start of a JSDoc line, such as `@ensure`, `@Requires` or `@invariants`, is an error. Unrelated custom tags remain available.
+- To mention a tag in the text of a comment, put it in a code span such as `` `@lemma name(a, b)` `` or in a fenced example. It then states nothing. A code span has to end on its line and every fence needs its closing one. Otherwise the tag counts as a real one, as it does anywhere in the text of a contract tag.
