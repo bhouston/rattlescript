@@ -1317,6 +1317,17 @@ class Execution {
   /** The date of a time in UTC. */
   private civil(time: Arith): Civil {
     const day = dayOf(time);
+    if (this.ctx.isIntVal(time)) {
+      const date = new Date(Number(time.value()));
+      if (Number.isFinite(+date)) {
+        const { Int } = this.ctx;
+        return {
+          year: Int.val(date.getUTCFullYear()),
+          month: Int.val(date.getUTCMonth()),
+          date: Int.val(date.getUTCDate()),
+        };
+      }
+    }
     const { civil: dates } = this.defined;
     return this.define(dates, { z: time }, () => {
       const id = this.fresh++;
@@ -1525,6 +1536,17 @@ class Execution {
       time: true,
     });
     if (value.views.string) {
+      // Preserve a canonical literal's integer timestamp instead of asking the solver to recover
+      // it from a conditional binary64 parse before doing calendar arithmetic.
+      const input = e.operand.kind === 'convert' ? e.operand.operand : e.operand;
+      if (this.wholeTimes && input.kind === 'literal' && typeof input.value === 'string') {
+        const ms = utcLiteral(input.value);
+        if (ms !== undefined)
+          return {
+            ...fp.fromWhole({ valid: this.ctx.Bool.val(true), z: this.ctx.Int.val(ms), limit: maxTime }),
+            time: true,
+          };
+      }
       // Other strings may use the time zone of the host, which can change.
       // Keep their parses independent even for equal inputs.
       const text = (value.views.string as StringTerm).z;

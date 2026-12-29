@@ -116,4 +116,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The reconnect handler uses [`for await` inside a local async function](https://github.com/bhouston/verifyscript/issues/1393). The configuration contracts do not check how the delay and last event ID carry over from one attempt to the next.
+The reconnect handler uses `for await` inside a local async function with a generator. [Bounded consumers](../supported/async.md) of scalar iterators are supported, but the nested handler and generator body remain outside that model. The configuration contracts do not check how the delay and last event ID carry over from one attempt to the next.

@@ -132,30 +132,26 @@ const comparison = [
   ],
 ];
 
-// One remaining limitation for each partial VerifyScript rating.
+// Open issues for partial ratings with a tracked limitation.
 const openIssues = {
   'Proofs checked without the solver': [503, 'Rounded arithmetic'],
   'Infers loop invariants': [997, 'Exact array sums'],
-  'Reads Zod and Effect 3 schemas': [1392, 'Nullable records in arrays'],
   'Handwritten lemmas': [993, 'Lemmas in methods'],
-  'null and undefined': [1390, 'Array element aliases'],
   'Arrays of objects': [598, 'Nested array reads'],
-  'Generic functions': [1391, 'Optional fields'],
   'Closures and function parameters': [491, 'Writes to captured variables'],
   Classes: [782, 'Trusted methods'],
-  await: [1397, 'Local promises'],
 };
 
 const verifiedExamples = {
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
   'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
-  'Reads Zod and Effect 3 schemas': ['Zod safeParse', '/docs/contracts#zod-schemas'],
+  'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
-  'null and undefined': ['Nullable fields', '/docs/supported/values'],
-  'Generic functions': ['Typed callbacks', '/docs/supported/functions'],
+  'null and undefined': ['Missing elements', '/docs/supported/values#missing-elements-and-fields'],
+  'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
   'Writes to object parameters': ['Async writes', '/docs/supported/async'],
   Classes: ['Async methods', '/docs/classes/rules#async-methods'],
-  await: ['Promise.all', '/docs/supported/async#promiseall'],
+  await: ['Local promises', '/docs/supported/async'],
 };
 
 // A different shape for each answer, so the table does not depend on colour alone.
@@ -324,7 +320,7 @@ export default function Home() {
                               {verifiedExamples[capability][0]}
                             </Link>
                           )}
-                          {i === 0 && cell === 'Partial' && (
+                          {i === 0 && cell === 'Partial' && openIssues[capability] && (
                             <a
                               className={styles.exampleLink}
                               href={`https://github.com/bhouston/verifyscript/issues/${openIssues[capability][0]}`}
@@ -343,7 +339,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source. Each partial VerifyScript rating links to an open issue with an example of what is missing.
+            and source. Links beside partial VerifyScript ratings show supported cases and remaining limitations.
           </p>
           <p>
             Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}

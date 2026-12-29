@@ -118,6 +118,6 @@ pnpm verify
 
 ## Limits to further coverage
 
-- Several contracts cover only invalid inputs. For valid dates, the proof knows the range of a calendar getter such as [`getUTCDate()`](https://github.com/bhouston/verifyscript/issues/1394). It cannot derive the day of the month from the timestamp.
+- Several contracts cover only invalid inputs. A [UTC getter](../supported/dates.md) on a newly constructed Date follows the timestamp. For a parameter that may override the getter, the proof knows only its range.
 - The proofs cover the `parseISO` validation helpers. The complete parser remains unchecked.
 - The check flags 82 calls where unchecked code must meet a precondition.
