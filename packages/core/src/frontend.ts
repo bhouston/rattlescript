@@ -2227,6 +2227,7 @@ export function lower(
   // Any other value is an error only where a function uses it. In a .vts file every declaration has to be supported.
   const constants: Constants = new Set();
   const files = new Set(sources);
+  const running = [...sources, ...loaded, ...elsewhere];
   let skipped = 0;
   // Files with code that this check does not read.
   const unread = new Set<ts.SourceFile>();
@@ -2250,6 +2251,7 @@ export function lower(
             });
           },
           files,
+          running,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
@@ -2324,7 +2326,7 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
         if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
-          fail(node, moduleValue(node.text, d, false, checker, constants));
+          fail(node, moduleValue(node.text, d, false, checker, constants, running));
       return;
     }
     if (use.module?.text === '@verifyscript/core')
@@ -2372,7 +2374,7 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
         ? undefined
-        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
+        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants, running));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   // Isolated functions keep objects that they only read.
