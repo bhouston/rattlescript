@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { publish } from './publish.mjs';
 
@@ -52,6 +55,40 @@ test('invalid percentages never reach GitHub', async () => {
   for (const input of ['', '-1', '100.01', '1</text>', 'NaN'])
     await expect(publish(input, request)).rejects.toThrow('percentage');
   expect(request).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['refs/heads/main', true],
+  ['refs/heads/other', false],
+])('a manual run on %s publishes: %s', async (ref, publishes) => {
+  const event = join(mkdtempSync(join(tmpdir(), 'badge-')), 'event.json');
+  writeFileSync(event, JSON.stringify({ repository: { default_branch: 'main' } }));
+  const body = { object: { sha: 'old' }, tree: { sha: 'base' }, sha: 'new' };
+  const fetch = vi.fn(async () => Response.json(body));
+  vi.stubGlobal('fetch', fetch);
+  for (const [name, value] of Object.entries({
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_EVENT_PATH: event,
+    GITHUB_REF: ref,
+    INPUT_COVERAGE: '98.99',
+    INPUT_LABEL: 'Test line coverage',
+    INPUT_FILE: 'coverage.svg',
+  }))
+    vi.stubEnv(name, value);
+  try {
+    const run = import('./index.mjs?ref=' + ref);
+    if (publishes) {
+      await run;
+      expect(fetch.mock.calls.at(-1)[1].method).toBe('PATCH');
+    } else {
+      await expect(run).rejects.toThrow('default branch');
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(dirname(event), { recursive: true });
+  }
 });
 
 test('the action rejects pull requests before calling the API', async () => {
