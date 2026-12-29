@@ -436,6 +436,9 @@ export function guardExports(
           message: 'Checked exports cannot guarantee enumerable spread fields or exclude getters on extra fields',
         }),
       );
+  for (const fn of functions)
+    if (fn.rows)
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
   // The guard checks only named fields. An extra enumerable getter could run even if the loop ignores its value.
   for (const fn of functions)
     for (const s of statements(fn.body))

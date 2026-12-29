@@ -41,6 +41,26 @@ A synchronous function can return a new array of numbers, strings, booleans or b
 
 - Declare the result explicitly for refinements and tuples.
 
+### Nested array results
+
+For a result declared as `T[][]`, the checker tracks row lengths and checks both indices on an element read. It leaves the element values unknown. Return a literal such as `[[x], []]` or build consecutive slices in a loop.
+
+```ts
+/**
+ * @requires 1 <= size && size <= 1000
+ * @ensures result.length <= xs.length
+ */
+export function chunk<T>(xs: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += size) {
+    out.push(xs.slice(i, i + size));
+  }
+  return out;
+}
+```
+
+The slice loop must start at zero and advance by a parameter between 1 and 4,294,967,295. Each iteration consumes at least one position, even for fractional strides. The proof bounds the count and row lengths without predicting the exact partition. Calls returning nested arrays and checked exports of these functions are unsupported.
+
 ## Optional array methods
 
 When `items` can be `null` or `undefined`, `items?.filter(item => item.active).length` is `undefined` for either missing value, and the callback runs only when the array is present. VerifyScript infers the fields of an object returned by `map` in the same kind of chain.

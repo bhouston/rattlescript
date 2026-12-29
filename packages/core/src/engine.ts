@@ -2279,6 +2279,7 @@ class Execution {
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
+      e.kind === 'chunks' ||
       e.kind === 'pick' ||
       e.kind === 'sorted' ||
       e.kind === 'parts' ||
@@ -2304,6 +2305,25 @@ class Execution {
         const name = 'external' + this.fresh++;
         this.free.push([name, e.spec.sort as ArraySort]);
         return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
+      }
+      case 'chunks': {
+        // After k pushes i >= k by induction. For a stride >= 1,
+        // fl(i + stride) >= fl(k + 1) = k + 1 by monotonicity and the
+        // uint32 array limit. Fractional offsets truncate toward zero,
+        // hence every visited slice contains at least one element.
+        const input = this.array(e.name, env)!;
+        const count = this.ctx.Int.const('#rows' + this.fresh++);
+        const n = input.length;
+        const length = this.ctx.If(n.eq(0), n, this.ctx.If(count.lt(1).or(count.gt(n)), n, count));
+        const sizes = freshArray(this.ctx, 'number[]', '#sizes' + this.fresh++, length);
+        return {
+          sort: 'number',
+          length,
+          read: (i) => {
+            const size = (sizes.read(i) as IntegerTerm).z;
+            return { sort: 'number', z: this.ctx.If(size.lt(1).or(size.gt(n)), n, size) };
+          },
+        };
       }
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
@@ -4031,6 +4051,7 @@ class Execution {
       case 'elements':
       case 'join':
       case 'slice':
+      case 'chunks':
       case 'pick':
       case 'sorted':
       case 'parts':
