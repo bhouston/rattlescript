@@ -134,18 +134,24 @@ export function unreadContracts(source: ts.SourceFile): ts.Node | undefined {
  */
 export function ambientContracts(source: ts.SourceFile): ts.SourceFile | undefined {
   if (!source.isDeclarationFile || ts.isExternalModule(source)) return;
-  let { text } = source;
-  let found = false;
+  const { text } = source;
   const numeric = (node: ts.Node): boolean =>
     (ts.isTypeReferenceNode(node) && !!packType(node)) || !!ts.forEachChild(node, numeric);
-  for (const node of source.statements) {
+  const kept = source.statements.filter((node) => {
     const onInterface = ts.isInterfaceDeclaration(node);
-    if (!ambientModule(node) && (tagged(node.getFullText(source), onInterface) || (onInterface && numeric(node))))
-      found = true;
-    else
-      text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
+    return !ambientModule(node) && (tagged(node.getFullText(source), onInterface) || (onInterface && numeric(node)));
+  });
+  if (!kept.length) return;
+  // Blank each gap once. Replacing one statement at a time copies the whole file for each declaration.
+  const parts: string[] = [];
+  let end = 0;
+  const blank = (until: number) => text.slice(end, until).replace(/[^\r\n]/g, ' ');
+  for (const node of kept) {
+    parts.push(blank(node.pos), text.slice(node.pos, node.end));
+    end = node.end;
   }
-  return found ? ts.createSourceFile(source.fileName, text, ts.ScriptTarget.ES2022, true) : undefined;
+  parts.push(blank(source.statements.end), text.slice(source.statements.end));
+  return ts.createSourceFile(source.fileName, parts.join(''), ts.ScriptTarget.ES2022, true);
 }
 
 /** An invalid contract declaration. */

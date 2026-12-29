@@ -1,6 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
+import { ambientContracts } from '../packages/core/src/library.js';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -68,4 +70,15 @@ test.each([
   const report = await run();
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+const readAmbient = (text: string) =>
+  ambientContracts(ts.createSourceFile('test.d.ts', text, ts.ScriptTarget.ES2022, true));
+
+test('ambient contracts keep their offsets across unrelated declarations', () => {
+  const other = 'interface Other { name: string }\r\ntype Label = string;';
+  const gap = other.replace(/[^\r\n]/g, ' ');
+  const tail = '\n// end of file\n';
+  expect(readAmbient(other)).toBeUndefined();
+  expect(readAmbient(other + box + other + cup + other + tail)?.text).toBe(gap + box + gap + cup + gap + tail);
 });
