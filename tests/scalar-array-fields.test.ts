@@ -114,3 +114,72 @@ test('another array field may alias the field being read', async () => {
   }`;
   expect((await check(source, true)).verified).toEqual([]);
 });
+
+test('a reset replaces the array between two reads', async () => {
+  const source = label(`
+  /** @returns {boolean}
+   * @ensures result === old(this.xs.includes(1))
+   * @ensures this.xs.length === 0
+   * @ensures !this.xs.includes(1) */
+  clear() {
+    const before = this.xs.includes(1);
+    this.xs = [];
+    return before && !this.xs.includes(1);
+  }`);
+  expect(await check(source)).toEqual({ verified: ['Label.clear'], messages: [] });
+  expect((await check(source.replace('old(this.xs.includes(1))', 'this.xs.includes(1)'))).messages).toContain(
+    'Postcondition failed',
+  );
+  expect(
+    (await check(source.replace('@returns {boolean}', '@returns {boolean}\n   * @writes none'))).messages,
+  ).toContain('Undeclared write of this.xs in clear');
+  expect((await check(source.replace('before && !', 'before && '))).messages).toContain('Postcondition failed');
+});
+
+test('a conditional reset leaves the earlier binding alone on the other path', async () => {
+  const source = `export class Catalog {
+    names: string[] = [];
+    /** @requires this.names.includes(s)
+     * @ensures this.names.includes(s) === !clear
+     * @ensures result.length === (clear ? 0 : old(this.names.length)) */
+    choose(s: string, clear: boolean): readonly string[] {
+      if (clear) this.names = [];
+      return this.names;
+    }
+  }`;
+  expect(await check(source, true)).toEqual({ verified: ['Catalog.choose'], messages: [] });
+  expect((await check(source.replace('if (clear)', 'if (!clear)'), true)).messages).toContain('Postcondition failed');
+  expect((await check(source.replace('if (clear)', ''), true)).messages).toContain('Postcondition failed');
+  expect((await check(source.replace('old(this.names.length)', '0'), true)).messages).toContain('Postcondition failed');
+});
+
+test('a direct reset does not legitimize writes through another receiver', async () => {
+  const source = `export class Catalog {
+    names: string[] = [];
+    /** @requires this.names.includes(s)
+     * @ensures this.names.includes(s) === !clear */
+    choose(s: string, clear: boolean, other: Catalog): void {
+      if (clear) this.names = [];
+      else other.names = [];
+    }
+  }`;
+  expect((await check(source.replace('else other.names = [];', ''), true)).verified).toEqual(['Catalog.choose']);
+  expect((await check(source, true)).verified).toEqual([]);
+});
+
+test('the field on the heap and a local holding its original array stay distinct after replacement', async () => {
+  const source = label(`
+  get size() { return this.xs.length; }
+  /** @requires this.xs.includes(1)
+   * @ensures result */
+  clear() {
+    const saved = this.xs;
+    this.xs = [];
+    return saved.includes(1) && this.size === 0;
+  }`);
+  expect(await check(source)).toEqual({ verified: ['Label.clear'], messages: [] });
+  expect((await check(source.replace('saved.includes', 'this.xs.includes'))).messages).toContain(
+    'Postcondition failed',
+  );
+  expect((await check(source.replace('this.size === 0', 'this.size > 0'))).messages).toContain('Postcondition failed');
+});

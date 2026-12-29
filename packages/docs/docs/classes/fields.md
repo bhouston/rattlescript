@@ -81,7 +81,7 @@ Unsupported here are:
 
 ## Read a scalar array field
 
-A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type or return a copy such as `this.xs.slice()`. If the method or a callee changes the field or the array between reads, this model is unavailable. The verifier rejects the method in that case.
+A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return the field itself with a read-only result type or return a copy such as `this.xs.slice()`. The method can replace the field with an empty array using `this.xs = []`. Later reads follow the new value, while `old(this.xs.length)` still measures the original array. Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
 
 ## Read an array of objects in a method
 

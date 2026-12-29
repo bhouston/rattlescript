@@ -525,6 +525,10 @@ function lowerWith(
    * to one of them, through any object, could change such a value.
    */
   const stableKeys = new Set<string>();
+  // Direct resets update the heap and the scalar array parameter together.
+  // A write through an alias, even one in a callee, cannot update the parameter.
+  const scalarKeys = new Set<string>();
+  const resets = new Set<Access>();
 
   /** What the name of a numeric type says. */
   function numericType(refinement: string, node: ts.Node): Declared {
@@ -1172,6 +1176,8 @@ function lowerWith(
       }
     >();
     const scalarArrays: Param[] = [];
+    // A reset changes the field binding, not the array at entry. Keep the latter for preconditions and old(...).
+    const rebound = new Map<string, string>();
     const uses = isMethod && !constructs && !expanded && !part && !code ? ownFields(declaration) : [];
     const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
     for (const key of new Set(uses.map(({ name }) => name.text))) {
@@ -1198,9 +1204,19 @@ function lowerWith(
       if (!sort) continue;
       if (waits) fail(method, 'An array in a field is unsupported in an async method');
       const name = 'this.' + key;
-      stableKeys.add(key);
+      scalarKeys.add(key);
       stableKeys.add('length');
       scalarArrays.push({ name, sort });
+      if (
+        nodes.some(
+          (node) =>
+            ts.isBinaryExpression(node.parent) &&
+            node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            node.parent.left === node &&
+            isEmptyArray(node.parent.right),
+        )
+      )
+        rebound.set(name, '#current.' + key);
       for (const node of nodes) storedArrays.set(node, { name });
     }
     // An object of a class that extends Array can be the array too.
@@ -2812,6 +2828,25 @@ function lowerWith(
       const operator = assignment ? node.operatorToken.kind : node.operator;
       const op = compoundOperator(operator);
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
+      if (!op && ts.isPropertyAccessExpression(left) && isEmptyArray(right)) {
+        const stored = storedArrays.get(left);
+        const sort = stored && scope.get(stored.name);
+        if (stored && !stored.record && isArray(sort)) {
+          const loc = location(right);
+          const key = left.name.text;
+          replaced.add(key);
+          const reset: Access = { root: 'this', key, kind: 'write', type };
+          accesses.push(reset);
+          resets.add(reset);
+          const current = rebound.get(stored.name)!;
+          const empty = '#empty' + temporaries++;
+          return [
+            ...resetArray(self.expr, key, temporaries++, right),
+            { kind: 'const', name: empty, expr: { kind: 'elements', sort, values: [], loc }, loc },
+            { kind: 'assign', name: current, expr: { kind: 'array', name: empty, loc }, loc },
+          ];
+        }
+      }
       if (!refers(lowering, left, scope, {})) return;
       if (!op && ts.isPropertyAccessExpression(left)) {
         const resized = left.name.text === 'length' && resize(lowering, left, [right], scope);
@@ -2873,6 +2908,15 @@ function lowerWith(
       return assign(places, given && given.nil === 'null' ? () => given : value, right);
     }
 
+    function resetArray(object: Expr, field: string, id: number, right: ts.Expression): Stmt[] {
+      const loc = location(right);
+      const name = '#array' + id;
+      return [
+        ...newArray(name, loc, slot(right)),
+        { kind: 'write', object, field, value: { kind: 'var', name, loc }, loc },
+      ];
+    }
+
     /** Write a value to the places from right to left. */
     function assign(places: Place[], value: () => Typed, right: ts.Expression): Stmt[] {
       const loc = location(right);
@@ -2896,8 +2940,7 @@ function lowerWith(
       if (!none && places.some(({ declared }) => declared.array)) {
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;
-        const array = name(id, '#array');
-        return [...newArray('#array' + id, loc, slot(right)), { kind: 'write', object, field, value: array, loc }];
+        return resetArray(object, field, id, right);
       }
       const map = none ? undefined : places.find(({ declared }) => declared.map)?.declared.map;
       if (map) {
@@ -3225,12 +3268,23 @@ function lowerWith(
         loc,
       });
     }
-    const captured = ({ parts }: Lowering) => {
-      for (const [node, stored] of storedArrays)
+    const captured = ({ parts }: Lowering, params: Scope) => {
+      for (const [name, current] of rebound) params.set(current, params.get(name)!);
+      for (const [node, stored] of storedArrays) {
+        const current = rebound.get(stored.name);
+        const entry =
+          current &&
+          ts.findAncestor(
+            node,
+            (parent) =>
+              ts.isCallExpression(parent) &&
+              (marker(checker, parent) === 'requires' || !!entryValue(parent, { post: true, inContract: true })),
+          );
         parts.set(node, {
-          name: stored.name,
+          name: current && !entry ? current : stored.name,
           ...(stored.record && { records: { name: stored.name, sort: stored.record.sort, array: true } }),
         });
+      }
     };
     const again = lowerOnce(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map(), captured },
@@ -3246,6 +3300,9 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    // Start with a rebindable reference, including on paths that skip the reset.
+    for (const [name, current] of rebound)
+      fn.body.unshift({ kind: 'let', name: current, expr: { kind: 'array', name, loc: fn.loc }, loc: fn.loc });
     for (const [local, id] of locals.names) numbers.names.set(local, id);
     const slots = ts.getJSDocTags(method).filter(({ tagName }) => tagName.text === 'preserves');
     if (slots.length) fn.preserves = slots.flatMap(({ comment }) => permittedPaths(String(comment)).map(preserved));
@@ -3385,10 +3442,12 @@ function lowerWith(
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
-  const shared = used.find(
-    ({ root: path, key, kind, element }) =>
-      kind === 'write' && !made.includes(path ?? '') && stableKeys.has(element ? 'size' : key),
-  );
+  const shared = used.find((access) => {
+    const { root: path, key, kind, element } = access;
+    if (kind !== 'write' || made.includes(path ?? '')) return false;
+    const field = element ? 'size' : key;
+    return stableKeys.has(field) || (scalarKeys.has(field) && !resets.has(access));
+  });
   if (shared)
     fail(
       root,
