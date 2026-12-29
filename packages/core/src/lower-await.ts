@@ -38,7 +38,7 @@ import { isParse, parsesDate, unnamedParse } from './zod-schemas.js';
 // is a statement, and after it the fields and elements of these parameters have any values of their types. Such an
 // object has no second name in a local that is in use at an `await`. An array, a Map or a Set that the function makes
 // has no name outside it, so nothing changes it. A parameter can also be a promise of a number, a bigint, a boolean or a
-// string. Such a promise is the only one that the function can name.
+// string. A call may also have a name if the very next statement awaits it once.
 
 /** Whether a function is declared with `async`. */
 export const isAsync = (node: ts.Node): boolean =>
@@ -121,6 +121,46 @@ export function promiseType(
   return { params: [], sort, promise: true };
 }
 
+/** Only the standard AsyncIterable<T> protocol supplies a stream. No generator implementation is assumed. */
+function asyncElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const type = parameterType(param, checker);
+  const symbol = checker.getTypeAtLocation(param).getSymbol();
+  if (
+    symbol?.name === 'AsyncIterable' &&
+    symbol.declarations?.length &&
+    symbol.declarations.every(builtIn) &&
+    type &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    checker.getSymbolAtLocation(type.typeName) === symbol &&
+    type.typeArguments?.length === 1
+  )
+    return type.typeArguments[0];
+}
+
+export function asyncIterableType(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): FunctionType | undefined {
+  if (!isAsync(param.parent)) return;
+  const element = asyncElement(param, checker);
+  if (!element) return;
+  if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
+    fail(param, 'Write a required parameter such as events: AsyncIterable<bigint>');
+  if (
+    ![
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.StringKeyword,
+    ].includes(element.kind)
+  )
+    fail(element, 'An async iterator must yield number, bigint, boolean or string');
+  const sort = scalarSort(checker.getTypeFromTypeNode(element), param, element, checker, policy);
+  return { params: [], sort, asyncIterable: true };
+}
+
 const collections = ['Array', 'ReadonlyArray', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet'];
 
 /**
@@ -143,11 +183,19 @@ function isPlain(type: ts.Type): boolean {
 const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
   node.parameters.filter((p) => {
     const type = checker.getTypeAtLocation(p);
-    return ts.isIdentifier(p.name) && !immutable(type) && !fulfilled(type, checker) && !unreadInstance(p, checker);
+    return (
+      ts.isIdentifier(p.name) &&
+      !immutable(type) &&
+      !fulfilled(type, checker) &&
+      !asyncElement(p, checker) &&
+      !unreadInstance(p, checker)
+    );
   });
 
+const suspension = (node: ts.Node) => ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
+
 /** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
-const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isAwaitExpression): ts.Node | undefined =>
+const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = suspension): ts.Node | undefined =>
   is(node) && node.pos >= start
     ? node
     : ts.isFunctionLike(node)
@@ -156,8 +204,51 @@ const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isA
 
 /** An `await`, or a `Promise.all` that the function returns, whose calls can change an object while others start. */
 const startsOrWaits = (node: ts.Node) =>
-  ts.isAwaitExpression(node) ||
+  suspension(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
+
+/**
+ * With no evaluation between starting a call and awaiting it, both statements have the same semantics as
+ * `await f(args)`. Check the whole block, including uses in closures or shorthand properties.
+ */
+export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const list = d.parent;
+  const call = d.initializer;
+  if (
+    !ts.isIdentifier(d.name) ||
+    !call ||
+    !ts.isCallExpression(call) ||
+    !ts.isIdentifier(call.expression) ||
+    call.questionDotToken ||
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    list.declarations.length !== 1 ||
+    !ts.isVariableStatement(list.parent) ||
+    !ts.isBlock(list.parent.parent)
+  )
+    return;
+  const block = list.parent.parent;
+  const next = block.statements.at(block.statements.indexOf(list.parent) + 1);
+  if (!next) return;
+  const value =
+    ts.isReturnStatement(next) || ts.isExpressionStatement(next)
+      ? next.expression
+      : ts.isVariableStatement(next) && next.declarationList.declarations.length === 1
+        ? next.declarationList.declarations[0]!.initializer
+        : undefined;
+  if (!value || !ts.isAwaitExpression(value) || !ts.isIdentifier(value.expression)) return;
+  const symbol = checker.getSymbolAtLocation(d.name);
+  if (!symbol || checker.getSymbolAtLocation(value.expression) !== symbol) return;
+  const otherUse = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) &&
+      node !== d.name &&
+      node !== value.expression &&
+      (checker.getSymbolAtLocation(node) === symbol ||
+        (ts.isShorthandPropertyAssignment(node.parent) &&
+          checker.getShorthandAssignmentValueSymbol(node.parent) === symbol))) ||
+    !!ts.forEachChild(node, otherUse);
+  if (!otherUse(block)) return { call, value };
+}
 
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
 export function checkAsync(
@@ -207,7 +298,14 @@ export function checkAsync(
       const unknown = !!(type.flags & ts.TypeFlags.Unknown);
       if (
         !immutable(type) &&
-        !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type) || unreadInstance(param, checker)))
+        !(
+          id === param.name &&
+          (unknown ||
+            fulfilled(type, checker) ||
+            asyncElement(param, checker) ||
+            isPlain(type) ||
+            unreadInstance(param, checker))
+        )
       )
         fail(
           param,
@@ -216,24 +314,27 @@ export function checkAsync(
     }
   const held = method ? ['the fields of any object'] : shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
-    if (ts.isForOfStatement(n) && n.awaitModifier)
-      fail(n, 'for await is unsupported. Write a loop that reads each value with await');
+    if (ts.isForOfStatement(n) && n.awaitModifier) {
+      const source = ts.isIdentifier(n.expression) && checker.getSymbolAtLocation(n.expression)?.valueDeclaration;
+      if (!source || !ts.isParameter(source) || source.parent !== node || !asyncElement(source, checker))
+        fail(n, 'for await is unsupported here. Iterate over an AsyncIterable<T> parameter');
+    }
     if (n !== node && isAsync(n))
       fail(
         n,
         `An async function inside a checked function is unsupported. Declare it at the top level${ts.isCallExpression(n.parent) ? ', and pass a call of it, as in xs.map((x) => f(x))' : ''}`,
       );
-    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker))
+    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !immediateAwait(n, checker))
       fail(
         n,
-        `Only a parameter can hold a promise. Read the value with await, as in const ${n.name.getText()} = await ...`,
+        `A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const ${n.name.getText()} = await ...`,
       );
     if (held.length && ts.isAwaitExpression(n) && !standsAlone(n))
       fail(
         n,
         `Other code can change ${held.join(' and ')} during this await, so it has to be a statement of its own, a value that a name gets, or the value after return. Give the value a name first, as in const value = ${n.getText()}`,
       );
-    if (held.length && ts.isForOfStatement(n) && waits(n.statement)) {
+    if (held.length && ts.isForOfStatement(n) && !n.awaitModifier && waits(n.statement)) {
       let from = n.expression;
       if (ts.isCallExpression(from) && ts.isPropertyAccessExpression(from.expression))
         from = from.expression.expression;
@@ -450,8 +551,8 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
  * A call of an async function gives a promise, and its guarantees describe the value. Only `await` reads the value, or
  * `return` in an async function, which gives it to the caller in the same way.
  */
-export function refuseUnawaited({ declaration, started }: Lowering, node: ts.CallExpression) {
-  if (started.has(node)) return;
+export function refuseUnawaited({ declaration, started, localAwaits }: Lowering, node: ts.CallExpression) {
+  if (started.has(node) || [...localAwaits.values()].includes(node)) return;
   const parent = skipParentheses(node);
   const read = ts.isAwaitExpression(parent) || returnsPromise(declaration, node);
   if (!read || ts.findAncestor(parent, ts.isFunctionLike) !== declaration)
@@ -472,7 +573,7 @@ export function awaited(
   const { checker, declaration, fn } = lowering;
   let operand: ts.Expression | undefined = ts.isAwaitExpression(node) ? node.expression : undefined;
   while (operand && ts.isParenthesizedExpression(operand)) operand = operand.expression;
-  const value = operand ?? node;
+  const value = lowering.localAwaits.get(node) ?? operand ?? node;
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   const name = param && ts.isParameter(param) && param.parent === declaration ? param.name.getText() : undefined;
   const promise = name !== undefined && fn.functions?.[name]?.promise ? fn.functions[name] : undefined;

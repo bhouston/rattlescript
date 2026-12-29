@@ -173,9 +173,9 @@ export function collectAssumptions(
               },
             ]
           : []),
-        ...Object.entries(fn.functions ?? {}).map(([parameter, { promise }]) => ({
+        ...Object.entries(fn.functions ?? {}).map(([parameter, { promise, asyncIterable, sort }]) => ({
           name: parameter,
-          sort: promise ? 'promise' : 'pure function',
+          sort: promise ? 'promise' : asyncIterable ? `AsyncIterable<${sort}>` : 'pure function',
         })),
         ...fn.params.map(({ name: parameter, sort, refinement, when, cases }) => ({
           name: parameter,
