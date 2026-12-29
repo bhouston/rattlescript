@@ -425,3 +425,34 @@ export function fn(n) {
   expect(report.diagnostics.length).toBeGreaterThan(0);
   expect(evaluate(source, 'fn').fn(n)).not.toBe(Number(step) * n);
 });
+
+test.each([
+  ['s += i; i--;', '2n*s === n*(n+1n)'],
+  ['i--; s += i;', '2n*s === n*(n-1n)'],
+  ['s += 3n; i--; s += 4n;', 's === 7n*n'],
+  ['if(i === 3n) s += 2n; else s += 4n; i--;', '2n*n <= s && s <= 4n*n'],
+  ['i--; if(i === 3n) continue; s += 4n;', '0n <= s && s <= 4n*n'],
+])('checks accumulated steps in %s', async (steps, claim) => {
+  const loop = 'while(i>0n){' + steps + '}';
+  const contract = claim.replaceAll('s', 'result');
+  expect((await check(body(loop, contract))).diagnostics).toEqual([]);
+  const wrong = body(loop, contract).replace('return s;', 'return s+100n;');
+  expect((await check(wrong)).verified).toEqual([]);
+});
+
+test('sums a rising int counter from zero', async () => {
+  const source = `/** @param {int} n
+   * @returns {int}
+   * @requires 0 <= n && n <= 100
+   * @ensures 2 * result === n * (n - 1) */
+  export function fn(n) {
+    /** @type {int} */
+    let s = 0;
+    /** @type {int} */
+    let i = 0;
+    while(i < n) { s += i; i++; }
+    return s;
+  }`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('s += i; i++;', 'i++; s += i;'))).verified).toEqual([]);
+});

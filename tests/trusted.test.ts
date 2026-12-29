@@ -582,10 +582,9 @@ test('the declared types follow the rules for the function of a package', async 
   const cases: [string, string][] = [
     ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
     ['(set: Set<string>): number', 'it can change the Set set. Declare it as ReadonlySet'],
-    ['<T>(x: T): number', 'only type parameters with a constraint such as D extends Date are supported'],
     [
       '<D extends Date | null>(x: D): number',
-      'only type parameters with a constraint such as D extends Date are supported',
+      'only unconstrained type parameters and constraints such as D extends Date are supported',
     ],
     ['(x: unknown): x is string', 'type predicates are unsupported. Return a boolean instead'],
     [
@@ -1366,6 +1365,27 @@ export function same(items: readonly Item[]): boolean { const id = items[0]!.id;
   }
 });
 
+test('a trusted export accepts a whole type parameter and returns a named readonly record', async () => {
+  const code = `interface Size { readonly width:number }
+  /** @trusted
+   * @ensures Object.is(result, x) */
+  export function same<T>(x:T):T { return x; }
+  /** @trusted
+   * @ensures result.width > 0 */
+  export function measure(s:string):Size { return {width:s.length+1}; }
+  /** @ensures Object.is(result,x) */
+  export function pass<T>(x:T):T {return same(x);}
+  /** @ensures result > 0 */
+  export function width(s:string):number {const result=measure(s);return result.width;}`;
+  const report = await check(code);
+  expect(report.problems).toEqual([]);
+  expect(report.verified).toEqual(['pass', 'width']);
+  expect((await check(code.replace('result > 0', 'result > 1'))).verified).toEqual(['pass']);
+  expect((await check(code.replace('interface Size', 'type Size ='))).verified).toEqual(['pass', 'width']);
+  expect((await check(code.replace('readonly width', 'width'))).problems.join()).toContain('readonly data field');
+  expect((await check(code.replace('Object.is(result,x)', 'result === x'))).verified).toEqual(['width']);
+  expect((await compile(project({ 'a.ts': code }), { checkedExports: true })).diagnostics).toEqual([]);
+});
 test.each([
   'interface Options { readonly start?: bigint | undefined }',
   'type Options = { readonly start?: bigint | undefined }',

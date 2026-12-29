@@ -45,6 +45,8 @@ export interface FloatTerm {
   choices?: { test: Bool; value: number }[];
   /** The value as an integer, for a time value and what is calculated from one. */
   whole?: Whole;
+  /** The floor of a whole number divided by a positive safe integer. */
+  floor?: Whole;
   /** The value is this one % 1. */
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
