@@ -2732,6 +2732,12 @@ class Execution {
 
   private bitwise(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
     if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+      // For negative inputs too, the low k bits are the Euclidean residue modulo 2^k.
+      if (e.op === '&') {
+        const mask = e.right.value;
+        if (mask < 0n || (mask & (mask + 1n)) !== 0n) throw new Unsupported(e.loc, 'Expected a low-bit mask');
+        return { sort: 'bigint', z: a.z.mod(mask + 1n) };
+      }
       const power = 2n ** e.right.value;
       // Division by a positive number rounds down in SMT, as the shift does.
       if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };

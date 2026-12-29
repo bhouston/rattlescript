@@ -483,6 +483,48 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
         : undefined;
   if (!access) return;
   const call = access === node ? undefined : (node as ts.CallExpression);
+  const made = unwrap(access.expression);
+  if (
+    ts.isNewExpression(made) &&
+    ts.isIdentifier(made.expression) &&
+    made.expression.text === 'RegExp' &&
+    builtIn(checker.getSymbolAtLocation(made.expression)?.valueDeclaration) &&
+    call &&
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === 'test' &&
+    !call.questionDotToken &&
+    !access.questionDotToken &&
+    !call.typeArguments &&
+    call.arguments.length === 1
+  ) {
+    const args = made.arguments ?? [];
+    const pattern = written(lowering, args[0]);
+    const flags = args.length < 2 ? '' : written(lowering, args[1]);
+    if (pattern === undefined || flags === undefined || args.length > 2 || made.typeArguments)
+      return fail(made, 'Use a constant string pattern and constant flags with new RegExp');
+    // This fresh receiver has lastIndex zero. A sticky match must start there,
+    // even when the pattern has more than one alternative.
+    let source: string;
+    try {
+      source = new RegExp(pattern, flags).source;
+    } catch {
+      return fail(made, 'Invalid constant regular expression or flags');
+    }
+    const sticky = flags.includes('y');
+    if (sticky && flags.includes('m')) return fail(made, 'Sticky multiline patterns are unsupported');
+    const literal = '/' + (sticky ? '^(?:' + source + ')' : source) + '/' + flags.replace(/[gy]/g, '');
+    const regex = parsed(literal, made);
+    return {
+      sort: 'boolean',
+      expr: {
+        kind: 'string',
+        loc,
+        method: 'test',
+        regex,
+        args: [lowering.expected(call.arguments[0]!, scope, mode, 'string')],
+      },
+    };
+  }
   const tested = regexOf(access.expression, checker, lowering.constants);
   if (tested) {
     // A literal already escapes line breaks and delimiter slashes outside
