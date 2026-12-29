@@ -450,7 +450,7 @@ const rejected: [name: string, body: string, message: string][] = [
   ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
   [
     'a write in an expression',
-    'export function f(a: Account): bigint { return (a.value = 1n); }',
+    'export function f(a: Account): bigint { return (a.value = 1n) + 1n; }',
     'statement of its own',
   ],
   ['a let for an object', 'export function f(a: Account): void { let b = a; b.value = 1n; }', 'must be const'],
@@ -667,4 +667,47 @@ export function set(a: A): void {
 }`;
   expect(await verify([save(source)])).toMatchObject({ verified: ['set'], diagnostics: [] });
   expect(messages(await verify([save(source.replace("= 'ok'", "= 'x'"))]))).toEqual(['Postcondition failed']);
+});
+
+test('a returned field assignment evaluates its original owner and right side once', async () => {
+  const source = `type Box = {score:bigint};
+type Pair = {child:Box};
+function swap(a:Pair,other: Box): bigint {
+  a.child=other;
+  other.score++;
+  return 5n;
+}
+/** @requires a.child !== other
+ * @ensures other.score === old(other.score) + 1n
+ * @ensures old(a.child).score === result && result === 5n */
+export function update(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === a.child.score */
+export function wrong(a:Pair,other:Box): bigint {
+  return (a.child.score = swap(a,other));
+}
+/** @ensures result === old(b.score) + 1n && b.score === result */
+export function bump(b: Box):bigint { return b.score += 1n; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['swap', 'update', 'bump']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  const { update, wrong, bump } = await load(source);
+  const first = { score: 0n },
+    second = { score: 0n };
+  const pair = { child: first };
+  expect(update(pair, second)).toBe(5n);
+  expect(first.score).toBe(5n);
+  expect(second.score).toBe(1n);
+  expect(bump(second)).toBe(2n);
+  expect(wrong(pair, first)).not.toBe(pair.child.score);
+});
+
+test('a returned assignment must establish both field and result refinements', async () => {
+  const source = `import type { uint8 } from '@verifyscript/core';
+export function checkResult(box: {x: number}): uint8 { return box.x = 256; }
+export function checkField(box: {y: uint8}): number { return box.y = 256; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report)).toEqual(['Return type invariant failed: uint8', 'Type invariant failed: uint8']);
 });

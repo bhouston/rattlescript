@@ -177,7 +177,7 @@ function optionalPaths(shape: Shape): string[] {
     .flatMap(({ name, optional, sort }) =>
       typeof sort === 'string' ? (optional ? [name] : []) : optionalPaths(sort).map((path) => name + '.' + path),
     )
-    .sort();
+    .toSorted();
 }
 
 const scalars = new Set<Sort>(['number', 'float64', 'bigint', 'boolean', 'string']);
@@ -536,7 +536,8 @@ export class ObjectWrites {
             );
           const supplied = object(lowering, arg, scope, mode);
           const wanted = (target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined)?.shape;
-          if (wanted) checkFields(arg, supplied.shape, wanted);
+          if (!wanted) fail(arg, 'Expected an object parameter with declared fields');
+          checkFields(arg, supplied.shape, wanted);
           return supplied.value.expr;
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
@@ -553,7 +554,7 @@ export class ObjectWrites {
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
-    const store = (lowering: Lowering, update: ts.Expression, scope: Scope): Stmt[] | undefined => {
+    const store = (lowering: Lowering, update: ts.Expression, scope: Scope, returning = false): Stmt[] | undefined => {
       const target = written(update);
       if (!target) return;
       if (
@@ -632,12 +633,19 @@ export class ObjectWrites {
       }
       if (waitsToStore(update)) lowering.updates.delete(update.right);
       const domain = field.refinement && numericRefinement(field.refinement, '#stored' + id, loc, false, field.sort);
-      return [
+      const writes: Stmt[] = [
         ...before,
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(domain ? [{ kind: 'assert', expr: domain, refinement: field.refinement!, loc } as Stmt] : []),
         { kind: 'write', object: name('#owner'), field: key, value: name('#stored'), loc },
       ];
+      // Assignment expressions yield the stored scalar. A call on the right
+      // can replace the path to its owner, so reading the field again is wrong.
+      if (returning) {
+        const expr = convert({ sort: field.sort, expr: name('#stored') }, lowering.fn.sort, update);
+        writes.push({ kind: 'return', expr, loc });
+      }
+      return writes;
     };
 
     return {
@@ -676,6 +684,15 @@ export class ObjectWrites {
           for (const { initializer } of node.declarationList.declarations)
             if (initializer && isReference(lowering, initializer, scope))
               fail(initializer, 'A name for an object that can change must be const');
+        if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
+          const assignment = unwrap(node.expression);
+          if (
+            ts.isBinaryExpression(assignment) &&
+            (assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
+              compoundOperator(assignment.operatorToken.kind))
+          )
+            return store(lowering, assignment, scope, true);
+        }
         if (!ts.isExpressionStatement(node)) return;
         const effect = unwrap(node.expression);
         if (
