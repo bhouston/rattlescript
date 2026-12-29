@@ -157,3 +157,27 @@ test('a string length certificate also needs a possible normal return', async ()
   expect(report.diagnostics[0]?.message).toMatch(/^Every permitted input throws/);
   expect((await replayLinearProof([file], proof)).verified).toEqual([]);
 });
+
+test('replay compares floating values by order and distinguishes NaN', async () => {
+  const file = join(dir, 'order.ts');
+  const code = `/** @requires x <= 0
+ * @ensures result >= 0 */
+export function reverse(x:number):number {return -x;}
+/** @requires x <= y && y <= z
+ * @ensures result <= z */
+export function lower(x:number,y:number,z:number):number {return x;}
+/** @requires x >= 0
+ * @ensures result >= 0 */
+export function square(x:number):number {return x*x;}
+/** @requires !Number.isNaN(x)
+ * @ensures result >= x */
+export function size(x:number):number {return Math.abs(x);}`;
+  writeFileSync(file, code);
+  const expected = ['reverse', 'lower', 'square', 'size'];
+  expect((await verify([file], { requireCertificates: true })).verified).toEqual(expected);
+  const { proof } = await generateLinearProof([file]);
+  expect((await replayLinearProof([file], JSON.parse(JSON.stringify(proof)))).verified).toEqual(expected);
+  writeFileSync(file, code.replace('@requires !Number.isNaN(x)', ''));
+  expect((await verify([file], { requireCertificates: true })).verified).not.toContain('size');
+  expect((await replayLinearProof([file], proof)).diagnostics.length).toBeGreaterThan(0);
+});
