@@ -635,8 +635,6 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
   if (updated) return updated;
-  const matched = matchRead(lowering, node, scope);
-  if (matched) return matched;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
@@ -647,6 +645,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
   if (own) return own.expr.kind === 'field' && isNullable(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  const matched = matchRead(lowering, node, scope);
+  if (matched) return matched;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {
