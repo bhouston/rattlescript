@@ -63,9 +63,10 @@ export function positive(x: number): number {
 ```
 
 - The local is `undefined` until its first assignment. Each use that needs a value proves that there is one, so this also covers `let y!: number`. If the value can be missing, the check reports `y can be undefined`.
+- A logical assignment to such a local evaluates the right side only when needed. `y ??= 4` keeps zero, `y ||= 4` replaces it, and `y &&= 4` writes only if the previous value was truthy.
 - Without a declared type, the values that the function assigns to the local decide its type. They must fit together, such as numbers and `null`. For others, declare the type, as in `let y: number | string`.
 - The value must be a scalar, such as a number, a string or a boolean. An array, an object or a `Date` needs a `const` with its value.
-- In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use.
+- In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use. Both arms of a simple `if` can supply that value in a method.
 - A `var` without a value cannot be in a loop, because it keeps the value of the previous round. Use `let` there, which starts as `undefined` in each round.
 
 ## Variables declared with `var`

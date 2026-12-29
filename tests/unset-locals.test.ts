@@ -23,6 +23,10 @@ export function f(n) {
 `;
 
 test.each([
+  ['a missing value', 'let y; y ??= 4; return y;', 'result === 4'],
+  ['a falsy value', 'let y; if (n > 1) y = 0; y ||= 4; return y;', 'result === 4'],
+  ['zero is present', 'let y; if (n > 1) y = 0; y ??= 4; return y;', 'result === (n > 1 ? 0 : 4)'],
+  ['a truthy value', 'let y; y = n; y &&= 4; return y;', 'result === (n > 0 ? 4 : 0)'],
   ['a value from each branch', 'let y; if (n > 1) y = n; else y = 1; return y;', 'result >= 1'],
   ['a test for a value', 'let y; if (n > 1) y = n; return y === undefined ? 1 : y;', 'result >= 1'],
   ['the first value', 'let y; return y === undefined ? 1 : 2;', 'result === 1'],
