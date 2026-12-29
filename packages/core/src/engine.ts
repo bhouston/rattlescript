@@ -690,6 +690,7 @@ class Execution {
   private words = false;
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
+  private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -1247,6 +1248,7 @@ class Execution {
 
   /** Whether the function makes a Date and changes it, so that time values are integers for the solver. */
   private wholeTimes = false;
+  private usesDates = false;
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
   /** An integer that the assumption determines for the value of a term. */
@@ -1309,6 +1311,11 @@ class Execution {
     const valid = x.valid.and(y.valid);
     const zero = (t: fp.Whole) => t.minusZero ?? this.ctx.Bool.val(false);
     const rounded = (t: fp.Whole) => t.limit > Number.MAX_SAFE_INTEGER;
+    if (op === '*' && !rounded(x) && !rounded(y)) {
+      const factor = fp.constant(b.z);
+      if (factor !== undefined && factor > 0 && Number.isSafeInteger(x.limit * factor))
+        return { valid, z: x.z.mul(factor), limit: x.limit * factor, minusZero: x.minusZero };
+    }
     if (op === '+' || op === '-') {
       if (rounded(x) || rounded(y)) return;
       // -0 - 0 and -0 + -0 are -0, and every other sum or difference of these is 0 or not zero.
@@ -1356,6 +1363,13 @@ class Execution {
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
       const holds = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
+      // A date setter often only needs to know that truncation stays
+      // within the usual bounds for that component.
+      this.relaxed.push([holds, ctx.Bool.const('#truncated' + n.id())]);
+      const bounds = [0, 1, 11, 23, 31, 59, 366, 999];
+      this.relaxFacts.push(
+        holds.implies(ctx.And(...bounds.flatMap((k) => [x.z.ge(k).implies(n.ge(k)), x.z.le(k).implies(n.le(k))]))),
+      );
       return [n, x.z.abs().le(largest).implies(holds)];
     });
     return { finite: fp.classify('isFinite', x), small, z };
@@ -3215,6 +3229,25 @@ class Execution {
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
             if (scaled) return { ...scaled, ...quotient };
           }
+          if (result && e.op === '/' && !a.integer && !this.quantifierDepth) {
+            const divisor = floatingLiteral(e.right);
+            if (divisor !== undefined && Number.isFinite(divisor) && divisor >= 1) {
+              // See integerQuotient. Date fields are safe integers or NaN.
+              if (a.whole && Number.isSafeInteger(divisor) && a.whole.limit <= Number.MAX_SAFE_INTEGER)
+                return { ...result, floor: { ...a.whole, z: a.whole.z.div(divisor) } };
+              const x = a.z;
+              const q = result.z;
+              // Rounding preserves weak sign even on underflow. The representable
+              // dividend itself bounds the magnitude of the rounded quotient.
+              this.relaxed.push([q, this.ctx.Float.const('#quotient' + q.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(
+                q.isNaN().eq(x.isNaN()),
+                x.ge(0).implies(q.ge(0)),
+                x.le(0).implies(q.le(0)),
+                x.isNaN().or(q.abs().le(x.abs())),
+              );
+            }
+          }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -3503,6 +3536,7 @@ class Execution {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
           };
+          if (e.method === 'floor' && terms[0].floor) result.whole = terms[0].floor;
           if (e.method === 'floor' && terms[0].product) result.floorProduct = terms[0].product;
           return result;
         }
@@ -4771,6 +4805,9 @@ class Execution {
         formula: path,
         expectSat: true,
         optional: true,
+        // Finding a valid date can require a costly integer-to-float conversion.
+        // This optional diagnostic is separate from mandatory feasibility.
+        brief: this.usesDates,
       });
     for (const post of fn.ensures) {
       const common = postScope(post.result, result);
@@ -4941,7 +4978,10 @@ class Execution {
     this.imagined = !!(fn.lemma || fn.spec);
     let remainder = false;
     dependencies(fn, (e) => {
+      if (e.kind === 'date') this.usesDates = true;
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'binary' && e.op === '-' && e.left.kind === 'date' && e.right.kind === 'date')
+        this.wholeTimes = true;
       if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
         remainder = true;
     });
@@ -5089,6 +5129,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      relaxFacts: this.relaxFacts,
       limits,
       eager: this.eager && limits.length > 0,
       universals,
