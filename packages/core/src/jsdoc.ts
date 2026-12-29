@@ -430,6 +430,69 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+// A colon after a clause name, as in @ensures positive: result > 0, belongs to the label.
+const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
+  /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
+
+/** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
+export function tagWarnings(source: ts.SourceFile) {
+  const warnings: (Diagnostic & { tag: string })[] = [];
+  if (!/@[A-Za-z0-9_-]*(?:[A-Z]|[ \t]*:)/.test(source.text)) return warnings;
+  const seen = new Set<number>();
+  function visit(node: ts.Node) {
+    for (const tag of ts.getJSDocTags(node)) {
+      const name = tag.tagName.text;
+      const lower = name.toLowerCase();
+      const colon = tagColon(source, tag);
+      if (lower === name && !colon) continue;
+      const start = tag.getStart(source);
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const { line, character } = source.getLineAndCharacterOfPosition(start);
+      warnings.push({
+        file: source.fileName,
+        line: line + 1,
+        column: character + 1,
+        tag: name,
+        message:
+          lower === 'fixedxyz'
+            ? 'Use @fixed x y z instead of @' + name + (colon ? ':' : '')
+            : colon
+              ? lower === name
+                ? `Remove the colon after @${name}`
+                : `Use lowercase @${lower} without a colon instead of @${name}:`
+              : `Use lowercase @${lower} instead of @${name}`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return warnings;
+}
+
+/**
+ * Normalize only attached preconditions and postconditions. Keep the width of
+ * each tag so type errors and counterexamples still point into the input.
+ */
+export function contractSpelling(source: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !constArrow(statement)) continue;
+    for (const tag of ts.getJSDocTags(statement)) {
+      const word = tag.tagName;
+      if (!/^(?:requires|ensures)$/i.test(word.text)) continue;
+      const name = word.text.toLowerCase();
+      const colon = tagColon(source, tag);
+      if (name === word.text && !colon) continue;
+      chars ??= source.text.split('');
+      for (let i = 0; i < name.length; i++) chars[word.end - name.length + i] = name[i]!;
+      if (colon) chars[word.end + colon[0].length - 1] = ' ';
+    }
+  }
+  return chars?.join('');
+}
+
 /** Why a file cannot be read. `others` has its further problems. */
 export type Rejection = Diagnostic & { others?: Diagnostic[] };
 

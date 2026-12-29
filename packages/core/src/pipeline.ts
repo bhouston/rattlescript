@@ -768,6 +768,7 @@ interface Checked {
   verified: string[];
   trusted: string[];
   mayThrow: string[];
+  tagWarnings: LoadedProgram['tagWarnings'];
   diagnostics: Diagnostic[];
   unchecked: number;
   withoutContract: number;
@@ -828,6 +829,7 @@ async function checkProgram(
       }),
   });
   const result: Checked = {
+    tagWarnings: loaded.tagWarnings,
     verified: [],
     trusted: [],
     mayThrow: [],
@@ -1402,7 +1404,8 @@ export async function analyze(
   tests?.cases.push(...found.cases);
   tests?.reasons.push(...found.reasons);
   const stopped = typeErrors.length ? { typeErrors } : {};
-  if (!checked) return { verified, diagnostics, ...stopped, outputs: [] };
+  const tags = found.tagWarnings;
+  if (!checked) return { verified, diagnostics, ...stopped, ...(tags.length && { warnings: tags }), outputs: [] };
   const { loaded } = checked;
   for (const item of review ?? [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
@@ -1446,7 +1449,7 @@ export async function analyze(
     for (const type of methods.unmodeled) unmodeled.add(type);
     for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
   }
-  const warnings = config.warnNumberTypes && warnNumbers(loaded, files);
+  const warnings = config.warnNumberTypes ? [...tags, ...warnNumbers(loaded, files)] : tags.length ? tags : undefined;
   // An isolated check reports only on its own files, also for an import that runs.
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
