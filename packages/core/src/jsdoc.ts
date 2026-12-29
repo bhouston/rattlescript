@@ -430,6 +430,29 @@ export function methodContracts(source: ts.SourceFile) {
   return { text, origin: inserted.origin };
 }
 
+/**
+ * Normalize only attached preconditions and postconditions. Keep the width of
+ * each tag so type errors and counterexamples still point into the input.
+ */
+export function contractSpelling(source: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !constArrow(statement)) continue;
+    for (const tag of ts.getJSDocTags(statement)) {
+      const word = tag.tagName;
+      if (!/^(?:requires|ensures)$/i.test(word.text)) continue;
+      const name = word.text.toLowerCase();
+      const colon = /^[ \t]*:/.exec(source.text.slice(word.end, tag.end));
+      if (name === word.text && !colon) continue;
+      chars ??= source.text.split('');
+      for (let i = 0; i < name.length; i++) chars[word.end - name.length + i] = name[i]!;
+      if (colon) chars[word.end + colon[0].length - 1] = ' ';
+    }
+  }
+  return chars?.join('');
+}
+
 /** Why a file cannot be read. `others` has its further problems. */
 export type Rejection = Diagnostic & { others?: Diagnostic[] };
 

@@ -23,7 +23,7 @@ import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
-import { annotate, type Rejection } from './jsdoc.js';
+import { annotate, contractSpelling, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -373,18 +373,21 @@ function rewriteProgram(
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
       // declarations used to map method diagnostics back to the source.
-      const original =
+      const loaded =
         proposal !== undefined && path === inputs.proposed
           ? ts.createSourceFile(path, proposal, format, true)
           : read(path, format, ...args);
-      if (original && definitions.includes(path)) {
-        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
-        packSources.set(path, original);
+      if (loaded && definitions.includes(path)) {
+        if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
+        packSources.set(path, loaded);
         const libraries = options.lib ?? [ts.getDefaultLibFileName(options)];
-        return checkerPacks([original.impliedNodeFormat, path, ...libraries].join('\n'), () =>
-          packForChecker(original, (declared ??= libraryMembers(options, readLibrary))),
+        return checkerPacks([loaded.impliedNodeFormat, path, ...libraries].join('\n'), () =>
+          packForChecker(loaded, (declared ??= libraryMembers(options, readLibrary))),
         );
       }
+      // Read the same clauses for shadowing checks and for proof generation.
+      const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
+      const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
       if (!projected && original && implementationFile(path) && original.statements.some(ts.isClassDeclaration))
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);

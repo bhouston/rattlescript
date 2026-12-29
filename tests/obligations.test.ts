@@ -48,7 +48,7 @@ test('keeps prose, strings and commented-out JSDoc', async () => {
 });
 
 test('reports a contract tag with one wrong letter', async () => {
-  for (const tag of ['enssures', 'ensurez', 'ensurse', 'ensure', 'Ensures'])
+  for (const tag of ['enssures', 'ensurez', 'ensurse', 'ensure', 'ensurEsx'])
     expect(await messages(fixture(`/**\n${types} * @${tag} result > 0\n */\n${body}`))).toEqual([
       `4:4 Unknown contract tag @${tag}. Did you mean @ensures?`,
     ]);
@@ -111,3 +111,21 @@ test('an interrupted watch exits with the status of the last run', async () => {
     child.kill('SIGKILL');
   }
 }, 60000);
+
+test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', async (mode) => {
+  const ts = mode === 'ts';
+  const source = (tag: string, goal: string) =>
+    `/**\n${types} * @Requires: x > 0\n * @${tag} ${goal}\n */\nexport function f(x${ts ? ': number' : ''}) { return x; }`;
+  const check = (text: string) => verify([fixture(text, ts ? '.ts' : '.js')], { isolated: mode === 'isolated' });
+  for (const tag of ['Ensures', 'ensures:', 'ENSURES :']) {
+    expect((await check(source(tag, 'result > 0'))).verified).toEqual(['f']);
+    const bad = await check(source(tag, 'result < 0'));
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]).toMatchObject({
+      line: 5,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    });
+  }
+  expect((await check(source('Ensure:', 'result < 0'))).verified).toEqual([]);
+});

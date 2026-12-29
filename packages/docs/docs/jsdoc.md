@@ -4,7 +4,7 @@ description: Add preconditions, postconditions and loop invariants to JavaScript
 
 # JavaScript and TypeScript with JSDoc
 
-Write one contract expression per line. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
+Write one contract expression per line. On a top-level function or constant arrow function, the checker also accepts capitalization and an optional colon in `@requires` and `@ensures`, as in `@Ensures: result > 0`. Use JSDoc types in JavaScript and ordinary type annotations in TypeScript. Contract tags require no runtime imports and leave the function’s behavior unchanged.
 
 The commands below use the `vsc` command from [`verifyscript`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 

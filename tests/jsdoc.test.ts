@@ -372,7 +372,7 @@ export function negate(x) { return -x; }`;
 test.each([
   ['ensure', 'ensures'],
   ['ensuers', 'ensures'],
-  ['Ensures', 'ensures'],
+  ['Ensurez', 'ensures'],
   ['require', 'requires'],
   ['decrease', 'decreases'],
   ['invariants', 'invariant'],
