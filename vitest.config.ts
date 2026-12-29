@@ -12,7 +12,7 @@ export default defineConfig({
       provider: 'v8',
       thresholds: { statements: 99, branches: 98, functions: 99, lines: 99 },
       include: ['packages/{cli,core}/src/**/*.{js,ts}'],
-      reporter: ['text', 'json', 'html', 'lcov'],
+      reporter: ['text', 'json', 'json-summary', 'html', 'lcov'],
     },
   },
 });

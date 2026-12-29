@@ -40,26 +40,90 @@ jobs:
       - run: pnpm package:check
       - run: pnpm docs:build
 
-  # Every test file runs in exactly one shard.
+  # Every test file runs in exactly one shard. Pushes to main also measure coverage.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # The thresholds apply to the merged report, not to a single shard.
+      - run: >-
+          pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          ${{ github.event_name == 'push' && '--reporter=default --reporter=github-actions --reporter=blob
+          --coverage --coverage.reporter=json-summary
+          --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.lines=0' || '' }}
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: blob-${{ matrix.shard }}
+          path: .vitest/blob/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: differential-repros-${{ matrix.shard }}
           path: build/differential-*
           if-no-files-found: ignore
+
+  coverage:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lines: ${{ steps.summary.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: blob-*
+          path: .vitest/blob/
+          merge-multiple: true
+      # Coverage below the thresholds in vitest.config.ts is reported here without failing CI.
+      # Without a merged report, the next step fails.
+      - run: pnpm exec vitest run --merge-reports --coverage
+        continue-on-error: true
+      - id: summary
+        run: |
+          jq -er '.total | "lines=\(.lines.pct)"' coverage/coverage-summary.json >> "$GITHUB_OUTPUT"
+          jq -r '.total | "### Test coverage\n\n| Lines | Statements | Functions | Branches |\n|---|---|---|---|\n| \(.lines.pct)% | \(.statements.pct)% | \(.functions.pct)% | \(.branches.pct)% |"' coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/lcov-report/
+
+  badge:
+    needs: coverage
+    runs-on: ubuntu-latest
+    # The self-verification workflow updates the same branch.
+    concurrency:
+      group: publish-badge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: badge
+      - uses: ./badge
+        with:
+          coverage: ${{ needs.coverage.outputs.lines }}
+          label: Test line coverage
+          file: coverage.svg
 
   sound:
     runs-on: ubuntu-latest

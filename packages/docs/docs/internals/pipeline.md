@@ -1,0 +1,177 @@
+---
+description: Follow one function through the VerifyScript source code, from its JSDoc contract to the diagnostic, with the functions and files behind each step.
+sidebar_label: The pipeline in code
+---
+
+# The pipeline in code
+
+This page follows one function through [packages/core/src](https://github.com/bhouston/verifyscript/tree/main/packages/core/src), from source text to diagnostic, for people about to read or change the verifier. Read the [overview](index.md) first for the ideas behind it.
+
+Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/pipeline.ts). The entry points in [verify.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verify.ts) all call it, and so do replay, contract suggestions and loop proofs. `analyze` only connects the stages:
+
+| Stage                                            | Steps below |
+| ------------------------------------------------ | ----------- |
+| `loadProgram`                                    | 1 and 2     |
+| `checkGroup`, once for each group of modules     | 2 to 5      |
+| `checkProgram` maps results to the original file | 6           |
+| `emitOutputs`, only for a build                  | 6           |
+
+The example is `clamp.js`. The author forgot the case `x > high`.
+
+```js title="clamp.js"
+/**
+ * @param {bigint} x
+ * @param {bigint} low
+ * @param {bigint} high
+ * @returns {bigint}
+ * @requires low <= high
+ * @ensures inRange: low <= result && result <= high
+ */
+export function clamp(x, low, high) {
+  if (x < low) return low;
+  return x;
+}
+```
+
+```console
+$ pnpm vsc check clamp.js
+clamp.js:7:22  Postcondition failed [inRange]
+  7 |  * @ensures inRange: low <= result && result <= high
+    |                      ^
+  Counterexample  x = 1, low = 0, high = 0, $result = 1
+0 verified, 1 diagnostics
+```
+
+## 1. Rewrite contracts as calls
+
+`annotate` in [jsdoc.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/jsdoc.ts) finds the contract tags and inserts equivalent marker calls at the start of the function body. Reformatted for reading, TypeScript gets this text:
+
+```js
+export function clamp(x, low, high) {
+  __verifyscript_js_requires(low <= high);
+  __verifyscript_js_ensures(
+    /** @param {ReturnType<typeof clamp>} result */ (result) => low <= result && result <= high,
+  );
+  if (x < low) return low;
+  return x;
+}
+```
+
+The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+
+**Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
+
+**Other inputs** give the same `Parsed` shape:
+
+- `parse` in [syntax.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/syntax.ts) handles the clauses in `.vts` files.
+- `isolate` in [isolated.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/isolated.ts) handles class methods and `--isolated` checks.
+- TypeScript files that call `requires` and `ensures` directly need no rewriting.
+
+## 2. Type check
+
+`loadProgram` in [load-program.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/load-program.ts) gives the rewritten text to the TypeScript compiler API through a custom compiler host, in strict mode. A type error in a contract is therefore an ordinary TypeScript error.
+
+- **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them.
+- **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project.
+- **Hidden errors.** A comment such as `@ts-ignore` can hide a wrong type. `untrustedStatements` in [untrusted.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/untrusted.ts) finds every top-level statement that depends on one.
+- **Trusted declarations.** `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
+
+## 3. Lower to the intermediate representation
+
+`lower` in [frontend.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/module-scope.ts)). Then `lowerBody` translates each body to the language in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/ir.ts). For `clamp`, abbreviated:
+
+```text
+name:     clamp
+params:   x: bigint, low: bigint, high: bigint
+requires: low <= high
+ensures:  result => low <= result && result <= high
+body:     if (x < low) return low
+          return x
+```
+
+The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
+
+## 4. Execute symbolically
+
+`solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:
+
+| Query                       | Question for Z3                                                       | Answer  |
+| --------------------------- | --------------------------------------------------------------------- | ------- |
+| Unsatisfiable preconditions | Can `low <= high` hold at all?                                        | `sat`   |
+| Missing return              | Can execution reach the end of the body without returning?            | `unsat` |
+| Postcondition failed        | Can a permitted input return a value outside `low <= result <= high`? | `sat`   |
+
+The first query is the only one here that should be satisfiable. It rejects contracts that no input can meet. Run `pnpm vsc check --trace-solver clamp.js` to see each attempt as JSON on stderr.
+
+**Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
+
+**Exceptions.** A `throw` ends the path without a result.
+
+- The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
+- `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns.
+- Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method.
+- `attempt` joins these paths for the `catch` and the `finally` block. At the root of a method, the class invariants must hold on each of them.
+
+**Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
+
+**Repeated attempts.** `solveAlone` can check one function more than once:
+
+- `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.
+- An integer that may leave the safe range fails with an overflow. The function is then checked again with `float64` values, and its callers use that version.
+- If a proof fails and depends on the length of a string or array, it is tried again with the limit that JavaScript engines put on lengths.
+
+## 5. Ask Z3
+
+`Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.
+
+| Answer to a violation | Meaning                                                             |
+| --------------------- | ------------------------------------------------------------------- |
+| `unsat`               | No permitted input causes it, within the model                      |
+| `sat`                 | The model is a counterexample. `display` prints its values          |
+| `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
+
+**Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
+
+**Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
+
+**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs.
+
+## 6. Report or compile
+
+The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. [cli-shared.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
+
+For `vsc replay`, `pipeline` requests concrete inputs. While Z3's model is still available, `replay-arrays` reads the field values and identities for supported arrays. `regression` prepares the preconditions and the failed clause. `replay` runs them against a trusted export in a child process. After a confirmed failure, `replay-shrink` proposes smaller inputs. Each attempt must pass the preconditions and fail the same clause in a fresh child. A timeout stops the search. The original diagnostic stays in the report.
+
+The [property testing helpers](../comparisons/fast-check.md) run trusted callbacks in the caller's process. Input generators, model commands and scheduled promises can demonstrate a failing case. They never contribute a proof to `analyze`.
+
+For `vsc build`, `analyze` continues only if there are no diagnostics:
+
+- `emit` in [emit.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations.
+- [contract-docs.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs.
+- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+
+## Methods and classes
+
+**Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
+
+The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
+
+Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
+
+**Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
+
+## Where a mistake can cause a false proof
+
+VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of these can produce a wrong "verified":
+
+- **Translation to formulas.** The TypeScript parser and type checker, the contract syntax, the lowering of functions and methods, and the engine, including its models of numbers, strings, regular expressions and arrays.
+- **Checks of other code.** The modules that look for code that could break a contract from outside, such as a replaced method or a wrong value in a field.
+- **Z3.** With `--require-certificates`, [certificates.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
+- **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For a parse or decoder, it assumes the installed library enforces the rules read by its schema provider.
+- **Proof reuse.** A verification session trusts the comparison in [incremental.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/incremental.ts) when it reuses a result.
+- **Output and runtime.** For `vsc build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
+- **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
+
+These can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.
+
+For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).

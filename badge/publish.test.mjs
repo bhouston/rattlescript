@@ -31,6 +31,22 @@ test.each([true, false])('existing badge branch, changed = %s', async (changed) 
   }
 });
 
+test('a second badge has its own label, width and file', async () => {
+  const request = vi.fn().mockResolvedValue({ object: { sha: 'old' }, tree: { sha: 'base' }, sha: 'new' });
+  await publish('98.99', request, 'Test line coverage', 'coverage.svg');
+  const file = request.mock.calls[2][2].tree[0];
+  expect(file.path).toBe('coverage.svg');
+  expect(file.content).toContain('<title>Test line coverage 98.99%</title>');
+  expect(file.content).toContain('width="168"');
+});
+
+test('labels and file names cannot inject markup or paths', async () => {
+  const request = vi.fn();
+  await expect(publish('1', request, '</text>')).rejects.toThrow('label');
+  await expect(publish('1', request, 'ok', '../x.svg')).rejects.toThrow('SVG file');
+  expect(request).not.toHaveBeenCalled();
+});
+
 test('invalid percentages never reach GitHub', async () => {
   const request = vi.fn();
   for (const input of ['', '-1', '100.01', '1</text>', 'NaN'])
