@@ -1,4 +1,4 @@
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Every test of a file extension. A file of another kind is not a source file.
@@ -10,14 +10,21 @@ export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
 
 // Read on first use, because the playground sets up TypeScript's file system after it loads this module.
+const standardFiles = new WeakMap<ts.SourceFile, boolean>();
 let standardLibrary: string | undefined;
 /** Whether TypeScript's own library declares a node. Its folder shows that, so no file of a project can pretend it. */
 export function builtIn(node: ts.Node | undefined): boolean {
   if (!node) return false;
-  const path = resolve(node.getSourceFile().fileName);
+  const source = node.getSourceFile();
+  const known = standardFiles.get(source);
+  if (known !== undefined) return known;
+  const path = resolve(source.fileName);
   standardLibrary ??= dirname(resolve(ts.getDefaultLibFilePath({})));
   // The folder also has the declarations of the compiler itself.
-  return dirname(path) === standardLibrary && /^lib\.(?:.+\.)?d\.ts$/.test(basename(path));
+  const result = dirname(path) === standardLibrary && /^lib\.(?:.+\.)?d\.ts$/.test(basename(path));
+  // A relative name can change meaning if the working directory changes.
+  if (isAbsolute(source.fileName)) standardFiles.set(source, result);
+  return result;
 }
 
 /** Whether TypeScript compiles `source` to `target`. The `jsx` option chooses between .js and .jsx for a .tsx file. */

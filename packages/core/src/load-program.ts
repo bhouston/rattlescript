@@ -124,6 +124,7 @@ function remember<T>() {
 // the time of a small check. Programs can share parsed files, as in TypeScript's language service: a checker keeps
 // what it finds to itself. So must this package. A value kept for a shared file may depend on its text only, never on
 // the options, the approved packs or the project of a check.
+const bundledFiles = remember<string[]>();
 const librarySources = remember<ts.SourceFile | undefined>();
 /** The part of a bundled pack that TypeScript reads, by path and `lib`. */
 const checkerPacks = remember<ts.SourceFile>();
@@ -150,7 +151,9 @@ function readDeclarations(path: string) {
 // Choose the contract packs of the platform and of the project's declaration files.
 function selectPacks(ambient: string[], config: Settings) {
   const approved = config.approvedContracts && approvals(config.approvedContracts);
-  const bundled = platformPacks(config.compilerOptions).flatMap(contractFiles);
+  const bundled = platformPacks(config.compilerOptions).flatMap((name) =>
+    bundledFiles(name, () => contractFiles(name)),
+  );
   // The contracts of project declaration files, by path.
   const projectPacks = new Map<string, ts.SourceFile>();
   const projectDeclarations = new Set(ambient.flatMap(contractFiles));

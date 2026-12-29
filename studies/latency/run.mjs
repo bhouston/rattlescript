@@ -106,7 +106,7 @@ if (process.argv[2] === '--worker') {
     const cases = {
       standalone: { roots: [file], expected: 1 },
       connected: { roots: [invoice], expected: 3 },
-      project: { roots: [invoice, ...helpers.map((name) => join(dir, name))], expected: 17 },
+      project: { roots: [invoice, ...helpers.map((name) => join(dir, name))], expected: 13 },
       ...(extra && { external: { roots: [extra], expected: 1, external: true } }),
     };
     const results = {

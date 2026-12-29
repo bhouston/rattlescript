@@ -4,7 +4,7 @@ This study measures the wait from starting a CLI check or calling a warm session
 
 ## Reproduce
 
-Run from a checkout with Node 26 and pnpm 12.16.1. For the published baseline, use verifier commit `869376274214628d4b7f897bf6c7e9039d12df2f`. Copy this directory into `studies/latency` in that checkout. The runner uses a temporary directory and never modifies the checked sources.
+Run from a checkout with Node 26 and pnpm 12.16.1. For the published baseline, use verifier commit `869376274214628d4b7f897bf6c7e9039d12df2f`. Copy this directory into `studies/latency` in that checkout and set the project’s expected count in `run.mjs` back to 17. The runner uses a temporary directory and never modifies the checked sources.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -13,6 +13,8 @@ node studies/latency/run.mjs > results.json
 ```
 
 The runner prints Markdown rows on stderr. The JSON contains every measurement, system details, input digests, load averages and the verifier revision. Set `TRIALS=1` for a smoke check. For a source archive without `git-dedup`, set `VERIFIER_REVISION` to the checkout SHA explicitly.
+
+The current project fixture has 13 functions after changes to the arithmetic helpers. The counts and results below describe the original 17-function fixture. Use the runner and sources from the same revision for comparisons.
 
 The optional fourth workload uses [quadIn.js](https://github.com/bhouston/verifyscript/blob/94c5684f04cca963e5b81c9d7dba3c008ce6c2c7/studies/libraries/samples/quadIn.js) from the #198 corpus. Download the file at that revision or use the corresponding local checkout. Its SHA-256 is `bc25b4995603623d0ca5678b14d186f1d4fffc704747bd8f266ba67e6125efe5`. Include the file as the last argument to reproduce all rows in one run.
 
