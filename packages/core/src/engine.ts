@@ -1732,6 +1732,66 @@ class Execution {
     });
   }
 
+  private readonly slicePositions = new Map<string, { x: FP; length: Arith; z: Arith }>();
+  /**
+   * The start or end of `slice` in an array of `length` elements. An input of type float64, or its sum with an integer,
+   * can be any number unless the code tests that it is an integer. JavaScript cuts off its fraction, takes 0 for NaN and
+   * then the nearest position (ECMA-262 §7.1.5 and §23.1.3.28).
+   */
+  private slicePosition(e: Expr, length: Arith, env: Env, path: Bool): Arith {
+    if (e.kind !== 'convert' || e.target !== 'number' || this.quantifierDepth)
+      return slicePosition(this.expr(e, env, path).z as Arith, length);
+    const { ctx } = this;
+    const given = this.anyExpr(e.operand, env, path);
+    const own = given.sort === 'float64' && !fp.wholeOf(given) && !given.time ? fp.shifted(given.z) : undefined;
+    if (!own || this.checked(own.input) || this.integerTests.has(own.input.id())) {
+      const scope = new Map(env).set('#position', given);
+      const operand: Expr = { kind: 'var', name: '#position', loc: e.operand.loc };
+      return slicePosition(this.expr({ ...e, operand }, scope, path).z as Arith, length);
+    }
+    const { z: x } = given as fp.FloatTerm;
+    const key = `${x.id()} ${length.id()}`;
+    const known = this.slicePositions.get(key);
+    if (known) return known.z;
+    const z = ctx.Int.const('#position' + this.fresh++);
+    this.slicePositions.set(key, { x, length, z });
+    const size = fp.promote(length);
+    const whole = fp.math(ctx, 'trunc', [x])!;
+    // Few proofs need these conversions, and they are hard for the solver.
+    const same = (position: Arith) => {
+      const test = fp.compare('===', fp.promote(position), whole)!;
+      this.relaxed.push([test, ctx.Bool.const('#cutPosition' + this.relaxed.length)]);
+      return test;
+    };
+    const facts = ctx.And(
+      z.ge(0),
+      z.le(length),
+      // A sum with an integer rounds to a number on the same side of the length, because the length is a binary64 value.
+      own.input.ge(fp.promote(length.sub(own.by))).implies(z.eq(length)),
+      x.ge(size).eq(z.eq(length)).or(length.eq(0)),
+      x.le(size.neg()).implies(z.eq(0)),
+      x.ge(1).or(x.le(-1)).or(z.eq(0)),
+      // The first and last positions, without a conversion
+      ...[1, 2, 3].flatMap((n) => [
+        x
+          .ge(n)
+          .and(x.lt(n + 1))
+          .implies(z.eq(ctx.If(length.lt(n), length, ctx.Int.val(n)))),
+        x
+          .le(-n)
+          .and(x.gt(-n - 1))
+          .implies(z.eq(ctx.If(length.lt(n), ctx.Int.val(0), length.sub(n)))),
+      ]),
+      x.ge(1).and(x.lt(size)).implies(same(z)),
+      x
+        .le(-1)
+        .and(x.gt(size.neg()))
+        .implies(same(z.sub(length))),
+    );
+    this.queries.push({ assume: length.ge(0).and(length.le(maxLength)).implies(facts) });
+    return z;
+  }
+
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
     return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z)) : this.project(x.z);
@@ -2427,7 +2487,7 @@ class Execution {
       case 'slice': {
         const array = this.array(e.name, env);
         if (!array) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
-        const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
+        const position = (x: Expr) => this.slicePosition(x, array.length, env, path);
         const from = e.from ? position(e.from) : this.ctx.Int.val(0);
         const to = e.to ? position(e.to) : array.length;
         const [first, last] = [e.from ? integerLiteral(e.from) : 0, e.to && integerLiteral(e.to)];

@@ -989,7 +989,15 @@ export function arrayValue(
     result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
-  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
+  // Array.isArray(xs) gives the elements of a readonly T[] the type any. For the checker they still have the type T, which
+  // fits no other result.
+  const same =
+    returning &&
+    result.sort === target &&
+    isGeneric(sortParts(elementSort(target)).base) &&
+    (result.expr.kind === 'slice' || result.expr.kind === 'array');
+  if (lowering.nullable && !same)
+    for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
   if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);

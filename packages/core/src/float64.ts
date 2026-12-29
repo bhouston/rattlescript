@@ -201,6 +201,21 @@ export function constant(x: FP): number | undefined {
   return value === undefined ? undefined : -value;
 }
 
+/** The symbol in `x`, `x + n`, `n + x` or `x - n` for a small integer n. */
+export function shifted(x: FP): { input: FP; by: number } | undefined {
+  const { ctx } = x;
+  if (!ctx.isApp(x)) return;
+  const symbol = (z: FP) => ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_UNINTERPRETED && !z.numArgs();
+  if (symbol(x)) return { input: x, by: 0 };
+  const kind = x.decl().kind();
+  if (kind !== Op.Z3_OP_FPA_ADD && kind !== Op.Z3_OP_FPA_SUB) return;
+  const [left, right] = [x.arg(1) as FP, x.arg(2) as FP];
+  const swapped = kind === Op.Z3_OP_FPA_ADD && symbol(right);
+  const [input, n] = swapped ? [right, constant(left)] : [left, constant(right)];
+  if (symbol(input) && n !== undefined && Number.isInteger(n) && Math.abs(n) < 2 ** 32)
+    return { input, by: kind === Op.Z3_OP_FPA_ADD ? n : -n };
+}
+
 /** When a value is 0 or -0, and when it is -0. */
 interface Zero {
   zero: Bool;

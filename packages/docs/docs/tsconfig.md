@@ -225,7 +225,7 @@ Declaration files in a project can add global types, and can [describe your own 
 - a numeric type name such as `int` or `uint8`, when the project has its own contract declarations
 - an overload of `next`, `return`, `throw` or `then`, because `for...of` and `await` use them without naming them
 
-A project can add an overload to a method of a built-in interface that no [contract pack](contracts.md#contract-packs) describes, such as `filter(predicate: BooleanConstructor)` on `Array`. The added declaration is not trusted: a function that calls it, or uses the method without calling it, is rejected. A call that TypeScript resolves to the built-in declaration is checked as usual.
+A project can add an overload to a method of a built-in interface that no [contract pack](contracts.md#contract-packs) describes, such as `filter(predicate: BooleanConstructor)` on `Array`. The added declaration is not trusted: a function that calls it, or uses the method without calling it, is rejected. A call that TypeScript resolves to the built-in declaration is checked as usual. An overload of `Array.isArray` is also fine if it takes any value and only says that the value is an array of `any` or `unknown`, as in `isArray(x: any): x is readonly unknown[]`.
 
 ## Look up an error message
 

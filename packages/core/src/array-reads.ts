@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import type { Param } from './ir.js';
+import { platformGlobal } from './library.js';
 import type { CheckedFunction } from './module-scope.js';
 import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
@@ -62,6 +63,16 @@ export function written(node: ts.Expression): boolean {
   );
 }
 
+/** Whether a node is a call of the built-in Array.isArray. */
+export const isArrayTest = (node: ts.Node, checker: ts.TypeChecker): node is ts.CallExpression =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === 'isArray' &&
+  platformGlobal(node.expression.expression, checker) &&
+  node.expression.expression.text === 'Array' &&
+  !node.questionDotToken &&
+  !node.expression.questionDotToken;
+
 /** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
 function tested(node: ts.Expression): boolean {
   const { parent } = node;
@@ -119,7 +130,7 @@ export function checkArrayReads(
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
-      if (tested(node)) return;
+      if (tested(node) || isArrayTest(use, checker)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
       if (
         ts.isCallExpression(use) &&
