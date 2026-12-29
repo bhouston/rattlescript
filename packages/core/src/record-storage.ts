@@ -72,7 +72,9 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
   if (hasDate(type) || !isObject(checker.getNonNullableType(type), checker)) return;
   const nil = nilOf(type);
   const own = presentType(annotation, checker);
-  const shape = taggedShape(own, checker, policy) ?? objectShape(own, checker, policy, withUnions(checker, policy));
+  // presentType selects one non-missing member. A tagged union needs every member.
+  const shape =
+    taggedShape(annotation, checker, policy, true) ?? objectShape(own, checker, policy, withUnions(checker, policy));
   if (!shape) return;
   const sort = elementFields(shape, annotation);
   return { sort: nil.null ? maybeElement(sort, nullable('boolean', nil) as Nullable) : sort, type };

@@ -701,7 +701,6 @@ test('the fields of a tagged union in a field are proved and guarded', async () 
 
 test.each([
   ['(o: Order): number { return (o.state as { level: uint8 }).level; }', 'Unsupported expression'],
-  ['(o: { s: State | null }): boolean { return o.s === null; }', whole],
   ["(o: { s: { t: 'a'; s: State } | { t: 'b' } }): boolean { return o.s.t === 'a' && o.s.s.kind === 'open'; }", whole],
 ])('a field with a tagged union rejects f%s', async (text, message) => {
   const { verified, messages } = await check(`${fields}export function f${text}`);
@@ -737,4 +736,135 @@ test('a result beside null can have an object in a field', async () => {
     `/** @ensures result === null || ${claim} */\nexport function f(x: number): { readonly in: { readonly x: number } } | null { return { in: { x } }; }`;
   expect(await check(text('Object.is(result.in.x, x)'))).toEqual({ verified: ['f'], messages: [] });
   expect((await check(text('result.in.x === x'))).verified).toEqual([]);
+});
+
+test.each(['null', 'undefined', 'null | undefined'])('a tagged union result beside %s', async (nil) => {
+  const missing = nil.includes('|') ? 'n === 0n ? null : undefined' : nil;
+  const source = (post: string) => `/** @ensures ${post} */
+  export function shape(n: bigint): Shape | ${nil} {
+    if (n <= 0n) return ${missing};
+    return n === 1n ? {kind:'none'} : {kind:'square', side:n};
+  }`;
+  const claim =
+    "n <= 0n ? result == null : result != null && (n === 1n ? result.kind === 'none' : result.kind === 'square' && result.side === n)";
+  const code =
+    source(claim) +
+    `
+  /** @ensures result === (n > 1n ? n : 0n) */
+  export function area(n: bigint): bigint {
+    const s = shape(n);
+    return s && s.kind === 'square' ? s.side : 0n;
+  }`;
+  expect(await check(code)).toEqual({ verified: ['shape', 'area'], messages: [] });
+  expect((await check(source('result != null'))).verified).toEqual([]);
+  expect((await check(source("result.kind === 'none' || result.kind === 'square'"))).verified).toEqual([]);
+  const { outputs, diagnostics } = await compile([fixture(types + code)], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { shape, area } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  );
+  expect(shape(0n)).toBe(nil === 'undefined' ? undefined : null);
+  expect(shape(-1n)).toBe(nil === 'null' ? null : undefined);
+  expect(area(0n)).toBe(0n);
+  expect(area(1n)).toBe(0n);
+  expect(area(4n)).toBe(4n);
+});
+
+test('a nullable result checks the range of the selected variant and guards the caller', async () => {
+  const result = (r: string) => `/** @ensures b ? result != null && result.type === 'circle' : result === null */
+    export function f(b: boolean): Figure | null { return b ? { type: 'circle', r: ${r} } : null; }`;
+  expect(await check(result('255'))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(result('256'))).messages.join()).toContain('uint8');
+  const unsafe = await check(
+    result('255') +
+      `
+    export function read(b: boolean): string { const s = f(b); return s!.type; }`,
+  );
+  expect(unsafe.verified).toEqual(['f']);
+  expect(unsafe.messages.join()).toContain('can be null');
+});
+
+test('a nullable tagged result can forward a tagged parameter', async () => {
+  const code = `/** @ensures result == null ? s == null : s != null && result.kind === s.kind */
+  export function forward(s: Shape | null | undefined): Shape | null | undefined { return s; }`;
+  expect(await check(code)).toEqual({ verified: ['forward'], messages: [] });
+});
+
+test.each(['null', 'undefined', 'null | undefined'])('a tagged union let beside %s', async (nil) => {
+  const missing = nil === 'undefined' ? 'undefined' : 'null';
+  const code = (post: string) => `/** @ensures ${post} */
+  export function side(n: bigint): bigint {
+    let s: Shape | ${nil} = ${missing};
+    if (n > 0n) s = {kind:'square', side:n};
+    if (n === 1n) s = {kind:'none'};
+    return s && s.kind === 'square' ? s.side : 0n;
+  }`;
+  const good = code('result === (n > 1n ? n : 0n)');
+  expect(await check(good)).toEqual({ verified: ['side'], messages: [] });
+  expect((await check(code('result === n'))).verified).toEqual([]);
+  const { outputs, diagnostics } = await compile([fixture(types + good)], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { side } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  );
+  expect(side(-1n)).toBe(0n);
+  expect(side(1n)).toBe(0n);
+  expect(side(3n)).toBe(3n);
+});
+
+test('assigning a new variant checks its range and invalidates earlier guards', async () => {
+  const source = (r: string, read: string) => `
+  export function read(b: boolean): number {
+    let f: Figure | null = null;
+    f = { type: 'circle', r: ${r} };
+    if (b) f = null;
+    return ${read};
+  }`;
+  const guarded = 'f ? f.r : 0';
+  expect(await check(source('255', guarded))).toEqual({ verified: ['read'], messages: [] });
+  expect((await check(source('256', guarded))).messages.join()).toContain('uint8');
+  expect((await check(source('255', 'f!.r'))).verified).toEqual([]);
+});
+
+test.each(['null', 'undefined', 'null | undefined'])('a tagged union field beside %s', async (nil) => {
+  const code = (post: string) => `${fields}
+  type Task = {s: State | ${nil}};
+  /** @ensures ${post} */
+  export function level(o: Task): number {
+    return o.s && o.s.kind === 'open' ? o.s.level : 0;
+  }`;
+  const good = code("result === (o.s != null && o.s.kind === 'open' ? o.s.level : 0)");
+  expect(await check(good)).toEqual({ verified: [...names, 'level'], messages: [] });
+  expect((await check(code('result > 0'))).messages).toEqual(['Postcondition failed']);
+  const unsafe = await check(
+    good.replace("o.s && o.s.kind === 'open' ? o.s.level : 0", "o.s!.kind === 'open' ? 1 : 0"),
+  );
+  expect(unsafe.verified).toEqual(names);
+  expect(unsafe.messages.join()).toContain('can be');
+  const { outputs, diagnostics } = await compile([fixture(types + good)], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { level } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  );
+  if (nil.includes('null')) expect(level({ s: null })).toBe(0);
+  if (nil.includes('undefined')) expect(level({ s: undefined })).toBe(0);
+  expect(level({ s: { kind: 'open', level: 255 } })).toBe(255);
+  expect(level({ s: { kind: 'done', by: 12 } })).toBe(0);
+  expect(() => level({ s: { kind: 'open', level: 256 } })).toThrow();
+  expect(() => level({ s: { kind: 'other' } })).toThrow();
+});
+
+test('a field can use an optional, aliased or inline tagged union', async () => {
+  const run = (r: string) =>
+    check(`${fields}
+    type Maybe = State | null;
+    type Task = { s: Maybe };
+    /** @ensures result === (o.s?.kind === 'open') */
+    export function open(o: { s?: State }): boolean { return o.s?.kind === 'open'; }
+    /** @ensures result === (o.s == null) */
+    export function empty(o: {s: {ok:true;value:bigint} | {ok:false} | null}): boolean { return o.s === null; }
+    /** @ensures result.s == null || result.s.kind === 'open' */
+    export function make(b:boolean): Task { return {s:b ? {kind:'open',level:${r}} : null}; }`);
+  expect(await run('255')).toEqual({ verified: [...names, 'open', 'empty', 'make'], messages: [] });
+  expect((await run('256')).messages.join()).toContain('uint8');
 });

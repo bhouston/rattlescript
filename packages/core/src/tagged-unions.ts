@@ -114,7 +114,7 @@ export function taggedShape(
 
 /** Lets a field of an object have a tagged union as its type. No member of that union can have one in turn. */
 export const withUnions = (checker: ts.TypeChecker, policy: Policy): Pick<Reading, 'unions'> => ({
-  unions: (type, around) => taggedShape(type, checker, policy, false, around),
+  unions: (type, around, nil) => taggedShape(type, checker, policy, nil, around),
 });
 
 /**

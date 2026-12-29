@@ -1,13 +1,23 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
-import { arrayOf, collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import { elementSort, arrayOf, collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Scalar, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { search } from './lower-arrays.js';
 import { firstField, inside, mapUses, read } from './lower-records.js';
-import { convert, executable, nothing, once, type Lowering, type Mode } from './lowering.js';
-import { leaves } from './records.js';
+import {
+  isUndefined,
+  narrowTo,
+  plainName,
+  convert,
+  executable,
+  nothing,
+  once,
+  type Lowering,
+  type Mode,
+} from './lowering.js';
+import { resultArrays, leaves } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
@@ -196,4 +206,80 @@ export function collectionRead(
     present: has(key),
     value: { kind: 'get', loc, name, key },
   }));
+}
+
+/** Take a snapshot at return, using the same key and value arrays as a collection parameter. */
+export function returnedCollection(lowering: Lowering, value: ts.Expression, scope: Scope): Stmt[] {
+  const { fn, checker, policy } = lowering;
+  const node = plainName(value);
+  const loc = location(value);
+  const parts = resultArrays(fn);
+  const map = fn.collectionResult === 'Map';
+  const none = node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope);
+  const before: Stmt[] = [];
+  let name = '';
+  let local = false;
+  let presence: Typed = { sort: 'boolean', expr: { kind: 'literal', loc, value: true } };
+  if (none) {
+    if (!fn.missing) fail(value, 'Expected a Map or Set');
+    presence = nothing(node.kind === ts.SyntaxKind.NullKeyword ? null : undefined, loc);
+  } else if (ts.isNewExpression(node)) {
+    if (
+      !ts.isIdentifier(node.expression) ||
+      node.expression.text !== fn.collectionResult ||
+      !builtIn(checker.getSymbolAtLocation(node.expression)?.declarations?.[0])
+    )
+      fail(node, 'Return a new Map or Set of the declared type');
+    if (node.arguments?.length) fail(node, 'Create an empty Map or Set and add entries with set or add');
+    const type = node.typeArguments && collectionSort(node.expression, node.typeArguments, checker, policy);
+    if (type) {
+      const { key, value: entry } = collectionParts(type.sort);
+      if (key !== elementSort(parts[0]!.sort) || (map && entry !== elementSort(parts[1]!.sort)))
+        fail(node, 'Mismatched Map or Set type arguments');
+    }
+  } else {
+    if (!ts.isIdentifier(node)) fail(node, 'Return a new Map or Set, a local collection or a parameter by name');
+    name = lowering.nameOf(node);
+    const sort = scope.get(name);
+    local = isCollection(sort);
+    const path = lowering.mapNamed(node);
+    const given = isCollection(sort)
+      ? collectionParts(sort)
+      : path
+        ? { key: (path.sort as Shape)[0]!.sort, value: (path.sort as Shape)[1]!.sort }
+        : lowering.isSet(node) && sort && sort === fn.arrayResult
+          ? { key: elementSort(sort), value: undefined }
+          : undefined;
+    if (
+      !given ||
+      !!given.value !== map ||
+      given.key !== elementSort(parts[0]!.sort) ||
+      (map && given.value !== elementSort(parts[1]!.sort))
+    )
+      fail(node, 'Return a Map or Set with matching key and value types');
+    const missing = lowering.missing(node);
+    if (missing) presence = lowering.presence(missing, loc);
+  }
+  const arrays = parts.map(({ name: suffix, sort }, i): Expr =>
+    !name
+      ? { kind: 'elements', values: [], sort, loc }
+      : local
+        ? { kind: 'array', name, of: i === 0 ? 'key' : i === 1 ? 'value' : 'identity', loc }
+        : { kind: 'array', name: name + suffix, loc },
+  );
+  const fields = fn.missing ? [narrowTo(presence, fn.missing, 'The collection can be null or undefined').expr] : [];
+  if (!fn.missing && presence.sort !== 'boolean')
+    before.push({
+      kind: 'const',
+      name: lowering.freshCallbackBinding(),
+      loc,
+      expr: narrowTo(presence, 'boolean', 'The collection can be null or undefined').expr,
+    });
+  if (!map) return [...before, { kind: 'return', loc, expr: arrays[0]!, fields }];
+  const expr: Expr = !name
+    ? { kind: 'literal', value: 0, loc }
+    : local
+      ? { kind: 'size', name, loc }
+      : { kind: 'length', name: name + parts[0]!.name, loc };
+  return [...before, { kind: 'return', loc, expr, fields: [...arrays, ...fields] }];
 }

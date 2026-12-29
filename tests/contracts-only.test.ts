@@ -1112,3 +1112,39 @@ export function read(p: Same<${isStatic ? 'typeof ' : ''}Byte>): number { return
     expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
   },
 );
+
+test.each(['name: string;', 'bad(): string { return null; }'])(
+  'only a reader of a field typed by a class with %s depends on it',
+  async (member) => {
+    const run = (result: string) =>
+      check({
+        'a.ts': `export class A { ${member} }`,
+        'b.ts': `import { A } from './a.js';
+    export class B {
+      other: A | undefined;
+      /** @ensures result === 1 */
+      one(): number { return ${result}; }
+    }`,
+      });
+    expect(await run('1')).toMatchObject({ verified: ['B.one'], problems: [] });
+    const field = member.startsWith('name') ? 'name' : 'bad()';
+    const reader = await run('this.other ? this.other.' + field + '.length : 1');
+    expect(reader.verified).toEqual([]);
+    expect(reader.problems).toContainEqual(contains(member.startsWith('name') ? 'TS2564' : 'TS2322'));
+  },
+);
+test.each([
+  'bad(): string { const value: string = null; return value; }',
+  'bad(flag = true): string { return flag ? "ok" : null; }',
+])('a wrong value confined to %s leaves independent proofs intact', async (member) => {
+  const run = (value: string) =>
+    check({
+      'a.ts': `export class A {
+    ${member}
+    /** @ensures result === 1 */
+    one(): number { return ${value}; }
+  }`,
+    });
+  expect(await run('1')).toMatchObject({ verified: ['A.one'], problems: [] });
+  expect((await run('this.bad().length')).problems).toContainEqual(contains('TS2322'));
+});

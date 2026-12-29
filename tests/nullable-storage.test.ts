@@ -47,6 +47,14 @@ test(
     runCases(
       head,
       cases({
+        Compared: [
+          XS,
+          'boolean',
+          'const k = [...xs, null]; return k[0] === k[1];',
+          'xs.length !== 0 || !r',
+          'r',
+          '[[]]',
+        ],
         Spread: [
           XS,
           '(I | null)[]',
@@ -338,13 +346,6 @@ test.each([
     'number',
     'const k = [null, { id: 1 }]; return k.length;',
     'Expected an object of an array',
-  ],
-  [
-    'two elements',
-    XS,
-    'boolean',
-    'const k = [...xs, null]; return k[0] === k[1];',
-    'cannot be compared with each other',
   ],
 ])('refuses %s', async (_, params, result, body, message) => {
   const { verified, diagnostics } = await verify([save(`export function f(${params}): ${result} { ${body} }`)]);
