@@ -345,7 +345,17 @@ export function size<T extends object>(o: T): number {
 - The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
+- To visit values directly, use `for (const v of Object.values(o))` or `for (const [k, v] of Object.entries(o))`. The key is a string. The value is unknown, even if every field in the type is a number. Check it before using it. A read with a calculated key such as `o[k]` is still rejected.
+- The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
+
+```ts
+/** @ensures result >= 0 */
+export function positive(o: Record<string, number>): number {
+  for (const [key, value] of Object.entries(o))
+    if (key.length > 0 && typeof value === 'number' && value > 0) return value;
+  return 0;
+}
+```
 
 ### Pass a tagged union
 

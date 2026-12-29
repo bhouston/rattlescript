@@ -147,7 +147,9 @@ export function longKey(settings: Record<string, number>): string {
 }
 ```
 
-For any number of values, use an array and `for...of`:
+To visit the values of a plain record or dictionary, use `for...of` over `Object.values(o)` or `Object.entries(o)`. Check each value with `typeof`, because an extra field can have any type.
+
+For values of a known type, use an array and `for...of`:
 
 ```ts
 /** @ensures result === xs.every((x) => x > 0) */
