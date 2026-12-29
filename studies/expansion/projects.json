@@ -1,0 +1,224 @@
+{
+  "date-fns": {
+    "ref": "79f4ee7e8610cd19ceed62fc28fc01571884d907",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "-p",
+      "pkgs/core/tsconfig.json"
+    ],
+    "added": []
+  },
+  "es-toolkit": {
+    "ref": "6753dc6792a7248b9febdb62c3fd9705148fef50",
+    "manager": "yarn@4.12.0",
+    "args": [
+      "-p",
+      "tsconfig.json"
+    ],
+    "added": [
+      "toNumber",
+      "gt",
+      "gte",
+      "lt",
+      "lte"
+    ]
+  },
+  "hono": {
+    "ref": "efbeee1034bc7761668743b461e9e1a258d4be9c",
+    "manager": "pnpm@12.6.0",
+    "args": [
+      "-p",
+      "tsconfig.build.json"
+    ],
+    "added": [
+      "parseQuality",
+      "parseCidrPrefix"
+    ]
+  },
+  "lodash": {
+    "ref": "fff33745ed1008fd4bd7190acd13281def8b3522",
+    "manager": "npm",
+    "args": [
+      "-p",
+      "verifyscript.tsconfig.json"
+    ],
+    "added": []
+  },
+  "clidoc": {
+    "ref": "dce0eec933f086108dfce04c3a728eee592fd499",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--project",
+      "packages/core"
+    ],
+    "added": []
+  },
+  "fastify-file-router": {
+    "ref": "db5f5ab75f640fed8b50c558b54f5c7e2061438f",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--project",
+      "packages/fastify-file-router"
+    ],
+    "added": [
+      "formatJsonSchemaError"
+    ]
+  },
+  "hdrify": {
+    "ref": "704a9b27dd084ad37e432d1418a1fe3a6d1476c5",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--safe-integer",
+      "--project",
+      "packages/hdrify"
+    ],
+    "added": [
+      "sinc",
+      "lanczosKernel",
+      "triangleKernel",
+      "checkPixels",
+      "hasFlag",
+      "rectIn",
+      "defaultColorEncoding",
+      "validatePos",
+      "clamp8",
+      "smoothTendency",
+      "quantMult",
+      "quantizeFloatToU8",
+      "dequantizeU8ToFloat"
+    ]
+  },
+  "humanize-units": {
+    "ref": "d3217331c78b8f26c60d34a8b3f2ee90c3256517",
+    "manager": "pnpm@12.16.1",
+    "args": [],
+    "added": []
+  },
+  "ies-tools": {
+    "ref": "3db48131128e742ecf8a8bf72e93a4697838a55b",
+    "manager": "pnpm@11.27.0",
+    "args": [
+      "--project",
+      "packages/core"
+    ],
+    "added": [
+      "choice",
+      "wrapped",
+      "scaledDimensions",
+      "flat",
+      "spacing",
+      "endRange"
+    ]
+  },
+  "tanstack-router-ga4": {
+    "ref": "79051b8a8253adbebafbad1c73675822cb5a55e2",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--project",
+      "packages/tanstack-router-ga4"
+    ],
+    "added": []
+  },
+  "yargs-file-commands": {
+    "ref": "7f8e848b91e8345f2bb59ea1a1da993ebe454db8",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--project",
+      "packages/yargs-file-commands"
+    ],
+    "added": []
+  },
+  "zstdify": {
+    "ref": "b06505299dcee2719c26ad1e50d6ca31e1219735",
+    "manager": "pnpm@10.33.0",
+    "args": [
+      "--project",
+      "packages/zstdify"
+    ],
+    "added": [
+      "readU32LE",
+      "FSE_TABLESTEP"
+    ]
+  },
+  "axios-eventsource": {
+    "ref": "73b0dfbb6bedf5e78e310fba74a20f6016ecfde8",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--project",
+      "packages/axios-eventsource"
+    ],
+    "added": []
+  },
+  "jest-gpu": {
+    "ref": "f85b4220c9b70fd04e5f3faaaacd515738c6cd7a",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--safe-integer",
+      "--project",
+      "packages/jest-environment-webgpu-node"
+    ],
+    "added": []
+  },
+  "node-prewarm": {
+    "ref": "6f662287f40ee174c2dc900f4bdfc9628d1fe3d1",
+    "manager": "pnpm@12.16.1",
+    "args": [],
+    "added": []
+  },
+  "pixijs": {
+    "ref": "b7ab80e08d4137ff64292134b13bb4f835769ed6",
+    "manager": "npm",
+    "args": [
+      "-p",
+      ".configs/tsconfig.build.json"
+    ],
+    "added": []
+  },
+  "recharts": {
+    "ref": "65282dfd4de9e111c6b54ec5c50a52cc329b0c0b",
+    "manager": "npm",
+    "args": [
+      "-p",
+      "tsconfig.json"
+    ],
+    "added": []
+  },
+  "three.js": {
+    "ref": "650b3e08f09077d0a05f60740b59ab108bc0f779",
+    "manager": "npm",
+    "args": [
+      "--isolated",
+      "--float64",
+      "src/extras/lib/earcut.js",
+      "src/loaders/LoaderUtils.js",
+      "src/math/Ray.js",
+      "src/math/SphericalHarmonics3.js",
+      "src/math/Vector3.js",
+      "src/nodes/core/InputNode.js",
+      "src/renderers/webgl/WebGLPrograms.js"
+    ],
+    "added": [
+      "area",
+      "equals",
+      "onSegment",
+      "LoaderUtils.extractUrlBase",
+      "Ray.distanceSqToPoint",
+      "SphericalHarmonics3.add",
+      "SphericalHarmonics3.addScaledSH",
+      "SphericalHarmonics3.lerp",
+      "Vector3.projectOnPlane",
+      "InputNode.setPrecision",
+      "isPackedRGFormat"
+    ]
+  },
+  "vitest-gpu": {
+    "ref": "5de69e8404c1ab07b880d69bbc192fce8adec37b",
+    "manager": "pnpm@12.16.1",
+    "args": [
+      "--safe-integer",
+      "--project",
+      "packages/vitest-environment-webgpu-node"
+    ],
+    "added": []
+  }
+}
