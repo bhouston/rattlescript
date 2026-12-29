@@ -1875,6 +1875,51 @@ test('a copy of an array that can be missing keeps its values while the function
   }
 });
 
+test.each(['Context', 'Request', 'CryptoKey'])(
+  'a %s can be passed on across waits without reading its fields',
+  async (type) => {
+    const inspect = async (code: string) => {
+      const report = await verify([fixture(code)], { contractsOnly: true });
+      return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
+    };
+    const source = `/// <reference lib="dom" />
+${type === 'Context' ? 'class Context { id = 1; get(key: string): string { return key; } }' : ''}
+/** @trusted
+ * @ensures result >= 0n */
+async function amount(c: ${type}): Promise<bigint> { return 0n; }
+/** @ensures result >= 1n */
+export async function f(c: ${type}): Promise<bigint> {
+  const value = await amount(c);
+  const [a,b] = await Promise.all([amount(c), amount(c)]);
+  return value + a + b + 1n;
+}`;
+    expect(await inspect(source)).toMatchObject({ verified: ['f'], messages: [] });
+    const wrong = source.replace('>= 1n', '>= 2n');
+    expect(await inspect(wrong)).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+    expect(await run(wrong, 'f').f({})).toBe(1n);
+  },
+);
+
+test('a synchronous function can forward a Request, but a read still needs a model of its fields', async () => {
+  const code = `/// <reference lib="dom" />
+/** @trusted
+ * @ensures result */
+function accepts(c: Request): boolean { return true; }
+/** @ensures result */
+export function f(c: Request): boolean { return accepts(c); }`;
+  expect(await check(code)).toMatchObject({ verified: ['f'], messages: [] });
+  expect(
+    (await check(code.replace('return accepts(c);', 'return c.url !== "" && accepts(c);'))).messages.join(),
+  ).toContain('Request is a built-in object');
+  expect(
+    (
+      await check(
+        code.replace('@ensures result */\nfunction accepts', '@ensures result === (c.url !== "") */\nfunction accepts'),
+      )
+    ).verified,
+  ).not.toContain('f');
+});
+
 test('a shared field is fresh after waiting, including through an alias', async () => {
   const source = `
 type Account = { balance: bigint };

@@ -164,7 +164,7 @@ export function quantity(order: Order): number {
 
 A schema gives its rules in these places:
 
-- **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
+- **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too. A local such as `const order = Order.parse(input) satisfies Order` keeps the rules of the schema. Parentheses, a non-null assertion or a compatible type assertion add no facts. Check for missing values before using them.
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
 - **Optional fields in `parse` and `safeParse`** need Zod 3 or Zod 4.0.6 and later. Earlier Zod 4 versions, including `zod/v4` in Zod 3.25, can accept an invalid value if a getter deletes the field while Zod reads it without its generated parser.
 - **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported/async.md). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
@@ -312,7 +312,7 @@ export function order(total: number): Order {
 }
 ```
 
-- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together.
+- **`Schema.decodeUnknownSync(Order)(input)`** gives an object that meets the rules, or throws. Write both calls together or declare an unannotated top-level `const decode = Schema.decodeUnknownSync(Order)` and call `decode(input)` in the same file.
 - **A parameter of type `typeof Order.Type`** or `Schema.Schema.Type<typeof Order>` has the rules as preconditions, and a result has them as postconditions.
 
 The module can also come from `effect/Schema`, as in `import * as Schema from 'effect/Schema'`. The facts are compared with every version of Effect from 3.10 to 3.22. A schema of another version, such as Effect 4, is an error, which names the version. So is one of the package `@effect/schema`.
@@ -341,7 +341,7 @@ Everything else is an error where a function uses that field, and the message na
 
 - **Other schemas and rules,** such as `Schema.NumberFromString`, `Schema.transform`, `Schema.optionalWith`, `Schema.brand` and `Schema.Int`. Write `Schema.Number.pipe(Schema.int())` for the last one.
 - **Other annotations.** With `decodingFallback`, `Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) })` accepts 0 and gives -5.
-- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, and one in a constant, as in `const decode = Schema.decodeUnknownSync(Order)`.
+- **Other decoders,** such as `Schema.decodeUnknownEither`, `Schema.decodeUnknownPromise` and `Schema.is`, a decoder with options, a mutable decoder binding or an imported decoder.
 - **`Schema.Literal(0)`,** because Effect accepts `-0` for it.
 
 The [limits of Zod schemas](#what-is-rejected) for arrays, objects that can be missing, results and safe-integer mode hold here too, and so does [what is trusted](#what-is-trusted). `--approved-contracts` names the package `effect`.

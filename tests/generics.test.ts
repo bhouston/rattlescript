@@ -309,12 +309,6 @@ test.each([
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
   ['<T>(x: T): number', 'const m = new Map<string, T>(); return m.size;', 'Map and Set keys and values'],
-  ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'An array cannot combine a type parameter with null'],
-  [
-    '<T extends string | null>(xs: readonly T[]): number',
-    'return xs.length;',
-    'An array cannot combine a type parameter with null',
-  ],
   ['<T>(xs: readonly T[], z: T): T', 'return xs.reduce((a, x) => x, z);', 'The accumulator of reduce'],
   ['<T>(f: (x: T) => T, x: T): T', 'return f(x);', 'add @pure f to the contract'],
   ['<T>(x: T | undefined): T', 'return x!;', 'x can be undefined'],
@@ -537,13 +531,21 @@ test.each([
   ['T extends number | undefined', 'T'],
   ['T', '(T | null)'],
   ['T extends string', '(T | undefined)'],
-])('searches with <%s> and elements %s are rejected', async (parameter, element) => {
+])('searches with <%s> and elements %s preserve nullable values', async (parameter, element) => {
   const { verified, messages } = await check(`
-    export function f<${parameter}>(xs: readonly ${element}[], x: T) { return xs.find((y) => y === x) === x; }
+    /** @ensures result === xs.includes(x) */
     export function g<${parameter}>(xs: readonly ${element}[], x: T) { return xs.includes(x); }
-    export function h<${parameter}>(xs: readonly ${element}[], x: T) { return xs.indexOf(x); }`);
-  expect(verified).toEqual([]);
-  expect(messages).toEqual(Array(3).fill('An array cannot combine a type parameter with null or undefined'));
+    /** @ensures result >= -1 */
+    export function h<${parameter}>(xs: readonly ${element}[], x: T) { return xs.indexOf(x); }
+    /** @ensures result */
+    export function f<${parameter}>(xs: readonly ${element}[], x: T) { return xs.find((y) => y === x) === x; }`);
+  expect(verified).toEqual(['g', 'h']);
+  expect(messages).toEqual(['Postcondition failed']);
+  const x = parameter.includes('number') ? 1 : 'a';
+  const xs = element.includes('undefined') || parameter.includes('undefined') ? [undefined, x] : [null, x];
+  expect(xs.includes(x)).toBe(true);
+  expect(xs.indexOf(x)).toBe(1);
+  expect(xs.slice(0, 1).find((y) => y === x) === x).toBe(false);
 });
 
 test('an array that a generic function made of a nullable value can be searched', async () => {

@@ -371,7 +371,12 @@ function rewriteProgram(
     if (libraryFiles.has(path)) return libraryFiles.get(path);
     let parsed = native.get(path);
     if (!parsed) {
-      const original = read(path, format, ...args);
+      // Use the proposed text in both passes, including the original class
+      // declarations used to map method diagnostics back to the source.
+      const original =
+        proposal !== undefined && path === inputs.proposed
+          ? ts.createSourceFile(path, proposal, format, true)
+          : read(path, format, ...args);
       if (original && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(original), format);
         packSources.set(path, original);
@@ -397,7 +402,7 @@ function rewriteProgram(
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       let annotated = annotate(
         path,
-        proposal !== undefined && path === inputs.proposed ? proposal : original.text,
+        original.text,
         projected,
         float64,
         fields,

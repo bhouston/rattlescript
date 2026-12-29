@@ -221,6 +221,28 @@ function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string,
 // `for (const x of xs)` over a readonly array parameter or const array local reads `xs[k]` for a
 // counter k from 0 to xs.length. `for (const [i, x] of xs.entries())` names k.
 export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
+  const source = node.expression;
+  // The empty fallback runs no iterations. A named Set parameter
+  // retains its identity and its elements on the other branch.
+  if (
+    ts.isBinaryExpression(source) &&
+    source.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    ts.isIdentifier(source.left) &&
+    lowering.isSet(source.left) &&
+    ts.isArrayLiteralExpression(source.right) &&
+    !source.right.elements.length
+  ) {
+    const name = lowering.missing(source.left);
+    if (name) {
+      const loc = location(source);
+      const yes = lowering.where(name, () => iterateOver(lowering, node, scope, source.left));
+      return [{ kind: 'if', loc, test: lowering.isThere(name, loc), yes, else: [] }];
+    }
+  }
+  return iterateOver(lowering, node, scope, source);
+}
+
+function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, iterable: ts.Expression): Stmt[] {
   const loc = location(node);
   const list = node.initializer;
   if (
@@ -239,7 +261,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   const values = enumeration && enumeration !== 'keys' ? '#values' + node.pos : undefined;
   let key: ts.Identifier | undefined;
   const binding = list.declarations[0]!.name;
-  let source = node.expression;
+  let source = iterable;
   let index: ts.Identifier | undefined;
   let element: ts.BindingName;
   const local = localLists(lowering, source, scope);

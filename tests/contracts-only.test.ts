@@ -1112,3 +1112,100 @@ export function read(p: Same<${isStatic ? 'typeof ' : ''}Byte>): number { return
     expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
   },
 );
+
+test.each(['name: string;', 'bad(): string { return null; }'])(
+  'only a reader of a field typed by a class with %s depends on it',
+  async (member) => {
+    const run = (result: string) =>
+      check({
+        'a.ts': `export class A { ${member} }`,
+        'b.ts': `import { A } from './a.js';
+    export class B {
+      other: A | undefined;
+      /** @ensures result === 1 */
+      one(): number { return ${result}; }
+    }`,
+      });
+    expect(await run('1')).toMatchObject({ verified: ['B.one'], problems: [] });
+    const field = member.startsWith('name') ? 'name' : 'bad()';
+    const reader = await run('this.other ? this.other.' + field + '.length : 1');
+    expect(reader.verified).toEqual([]);
+    expect(reader.problems).toContainEqual(contains(member.startsWith('name') ? 'TS2564' : 'TS2322'));
+  },
+);
+test.each([
+  'bad(): string { const value: string = null; return value; }',
+  'bad(flag = true): string { return flag ? "ok" : null; }',
+])('a wrong value confined to %s leaves independent proofs intact', async (member) => {
+  const run = (value: string) =>
+    check({
+      'a.ts': `export class A {
+    ${member}
+    /** @ensures result === 1 */
+    one(): number { return ${value}; }
+  }`,
+    });
+  expect(await run('1')).toMatchObject({ verified: ['A.one'], problems: [] });
+  expect((await run('this.bad().length')).problems).toContainEqual(contains('TS2322'));
+});
+test('PixiJS methods independent of a mismatched observer or a destroyed buffer', async () => {
+  const source = `interface Observer<T> { _onUpdate: (point?: T) => void }
+export class Transform {
+  observer: Observer<Transform>;
+  _rotation: number = 0;
+  constructor({ observer }: { observer: { _onUpdate: (transform: Transform) => void } }) {
+    this.observer = observer;
+  }
+  update(): void { this.observer?._onUpdate(this); }
+  /** @ensures Object.is(result, this._rotation) */
+  get rotation(): number { return this._rotation; }
+}
+export class UboBatch {
+  data: Float32Array = new Float32Array(32);
+  index: number = 0;
+  destroy(): void { this.data = null; }
+  size(): number { return this.data.length; }
+  /** @ensures start: this.index === 0 */
+  clear(): void { this.index = 0; }
+}
+class Buffer {
+  data: Float32Array;
+  constructor(options: { data: Float32Array }) { this.data = options.data; }
+}
+export function upload(batch: UboBatch, sync: (data: Float32Array) => void): void {
+  const buffer = new Buffer({ data: batch.data });
+  sync(buffer.data);
+}`;
+  const report = await check({ 'pixi.ts': source });
+  expect(report.problems).toEqual([]);
+  expect(report.verified).toEqual(['Transform.get.rotation', 'UboBatch.clear']);
+});
+
+test.each([
+  '  /** @ensures Object.is(result, this.index) */\n  get value(): number { return this.index; }',
+  '  /** @ensures this.index === 0 */\n  clear(): void { this.index = 0; }',
+])('a type error on the same field still blocks %s', async (member) => {
+  const code = `export class Batch {
+    index: number = 0;
+    destroy(): void { this.index = null; }
+${member}
+  }`;
+  const report = await check({ 'batch.ts': code });
+  expect(report.verified).toEqual([]);
+  expect(report.problems).toContainEqual(contains('TS2322'));
+});
+
+test('a reader outside the class depends on a rejected store even if a reset verifies', async () => {
+  const code = `export class Batch {
+    index: number = 0;
+    data: string = "";
+    destroy(): void { this.data = null; }
+    /** @ensures this.index === 0 */
+    clear(): void { this.index = 0; }
+  }
+  /** @ensures result >= 0 */
+  export function read(batch: Batch): number { return batch.data.length; }`;
+  const report = await check({ 'batch.ts': code });
+  expect(report.verified).toEqual(['Batch.clear']);
+  expect(report.problems).toContainEqual(contains('TS2322'));
+});

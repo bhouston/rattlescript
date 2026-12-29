@@ -30,18 +30,20 @@ export function isNative(source: ts.SourceFile) {
  * The `@lemma` tag that makes a function of a TypeScript or JavaScript file a lemma. A use in a body has a call.
  * A declaration file has no proof to check, so its functions are no lemmas.
  */
-export const lemmaTag = (node: ts.Node): ts.JSDocTag | undefined =>
+export const lemmaTag = (node: ts.Node, name: 'lemma' | 'spec' = 'lemma'): ts.JSDocTag | undefined =>
   ts.isFunctionDeclaration(node) &&
   ts.isSourceFile(node.parent) &&
   !node.parent.isDeclarationFile &&
   !isNative(node.parent)
-    ? ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'lemma')
+    ? ts.getJSDocTags(node).find(({ tagName }) => tagName.text === name)
     : undefined;
 export function isLemma(node: ts.Node): boolean {
   return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma' || !!lemmaTag(node);
 }
 export function proofOnly(node: ts.Node): boolean {
-  return (modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false) || !!lemmaTag(node);
+  return (
+    (modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false) || !!lemmaTag(node) || !!lemmaTag(node, 'spec')
+  );
 }
 export interface Parsed {
   imports?: string[];

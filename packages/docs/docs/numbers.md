@@ -190,7 +190,7 @@ export function clear(flags, mask) {
 
 The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-A `bigint` has [shifts of its own](#bigint-shifts-and-conversions). Its `&`, `|`, `^` and `~` are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
+A `bigint` has [shifts of its own](#bigint-shifts-and-conversions). Use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported. Proofs about bits have no linear certificates, so `--require-certificates` rejects them. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, can take several seconds or reach the solver limit. Masks and shifts of the same inputs do not.
 
 ### BigInt shifts and conversions
 

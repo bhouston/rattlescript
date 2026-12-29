@@ -568,7 +568,52 @@ export function numericConstructor(member: ts.ConstructorDeclaration) {
   );
 }
 
-// A standalone getter can depend on the types of the fields it reads, without
+// A direct getter for a numeric parameter property uses only that
+// parameter's declared type. Its postcondition must name the same field.
+export function numericGetters(cls: ts.ClassDeclaration): boolean {
+  const ctor = cls.members.find(ts.isConstructorDeclaration);
+  if (
+    !ctor ||
+    !numericConstructor(ctor) ||
+    cls.heritageClauses ||
+    cls.typeParameters ||
+    ts.getDecorators(cls)?.length ||
+    ts.getJSDocTags(cls).length
+  )
+    return false;
+  const checked = cls.members.filter(hasContractTag);
+  return (
+    !!checked.length &&
+    checked.every((member) => {
+      if (
+        !ts.isGetAccessorDeclaration(member) ||
+        member.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+        !member.body ||
+        member.body.statements.length !== 1 ||
+        hasContractTag(member.body)
+      )
+        return false;
+      const stmt = member.body.statements[0]!;
+      const read = ts.isReturnStatement(stmt) && stmt.expression;
+      if (
+        !read ||
+        !ts.isPropertyAccessExpression(read) ||
+        read.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ctor.parameters.some((p) => p.name.getText() === read.name.text)
+      )
+        return false;
+      const tags = ts.getJSDocTags(member);
+      return (
+        tags.length === 1 &&
+        tags[0]!.tagName.text === 'ensures' &&
+        typeof tags[0]!.comment === 'string' &&
+        tags[0]!.comment.trim() === 'result === this.' + read.name.text
+      );
+    })
+  );
+}
+
+// A standalone method can depend on the types of the fields it reads, without
 // needing the type of every uninitialized field. Keep the whole dependency
 // when the receiver escapes, a key is computed or another class participates.
 function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
@@ -578,7 +623,7 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   for (const member of cls.members) {
     if (ts.isConstructorDeclaration(member) && numericConstructor(member)) continue;
     if (
-      !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) ||
+      !(ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member) || ts.isMethodDeclaration(member)) ||
       !ts.isIdentifier(member.name) ||
       ts.getDecorators(member)?.length
     )
@@ -588,7 +633,11 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   }
   if (!fields.size) return unused;
   visitAll(cls, (node) => {
-    if (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) fields.clear();
+    if (
+      (node.kind === ts.SyntaxKind.ThisKeyword && !ts.isPropertyAccessExpression(node.parent)) ||
+      ts.isElementAccessExpression(node)
+    )
+      fields.clear();
     if (ts.isIdentifier(node) && !(ts.isPropertyDeclaration(node.parent) && node.parent.name === node))
       fields.delete(node.text);
     // The contract is still text here. A spelling with escapes may name any field.
@@ -602,8 +651,109 @@ function unusedFieldTypes(cls: ts.ClassDeclaration): Set<ts.Node> {
   return unused;
 }
 
+// Reads of parameters and locals cannot invoke an accessor.
+function localValue(node: ts.Expression, locals: Set<string>): boolean {
+  if (ts.isParenthesizedExpression(node)) return localValue(node.expression, locals);
+  if (ts.isConditionalExpression(node))
+    return (
+      localValue(node.condition, locals) && localValue(node.whenTrue, locals) && localValue(node.whenFalse, locals)
+    );
+  return (
+    (ts.isIdentifier(node) && locals.has(node.text)) ||
+    ts.isLiteralExpression(node) ||
+    [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(node.kind)
+  );
+}
+
+// A direct getter by identity or a reset to a literal needs no assumptions about the incoming
+// values of fields. The class checker still has to prove the contract and validate field access.
+function independentStores(cls: ts.ClassDeclaration, errors: readonly { start: number; code: number }[]): boolean {
+  if (ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'invariant')) return false;
+  const own = (value: ts.Expression) =>
+    ts.isPropertyAccessExpression(value) &&
+    value.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isIdentifier(value.name)
+      ? value.name.text
+      : undefined;
+  const affected = new Set<string>();
+  for (const { start, code } of errors) {
+    const member = cls.members.find((m) => m.getStart() <= start && start < m.end);
+    if (
+      code !== 2322 ||
+      !member ||
+      hasContractTag(member) ||
+      !(ts.isConstructorDeclaration(member) || ts.isMethodDeclaration(member))
+    )
+      return false;
+    const statement = member.body?.statements.find((s) => s.getStart() <= start && start < s.end);
+    const store = statement && ts.isExpressionStatement(statement) && statement.expression;
+    if (
+      !store ||
+      !ts.isBinaryExpression(store) ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      start !== store.left.getStart() ||
+      !(ts.isIdentifier(store.right) || store.right.kind === ts.SyntaxKind.NullKeyword)
+    )
+      return false;
+    const key = own(store.left);
+    if (!key) return false;
+    affected.add(key);
+  }
+  const checked = cls.members.filter(hasContractTag);
+  return (
+    !!checked.length &&
+    checked.every((member) => {
+      if (
+        !(ts.isGetAccessorDeclaration(member) || ts.isMethodDeclaration(member)) ||
+        member.parameters.length ||
+        member.body?.statements.length !== 1 ||
+        hasContractTag(member.body) ||
+        ts.getDecorators(member)?.length ||
+        ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static
+      )
+        return false;
+      const tags = ts.getJSDocTags(member).filter((tag) => tag.tagName.text === 'ensures');
+      if (
+        tags.length !== 1 ||
+        typeof tags[0]!.comment !== 'string' ||
+        ts.getJSDocTags(member).some((tag) => tag.tagName.text === 'requires')
+      )
+        return false;
+      const claim = tags[0]!.comment.trim().replace(/^[\w$]+:\s*/, '');
+      const statement = member.body.statements[0]!;
+      const read = ts.isReturnStatement(statement) && statement.expression;
+      const write = ts.isExpressionStatement(statement) && statement.expression;
+      const assignment =
+        write &&
+        ts.isBinaryExpression(write) &&
+        write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isNumericLiteral(write.right) &&
+        write;
+      const key = read ? own(read) : assignment && own(assignment.left);
+      if (
+        !key ||
+        affected.has(key) ||
+        !cls.members.some(
+          (m) =>
+            ts.isPropertyDeclaration(m) &&
+            ts.isIdentifier(m.name) &&
+            m.name.text === key &&
+            !ts.getDecorators(m)?.length &&
+            !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) &&
+            !!m.type &&
+            ['number', 'float64'].includes(m.type.getText()),
+        )
+      )
+        return false;
+      return read
+        ? claim === 'Object.is(result, this.' + key + ')'
+        : !!assignment && claim === 'this.' + key + ' === ' + assignment.right.getText();
+    })
+  );
+}
+
 // In a standalone class an unread field without an initializer or a method
-// returning a wrong literal cannot affect another method. Keep the error on
+// returning a wrong local value cannot affect another method. Keep the error on
 // the public type for callers, including callers reached through other files.
 function independentMembers(cls: ts.ClassDeclaration): boolean {
   const source = cls.getSourceFile();
@@ -618,6 +768,7 @@ function independentMembers(cls: ts.ClassDeclaration): boolean {
     return false;
   const errors = acceptedErrors.get(source)?.filter(({ start }) => cls.getStart() <= start && start < cls.end);
   if (!errors?.length) return false;
+  if (independentStores(cls, errors)) return true;
   const excluded = new Set<ts.ClassElement>();
   const names = new Set<string>();
   for (const { start, code } of errors) {
@@ -626,23 +777,22 @@ function independentMembers(cls: ts.ClassDeclaration): boolean {
     if (ts.isPropertyDeclaration(member)) {
       if (member.initializer || code !== 2564) return false;
     } else if (ts.isMethodDeclaration(member)) {
-      const [only, ...more] = member.body?.statements ?? [];
-      if (
-        !member.type ||
-        !only ||
-        more.length ||
-        !ts.isReturnStatement(only) ||
-        !only.expression ||
-        start < only.getStart() ||
-        code !== 2322
-      )
-        return false;
-      const value = only.expression;
-      if (
-        !ts.isLiteralExpression(value) &&
-        ![ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(value.kind)
-      )
-        return false;
+      // No signature errors, writes, or calls. A local of the wrong type
+      // and a return of the wrong type are both confined to this body.
+      const body = member.body;
+      if (!member.type || !body || start < body.getStart() || code !== 2322) return false;
+      const locals = new Set(member.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
+      for (const statement of body.statements) {
+        if (ts.isReturnStatement(statement)) {
+          if (statement.expression && !localValue(statement.expression, locals)) return false;
+          continue;
+        }
+        if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return false;
+        for (const d of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name) || !d.initializer || !localValue(d.initializer, locals)) return false;
+          locals.add(d.name.text);
+        }
+      }
     } else return false;
     names.add(member.name.text);
     excluded.add(member);
@@ -801,6 +951,7 @@ export function untrustedStatements(
       );
   const users = new Map<Part, Set<Part>>();
   const unknown = new Map<ts.Node, Distrust>();
+  const propertyConflicts = new Map<ts.Node, Distrust>();
   // The statements with an error, for each declaration file that something here leads to.
   const read = new Set<ts.SourceFile>();
   const readErrors = (source: ts.SourceFile) => {
@@ -813,7 +964,8 @@ export function untrustedStatements(
         const text = ts.flattenDiagnosticMessageText(error.messageText, ' ');
         return `${relative(process.cwd(), source.fileName)}:${line + 1} TS${error.code} ${text}`;
       };
-      for (const s of statements) if (!unknown.has(s)) unknown.set(s, unknownType(reason));
+      const problems = error.code === 2717 || error.code === 2687 ? propertyConflicts : unknown;
+      for (const s of statements) if (!problems.has(s)) problems.set(s, unknownType(reason));
     };
     // TypeScript can report a syntax error after the statement that it breaks.
     const [syntax] = program.getSyntacticDiagnostics(source);
@@ -946,22 +1098,31 @@ export function untrustedStatements(
       [...unreadCode(user), ...(separate.get(user) ?? [])],
     );
   }
-  const spread = () => {
-    for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
+  const spread = (except?: Set<Part>) => {
+    for (const { part, indirect } of pending)
+      for (const user of users.get(part) ?? []) if (!except?.has(user)) mark(user, indirect, indirect);
   };
   spread();
-  for (const [node, distrust] of unknown) {
-    const { types, reach } = partsOf(node);
-    for (const part of ts.isExportDeclaration(node) ? [types, reach] : [node, types, reach])
-      mark(part, distrust, distrust);
+  function declarations(problems: Map<ts.Node, Distrust>, except?: Set<Part>) {
+    for (const [node, distrust] of problems) {
+      const { types, reach } = partsOf(node);
+      for (const part of ts.isExportDeclaration(node) ? [types, reach] : [node, types, reach])
+        mark(part, distrust, distrust);
+    }
+    spread(except);
   }
-  spread();
+  declarations(unknown);
   // The problem of a class comes second, because a hidden error can also be in the types of other files.
   for (const [cls, problem] of classes) {
     const distrust = () => problem;
     add(topLevel(cls), distrust, distrust);
   }
   spread();
+  // Only the direct proof is independent. Keep the conflict on the
+  // class's public type and reach edges for every other user. Propagate
+  // these last so a conflict cannot mask an unrelated error on the path.
+  if (propertyConflicts.size)
+    declarations(propertyConflicts, new Set(queue.filter((s) => ts.isClassDeclaration(s) && numericGetters(s))));
   let uses: Map<Part, Part[]> | undefined;
   const errorsBehind = (statement: ts.Node) => {
     if (!uses) {

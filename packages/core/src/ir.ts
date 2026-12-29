@@ -101,7 +101,8 @@ export const elementName = (name: string, index: string) =>
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape. A Set parameter of a function is an array instead, see `Param`.
-export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
+type CollectionKey = Scalar | `${Scalar}|${Nil}`;
+export type CollectionSort = `Map<${CollectionKey},${string}>` | `Set<${CollectionKey}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
 }

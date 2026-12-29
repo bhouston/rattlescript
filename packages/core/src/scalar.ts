@@ -261,7 +261,8 @@ export const opaque = (operation: string, sort: Sort) =>
   `${operation} is unsupported on a value of the type parameter ${parameterName(sort)}. It supports ===, !==, ??, Object.is, Number.isNaN and a comparison with null or undefined. For more, give the parameter a constraint that is one scalar type, such as T extends string`;
 const references = 'Objects support only === and !==';
 export const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
-const wordOperands = 'Bitwise operators require number operands. A bigint supports only << and >> with a literal count';
+const wordOperands =
+  'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count';
 // The result has a numeral of this many bits. A variable count would need 2 ** n, which the solver cannot relate to n.
 const maxShift = 1024n;
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
@@ -461,6 +462,11 @@ export function binary(
   const op = operator.replace(/^([!=]=)$/, '$1=');
   if (wordOperators.includes(op)) {
     if (a.sort === 'bigint' && b.sort === 'bigint') {
+      if (op === '&' && b.expr.kind === 'literal' && typeof b.expr.value === 'bigint') {
+        const mask = b.expr.value;
+        if (mask >= 0n && (mask & (mask + 1n)) === 0n)
+          return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
+      }
       if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
       if (op === '<<' || op === '>>') {
         const count = b.expr.kind === 'literal' ? b.expr.value : undefined;

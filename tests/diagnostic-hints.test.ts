@@ -34,8 +34,8 @@ test.each([
     'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
   ],
   [
-    fn('bigint', 'bigint', 'result >= 0n', 'return x & 1n;'),
-    'Bitwise operators require number operands. A bigint supports only << and >> with a literal count',
+    fn('bigint', 'bigint', 'result >= 0n', 'return x & 5n;'),
+    'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),

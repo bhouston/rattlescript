@@ -2124,11 +2124,11 @@ class Model {
     ],
     ['no constructor', 'Expected a class with one constructor and no base class', made, 'n = 1;'],
     [
-      'a base class without a constructor of its own',
+      'a derived class with its own field but no explicit constructor',
       'Expected a constructor in Far, which has a base class',
       'const q = new Far();',
       undefined,
-      'class Far extends Point {}',
+      'class Far extends Point { z = 1; }',
     ],
     ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
     ['a class that is not known', 'Unsupported expression: NewExpression', 'const q = new Date();'],

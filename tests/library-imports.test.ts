@@ -334,7 +334,7 @@ describe('unreadable contracts are errors', () => {
     ['@requires y > 0n', "Cannot find name 'y'"],
     ['@requires x > 0', 'Expected bigint, got number'],
     ['@requires x', 'TS2345'],
-    ['@requires (x ^ 1n) > 0n', 'A bigint supports only << and >>'],
+    ['@requires (x ^ 1n) > 0n', 'A bigint supports & with a low-bit mask, and << and >>'],
     ['@invariant x > 0n', 'Expected a contract tag'],
     ['@ensures true\n * @param {int} y', 'Cannot match @param {int}'],
     ['@ensures true\n * @param {int} x', "type 'bigint' is not assignable"],

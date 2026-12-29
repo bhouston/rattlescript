@@ -32,7 +32,7 @@ import {
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { declaredType, stringFields } from './string-tokens.js';
+import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
   type Member,
@@ -1039,6 +1039,27 @@ export class Methods {
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
     this.checkMember(cls, m, above ?? own, !!above || !inherited);
     return m;
+  }
+
+  /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
+   * An implicit derived constructor forwards all the arguments. It can also
+   * install fields, so skip it only when it has no instance fields of its own.
+   */
+  forwardedConstructor(type: ClassRef): ClassRef {
+    const declared = this.resolve(type, true);
+    if (declared.members.some(ts.isConstructorDeclaration)) return type;
+    for (const cls of this.chain(declared)) {
+      if (cls.members.some(ts.isConstructorDeclaration)) {
+        if (!cls.name) break;
+        const base = { file: cls.getSourceFile(), name: cls.name.text };
+        // Apply the same override visibility and invariant checks as when passing a subclass to a base method.
+        if (this.derives(type, base)) return base;
+        break;
+      }
+      if (cls.members.some((m) => (ts.isPropertyDeclaration(m) || ts.isAccessor(m)) && !isStaticMember(m))) break;
+    }
+    // Leave other forms to creator(), which gives a diagnostic for each.
+    return type;
   }
 
   // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
@@ -2705,7 +2726,7 @@ export class Methods {
         }
         if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        const type = declaredType(s);
+        const type = constructorFieldType(m, s);
         if (type) return type;
       }
     }

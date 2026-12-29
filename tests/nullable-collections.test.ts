@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -36,6 +37,7 @@ const S = 's?: ReadonlySet<bigint> | null';
 const M = 'm?: ReadonlyMap<string, bigint> | null';
 
 test.each([
+  [S, 'number', 'for (const x of s ?? []) return 1; return 0;', 's != null || result === 0'],
   [S, 'number', 'return s?.size ?? -1;', 'result === (s == null ? -1 : s.size)'],
   [S, 'boolean', 'return s != null && s.has(1n);', 'result === (s != null && s.has(1n))'],
   [S, 'boolean | undefined', 'return s?.has(1n);', 's == null ? result === undefined : result === s.has(1n)'],
@@ -88,7 +90,6 @@ test('a contract cannot read a missing Set', async () => {
 });
 
 test.each([
-  [S, 'number', 'for (const x of s ?? []) return 1; return 0;', 'for...of is only supported over'],
   [S, 'number', 'const t = s; return t ? t.size : 0;', 'It cannot be changed or aliased'],
   [
     `${S.replace('?: ', ': undefined | ')}, t: ReadonlySet<bigint>`,
@@ -97,7 +98,6 @@ test.each([
     'It cannot be changed or aliased',
   ],
   ['s: Set<bigint> | null', 'number', 'if (s) s.add(1n); return 0;', 'It cannot be changed or aliased'],
-  ['m: ReadonlyMap<string | null, bigint> | null', 'number', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlySet<bigint> | ReadonlyMap<string, bigint> | null', 'number', 'return 0;', 'A union of object types'],
   ['x: ReadonlySet<bigint> | bigint | null', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
 ])('rejects f(%s): %s { %s }', async (param, result, body, message) => {
@@ -180,6 +180,13 @@ const method = async (params: string, result: string, body: string, post = 'true
   return { ok: verified.includes('V.f'), messages: diagnostics.map((d) => d.message) };
 };
 test.each([
+  [
+    'p?: V | null',
+    'bigint',
+    'if (p === undefined) return 1n; if (p === null) return 2n; return p.x;',
+    'result === (p ? p.x : p === null ? 2n : 1n)',
+  ],
+  ['p: V | null | undefined, q?: V | null', 'boolean', 'return p === q;', 'p !== null || result === (q === null)'],
   ['p?: V', 'bigint', 'if (p === undefined) return 0n; return p.x;', 'result === (p === undefined ? 0n : p.x)'],
   ['p: V | null', 'bigint', 'return p ? p.x : 0n;', 'result === (p === null ? 0n : p.x)'],
   ['p?: V', 'bigint', 'return p?.x ?? 7n;', 'result === (p === undefined ? 7n : p.x)'],
@@ -205,16 +212,16 @@ test.each([
 });
 
 test.each([
+  ['p?: V | null', 'bigint', 'if(p===null) return 1n; return p!.x;', 'p can be null or undefined'],
   ['p?: V', 'bigint', 'return p!.x;', 'p can be undefined'],
   ['p: V | null', 'bigint', 'return p!.x;', 'p can be null'],
   ['p?: V', 'void', 'p!.need(this);', 'p can be undefined'],
   ['p?: V', 'void', 'this.need(p!);', 'p can be undefined'],
   ['p: V | null', 'void', 'this.given(p);', 'Precondition failed calling V.given'],
   ['a: string', 'void', 'this.m!.set(a, 1n);', 'can be null'],
-  ['p?: V | null', 'bigint', 'return 0n;', 'and an object cannot be null too'],
-  ['p: V | undefined | null', 'bigint', 'return 0n;', 'and an object cannot be null too'],
-  ['p?: V | null', 'boolean', 'return p === null;', 'and an object cannot be null too'],
-  ['p?: readonly bigint[]', 'bigint', 'return 0n;', 'Only a number, bigint, boolean, string or an object of a class'],
+  ['p?: readonly bigint[]', 'number', 'return p!.length;', 'p can be undefined'],
+  ['p?: ReadonlyMap<string,number>', 'number', 'return p!.size;', 'p can be undefined'],
+  ['p: ReadonlySet<string>|null', 'number', 'return p!.size;', 'p can be null'],
 ])('refuses the method f(%s): %s { %s }', async (params, result, body, message) => {
   const { ok, messages } = await method(params, result, body);
   expect(ok).toBe(false);
@@ -336,7 +343,6 @@ test.each([
   [BS, 'number', 'const ys = bs?.slice(1); return ys!.length;', 'ys can be undefined'],
   ['bs?: readonly bigint[]', 'number', 'return size(bs);', 'bs can be null or undefined'],
   ['', 'bigint', 'return given();', 'Precondition failed calling given'],
-  ['xs?: readonly bigint[] | null, c = true', 'number', 'let b: readonly bigint[] | undefined; return 0;', 'an array'],
 ])('with objects, refuses f(%s): %s { %s }', async (params, result, body, message) => {
   const { ok, messages } = await g(params, result, body);
   expect(ok).toBe(false);
@@ -394,4 +400,124 @@ ${method}
     const { ok, messages } = await run(`  /** @ensures true */\n  m(${type}): number { return xs ? xs.length : 0; }`);
     expect({ ok, refused: messages !== '' }).toEqual({ ok: false, refused: true });
   }
+});
+
+test.each([
+  ['string', "'n'", "'u'"],
+  ['bigint', '1n', '3n'],
+  ['number', '0', 'NaN'],
+  ['boolean', 'false', 'true'],
+])('a nullable %s key is distinct from null and undefined', async (base, x, y) => {
+  const type = base + ' | null | undefined';
+  const code = `const m = new Map<${type}, bigint>();
+  m.set(null, 3n); m.set(undefined, 4n);
+  m.set(${x}, 5n); m.set(${y}, 6n);
+  const s = new Set<${type}>();
+  s.add(null); s.add(undefined); s.add(${x}); s.add(${y});
+  s.delete(null);
+  return m.size === 4 && m.get(null) === 3n && m.get(undefined) === 4n &&
+    m.get(${x}) === 5n && m.get(${y}) === 6n &&
+    !s.has(null) && s.has(undefined) && s.size === 3;`;
+  const js = ts.transpile(`function f() { ${code} }`, { target: ts.ScriptTarget.ES2022 });
+  expect(new Function(js + 'return f();')()).toBe(true);
+  expect(await one('', 'boolean', code, 'result')).toEqual({ ok: true, messages: [] });
+  expect(await one('', 'boolean', code, '!result')).toEqual({ ok: false, messages: ['Postcondition failed'] });
+});
+
+test.each([
+  [
+    'm: ReadonlyMap<string | null | undefined, bigint> | null',
+    'return m?.get(null) ?? 1n;',
+    'result === (m == null || !m.has(null) ? 1n : m.get(null)!)',
+  ],
+  ['s: ReadonlySet<string | null | undefined>', 'return s.has(null) ? 1n : 0n;', 'result === (s.has(null) ? 1n : 0n)'],
+  [
+    's: ReadonlySet<string | null | undefined>, x: string | null | undefined',
+    'return s.has(x) ? 1n : 0n;',
+    'result === (s.has(x) ? 1n : 0n)',
+  ],
+])('a parameter with nullable keys %s', async (param, body, post) => {
+  expect(await one(param, 'bigint', body, post)).toEqual({ ok: true, messages: [] });
+  expect(await one(param, 'bigint', body, '!(' + post + ')')).toEqual({
+    ok: false,
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('a nullable scalar in a method can be explicitly null', async () => {
+  const run = async (expected: string) =>
+    verify([
+      save(`export class C {
+  /** @ensures result === (n ?? 2n) */
+  f(n: bigint | null): bigint {return n ?? 2n;}
+  /** @ensures result === ${expected} */
+  g(): bigint { return this.f(null); }
+  }`),
+    ]);
+  expect((await run('2n')).diagnostics).toEqual([]);
+  expect((await run('3n')).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  const f = (n: bigint | null) => n ?? 2n;
+  expect(f(null)).not.toBe(3n);
+});
+
+test.each(['ReadonlyMap<string, number>', 'ReadonlySet<string>'])(
+  'an isolated %s uses a presence flag beside null',
+  async (type) => {
+    const code = (absent: number) => `/** @param {${type} | null} m
+ * @returns {number}
+ * @ensures result === (m === null ? ${absent} : m.size) */
+function size(m) { return m?.size ?? -1; }`;
+    const run = (absent: number) => verify([save(code(absent), '.js')], { isolated: true });
+    expect((await run(-1)).verified).toEqual(['size']);
+    expect((await run(0)).diagnostics[0]?.message).toContain('Postcondition failed');
+    expect(new Function(code(0) + '; return size(null)')()).toBe(-1);
+  },
+);
+
+test.each([
+  ['xs?: readonly number[]', 'xs?.length ?? -1', 'xs === undefined ? -1 : xs.length'],
+  ['xs: ReadonlySet<string>|null', 'xs ? xs.size : -1', 'xs === null ? -1 : xs.size'],
+  ['xs?: ReadonlyMap<string,number>', 'xs?.size ?? -1', 'xs === undefined ? -1 : xs.size'],
+])('a method can read %s where present', async (params, body, post) => {
+  expect(await method(params, 'number', 'return ' + body + ';', 'result === (' + post + ')')).toEqual({
+    ok: true,
+    messages: [],
+  });
+  expect(await method(params, 'number', 'return ' + body + ';', 'result >= 0')).toEqual({
+    ok: false,
+    messages: ['Postcondition failed'],
+  });
+  expect(new Function('xs', 'return ' + body)(params.includes('null') ? null : undefined)).toBe(-1);
+});
+
+test.each(['', ' = undefined'])('a nullable array let%s retains both its presence and contents', async (initial) => {
+  const run = (n: number) =>
+    one(
+      'xs: readonly bigint[] | undefined, take: boolean',
+      'number',
+      `let ys: readonly bigint[] | undefined${initial}; if (take) ys = xs; return ys?.length ?? 7;`,
+      `result === (take && xs ? xs.length : ${n})`,
+    );
+  expect(await run(7)).toEqual({ ok: true, messages: [] });
+  expect(await run(0)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+  const pick = (xs: readonly bigint[] | undefined, take: boolean) => {
+    let ys: readonly bigint[] | undefined;
+    if (take) ys = xs;
+    return ys?.length ?? 7;
+  };
+  expect(pick([1n], false)).toBe(7);
+  expect(pick([], true)).toBe(0);
+});
+
+test('a nullable array let loses its old presence proof after a branch', async () => {
+  const run = (value: string) =>
+    one(
+      'xs: readonly bigint[], clear: boolean',
+      'number',
+      `let ys: readonly bigint[] | null = xs; const before = ys.length;
+    if (clear) ys = null; return ${value};`,
+      'true',
+    );
+  expect(await run('ys?.length ?? before')).toEqual({ ok: true, messages: [] });
+  expect((await run('ys!.length')).messages.join()).toContain('can be null');
 });

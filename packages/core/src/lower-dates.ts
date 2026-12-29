@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isDate } from './declared-sorts.js';
+import { hasDate, isDate } from './declared-sorts.js';
 import { setters } from './dates.js';
 import type { Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
@@ -41,7 +41,7 @@ const isDateCall = (node: ts.Expression, checker: ts.TypeChecker): node is ts.Ne
   ts.isNewExpression(node) && platformGlobal(node.expression, checker) && node.expression.text === 'Date';
 
 export const dateUse = (name: string) =>
-  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. It cannot be an argument or part of another value. Use ${name}.getTime() there`;
+  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. Pass it only to a checked Date parameter for a scalar result or in a direct final return. Otherwise use ${name}.getTime() there`;
 
 /** Whether an expression is the result of the function, also as an arm of a conditional. */
 export function isResult({ declaration }: Lowering, node: ts.Expression): boolean {
@@ -78,9 +78,45 @@ export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Sco
   );
 }
 
+/**
+ * A scalar cannot retain an alias to the argument. A Date result may alias
+ * it, so only hand it straight back to the caller, outside try/finally.
+ * In particular an expanded call, a trusted callback or a promise could
+ * keep the reference after this function continues.
+ */
+export function dateArgument(lowering: Lowering, use: ts.Identifier): boolean {
+  const call = use.parent;
+  if (!ts.isCallExpression(call) || call.questionDotToken || !ts.isIdentifier(call.expression)) return false;
+  const index = call.arguments.indexOf(use);
+  const target = lowering.signatureOf(call.expression);
+  if (
+    !target ||
+    target.trusted ||
+    target.methods ||
+    target.captured ||
+    target.fn.expanded ||
+    target.fn.spec ||
+    target.fn.lemma ||
+    target.fn.functions ||
+    target.fn.callback ||
+    lowering.fn.fresh
+  )
+    return false;
+  const param = target.declaration.parameters[index];
+  const { checker } = lowering;
+  if (!param || !hasDate(checker.getTypeAtLocation(param))) return false;
+  const type = checker.getTypeAtLocation(call);
+  if (
+    type.flags &
+    (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)
+  )
+    return true;
+  return isDate(type) && ts.isReturnStatement(call.parent) && call.parent.parent === lowering.declaration.body;
+}
+
 /** Whether a use of a Date reads its time value, calls a method or returns it. */
 function direct(use: ts.Identifier, lowering: Lowering): boolean {
-  if (isResult(lowering, use)) return true;
+  if (isResult(lowering, use) || dateArgument(lowering, use)) return true;
   const { checker } = lowering;
   let node: ts.Expression = use;
   while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
