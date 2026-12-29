@@ -2148,17 +2148,19 @@ function lowerWith(
       const is = (side: Nullish, value: bigint) => test('===', side.kind, { kind: 'literal', value, loc });
       const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
       const holds = (side: Nullish) => test('&&', not(is(side, 0n)), not(is(side, 1n)));
-      const number = (value: Typed | undefined, side: ts.Expression) =>
+      const comparedSort = a?.domain?.text || b?.domain?.text ? 'string' : plainSort;
+      const payload = (value: Typed | undefined, side: ts.Expression) =>
         value
-          ? convert(value, plainSort, side)
+          ? convert(value, comparedSort, side)
           : fail(side, `The verifier only tracks whether ${side.getText()} is null or undefined in ${node.getText()}`);
       const equal = () => {
         // Safe integers have two zeros, and only binary64 comparisons tell them apart.
-        if (same && integers) fail(node, 'Unsupported library method ObjectConstructor.is');
+        if (same && integers && comparedSort !== 'string')
+          fail(node, 'Unsupported library method ObjectConstructor.is');
         return test(
           same ? 'is' : '===',
-          number(a ? a.value : lowering.expression(x, scope, mode), x),
-          number(b ? b.value : lowering.expression(y, scope, mode), y),
+          payload(a ? a.value : lowering.expression(x, scope, mode), x),
+          payload(b ? b.value : lowering.expression(y, scope, mode), y),
         );
       };
       let expr: Expr;
