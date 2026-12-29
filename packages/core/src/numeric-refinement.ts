@@ -50,7 +50,7 @@ export function listed(type: string) {
 function oneOf(type: string, value: Expr): Expr | undefined {
   const { loc } = value;
   const tests = membersOf(type).map((text): Expr | undefined => {
-    if (/^(?:number|string|bigint|boolean)$/.test(text))
+    if (/^(?:number|string|bigint|boolean|symbol)$/.test(text))
       return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
     if (text === 'Date') {
       const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
