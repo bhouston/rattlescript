@@ -34,6 +34,7 @@ import {
   resultAnnotation,
   waitsToStore,
 } from './lower-await.js';
+import { schemaPart } from './zod-schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
 import { handedOver } from './read-keys.js';
@@ -279,7 +280,13 @@ export class ObjectWrites {
       }
       const type = checker.getTypeAtLocation(param);
       if (isObject(type, checker)) {
-        const shape = this.shape(param, type, param.type ?? ts.getJSDocType(param), policy);
+        const annotation = param.type ?? ts.getJSDocType(param);
+        if (schemaPart(annotation, checker, policy))
+          fail(
+            param,
+            'A parameter with the type of a schema has rules that a write could break. Return the new value and validate it with the schema',
+          );
+        const shape = this.shape(param, type, annotation, policy);
         known.set(id, { shape, path: id } as Reference);
         if (async) this.checkShared(param, shape);
         sharedArrays ||= hasArrays(shape);
