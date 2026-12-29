@@ -1,0 +1,105 @@
+--- a/packages/hdrify/src/resize.ts
++++ b/packages/hdrify/src/resize.ts
+@@ -26,4 +26,7 @@
+ }
+ 
++/**
++ * @ensures result === (x === 0 ? 1 : 0)
++ */
+ function triangleKernel(x: number): number {
+   const ax = Math.abs(x);
+--- a/packages/hdrify/src/jxl/jxlVardctDecode.ts
++++ b/packages/hdrify/src/jxl/jxlVardctDecode.ts
+@@ -90,4 +90,8 @@
+ }
+ 
++/**
++ * @ensures -128 <= result && result <= 127
++ * @ensures result === (v < -128 ? -128 : v > 127 ? 127 : v)
++ */
+ const clamp8 = (v: number) => Math.max(-128, Math.min(127, v));
+ const ceilLog2 = (n: number) => (n <= 1 ? 0 : 32 - Math.clz32(n - 1));
+--- a/packages/hdrify/src/jxl/jxlFeatures.ts
++++ b/packages/hdrify/src/jxl/jxlFeatures.ts
+@@ -189,4 +189,7 @@
+ }
+ 
++/**
++ * @ensures -8388608 < x && x < 8388608 && -8388608 < y && y < 8388608
++ */
+ function validatePos(x: number, y: number): void {
+   const lim = 2 ** 23;
+--- a/packages/hdrify/src/jxl/readJxl.ts
++++ b/packages/hdrify/src/jxl/readJxl.ts
+@@ -403,4 +403,8 @@
+ const DEFAULT_MAX_PIXELS = 2 ** 28;
+ 
++/**
++ * @requires width >= 0 && height >= 0 && width <= 16777216 && height <= 16777216
++ * @ensures width * height <= maxPixels
++ */
+ function checkPixels(width: number, height: number, maxPixels: number): void {
+   if (width * height > maxPixels) throw new Error(`JXL: image exceeds maxPixels (${width}x${height} > ${maxPixels})`);
+--- a/packages/hdrify/src/jxl/jxlFrameHeader.ts
++++ b/packages/hdrify/src/jxl/jxlFrameHeader.ts
+@@ -93,4 +93,9 @@
+ const FLAG_SKIP_ADAPTIVE_LF_SMOOTHING = 0x80;
+ 
++/**
++ * @requires flags >= 0 && bit > 0
++ * @ensures flags >= bit || !result
++ * @ensures flags !== bit || result
++ */
+ const hasFlag = (flags: number, bit: number) => Math.floor(flags / bit) % 2 === 1;
+ const FRAME_TYPES: JxlFrameType[] = ['regular', 'lf', 'referenceOnly', 'skipProgressive'];
+@@ -402,4 +407,10 @@
+ }
+ 
++/**
++ * @requires idx >= 0 && idx <= 65535 && perRow > 0 && perRow <= 65536 && dim > 0 && dim <= 65536
++ * @requires width >= 0 && width <= 4294967296 && height >= 0 && height <= 4294967296
++ * @ensures result.width <= dim && result.height <= dim
++ * @ensures result.x >= 0 && result.y >= 0
++ */
+ function rectIn(idx: number, perRow: number, dim: number, width: number, height: number): JxlRect {
+   const x = (idx % perRow) * dim;
+--- a/packages/hdrify/src/gainmap/quantize.ts
++++ b/packages/hdrify/src/gainmap/quantize.ts
+@@ -10,4 +10,5 @@
+  * Quantize a float in [0, 1] to 0–255 using round-to-nearest.
+  * Values are clamped to [0, 1] before rounding.
++ * @ensures result === (x <= 0 ? 0 : 255)
+  */
+ export function quantizeFloatToU8(x: number): number {
+--- a/packages/hdrify/src/jxl/jxlVardctDequant.ts
++++ b/packages/hdrify/src/jxl/jxlVardctDequant.ts
+@@ -188,5 +188,7 @@
+ ];
+ 
+-/** libjxl Mult: maps a relative band parameter to a multiplier. */
++/** libjxl Mult: maps a relative band parameter to a multiplier. * @requires v >= 0 && v < 2147483648
++ * @ensures result === v + 1
++ */
+ export function quantMult(v: number): number {
+   return v > 0 ? 1 + v : 1 / (1 - v);
+--- a/packages/hdrify/src/jxl/jxlImageHeader.ts
++++ b/packages/hdrify/src/jxl/jxlImageHeader.ts
+@@ -295,5 +295,6 @@
+ }
+ 
+-/** The all_default ColorEncoding: sRGB, D65, relative intent. */
++/** The all_default ColorEncoding: sRGB, D65, relative intent. * @ensures result.colorSpace === 'rgb' && result.transferFunction === 'srgb'
++ */
+ export function defaultColorEncoding(): JxlColorEncoding {
+   return {
+--- a/packages/hdrify/src/jxl/jxlEncIcc.ts
++++ b/packages/hdrify/src/jxl/jxlEncIcc.ts
+@@ -4,4 +4,8 @@
+ import { iccContext } from './jxlImageHeader.js';
+ 
++/**
++ * @requires value >= 0 && value <= 4294967295
++ * @ensures result.length > 0 && result.every(b => b >= 0 && b <= 255)
++ */
+ function varint(value: number): number[] {
+   const bytes: number[] = [];

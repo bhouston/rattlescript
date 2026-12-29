@@ -1,0 +1,85 @@
+--- a/packages/core/src/charts.ts
++++ b/packages/core/src/charts.ts
+@@ -32,4 +32,7 @@
+   return value;
+ }
++/**
++ * @ensures result === value && options.includes(result)
++ */
+ function choice<T extends string>(value: T, options: readonly T[], name: string): T {
+   if (!options.includes(value)) throw new RangeError(`${name} must be one of ${options.join(', ')}`);
+@@ -44,4 +47,8 @@
+  */
+ const radians = (degrees: number) => (degrees * Math.PI) / 180;
++/**
++ * @requires Number.isSafeInteger(angle) && -360 <= angle && angle <= 360
++ * @ensures 0 <= result && result < 360
++ */
+ const wrapped = (angle: number) => ((angle % 360) + 360) % 360;
+ function sample(profile: IESProfile, vertical: number, horizontal: number, lampTilt: number): number {
+@@ -64,5 +71,7 @@
+ /** Decades shown by log-scale intensity graphs. */
+ export const LOG_DECADES = 3;
+-/** Log radius fraction log10(I / Imin) / decades, Imin = Imax / 10^decades; at or below Imin maps to 0. */
++/** Log radius fraction log10(I / Imin) / decades, Imin = Imax / 10^decades; at or below Imin maps to 0. * @requires Number.isFinite(intensity) && Number.isFinite(maximum) && decades > 0
++ * @ensures intensity > 0 && maximum > 0 || result === 0
++ */
+ export function logRadius(intensity: number, maximum: number, decades = LOG_DECADES): number {
+   if (!(maximum > 0) || !(intensity > 0)) return 0;
+@@ -84,5 +93,6 @@
+   return ticks;
+ }
+-/** Four significant digits, or exponent form for very small/large values; used in curve labels. */
++/** Four significant digits, or exponent form for very small/large values; used in curve labels. * @ensures result.length > 0
++ */
+ export function formatGraphValue(value: number): string {
+   if (value !== 0 && (Math.abs(value) < 0.01 || Math.abs(value) >= 100000)) return value.toExponential(1);
+--- a/packages/core/src/photometry.ts
++++ b/packages/core/src/photometry.ts
+@@ -85,4 +85,9 @@
+   return 'format' in value && value.format === 'ldt';
+ }
++/**
++ * @ensures Object.is(result.width, value.width * scale)
++ * @ensures Object.is(result.length, value.length * scale)
++ * @ensures Object.is(result.height, value.height * scale)
++ */
+ function scaledDimensions(value: LDTDimensions, scale: number): LDTDimensions {
+   return { width: value.width * scale, length: value.length * scale, height: value.height * scale };
+@@ -426,8 +431,15 @@
+ }
+ 
++/**
++ * @ensures !result.includes('\n') && !result.includes('\r')
++ */
+ function flat(text: string): string {
+   return text.replace(/[\r\n]+/g, ' ');
+ }
+ 
++/**
++ * @ensures angles.length >= 2 || result === 0
++ * @ensures result === 0 || (angles.length >= 2 && Object.is(result, angles[1] - angles[0]))
++ */
+ function spacing(angles: number[]): number {
+   const step = angles.length > 1 ? angles[1]! - angles[0]! : 0;
+--- a/packages/core/src/source.ts
++++ b/packages/core/src/source.ts
+@@ -20,4 +20,8 @@
+ export const profileRanges = new WeakMap<object, Record<string, SourceRange>>();
+ 
++/**
++ * @requires Number.isSafeInteger(line) && 0 <= line && line < lines.length
++ * @ensures result.line === line && result.start >= 0 && result.start <= result.end
++ */
+ export function lineRange(lines: string[], line: number): SourceRange {
+   const text = lines[line]!;
+@@ -26,4 +30,9 @@
+ }
+ 
++/**
++ * @requires lines.length > 0
++ * @ensures result.line === lines.length - 1 && result.start === result.end
++ * @ensures result.end === lines[lines.length - 1].length
++ */
+ export function endRange(lines: string[]): SourceRange {
+   // Splitting text always yields at least one line.

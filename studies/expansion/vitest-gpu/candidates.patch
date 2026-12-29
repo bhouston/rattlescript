@@ -1,0 +1,43 @@
+--- a/packages/vitest-environment-webgpu-node/src/canvas.ts
++++ b/packages/vitest-environment-webgpu-node/src/canvas.ts
+@@ -230,6 +230,10 @@
+   }
+ 
+   /** A rectangle at the origin with the canvas's width and height. */
++  /**
++   * @ensures result.x === 0 && result.y === 0 && result.top === 0 && result.left === 0
++   * @ensures result.width === this.width && result.height === this.height
++   */
+   getBoundingClientRect(): {
+     /** Always 0. */
+     x: number;
+@@ -253,6 +257,7 @@
+    * @param name - Attribute name.
+    * @param value - Attribute value.
+    */
++  /** @ensures this.#attributes.get(name) === value */
+   setAttribute(name: string, value: string): void {
+     this.#attributes.set(name, value);
+   }
+@@ -262,6 +267,10 @@
+    *
+    * @param name - Attribute name.
+    * @returns The stored value, or `null` if none was set.
++   */
++  /**
++   * @ensures (result === null) === !this.#attributes.has(name)
++   * @ensures result === null || this.#attributes.get(name) === result
+    */
+   getAttribute(name: string): string | null {
+     return this.#attributes.get(name) ?? null;
+@@ -272,6 +281,10 @@
+   /** Does nothing; present so libraries that remove listeners keep working. */
+   removeEventListener(): void {}
+   /** Does nothing and returns `true`. */
++  /**
++   * @ensures result
++   * @preserves this.width, this.height
++   */
+   dispatchEvent(): boolean {
+     return true;
+   }

@@ -1,0 +1,243 @@
+diff --git a/src/accessibility/AccessibilitySystem.ts b/src/accessibility/AccessibilitySystem.ts
+index 08bcff2..68344bc 100644
+--- a/src/accessibility/AccessibilitySystem.ts
++++ b/src/accessibility/AccessibilitySystem.ts
+@@ -204,6 +204,7 @@ export class AccessibilitySystem implements System<AccessibilitySystemOptions>
+      * Value of `true` if accessibility is currently active and accessibility layers are showing.
+      * @type {boolean}
+      * @readonly
++     * @ensures result === this._isActive
+      */
+     get isActive(): boolean
+     {
+@@ -214,6 +215,7 @@ export class AccessibilitySystem implements System<AccessibilitySystemOptions>
+      * Value of `true` if accessibility is enabled for touch devices.
+      * @type {boolean}
+      * @readonly
++     * @ensures result === this._isMobileAccessibility
+      */
+     get isMobileAccessibility(): boolean
+     {
+diff --git a/src/color/Color.ts b/src/color/Color.ts
+index 0714d08..c6e73c1 100644
+--- a/src/color/Color.ts
++++ b/src/color/Color.ts
+@@ -679,6 +679,7 @@ export class Color
+      * const color = new Color('blue');
+      * const hex = color.toNumber(); // 0x0000ff
+      * ```
++     * @ensures Object.is(result, this._int)
+      */
+     public toNumber(): number
+     {
+diff --git a/src/events/EventTicker.ts b/src/events/EventTicker.ts
+index 70e73e7..4eeae20 100644
+--- a/src/events/EventTicker.ts
++++ b/src/events/EventTicker.ts
+@@ -34,6 +34,7 @@ class EventsTickerClass
+     }
+ 
+     /** Whether to pause the update checks or not. */
++    /** @ensures result === this._pauseUpdate */
+     get pauseUpdate(): boolean
+     {
+         return this._pauseUpdate;
+diff --git a/src/filters/CanvasFilterSystem.ts b/src/filters/CanvasFilterSystem.ts
+index 02ad510..e0ca64f 100644
+--- a/src/filters/CanvasFilterSystem.ts
++++ b/src/filters/CanvasFilterSystem.ts
+@@ -378,6 +378,7 @@ export class CanvasFilterSystem implements System
+         );
+     }
+ 
++    /** @ensures Object.is(result, this._alphaMultiplier) */
+     public get alphaMultiplier(): number
+     {
+         return this._alphaMultiplier;
+diff --git a/src/maths/shapes/RoundedRectangle.ts b/src/maths/shapes/RoundedRectangle.ts
+index d3a6616..e7904a2 100644
+--- a/src/maths/shapes/RoundedRectangle.ts
++++ b/src/maths/shapes/RoundedRectangle.ts
+@@ -4,6 +4,10 @@ import { Rectangle } from './Rectangle';
+ import type { ShapePrimitive } from './ShapePrimitive';
+ import type { float64 } from '@verifyscript/core';
+ 
++/**
++ * @ensures implies(result, radius - strokeWidthInner <= radius + strokeWidthOuter)
++ * @ensures implies(pX === cornerX && pY === cornerY && Number.isFinite(pX) && Number.isFinite(pY), result === (radius - strokeWidthInner <= 0 && radius + strokeWidthOuter >= 0))
++ */
+ const isCornerWithinStroke = (
+     pX: number,
+     pY: number,
+diff --git a/src/rendering/renderers/shared/texture/CanvasPool.ts b/src/rendering/renderers/shared/texture/CanvasPool.ts
+index a6b09bd..2ae7e42 100644
+--- a/src/rendering/renderers/shared/texture/CanvasPool.ts
++++ b/src/rendering/renderers/shared/texture/CanvasPool.ts
+@@ -25,6 +25,10 @@ export interface CanvasAndContext
+     context: ICanvasRenderingContext2D;
+ }
+ 
++/**
++ * @ensures result === (width << 17) + (height << 2)
++ * @ensures implies(width === 0 && height === 0, result === 0)
++ */
+ function bucketKey(width: number, height: number): number
+ {
+     return (width << 17) + (height << 2);
+diff --git a/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts b/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
+index b0d4a64..843f517 100644
+--- a/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
++++ b/src/scene/graphics-smooth/shared/builders/buildSmoothContextData.ts
+@@ -30,6 +30,7 @@ const buildDataCache = new SmoothBuildData();
+  * Whether this shape type should use the custom smooth circle builder.
+  * @param shapeType - The shape type string
+  * @returns true if this shape needs the circle builder
++ * @ensures result === (shapeType === 'circle' || shapeType === 'ellipse' || shapeType === 'roundedRectangle')
+  */
+ function usesCircleBuilder(shapeType: string): boolean
+ {
+diff --git a/src/scene/text/TextStyle.ts b/src/scene/text/TextStyle.ts
+index fb04dda..af764c6 100644
+--- a/src/scene/text/TextStyle.ts
++++ b/src/scene/text/TextStyle.ts
+@@ -892,6 +892,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** Indicates if lines can be wrapped within words, it needs wordWrap to be set to true. */
++    /** @ensures result === this._breakWords */
+     get breakWords(): boolean { return this._breakWords; }
+ 
+     set breakWords(value: boolean)
+@@ -933,6 +934,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** The font size (as a number it converts to px, but as a string, equivalents are '26px','20pt','160%' or '1.6em') */
++    /** @ensures Object.is(result, this._fontSize) */
+     get fontSize(): number { return this._fontSize; }
+ 
+     set fontSize(value: string | number)
+@@ -994,6 +996,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** The space between lines. */
++    /** @ensures Object.is(result, this._leading) */
+     get leading(): number { return this._leading; }
+ 
+     set leading(value: number)
+@@ -1005,6 +1008,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** The amount of spacing between letters, default is 0. */
++    /** @ensures Object.is(result, this._letterSpacing) */
+     get letterSpacing(): number { return this._letterSpacing; }
+ 
+     set letterSpacing(value: number)
+@@ -1016,6 +1020,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** The line height, a number that represents the vertical space that a letter uses. */
++    /** @ensures Object.is(result, this._lineHeight) */
+     get lineHeight(): number { return this._lineHeight; }
+ 
+     set lineHeight(value: number)
+@@ -1030,6 +1035,7 @@ export class TextStyle extends EventEmitter<{
+      * Occasionally some fonts are cropped. Adding some padding will prevent this from happening
+      * by adding padding to all sides of the text.
+      * > [!NOTE] This will NOT affect the positioning or bounds of the text.
++     * @ensures Object.is(result, this._padding)
+      */
+     get padding(): number { return this._padding; }
+ 
+@@ -1062,6 +1068,7 @@ export class TextStyle extends EventEmitter<{
+      * > [!IMPORTANT] PERFORMANCE WARNING:
+      * > This is a costly operation as it requires scanning pixel alpha values.
+      * > Avoid using `trim: true` for dynamic text, as it could significantly impact performance.
++     * @ensures result === this._trim
+      */
+     get trim(): boolean { return this._trim; }
+ 
+@@ -1109,6 +1116,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** Indicates if word wrap should be used. */
++    /** @ensures result === this._wordWrap */
+     get wordWrap(): boolean { return this._wordWrap; }
+ 
+     set wordWrap(value: boolean)
+@@ -1120,6 +1128,7 @@ export class TextStyle extends EventEmitter<{
+     }
+ 
+     /** The width at which text will wrap, it needs wordWrap to be set to true. */
++    /** @ensures Object.is(result, this._wordWrapWidth) */
+     get wordWrapWidth(): number { return this._wordWrapWidth; }
+ 
+     set wordWrapWidth(value: number)
+diff --git a/src/scene/text/canvas/CanvasTextGenerator.ts b/src/scene/text/canvas/CanvasTextGenerator.ts
+index 2ed9490..4d70cf2 100644
+--- a/src/scene/text/canvas/CanvasTextGenerator.ts
++++ b/src/scene/text/canvas/CanvasTextGenerator.ts
+@@ -13,6 +13,10 @@ import { getCanvasFillStyle } from './utils/getCanvasFillStyle';
+  */
+ const tempRect = new Rectangle();
+ 
++/**
++ * @ensures result >= 0 && result <= text.length
++ * @ensures implies(text.length === 0, result === 0)
++ */
+ function countSpaces(text: string): number
+ {
+     let count = 0;
+diff --git a/src/scene/text/utils/canvasTextSplit.ts b/src/scene/text/utils/canvasTextSplit.ts
+index fcb69be..be373d9 100644
+--- a/src/scene/text/utils/canvasTextSplit.ts
++++ b/src/scene/text/utils/canvasTextSplit.ts
+@@ -15,6 +15,11 @@ interface GroupedSegment
+     chars: string[];
+ }
+ 
++/**
++ * @ensures center: implies(alignment === 'center', Object.is(result, (largestLine - lineWidth) / 2))
++ * @ensures right: implies(alignment === 'right', Object.is(result, largestLine - lineWidth))
++ * @ensures left: implies(alignment !== 'center' && alignment !== 'right', result === 0)
++ */
+ function getAlignmentOffset(alignment: string, lineWidth: number, largestLine: number): number
+ {
+     switch (alignment)
+@@ -29,6 +34,7 @@ function getAlignmentOffset(alignment: string, lineWidth: number, largestLine: n
+     }
+ }
+ 
++/** @ensures result === (char === '\r' || char === '\n' || char === '\r\n') */
+ function isNewlineCharacter(char: string): boolean
+ {
+     return char === '\r' || char === '\n' || char === '\r\n';
+diff --git a/src/ticker/Ticker.ts b/src/ticker/Ticker.ts
+index cbf48e1..e924cb5 100644
+--- a/src/ticker/Ticker.ts
++++ b/src/ticker/Ticker.ts
+@@ -729,6 +729,8 @@ export class Ticker
+      * });
+      * ```
+      * @readonly
++     * @ensures Object.is(result, 1000 / this.elapsedMS)
++     * @ensures implies(Object.is(this.elapsedMS, 0), result === Infinity)
+      */
+     get FPS(): number
+     {
+@@ -761,6 +763,7 @@ export class Ticker
+      * ticker.minFPS = 50; // maxFPS is raised to 50
+      * ```
+      * @default 10
++     * @ensures Object.is(result, 1000 / this._maxElapsedMS)
+      */
+     get minFPS(): number
+     {
+@@ -806,6 +809,8 @@ export class Ticker
+      * ticker.maxFPS = 20; // minFPS is now also 20
+      * ```
+      * @default 0
++     * @ensures implies(this._minElapsedMS === 0, result === 0)
++     * @ensures implies(this._minElapsedMS > 0, Object.is(result, Math.round(1000 / this._minElapsedMS)))
+      */
+     get maxFPS(): number
+     {

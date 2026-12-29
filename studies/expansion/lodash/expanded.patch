@@ -1,0 +1,89 @@
+diff --git a/_baseExtremum.js b/_baseExtremum.js
+index d154c61..932f66e 100644
+--- a/_baseExtremum.js
++++ b/_baseExtremum.js
+@@ -10,10 +10,26 @@ import isSymbol from './isSymbol.js';
+  * @param {Function} comparator The comparator used to compare values.
+  * @returns {*} Returns the extremum value.
+  */
++/**
++ * VerifyScript contract for numeric arrays and pure numeric criteria.
++ * @param {readonly number[]} array
++ * @param {(x: number) => number} iteratee
++ * @param {(x: number, y: number) => boolean} comparator
++ * @returns {number|undefined}
++ * @pure iteratee
++ * @pure comparator
++ * @ensures implies(array.length === 0, result === undefined)
++ * @ensures implies(array.length === 1 && !Number.isNaN(iteratee(array[0])), Object.is(result, array[0]))
++ */
+ function baseExtremum(array, iteratee, comparator) {
+   var index = -1,
+       length = array.length;
+ 
++  /**
++   * @invariant 0 <= index && index <= length
++   * @invariant implies(index === 0, result === undefined && computed === undefined)
++   * @invariant implies(index === 1 && !Number.isNaN(iteratee(array[0])), Object.is(result, array[0]))
++   */
+   while (++index < length) {
+     var value = array[index],
+         current = iteratee(value);
+diff --git a/endsWith.js b/endsWith.js
+index 1554a6e..a0eb8af 100644
+--- a/endsWith.js
++++ b/endsWith.js
+@@ -26,6 +26,17 @@ import toString from './toString.js';
+  * _.endsWith('abc', 'b', 2);
+  * // => true
+  */
++/**
++ * VerifyScript contract for string operands and numeric positions.
++ * @param {string} string
++ * @param {string} target
++ * @param {number} position
++ * @returns {boolean}
++ * @requires Number.isSafeInteger(position) && 0 <= position && position <= string.length
++ * @ensures implies(target.length === 0, result)
++ * @ensures implies(target.length > position, !result)
++ * @ensures implies(position === string.length, result === string.endsWith(target))
++ */
+ function endsWith(string, target, position) {
+   string = toString(string);
+   target = baseToString(target);
+diff --git a/startsWith.js b/startsWith.js
+index 19ca033..a4ae2bd 100644
+--- a/startsWith.js
++++ b/startsWith.js
+@@ -26,6 +26,17 @@ import toString from './toString.js';
+  * _.startsWith('abc', 'b', 1);
+  * // => true
+  */
++/**
++ * VerifyScript contract for string operands and numeric positions.
++ * @param {string} string
++ * @param {string} target
++ * @param {number} position
++ * @returns {boolean}
++ * @requires Number.isSafeInteger(position) && 0 <= position && position <= string.length
++ * @ensures implies(target.length === 0, result)
++ * @ensures implies(target.length > string.length - position, !result)
++ * @ensures implies(position === 0, result === string.startsWith(target))
++ */
+ function startsWith(string, target, position) {
+   string = toString(string);
+   position = position == null
+diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
+index 79e492e..d5d1325 100644
+--- a/verifyscript.tsconfig.json
++++ b/verifyscript.tsconfig.json
+@@ -25,6 +25,9 @@
+     "_asciiToArray.js",
+     "_baseClamp.js",
+     "_baseClone.js",
++    "_baseExtremum.js",
++    "startsWith.js",
++    "endsWith.js",
+     "_baseFindIndex.js",
+     "_baseGetTag.js",
+     "_baseGt.js",

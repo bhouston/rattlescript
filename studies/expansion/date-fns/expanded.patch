@@ -1,0 +1,152 @@
+diff --git a/pkgs/core/src/endOfQuarter/index.ts b/pkgs/core/src/endOfQuarter/index.ts
+index 86cdce8..f27e62e 100644
+--- a/pkgs/core/src/endOfQuarter/index.ts
++++ b/pkgs/core/src/endOfQuarter/index.ts
+@@ -1,3 +1,4 @@
++import type { int } from "@verifyscript/core";
+ import { toDate } from "../toDate/index.ts";
+ import type { ContextOptions, DateArg } from "../types.ts";
+ 
+@@ -29,6 +30,10 @@ export interface EndOfQuarterOptions<
+  * // The end of a quarter for 2 September 2014 11:55:00:
+  * const result = endOfQuarter(new Date(2014, 8, 2, 11, 55, 0))
+  * //=> Tue Sep 30 2014 23:59:59.999
++ *
++ * @fresh
++ * @requires date instanceof Date && Math.abs(+date) <= 8.6e15
++ * @ensures Number.isFinite(+result)
+  */
+ export function endOfQuarter<
+   DateType extends Date,
+@@ -38,8 +43,9 @@ export function endOfQuarter<
+   options?: EndOfQuarterOptions<ResultDate> | undefined,
+ ): ResultDate {
+   const _date = toDate(date, options?.in);
+-  const currentMonth = _date.getMonth();
+-  const month = currentMonth - (currentMonth % 3) + 3;
++  const currentMonth: int = _date.getMonth();
++  const month: int = currentMonth - (currentMonth % 3) + 3;
++  /** @assert month % 3 === 0 && currentMonth < month && month <= currentMonth + 3 */
+   _date.setMonth(month, 0);
+   _date.setHours(23, 59, 59, 999);
+   return _date;
+diff --git a/pkgs/core/src/getDaysInYear/index.ts b/pkgs/core/src/getDaysInYear/index.ts
+index 19812d2..f421749 100644
+--- a/pkgs/core/src/getDaysInYear/index.ts
++++ b/pkgs/core/src/getDaysInYear/index.ts
+@@ -25,6 +25,10 @@ export interface GetDaysInYearOptions extends ContextOptions<Date> {}
+  * const result = getDaysInYear(new Date(2012, 0, 1))
+  * //=> 366
+  */
++/**
++ * @ensures Number.isNaN(result) || result === 365 || result === 366
++ * @ensures implies(date instanceof Date, Number.isNaN(result) === Number.isNaN(+date))
++ */
+ export function getDaysInYear(
+   date: DateArg<Date> & {},
+   options?: GetDaysInYearOptions | undefined,
+diff --git a/pkgs/core/src/isLeapYear/index.ts b/pkgs/core/src/isLeapYear/index.ts
+index 6f4c08c..5aec0d7 100644
+--- a/pkgs/core/src/isLeapYear/index.ts
++++ b/pkgs/core/src/isLeapYear/index.ts
+@@ -1,3 +1,4 @@
++import type { int } from "@verifyscript/core";
+ import { toDate } from "../toDate/index.ts";
+ import type { ContextOptions, DateArg } from "../types.ts";
+ 
+@@ -20,12 +21,15 @@ export interface IsLeapYearOptions extends ContextOptions<Date> {}
+  * // Is 1 September 2012 in the leap year?
+  * const result = isLeapYear(new Date(2012, 8, 1))
+  * //=> true
++ *
++ * @requires date instanceof Date && Number.isFinite(+date)
+  */
+ export function isLeapYear(
+   date: DateArg<Date> & {},
+   options?: IsLeapYearOptions | undefined,
+ ): boolean {
+   const _date = toDate(date, options?.in);
+-  const year = _date.getFullYear();
++  const year: int = _date.getFullYear();
++  /** @assert (year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0)) === (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) */
+   return year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+ }
+diff --git a/pkgs/core/src/lastDayOfQuarter/index.ts b/pkgs/core/src/lastDayOfQuarter/index.ts
+index 3aa8897..d7932e4 100644
+--- a/pkgs/core/src/lastDayOfQuarter/index.ts
++++ b/pkgs/core/src/lastDayOfQuarter/index.ts
+@@ -1,3 +1,4 @@
++import type { int } from "@verifyscript/core";
+ import { toDate } from "../toDate/index.ts";
+ import type { ContextOptions, DateArg } from "../types.ts";
+ 
+@@ -29,6 +30,10 @@ export interface LastDayOfQuarterOptions<
+  * // The last day of a quarter for 2 September 2014 11:55:00:
+  * const result = lastDayOfQuarter(new Date(2014, 8, 2, 11, 55, 0))
+  * //=> Tue Sep 30 2014 00:00:00
++ *
++ * @fresh
++ * @requires date instanceof Date && Math.abs(+date) <= 8.6e15
++ * @ensures Number.isFinite(+result)
+  */
+ export function lastDayOfQuarter<
+   DateType extends Date,
+@@ -38,8 +43,9 @@ export function lastDayOfQuarter<
+   options?: LastDayOfQuarterOptions<ResultDate> | undefined,
+ ): ResultDate {
+   const date_ = toDate(date, options?.in);
+-  const currentMonth = date_.getMonth();
+-  const month = currentMonth - (currentMonth % 3) + 3;
++  const currentMonth: int = date_.getMonth();
++  const month: int = currentMonth - (currentMonth % 3) + 3;
++  /** @assert month % 3 === 0 && currentMonth < month && month <= currentMonth + 3 */
+   date_.setMonth(month, 0);
+   date_.setHours(0, 0, 0, 0);
+   return date_;
+diff --git a/pkgs/core/src/parseISO/index.ts b/pkgs/core/src/parseISO/index.ts
+index 6183334..3a0f839 100644
+--- a/pkgs/core/src/parseISO/index.ts
++++ b/pkgs/core/src/parseISO/index.ts
+@@ -240,6 +240,10 @@ function parseTime(timeString: string): number {
+   );
+ }
+ 
++/**
++ * @ensures !Number.isNaN(result)
++ * @ensures implies(value === "", result === 0)
++ */
+ function parseTimeUnit(value: string): number {
+   return (value && parseFloat(value.replace(",", "."))) || 0;
+ }
+diff --git a/pkgs/core/src/startOfQuarter/index.ts b/pkgs/core/src/startOfQuarter/index.ts
+index 826e1e1..4c81030 100644
+--- a/pkgs/core/src/startOfQuarter/index.ts
++++ b/pkgs/core/src/startOfQuarter/index.ts
+@@ -1,3 +1,4 @@
++import type { int } from "@verifyscript/core";
+ import { toDate } from "../toDate/index.ts";
+ import type { ContextOptions, DateArg } from "../types.ts";
+ 
+@@ -29,6 +30,10 @@ export interface StartOfQuarterOptions<
+  * // The start of a quarter for 2 September 2014 11:55:00:
+  * const result = startOfQuarter(new Date(2014, 8, 2, 11, 55, 0))
+  * //=> Tue Jul 01 2014 00:00:00
++ *
++ * @fresh
++ * @requires date instanceof Date && Math.abs(+date) <= 8.6e15
++ * @ensures Number.isFinite(+result)
+  */
+ export function startOfQuarter<
+   DateType extends Date,
+@@ -38,8 +43,9 @@ export function startOfQuarter<
+   options?: StartOfQuarterOptions<ResultDate> | undefined,
+ ): ResultDate {
+   const _date = toDate(date, options?.in);
+-  const currentMonth = _date.getMonth();
+-  const month = currentMonth - (currentMonth % 3);
++  const currentMonth: int = _date.getMonth();
++  const month: int = currentMonth - (currentMonth % 3);
++  /** @assert month % 3 === 0 && month <= currentMonth && currentMonth < month + 3 */
+   _date.setMonth(month, 1);
+   _date.setHours(0, 0, 0, 0);
+   return _date;

@@ -1,0 +1,170 @@
+diff --git a/src/component/ResponsiveContainer.tsx b/src/component/ResponsiveContainer.tsx
+index d08ab41..d355b07 100644
+--- a/src/component/ResponsiveContainer.tsx
++++ b/src/component/ResponsiveContainer.tsx
+@@ -89,6 +89,10 @@ export interface Props extends Omit<React.HTMLAttributes<HTMLDivElement>, 'id' |
+ 
+ const ResponsiveContainerContext = createContext<Size>(defaultResponsiveContainerProps.initialDimension);
+ 
++/**
++ * @ensures implies(size.width === undefined || size.height === undefined, !result)
++ * @ensures implies(size.width !== undefined && size.height !== undefined, result === (size.width > 0 && size.height > 0 && Number.isFinite(size.width) && Number.isFinite(size.height)))
++ */
+ function isAcceptableSize(size: { width: number | undefined; height: number | undefined }): size is Size {
+   return isPositiveNumber(size.width) && isPositiveNumber(size.height);
+ }
+diff --git a/src/component/Text.tsx b/src/component/Text.tsx
+index 2197e41..bdd198d 100644
+--- a/src/component/Text.tsx
++++ b/src/component/Text.tsx
+@@ -114,6 +114,7 @@ const calculateWordWidths = ({ children, breakAll, style }: CalculateWordWidthsP
+  */
+ export type TextAnchor = 'start' | 'middle' | 'end' | 'inherit';
+ 
++/** @ensures result === (value === 'start' || value === 'middle' || value === 'end' || value === 'inherit') */
+ export function isValidTextAnchor(value: string | undefined): value is TextAnchor {
+   return value === 'start' || value === 'middle' || value === 'end' || value === 'inherit';
+ }
+diff --git a/src/polar/Pie.tsx b/src/polar/Pie.tsx
+index 3419d84..cbeb90f 100644
+--- a/src/polar/Pie.tsx
++++ b/src/polar/Pie.tsx
+@@ -592,6 +592,8 @@ function getThemedPieStyles(
+ /**
+  * Legend and Tooltip show a single color for each sector.
+  * Pie sectors are primarily filled, so the fill wins. A sector that has no fill shows its stroke instead.
++ * @ensures fill: implies(styles.fill !== undefined && styles.fill !== '' && styles.fill !== 'none', result === styles.fill)
++ * @ensures fallback: implies(styles.fill === undefined || styles.fill === '' || styles.fill === 'none', result === styles.stroke)
+  */
+ function getPieEntryColor(styles: ColorStyles2D): string | undefined {
+   return styles.fill && styles.fill !== 'none' ? styles.fill : styles.stroke;
+@@ -1066,6 +1068,10 @@ function PieSectors(props: PieSectorsProps) {
+ 
+ // getValueByDataKey returns null as-is (the default applies only to undefined), so treat it like 0.
+ // See: https://github.com/recharts/recharts/issues/7965
++/**
++ * @ensures implies(typeof value === 'number', result === (value !== 0 && !Number.isNaN(value)))
++ * @ensures implies(typeof value === 'string' || typeof value === 'boolean' || value == null, !result)
++ */
+ function isNonZeroNumber(value: unknown): value is number {
+   return isNumber(value) && value !== 0;
+ }
+diff --git a/src/state/selectors/lineSelectors.ts b/src/state/selectors/lineSelectors.ts
+index 7692b13..78d4d22 100644
+--- a/src/state/selectors/lineSelectors.ts
++++ b/src/state/selectors/lineSelectors.ts
+@@ -43,6 +43,7 @@ const pickLineId = (
+   id: GraphicalItemId,
+ ) => id;
+ 
++/** @ensures result === (item.type === 'line') */
+ function isLineSettings(item: CartesianGraphicalItemSettings): item is LineSettings {
+   return item.type === 'line';
+ }
+diff --git a/src/state/selectors/polarSelectors.ts b/src/state/selectors/polarSelectors.ts
+index a165a31..b102610 100644
+--- a/src/state/selectors/polarSelectors.ts
++++ b/src/state/selectors/polarSelectors.ts
+@@ -126,6 +126,7 @@ export const selectAllPolarAppliedNumericalValues: (
+   },
+ );
+ 
++/** @ensures result === undefined */
+ const unsupportedInPolarChart = (): undefined => undefined;
+ 
+ const selectStackedPolarItems: (
+diff --git a/src/state/selectors/radialBarSelectors.ts b/src/state/selectors/radialBarSelectors.ts
+index 0e97e3f..bfef5c1 100644
+--- a/src/state/selectors/radialBarSelectors.ts
++++ b/src/state/selectors/radialBarSelectors.ts
+@@ -198,6 +198,7 @@ export const pickMaxBarSize = (
+   _cells: ReadonlyArray<ReactElement> | undefined,
+ ): float64 | undefined => radialBarSettings.maxBarSize;
+ 
++/** @ensures result === (item.type === 'radialBar') */
+ const isRadialBar = (item: PolarGraphicalItemSettings): item is RadialBarSettings => item.type === 'radialBar';
+ 
+ const selectAllVisibleRadialBars: (
+@@ -230,6 +231,7 @@ const selectAllVisibleRadialBars: (
+  * The generator never returned the totalSize which means that barSize in polar chart can not support percent values.
+  * We can add that if we want to I suppose.
+  * @returns undefined - but it should be a total size of numerical axis in polar chart
++ * @ensures result === undefined
+  */
+ const selectPolarBarAxisSize = (): undefined => undefined;
+ 
+diff --git a/src/util/CartesianUtils.ts b/src/util/CartesianUtils.ts
+index 2915dc3..1a0a240 100644
+--- a/src/util/CartesianUtils.ts
++++ b/src/util/CartesianUtils.ts
+@@ -40,7 +40,9 @@ export const rectWithCoords = ({
+ 
+ /** Normalizes the angle so that 0 <= angle < 180.
+  * @param {number} angle Angle in degrees.
+- * @return {number} the normalized angle with a value of at least 0 and never greater or equal to 180. */
++ * @return {number} the normalized angle with a value of at least 0 and never greater or equal to 180.
++ * @ensures implies(Number.isFinite(angle), result >= 0 && result < 180)
++ */
+ export function normalizeAngle(angle: number) {
+   return ((angle % 180) + 180) % 180;
+ }
+diff --git a/src/util/ChartUtils.ts b/src/util/ChartUtils.ts
+index 41cca58..24b4a66 100644
+--- a/src/util/ChartUtils.ts
++++ b/src/util/ChartUtils.ts
+@@ -794,6 +794,10 @@ export const calculateCartesianTooltipPos = (
+   return undefined;
+ };
+ 
++/**
++ * @ensures angle: implies(layout === 'centric', Object.is(result, rangeObj.angle))
++ * @ensures radius: implies(layout === 'radial', Object.is(result, rangeObj.radius))
++ */
+ export const calculatePolarTooltipPos = (rangeObj: RangeObj, layout: PolarLayout): number | undefined => {
+   if (layout === 'centric') {
+     return rangeObj.angle;
+diff --git a/src/util/DataUtils.ts b/src/util/DataUtils.ts
+index 7bc8dbd..9254327 100644
+--- a/src/util/DataUtils.ts
++++ b/src/util/DataUtils.ts
+@@ -34,6 +34,8 @@ export const isNan = (value: unknown): value is float64 => {
+  *
+  * @param {string | number | undefined} value The value to check
+  * @returns {boolean} true if the value is a percent string
++ * @ensures implies(typeof value !== 'string', !result)
++ * @ensures implies(typeof value === 'string', result === (value.length > 1 && value.indexOf('%') === value.length - 1))
+  */
+ export const isPercent = (value: string | number | undefined): value is Percent =>
+   typeof value === 'string' && value.length > 1 && value.indexOf('%') === value.length - 1;
+diff --git a/src/util/PolarUtils.ts b/src/util/PolarUtils.ts
+index da2a77a..7002e76 100644
+--- a/src/util/PolarUtils.ts
++++ b/src/util/PolarUtils.ts
+@@ -17,6 +17,7 @@ export const degreeToRadian = (angle: float64) => (angle * Math.PI) / 180;
+  */
+ export const radianToDegree = (angleInRadian: float64) => (angleInRadian * 180) / Math.PI;
+ 
++/** @ensures implies(angle === 0 && Number.isFinite(radius) && Number.isFinite(cy), result.y === cy) */
+ export const polarToCartesian = (cx: number, cy: number, radius: number, angle: number): Coordinate => ({
+   x: cx + Math.cos(-RADIAN * angle) * radius,
+   y: cy + Math.sin(-RADIAN * angle) * radius,
+@@ -40,6 +41,7 @@ export const getMaxRadius = (
+     Math.abs(height - (offset.top || 0) - (offset.bottom || 0)),
+   ) / 2;
+ 
++/** @ensures Number.isNaN(result) || result >= 0 */
+ const distanceBetweenPoints = (point: Coordinate, anotherPoint: Coordinate) => {
+   const { x: x1, y: y1 } = point;
+   const { x: x2, y: y2 } = anotherPoint;
+diff --git a/src/util/zoom/ZoomOptions.ts b/src/util/zoom/ZoomOptions.ts
+index 3739e7c..87b69d4 100644
+--- a/src/util/zoom/ZoomOptions.ts
++++ b/src/util/zoom/ZoomOptions.ts
+@@ -187,6 +187,7 @@ const ZOOM_DEFAULTS: Required<ZoomGestureOptions> = {
+   wheelPanStep: 0.0015,
+ };
+ 
++/** @ensures result === (value === 'x' || value === 'y' || value === 'xy') */
+ function isZoomAxis(value: unknown): value is ZoomAxis {
+   return value === 'x' || value === 'y' || value === 'xy';
+ }

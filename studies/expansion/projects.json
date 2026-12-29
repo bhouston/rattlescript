@@ -137,7 +137,20 @@
     "args": [
       "--isolated",
       "--float64",
-      "src/math/Line3.js"
+      "src/cameras/PerspectiveCamera.js",
+      "src/extras/PMREMGenerator.js",
+      "src/extras/lib/earcut.js",
+      "src/loaders/LoaderUtils.js",
+      "src/materials/MeshPhysicalMaterial.js",
+      "src/materials/nodes/NodeMaterialInstance.js",
+      "src/materials/nodes/PointsNodeMaterial.js",
+      "src/math/Ray.js",
+      "src/math/Triangle.js",
+      "src/nodes/accessors/ReferenceNode.js",
+      "src/nodes/core/InputNode.js",
+      "src/renderers/WebGLRenderer.js",
+      "src/renderers/common/XRManager.js",
+      "src/renderers/webgl/WebGLPrograms.js"
     ]
   },
   "vitest-gpu": {

@@ -1,0 +1,34 @@
+--- a/packages/axios-eventsource/src/index.ts
++++ b/packages/axios-eventsource/src/index.ts
+@@ -72,6 +72,10 @@
+   return token ? { Authorization: `Bearer ${token}` } : {};
+ }
+ 
++/**
++ * @ensures url !== '' || result === ''
++ * @ensures url !== 'https://example.com:443/feed?query=1' || result === 'https://example.com'
++ */
+ function getOrigin(url: string): string {
+   try {
+     return new URL(url).origin;
+@@ -157,10 +161,12 @@
+     this._onerror = _options.onerror ?? null;
+   }
+ 
++  /** @ensures result === this._readyState */
+   get readyState(): AxiosEventSourceReadyState {
+     return this._readyState;
+   }
+ 
++  /** @ensures result === this._url */
+   get url(): string {
+     return this._url;
+   }
+@@ -194,6 +200,7 @@
+     return this._abortController.signal.aborted;
+   }
+ 
++  /** @ensures this._readyState === READY_STATE_CLOSED */
+   close(): void {
+     if (!this._abortController.signal.aborted) {
+       this._abortController.abort();

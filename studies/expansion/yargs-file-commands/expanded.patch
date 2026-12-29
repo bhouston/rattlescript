@@ -1,0 +1,24 @@
+--- a/packages/yargs-file-commands/src/lib/validatePositionals.ts
++++ b/packages/yargs-file-commands/src/lib/validatePositionals.ts
+@@ -8,4 +8,6 @@
+  * @param commandString - The command string (e.g., "create <serviceAccount> <token>")
+  * @returns Array of positional argument names found in the command string
++ * @ensures result.every(s => s.length > 0)
++ * @ensures commandString !== undefined || result.length === 0
+  */
+ export function extractPositionalsFromCommandString(commandString: string | readonly string[] | undefined): string[] {
+@@ -88,4 +90,5 @@
+  * @ensures result.every(name => !declared.includes(name) && registered.includes(name))
+  * @ensures registered.every(name => declared.includes(name) || result.includes(name))
++ * @ensures declared.length !== 0 || result.length === registered.length
+  */
+ function missingPositionals(registered: readonly string[], declared: readonly string[]): string[] {
+--- a/packages/yargs-file-commands/src/lib/importCommand.ts
++++ b/packages/yargs-file-commands/src/lib/importCommand.ts
+@@ -74,4 +74,6 @@
+  * @ensures name !== '$default' || result === '$0'
+  * @ensures name === '$default' || result === name
++ * @ensures name !== '$0' && name !== '$default' || result === '$0'
++ * @ensures result !== '$default'
+  */
+ function commandNameFromFile(name: string): string {

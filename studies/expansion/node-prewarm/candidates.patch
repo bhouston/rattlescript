@@ -1,0 +1,39 @@
+--- a/src/prewarm.ts
++++ b/src/prewarm.ts
+@@ -55,6 +55,7 @@
+ 
+ /**
+  * @ensures Number.isNaN(result) || (Number.isInteger(result) && result >= 1 && result <= 65535)
++ * @ensures Number.isNaN(result) || result === Number(port)
+  * @ensures Number.isNaN(result) || /^\d+$/.test(port)
+  */
+ function parsePort(port: string): number {
+@@ -197,6 +198,9 @@
+   return { command, options: cli };
+ }
+ 
++/**
++ * @ensures result === !(Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10) < 25)
++ */
+ function checkNodeVersion(): boolean {
+   const majorVersion = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+ 
+@@ -212,6 +216,7 @@
+   await fs.promises.rm(dirPath, { recursive: true, force: true });
+ }
+ 
++/** @ensures result >= 0 */
+ function getDirectorySize(dirPath: string): number {
+   try {
+     if (!fs.existsSync(dirPath)) {
+@@ -293,6 +298,10 @@
+   return Math.max(0, timeoutMs - elapsedMs);
+ }
+ 
++/**
++ * @requires timeoutMs >= 0 && timeoutMs <= 2147483647
++ * @ensures timeoutMs !== 0 || !result
++ */
+ async function waitForPort(port: number, host: string, timeoutMs: number): Promise<boolean> {
+   const startTime = performance.now();
+   const remaining = () => remainingTimeMs(timeoutMs, performance.now() - startTime);
