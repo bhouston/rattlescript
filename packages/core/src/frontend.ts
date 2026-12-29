@@ -2205,7 +2205,7 @@ export function lower(
           checkModule(node, sources, checker, library);
           // The code of the module is part of this check, so it cannot replace a built-in object unseen.
           owner = '';
-          if (bare) fail(node, unnamed);
+          if (bare && (!target || target.isDeclarationFile || !sources.includes(target))) fail(node, unnamed);
           return;
         }
         // The isolated method checker verifies these classes in a separate pass.

@@ -65,7 +65,7 @@ export default function unit(x: number): number {
 - Importing a package is assumed to leave JavaScript's built-ins as they are.
 - A namespace can only be used to name its exports, as in `m.unit(x)`. It cannot be passed, copied or indexed.
 - `export default` needs a name. Expressions and functions without a name are unsupported.
-- `import './setup.js'`, which has no name, is unsupported.
+- `import './setup.js'`, which has no name, works when the implementation is part of the check. A change to a built-in in that file still prevents proofs that rely on it.
 - Import from `@verifyscript/core` by name, in the file that uses it.
 - [`.vts` files](../vts.md) use named imports, and `export` before a declaration.
 

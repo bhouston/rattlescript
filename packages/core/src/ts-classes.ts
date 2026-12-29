@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { numericConstructor } from './untrusted.js';
+import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
@@ -107,7 +107,8 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
       !cls.heritageClauses &&
       !cls.typeParameters &&
       cls.members.some(ts.isGetAccessorDeclaration) &&
-      cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m))
+      (numericGetters(cls) ||
+        cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m)))
     )
       continue;
     return optional;
@@ -331,6 +332,10 @@ export function classesAsJavaScript(
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause);
       else remove(clause);
     for (const member of cls.members) {
+      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
+        remove(member);
+        continue;
+      }
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
