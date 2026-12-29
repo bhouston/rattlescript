@@ -1,16 +1,21 @@
 <p align="center">
-  <a href="https://verifyscript.org/"><img src="packages/docs/static/img/logo.svg" alt="VerifyScript logo" height="88"></a>
+  <a href="https://verifyscript.org/" target="_blank" rel="noopener noreferrer">
+    <img alt="VerifyScript logo" src="packages/docs/static/img/logo.svg" height="96">
+  </a>
 </p>
+<br/>
+<p align="center">
+  <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/v/verifyscript" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/verifyscript"><img src="https://img.shields.io/npm/dw/verifyscript" alt="npm downloads"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml"><img src="https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/bhouston/verifyscript/actions/workflows/verify.yml"><img src="https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg" alt="Verified core and CLI declarations"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://verifyscript.org/"><img src="https://img.shields.io/badge/docs-VerifyScript-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/vSYc5CfRWH"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
+<br/>
 
 # VerifyScript
-
-[![npm version](https://img.shields.io/npm/v/verifyscript)](https://www.npmjs.com/package/verifyscript)
-[![npm downloads](https://img.shields.io/npm/dw/verifyscript)](https://www.npmjs.com/package/verifyscript)
-[![CI](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/verifyscript/actions/workflows/ci.yml)
-[![Verified core and CLI declarations](https://raw.githubusercontent.com/bhouston/verifyscript/verifyscript-badges/verified.svg)](https://github.com/bhouston/verifyscript/actions/workflows/verify.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-VerifyScript-blue)](https://verifyscript.org/)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vSYc5CfRWH)
 
 Inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle), VerifyScript brings contract verification to JavaScript and TypeScript. Write a contract in a JSDoc comment beside a function. VerifyScript looks for inputs that break it without running your code.
 

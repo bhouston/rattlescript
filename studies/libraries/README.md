@@ -1,6 +1,6 @@
 # Checking a fixed sample outside Three.js
 
-VerifyScript verifies [eleven of the twelve selected declarations](../../packages/docs/docs/case-studies/inventories.md#a-fixed-sample) with the study annotations in the default numeric mode. This small [preselected sample](PLAN.md) cannot estimate whole-package coverage or establish general correctness.
+VerifyScript verifies eleven of the twelve selected declarations with the study annotations in the default numeric mode. This small [preselected sample](PLAN.md) cannot estimate whole-package coverage or establish general correctness.
 
 ## Fixed protocol results
 

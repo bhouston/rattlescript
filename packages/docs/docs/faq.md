@@ -1,3 +1,7 @@
+---
+description: Learn how VerifyScript compares with TypeScript and testing, which guarantees it checks and how to interpret a failed proof.
+---
+
 # Frequently asked questions
 
 ## Doesn't TypeScript already do this?
@@ -52,7 +56,7 @@ On some functions. VerifyScript handles a subset of JavaScript and rejects the r
 
 As one data point, 885 of 3,909 eligible declarations in Three.js verify (22.6%), including 377 of 541 functions and methods in its math code (69.7%). Those contracts were written for this project on a fork, not inferred by VerifyScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
-In [five other open-source TypeScript projects](case-studies/open-source.md), 588 of 5,500 functions verify with a contract (10.7%), from 3.6% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
+In [five other open-source TypeScript projects](case-studies/index.md), 588 of 5,500 functions verify with a contract (10.7%), from 3.6% in PixiJS to 37% in date-fns. Of those, 436 needed only comments or numeric type annotations.
 
 ## How slow is it?
 
@@ -87,10 +91,8 @@ It is experimental. The checked subset, diagnostics and API may change. JSDoc co
 
 ## Why not Dafny?
 
-If you can write the code in a language designed for verification, consider [Dafny](https://dafny.org/). It is mature, much more expressive, and can compile to JavaScript.
-
-VerifyScript is for code that is JavaScript or TypeScript and will stay that way. You add a comment, keep your build, and get JavaScript's own number semantics. The [comparison notes](https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/README.md) cover Dafny and other verifiers, including earlier ones for JavaScript and TypeScript.
+[Dafny](https://dafny.org/) has its own language for programs and proofs and can compile to JavaScript. VerifyScript checks the JavaScript or TypeScript you already have. See [how to prove a search finds the first match](comparisons/dafny.md) or [compare other verifiers](comparisons/index.md).
 
 ## Is this made by Anthropic?
 
-No. VerifyScript is an independent project, not affiliated with or endorsed by Anthropic. It is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. VerifyScript borrows the idea of contracts beside code. It has no verified backend, so its guarantees are weaker. See the [comparison](verification.md#how-it-compares-with-rattle).
+No. VerifyScript is an independent project, not affiliated with or endorsed by Anthropic. It is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. VerifyScript checks source code and has no verified backend. See the [comparison](verification.md#how-it-compares-with-rattle).

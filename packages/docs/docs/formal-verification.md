@@ -1,4 +1,5 @@
 ---
+description: See how formal verification checks a rule across permitted inputs and how a counterexample can reveal a bug that unit tests missed.
 title: Why use formal verification?
 sidebar_label: Formal verification
 ---
@@ -66,4 +67,4 @@ A short contract gives reviewers something concrete to check against the busines
 
 The proof depends on the [verifier's model and assumptions](verification.md#what-you-still-have-to-trust). It assumes callers supply the declared types and respect the input limits. Keep tests that exercise real callers, payment services and the code that converts prices into cents. An unsupported or inconclusive check leaves the question open.
 
-Try the [tutorial](tutorial.md) to turn a counterexample into a regression test, or see [five more checkout rules](case-studies/checkout.md).
+Try the [tutorial](tutorial.md) to turn a counterexample into a regression test.

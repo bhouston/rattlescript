@@ -2,21 +2,54 @@ const clidoc = require('@clidoc/docusaurus');
 
 function codeTheme(dark) {
   return {
-    plain: { color: dark ? '#faf9f5' : '#141413', backgroundColor: dark ? '#2c2b28' : '#f0eee6' },
+    plain: { color: dark ? '#f9faff' : '#14162b', backgroundColor: dark ? '#212642' : '#edeffb' },
     styles: [
-      { types: ['comment', 'prolog'], style: { color: dark ? '#b0aea5' : '#68665f' } },
-      { types: ['keyword', 'boolean', 'number'], style: { color: dark ? '#f19b7e' : '#993f24' } },
-      { types: ['function', 'class-name', 'builtin'], style: { color: dark ? '#6a9bcc' : '#315f88' } },
-      { types: ['string', 'attr-value'], style: { color: dark ? '#a4bb87' : '#4a6132' } },
+      { types: ['comment', 'prolog'], style: { color: dark ? '#aeb8d7' : '#59617b' } },
+      { types: ['keyword', 'boolean', 'number'], style: { color: dark ? '#b6afff' : '#5648bd' } },
+      { types: ['function', 'class-name', 'builtin'], style: { color: dark ? '#85baff' : '#2558b3' } },
+      { types: ['string', 'attr-value'], style: { color: dark ? '#83dbd3' : '#10685f' } },
     ],
   };
 }
 
+const url = 'https://verifyscript.org';
+const title = 'VerifyScript';
+const description =
+  'Write contracts in JSDoc and check them locally with VerifyScript. Find inputs that break JavaScript and TypeScript functions and turn them into regression tests.';
+const socialCardAlt =
+  'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.';
+
+// Raw tags preserve both colors when the metadata renderer deduplicates names.
+const themeColor = (scheme, content) => ({
+  tagName: 'meta',
+  attributes: { name: 'theme-color', media: `(prefers-color-scheme: ${scheme})`, content },
+});
+
 module.exports = {
-  title: 'VerifyScript',
+  title,
   tagline: 'Write a contract in a comment. Get an input that breaks it.',
   favicon: 'img/logo.svg',
-  url: 'https://verifyscript.org',
+  url,
+  trailingSlash: true,
+  customFields: { description },
+  headTags: [
+    { tagName: 'link', attributes: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/img/favicon-32x32.png' } },
+    { tagName: 'link', attributes: { rel: 'apple-touch-icon', sizes: '180x180', href: '/img/apple-touch-icon.png' } },
+    { tagName: 'link', attributes: { rel: 'manifest', href: '/site.webmanifest' } },
+    themeColor('light', '#f9faff'),
+    themeColor('dark', '#14162b'),
+    {
+      tagName: 'script',
+      attributes: { type: 'application/ld+json' },
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: title,
+        url: url + '/',
+        description,
+      }),
+    },
+  ],
   baseUrl: '/',
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
@@ -27,6 +60,7 @@ module.exports = {
       {
         docs: { sidebarPath: './sidebars.js' },
         blog: false,
+        sitemap: { ignorePatterns: ['/docs/case-studies/ci{,/}', '/docs/case-studies/open-source{,/}'] },
         theme: { customCss: './src/css/custom.css' },
       },
     ],
@@ -53,10 +87,10 @@ module.exports = {
     colorMode: { respectPrefersColorScheme: true },
     image: 'img/social-card.png',
     metadata: [
-      {
-        property: 'og:image:alt',
-        content: 'A JavaScript contract and the counterexample VerifyScript found: price = 1, coupon = 1, credit = 1.',
-      },
+      { property: 'og:site_name', content: title },
+      { property: 'og:image:alt', content: socialCardAlt },
+      { name: 'twitter:site', content: '@BenHouston3D' },
+      { name: 'twitter:image:alt', content: socialCardAlt },
     ],
     prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
     navbar: {
