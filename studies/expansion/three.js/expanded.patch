@@ -1,56 +1,8 @@
-diff --git a/src/cameras/PerspectiveCamera.js b/src/cameras/PerspectiveCamera.js
-index 2d1ccea06274..f96b07495ea4 100644
---- a/src/cameras/PerspectiveCamera.js
-+++ b/src/cameras/PerspectiveCamera.js
-@@ -191,6 +191,10 @@ class PerspectiveCamera extends Camera {
- 	 * Returns the current vertical field of view angle in degrees considering {@link PerspectiveCamera#zoom}.
- 	 *
- 	 * @return {float64} The effective FOV.
-+	 * @requires Number.isFinite( ( Math.PI / 180 ) * 0.5 * this.fov )
-+	 * @requires Number.isFinite( Math.tan( ( Math.PI / 180 ) * 0.5 * this.fov ) / this.zoom )
-+	 * @snapshot slope = Math.tan( ( Math.PI / 180 ) * 0.5 * this.fov )
-+	 * @ensures Object.is( result, ( 180 / Math.PI ) * 2 * Math.atan( slope / this.zoom ) )
- 	 */
- 	getEffectiveFOV() {
- 
-diff --git a/src/extras/PMREMGenerator.js b/src/extras/PMREMGenerator.js
-index d3484eea96f4..f38426a664df 100644
---- a/src/extras/PMREMGenerator.js
-+++ b/src/extras/PMREMGenerator.js
-@@ -204,6 +204,11 @@ class PMREMGenerator {
- 	 * @param {NonNegativeInteger} lod - The mip level.
- 	 * @param {NonNegativeInteger} maxLod - The last mip level of the PMREM.
- 	 * @return {float64} The roughness.
-+	 * @requires lod <= maxLod
-+	 * @requires maxLod === 0 || 1 - lod / maxLod >= 0
-+	 * @ensures implies( maxLod === 0 || lod === 0, result === 0 )
-+	 * @ensures implies( maxLod > 0 && lod === maxLod, result === 1 )
-+	 * @ensures Object.is( result, maxLod > 0 ? 1 - Math.sqrt( 1 - lod / maxLod ) : 0 )
- 	 */
- 	static lodToRoughness( lod, maxLod ) {
- 
 diff --git a/src/extras/lib/earcut.js b/src/extras/lib/earcut.js
-index 7ac137fe3da5..cf65263bcbe5 100644
+index 7ac137fe3da5..57eee65d0c8d 100644
 --- a/src/extras/lib/earcut.js
 +++ b/src/extras/lib/earcut.js
-@@ -443,6 +443,16 @@ function sortLinked(list) {
- }
- 
- // z-order of a point given coords and inverse of the longer side of data bbox
-+/**
-+ * @param {float64} x - The x coordinate.
-+ * @param {float64} y - The y coordinate.
-+ * @param {float64} minX - The left edge.
-+ * @param {float64} minY - The lower edge.
-+ * @param {float64} invSize - The scale factor.
-+ * @return {float64} The interleaved coordinate bits.
-+ * @ensures (result & 1) === (((old(x) - minX) * invSize) & 1)
-+ * @ensures (result & 2) === ((((old(y) - minY) * invSize) & 1) << 1)
-+ */
- function zOrder(x, y, minX, minY, invSize) {
-     // coords are transformed into non-negative 15-bit integer range
-     x = (x - minX) * invSize | 0;
-@@ -519,16 +529,42 @@ function isValidDiagonal(a, b) {
+@@ -519,11 +519,24 @@ function isValidDiagonal(a, b) {
  }
  
  // signed area of a triangle
@@ -75,25 +27,7 @@ index 7ac137fe3da5..cf65263bcbe5 100644
  function equals(p1, p2) {
      return p1.x === p2.x && p1.y === p2.y;
  }
- 
- // check if two segments intersect
-+/**
-+ * @param {{x: float64, y: float64}} p1 - A segment endpoint.
-+ * @param {{x: float64, y: float64}} q1 - A segment endpoint.
-+ * @param {{x: float64, y: float64}} p2 - A segment endpoint.
-+ * @param {{x: float64, y: float64}} q2 - A segment endpoint.
-+ * @return {boolean} Whether the segments intersect.
-+ * @requires Number.isFinite(p1.x) && Number.isFinite(p1.y)
-+ * @requires Number.isFinite(q1.x) && Number.isFinite(q1.y)
-+ * @requires Number.isFinite(p2.x) && Number.isFinite(p2.y)
-+ * @requires Number.isFinite(q2.x) && Number.isFinite(q2.y)
-+ * @ensures implies(p1.x === p2.x && p1.y === p2.y, result)
-+ * @ensures implies(q1.x === q2.x && q1.y === q2.y, result)
-+ */
- function intersects(p1, q1, p2, q2) {
-     const o1 = sign(area(p1, q1, p2));
-     const o2 = sign(area(p1, q1, q2));
-@@ -546,6 +582,13 @@ function intersects(p1, q1, p2, q2) {
+@@ -546,6 +559,13 @@ function intersects(p1, q1, p2, q2) {
  }
  
  // for collinear points p, q, r, check if point q lies on segment pr
@@ -121,28 +55,10 @@ index b14c48690cb5..c1b9545c77f2 100644
  	static extractUrlBase( url ) {
  
 diff --git a/src/math/Ray.js b/src/math/Ray.js
-index c86c63a3b7ad..a6c1818bbfd0 100644
+index c86c63a3b7ad..7fb0181c004e 100644
 --- a/src/math/Ray.js
 +++ b/src/math/Ray.js
-@@ -180,6 +180,17 @@ class Ray {
- 	 *
- 	 * @param {Vector3} point - A point in 3D space to compute the distance to.
- 	 * @return {float64} The distance.
-+	 * @requires Number.isFinite( this.origin.x ) && Number.isFinite( this.origin.y ) && Number.isFinite( this.origin.z )
-+	 * @requires Number.isFinite( point.x ) && Number.isFinite( point.y ) && Number.isFinite( point.z )
-+	 * @requires Number.isFinite( this.origin.x + this.direction.x * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
-+	 * @requires Number.isFinite( this.origin.y + this.direction.y * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
-+	 * @requires Number.isFinite( this.origin.z + this.direction.z * ( ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z ) )
-+	 * @snapshot t = ( point.x - this.origin.x ) * this.direction.x + ( point.y - this.origin.y ) * this.direction.y + ( point.z - this.origin.z ) * this.direction.z
-+	 * @snapshot dx = ( t < 0 ? this.origin.x : this.origin.x + this.direction.x * t ) - point.x
-+	 * @snapshot dy = ( t < 0 ? this.origin.y : this.origin.y + this.direction.y * t ) - point.y
-+	 * @snapshot dz = ( t < 0 ? this.origin.z : this.origin.z + this.direction.z * t ) - point.z
-+	 * @ensures result >= 0
-+	 * @ensures Object.is( result, Math.sqrt( dx * dx + dy * dy + dz * dz ) )
- 	 */
- 	distanceToPoint( point ) {
- 
-@@ -192,6 +203,17 @@ class Ray {
+@@ -192,6 +192,17 @@ class Ray {
  	 *
  	 * @param {Vector3} point - A point in 3D space to compute the distance to.
  	 * @return {float64} The squared distance.
