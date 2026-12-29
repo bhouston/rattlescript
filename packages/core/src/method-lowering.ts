@@ -547,12 +547,13 @@ function lowerWith(
       return { sort: 'object', array: true, elements, known: true };
     if (isView(node) && !methods.classDeclaration(type!)) return { sort: 'object', view: true, known: true };
     if (!type || type.element || (type.generic && type.name !== 'Object')) return;
-    const invariantClass = methods.classDeclaration(type) && classOf(type, node);
-    const resolved = !type.hidden && !methods.classDeclaration(type) && sources.read(type.file).objectType(type.name);
+    const cls = methods.classDeclaration(type);
+    const invariantClass = cls && classOf(type, node);
+    const resolved = !type.hidden && !cls && sources.read(type.file).objectType(type.name);
     return {
       sort: 'object',
       type,
-      ...((methods.classDeclaration(type) || resolved) && { known: true }),
+      ...((cls ?? resolved) && { known: true }),
       ...(invariantClass && { class: invariantClass }),
       ...(!resolved && methods.mayBeNumber(type) && { unsure: true }),
     };
