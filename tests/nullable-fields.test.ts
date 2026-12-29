@@ -659,3 +659,44 @@ test('a setter preserves both null and undefined', async () => {
   expect(await check(source)).toEqual({ verified: ['Output.setMode'], diagnostics: [] });
   expect(await failure(source.replace('= mode;', '= null;'))).toBe('Postcondition failed');
 });
+
+const identity = (type: string, alias = '', claim = 'result === this.mode') => `${alias}
+class Output {
+  /** @param {${type}} mode */
+  constructor(mode) {
+    /** @type {${type}} */
+    this.mode = mode;
+  }
+  /** @return {${type}}
+   * @ensures ${claim} */
+  getMode() { return this.mode; }
+}`;
+
+test.each([
+  ['AudioNode', '/// <reference lib="dom" />'],
+  ['?AudioNode', '/// <reference lib="dom" />'],
+  ['TypedArray', '/** @typedef {Float32Array | Uint8Array} TypedArray */'],
+  ['?TypedArray', '/** @typedef {Float32Array | Uint8Array} TypedArray */'],
+])('object identity for a resolved %s', async (type, alias) => {
+  expect(await check(identity(type, alias))).toEqual({ verified: ['Output.getMode'], diagnostics: [] });
+  expect(await failure(identity(type, alias, 'result !== this.mode'))).toBe('Postcondition failed');
+});
+
+test.each(['number', 'number | Uint8Array', 'any', 'unknown', 'Uint8Array | undefined', 'Uint8Array | null'])(
+  'does not assume object identity for a shadowed platform type containing %s',
+  async (type) => {
+    const source = identity('AudioNode', `/** @typedef {${type}} AudioNode */`);
+    expect((await check(source)).verified).toEqual([]);
+  },
+);
+
+test('an imported union of typed arrays can be compared by identity', async () => {
+  writeFileSync(join(dir, 'arrays.js'), '/** @typedef {Uint8Array | Float32Array} TypedArray */\nexport {};');
+  const alias = "/** @import { TypedArray } from './arrays.js' */";
+  expect(await check(identity('TypedArray', alias))).toEqual({ verified: ['Output.getMode'], diagnostics: [] });
+});
+
+test('an empty interface such as WebGLBuffer admits numbers in TypeScript', async () => {
+  const source = identity('WebGLBuffer', '/// <reference lib="dom" />');
+  expect(await failure(source)).toContain('cannot establish that WebGLBuffer is an object type');
+});
