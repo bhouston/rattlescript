@@ -373,7 +373,7 @@ export function wrongField(p: { readonly a: int | void }): int | void { return p
   expect(await check(source)).toEqual(report);
   expect(await check(source.replaceAll('void', 'undefined'))).toEqual(report);
   const set = await check('export function f(x: ReadonlySet<string | void>): int { return 0; }');
-  expect(set.messages[0]).toContain('Map and Set keys cannot be undefined');
+  expect(set).toEqual({ verified: ['f'], messages: [] });
   // The wrong contracts are also wrong in Node.
   const run = (name: string, ...args: unknown[]) =>
     new Function(
@@ -512,8 +512,6 @@ test.each([
     'return x.toString === undefined ? 0 : 1;',
     'Every object has a member toString',
   ],
-  ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
-  ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
   ['x: readonly (number | null)[]', 'const y: readonly number[] = x as number[]; return y.length;', ''],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],

@@ -932,7 +932,7 @@ export function arraySort(
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
     if (sort) {
-      if (isNullable(sort)) fail(element, nullableElements);
+      if (plain === 'local' && isNullable(sort)) fail(element, nullableElements);
       if (plain !== 'local' || sort !== 'boolean') return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
     }
     const missing = nil.null || nil.undefined;
@@ -978,15 +978,14 @@ export function collectionSort(
     );
   const [key, value] = args.map((a, i) => collectionPart(a, i, checker, policy));
   return {
-    sort: map ? `Map<${key as Scalar},${value!}>` : `Set<${key as Scalar}>`,
+    sort: (map ? `Map<${key!},${value as string}>` : `Set<${key!}>`) as CollectionSort,
     readonly: text.startsWith('Readonly'),
   };
 }
 
 /** The sort of the keys, or of the values if `i` is 1. */
 function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy): Sort {
-  if (!i) refuseNil(a, checker, 'Map and Set keys');
-  else if (policy.method) refuseNil(a, checker, 'Map values in a method');
+  if (policy.method) refuseNil(a, checker, i ? 'Map values in a method' : 'Map and Set keys in a method');
   const type = checker.getTypeFromTypeNode(a);
   const nil = nilIn(a, checker);
   let base: Sort;
@@ -1022,6 +1021,11 @@ function collectionTypes(type: ts.TypeNode | undefined, checker: ts.TypeChecker,
   const text = type.typeName.getText();
   if (text !== name && text !== 'Readonly' + name) return;
   return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments : undefined;
+}
+
+/** A collection parameter with a presence flag uses arrays of entries. */
+export function collectionParameter(type: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  return !!(collectionTypes(type, checker, 'Map') ?? collectionTypes(type, checker, 'Set'));
 }
 
 /** The array that stands for a parameter that is a Set. Without arrays it stays a collection. */

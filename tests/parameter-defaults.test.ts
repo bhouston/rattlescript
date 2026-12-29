@@ -33,6 +33,8 @@ const upTo = `/**
  */
 function upTo(xs: readonly number[], end: int = xs.length): int { return end; }
 `;
+const count =
+  '/** @ensures Object.is(result, n) */\nfunction count(xs?: readonly bigint[] | null, n = xs?.length ?? 7): number { return n; }\n';
 const chain =
   '/** @ensures Object.is(result, c) */\nfunction chain(a: number = 1, b: number = a + 1, c: number = a + b): number { return c; }\n';
 const pick =
@@ -59,6 +61,9 @@ const calls: [string, string, string, string, string, string][] = [
     'result === 3',
     'result === 2',
   ],
+  ['an absent array', count, 'return count();', 'number', 'result === 7', 'result === 0'],
+  ['a null array', count, 'return count(null);', 'number', 'result === 7', 'result === 0'],
+  ['a present array', count, 'const xs: bigint[] = [3n]; return count(xs);', 'number', 'result === 1', 'result === 7'],
   ['defaults that read defaults', chain, 'return chain();', 'number', 'result === 3', 'result === 2'],
   ['a default after a given value', chain, 'return chain(5);', 'number', 'result === 11', 'result === 3'],
   ['a default between given values', chain, 'return chain(2, undefined, 7);', 'number', 'result === 7', 'result === 5'],
@@ -79,7 +84,8 @@ test.each(calls)('a default that reads parameters gives %s', async (_, helpers, 
   const result = run(code(right));
   expect(holds(right, result)).toBe(true);
   expect(holds(wrong, result)).toBe(false);
-  expect((await check(code(right))).verified).toContain('probe');
+  const good = await check(code(right));
+  expect(good.verified, good.messages).toContain('probe');
   const refused = await check(code(wrong));
   expect(refused.verified).not.toContain('probe');
   expect(refused.messages).toContain('Postcondition failed');
@@ -271,4 +277,12 @@ function g(x: number = ${value}): number { return x; }
 export function f(v: number | undefined): number { return g(v); }`;
   expect((await check(text(0))).messages).toContain('Precondition failed calling g');
   expect((await check(text(1))).verified).toContain('f');
+});
+
+test('an array length default follows the presence flag of the caller', async () => {
+  const code = (fallback: number) => `${count}/** @ensures result === (xs?.length ?? ${fallback}) */
+export function probe(xs?: readonly bigint[] | null): number { return count(xs); }`;
+  expect(await check(code(7))).toMatchObject({ messages: '' });
+  expect((await check(code(0))).messages).toContain('Postcondition failed');
+  expect(run(code(0))).toBe(7);
 });

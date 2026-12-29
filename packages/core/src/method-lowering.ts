@@ -10,6 +10,8 @@ import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
   arrayType,
+  setSort,
+  mapShape,
   declared as declaredSort,
   numericDefaults,
   parameterSort,
@@ -21,8 +23,17 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
-import { declaredName, fieldsRead, isArray, isCollection, isHidden, isNullable } from './ir.js';
-import type { Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from './ir.js';
+import {
+  nullable as nullableSort,
+  presenceOf,
+  declaredName,
+  fieldsRead,
+  isArray,
+  isCollection,
+  isHidden,
+  isNullable,
+} from './ir.js';
+import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from './ir.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -46,6 +57,7 @@ import { element, viewFact, viewLength, viewPaths, type Views } from './lower-vi
 import {
   convert,
   marker,
+  nothing,
   postcondition,
   type Lowering,
   type Mode,
@@ -75,7 +87,7 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { fieldArrays, leaves, maybeOf, members } from './records.js';
+import { whenThere, fieldArrays, leaves, maybeOf, members } from './records.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -329,6 +341,13 @@ const isNullByDefault = ({ initializer }: ts.ParameterDeclaration) => initialize
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
   const type = ts.getJSDocType(param);
   const value = !!type && canBeOmitted(param) && present(type);
+  return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
+}
+
+/** A required scalar may have null as a value even when the caller cannot omit it. */
+function nullableScalar(param: ts.ParameterDeclaration): boolean {
+  const type = ts.getJSDocType(param);
+  const value = type && unionMembers(type).includes('null') && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
 }
 
@@ -1135,6 +1154,7 @@ function lowerWith(
       ? [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }]
       : [];
     const objects = new Map<string, ObjectType>();
+    const bothMissing = new Set<string>();
     const accesses: Access[] = [];
     let nullable = false;
     const promises: NonNullable<Fn['functions']> = {};
@@ -1154,14 +1174,70 @@ function lowerWith(
       const declared = given?.declared;
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
-      const optional = !fallback && optionalScalar(param);
+      // A missing collection has its own presence input, just as in a free function.
+      // Expanded calls and override checks still pass one value per parameter.
+      const annotation = ts.getJSDocType(declaration.parameters[i]!);
+      const missingCollection =
+        !fallback &&
+        annotation &&
+        (canBeOmitted(param) || unionMembers(annotation).includes('null')) &&
+        present(annotation);
+      const original = ts.getJSDocType(param);
+      const baseType = original && present(original);
+      if (missingCollection && baseType && plain(baseType)) {
+        const general = { ...policy, method: false, mixed: true };
+        const set = setSort(missingCollection, checker, general);
+        const map = mapShape(missingCollection, checker, general);
+        const collection = set ?? arraySort(missingCollection, checker, policy);
+        if (collection || map) {
+          if ((map || set) && !missingCollection.getText().startsWith('Readonly'))
+            fail(param, 'Use ReadonlyMap or ReadonlySet for a collection that can be missing');
+          if (expanded || part || waits || constructs)
+            fail(param, 'A collection that can be missing needs a synchronous method without calls to it or overrides');
+          const name = param.name.getText();
+          const sort = nullableSort('boolean', {
+            null: unionMembers(annotation!).includes('null'),
+            undefined: canBeOmitted(param),
+          }) as Nullable;
+          params.push({ name: presenceOf(name), sort, object: true });
+          const when = whenThere(presenceOf(name), sort);
+          if (map) {
+            const record = { name, sort: map, array: true as const, map: true as const, nil: sort };
+            records.push(record);
+            params.push(...arrayInputs(record).map((field) => ({ ...field, when })));
+          } else params.push({ name, sort: collection!, when, ...(set && { set: true as const }) });
+          nullable = true;
+          continue;
+        }
+      }
+      // In the heap one sentinel stands for either missing reference. A separate
+      // boolean tells strict equality which absent value the caller supplied.
+      if (missingCollection && canBeOmitted(param) && unionMembers(annotation!).includes('null')) {
+        const object = declaredType(baseType);
+        if (object?.type && object.known && !object.union && !object.unsure) {
+          if (expanded || part || waits || constructs)
+            fail(
+              param,
+              'An object that admits both null and undefined needs a synchronous method without calls to it or overrides',
+            );
+          const name = param.name.getText();
+          objects.set(name, { ...reference(object), path: name, nil: 'undefined' });
+          bothMissing.add(name);
+          params.push(
+            { name, sort: 'object', nullable: 'undefined', ...(object.class && { class: object.class }) },
+            { name: name + '#undefined', sort: 'boolean', object: true },
+          );
+          continue;
+        }
+      }
+      const optional = !fallback && (optionalScalar(param) || nullableScalar(param));
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
       if ((!given?.supported && !optional) || omitted || (declared?.nullable && !nil))
         fail(
           param,
           omitted
-            ? 'Only a number, bigint, boolean, string or an object of a class can be undefined here, and an object cannot be null too. Give the parameter a default, such as `new C()`'
+            ? 'Use an optional scalar, class instance or readonly collection of scalars here, or give the parameter a default'
             : (given?.problem ?? 'Expected a parameter with a supported JSDoc type'),
         );
       const name = param.name.getText();
@@ -1331,7 +1407,12 @@ function lowerWith(
       const name = lowering.irName(node);
       const { nil, ...object } = objects.get(name) ?? {};
       if (!nil || scope.get(name) !== 'object') return;
-      return { sort: 'object', expr: { kind: 'var', name, loc: location(node) }, object, nil };
+      return {
+        sort: 'object',
+        expr: { kind: 'var', name, loc: location(node) },
+        object,
+        nil: bothMissing.has(name) ? 'null or undefined' : nil,
+      };
     }
 
     const isNil = (op: '===' | '!==', left: Expr): Expr => {
@@ -1358,7 +1439,26 @@ function lowerWith(
       const strict = op.length === 3;
       const none = other.kind === ts.SyntaxKind.NullKeyword ? 'null' : isUndefined(other) ? 'undefined' : undefined;
       let expr: Expr;
-      if (none) expr = strict && none !== param.nil ? { kind: 'literal', value: false, loc } : isNil('===', param.expr);
+      const absentKind = (value: Typed & { nil: string }): Expr =>
+        value.nil === 'null or undefined'
+          ? { kind: 'var', name: value.object!.path + '#undefined', loc }
+          : { kind: 'literal', value: value.nil === 'undefined', loc };
+      if (none && strict && param.nil === 'null or undefined')
+        expr = {
+          kind: 'binary',
+          op: '&&',
+          left: isNil('===', param.expr),
+          right: {
+            kind: 'binary',
+            op: '===',
+            left: absentKind(param),
+            right: { kind: 'literal', value: none === 'undefined', loc },
+            loc,
+          },
+          loc,
+        };
+      else if (none)
+        expr = strict && none !== param.nil ? { kind: 'literal', value: false, loc } : isNil('===', param.expr);
       else {
         const value = (a && b) ?? lowering.expression(other, scope, mode);
         if (!value.object?.known && value.object?.path !== 'this')
@@ -1366,7 +1466,19 @@ function lowerWith(
         const same: Expr = { kind: 'binary', op: '===', left: param.expr, right: value.expr, loc };
         // One object stands for null and undefined, and anything else that is missing is null.
         const kinds = a && b ? a.nil === b.nil : param.nil === 'null';
-        expr = kinds || !strict ? same : { kind: 'binary', op: '&&', left: isNil('!==', param.expr), right: same, loc };
+        if (strict && (param.nil === 'null or undefined' || b?.nil === 'null or undefined')) {
+          const otherKind: Expr = a && b ? absentKind(b) : { kind: 'literal', value: false, loc };
+          const equal: Expr = { kind: 'binary', op: '===', left: absentKind(param), right: otherKind, loc };
+          expr = {
+            kind: 'binary',
+            op: '&&',
+            left: same,
+            right: { kind: 'binary', op: '||', left: isNil('!==', param.expr), right: equal, loc },
+            loc,
+          };
+        } else
+          expr =
+            kinds || !strict ? same : { kind: 'binary', op: '&&', left: isNil('!==', param.expr), right: same, loc };
       }
       return { sort: 'boolean', expr: op[0] === '!' ? { kind: 'unary', op: '!', operand: expr, loc } : expr };
     }
@@ -1899,6 +2011,7 @@ function lowerWith(
       if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.right)) return;
       const { left, operatorToken, right } = node;
       if (!isUndefined(right)) return;
+      if (lowering.missing(left)) return;
       if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression)) {
         if (!objects.get(lowering.irName(left.expression))?.union) return;
         place(lowering, left, scope, mode);
@@ -2286,11 +2399,13 @@ function lowerWith(
           ? type?.nil
             ? { sort, expr: { kind: 'null', loc: location(node) } }
             : { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc: location(node) } }
-          : known && known.nil === type.nil
-            ? known
-            : omitted
-              ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
-              : lowering.expression(arg, scope, mode);
+          : arg.kind === ts.SyntaxKind.NullKeyword && isNullable(sort)
+            ? nothing(null, location(arg))
+            : known && known.nil === type.nil
+              ? known
+              : omitted
+                ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
+                : lowering.expression(arg, scope, mode);
         // It is evaluated after the calls in the arguments, and each of them runs once.
         if (arg && omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');
@@ -2366,7 +2481,7 @@ function lowerWith(
         const isValue = ts.isBinaryExpression(parent)
           ? ![parent.left, parent.right].some((side) => refers(lowering, side, scope, mode))
           : ts.isPropertyAssignment(parent);
-        if (records.length > 0 && isValue) return;
+        if (lowering.nullable && isValue) return;
         return { sort: 'object', expr: { kind: 'null', loc } };
       }
       if (ts.isIdentifier(node) && objects.get(lowering.irName(node))?.missing) fail(node, unreadableResult);
