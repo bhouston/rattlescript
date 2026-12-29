@@ -5176,7 +5176,7 @@ class Execution {
         if (k !== undefined && Math.abs(k) <= maxArgument.other) this.dateBounds.add(k);
       }
       if (e.kind === 'external' && e.spec.name === 'Math.exp') this.usesExp = true;
-      if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'date' && (e.of === 'own' || e.of === 'get')) this.wholeTimes = true;
       if (e.kind === 'binary' && e.left.kind === 'date' && e.right.kind === 'date') {
         if (e.op === '-') this.wholeTimes = true;
         // A Date returned by a call can be related to its argument through
