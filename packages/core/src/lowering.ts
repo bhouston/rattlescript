@@ -401,6 +401,8 @@ export class Lowering {
    * fresh literal that never escapes, so its state can live in the environment.
    */
   readonly mutated = new Set<ts.Symbol>();
+  /** Locals written by `x.shift()`. Only the array of a split can be one. See `splitLocal`. */
+  readonly shifted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
@@ -521,11 +523,12 @@ export class Lowering {
   /** Collect the identifiers and the mutated locals of the function. */
   private scan(node: ts.Node) {
     if (ts.isIdentifier(node)) this.identifiers.add(node.text);
+    const method =
+      ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
+    const shifts = method?.name.text === 'shift';
     const target =
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'push'
-        ? node.expression.expression
+      method && (shifts || method.name.text === 'push')
+        ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
             node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
@@ -533,7 +536,7 @@ export class Lowering {
           ? node.left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
-    if (binding) this.mutated.add(binding);
+    if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }
 

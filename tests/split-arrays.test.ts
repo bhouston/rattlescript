@@ -149,6 +149,101 @@ test.each<[...Case, message: string | RegExp]>([
   expect(report.messages.join('\n')).toMatch(message);
 });
 
+const shifts: Case[] = [
+  ['number', "result === s.split('/').length - 1", "const p = s.split('/'); p.shift(); return p.length;"],
+  ['number', 'result === 1', "const p = s.split('/'); const n = p.length; p.shift(); return n - p.length;"],
+  [
+    'boolean',
+    'result',
+    "const p = s.split('/'); const q = p.slice(1); p.shift(); return p.length === q.length && p.every((x, k) => x === q[k]);",
+  ],
+  ['string', "result === s.split('/')[0]", "const p = s.split('/'); const first = p.shift(); return first ?? '-';"],
+  ['string', "result === s.split('/')[0]", "const p = s.split('/'); return p.shift()!;"],
+  // An empty separator gives an empty array for an empty string, and shift leaves it empty.
+  ['boolean', "result === (s === '')", "const p = s.split(''); return p.shift() === undefined;"],
+  ['number', 'result === Math.max(s.length - 1, 0)', "const p = s.split(''); p.shift(); return p.length;"],
+  ['number', 'result === 0', "const p = 'abc'.split('zz'); p.shift(); p.shift(); return p.length;"],
+  [
+    'readonly string[]',
+    "result.length === 0 || result[0] !== ''",
+    `const p = s.split('/');
+/** @invariant p.length >= 0
+ * @decreases p.length */
+while (p.length > 0 && p[0] === '') p.shift();
+return p;`,
+  ],
+  // A closure reads the array as it is at the call, and a copy keeps its elements.
+  [
+    'number',
+    "result === s.split('/').length - 1",
+    "const p = s.split('/'); const f = (): number => p.length; p.shift(); return f();",
+  ],
+  ['number', "result === s.split('/').length", "const p = s.split('/'); const q = [...p]; p.shift(); return q.length;"],
+  [
+    'number',
+    "result === s.split('/').length - 1",
+    "const p = s.split('/'); try { p.shift(); if (i > 3) throw new Error('i'); } finally { i = 0; } return p.length;",
+  ],
+];
+const splitPath = (body: string) => `
+/** @ensures implies(path === '', result.length === 0)
+ * @ensures implies(!path.includes('/') && path !== '', result.length === 1 && result[0] === path) */
+export const splitPath = (path: string): string[] => {
+  const paths = path.split('/');
+  if (paths[0] === '') {
+    ${body}
+  }
+  return paths;
+};
+`;
+test('proves shift on the array of a split', async () => {
+  const paths = { '': [], a: ['a'], '/': [''], '/a//b/': ['a', '', 'b', ''], '//a': ['', 'a'] };
+  const concrete = Object.entries(paths).map(([path, parts]): Case => {
+    const expected = parts.map((part, k) => ` && result[${k}] === '${part}'`).join('');
+    const body = `const p = '${path}'.split('/'); if (p[0] === '') p.shift(); return p;`;
+    return ['readonly string[]', `result.length === ${parts.length}${expected}`, body];
+  });
+  const cases = [...shifts, ...concrete];
+  expect(await check(head + cases.map(print).join('') + splitPath('paths.shift();'))).toEqual({
+    verified: ['size', ...cases.map((_, k) => `f${k}`), 'splitPath'],
+    messages: [],
+  });
+  expect((await check(splitPath(''))).messages).toContain(wrong);
+}, 120_000);
+
+const value = 'Call shift as a statement, or where the statement always evaluates it first';
+test.each<[...Case, message: string]>([
+  // '/a' has 'a' at index 0 after the shift.
+  ['string', "result === ''", "const p = '/a'.split('/'); p.shift(); return p[0]!;", wrong],
+  ['number', "result === s.split('/').length", "const p = s.split('/'); p.shift(); return p.length;", wrong],
+  ['number', 'result === s.length - 1', "const p = s.split(''); p.shift(); return p.length;", wrong],
+  ['string', "result !== '-'", "const p = s.split('/'); p.shift(); return p.shift() ?? '-';", wrong],
+  [
+    'number',
+    "result === s.split('/').length",
+    "const p = s.split('/'); const f = (): number => p.length; p.shift(); return f();",
+    wrong,
+  ],
+  ['string', 'true', "const p = s.split('/'); p.shift(); return p[0];", outside],
+  ['string', 'true', "const p = s.split('/'); p.shift(); return p.shift()!;", 'undefined'],
+  ['number', 'true', "const p = s.split(''); return p.shift()!.length;", 'undefined'],
+  // Another name would see the change.
+  ['number', 'true', "const p = s.split('/'); const q = p; p.shift(); return q.length;", ''],
+  ['number', 'true', "const p = s.split('/'); const o = { p }; p.shift(); return o.p.length;", ''],
+  ['number', 'true', "const p = s.split('/'); const f = () => p.shift(); f(); return p.length;", ''],
+  // JavaScript reads the length before the shift, or does not always shift.
+  ['number', 'true', "const p = s.split('/'); return p.length + p.shift()!.length;", value],
+  ['number', 'true', "const p = s.split('/'); const x = i > 0 && p.shift() === ''; return p.length;", value],
+  ['number', 'true', "const p = s.split('/', 2); p.shift(); return p.length;", 'without a limit'],
+  ['number', 'true', "const p = s.split('/'); p.shift(); p.push('a'); return p.length;", ''],
+  ['number', 'true', "const p = ['a', s]; p.shift(); return p.length;", 'Unsupported array method shift'],
+])('rejects shift in %s, %s: %s', async (result, ensures, body, message) => {
+  const report = await check(head + print([result, ensures, body], 0));
+  expect(report.verified).not.toContain('f0');
+  expect(report.messages.join('\n')).not.toBe('');
+  expect(report.messages.join('\n')).toContain(message);
+});
+
 test('a shorthand field takes the parts of a split', async () => {
   const code = (least: number) => `interface Line { readonly parts: readonly string[] }
 /** @ensures result.parts.length >= ${least} */
@@ -167,7 +262,7 @@ test.each([
   ["const p = s.split(',').filter((x) => x !== ''); return p[0];", outside],
   ["return s.split(',').some((x) => x === 'a') ? 'a' : '';", 'give it a name, as in const parts'],
   ["const p = s.split(','); return p.at(i) ?? '';", 'test the length and use parts[index]'],
-  ["const p = s.split(','); p.shift(); return p[i];", 'Unsupported array method shift'],
+  ["const p = s.split(','); p.shift(); return p[i];", outside],
   ["const p = s.split(','); const q = p; q.push('a'); return p[i];", 'array literal'],
   ["const [a, ...rest] = s.split(','); return a;", 'const rest = parts.slice(1)'],
   ["const [[a]] = s.split(','); return a;", 'const rest = parts.slice(1)'],
