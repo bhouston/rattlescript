@@ -234,6 +234,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
+  arrayOf,
   children,
   declaredName,
   elementSort,
@@ -1892,6 +1893,17 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
 }
 
 const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
+/** Infer only a plain scalar array. Tuples, refinements and type parameters need their declarations. */
+function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy) {
+  if (result.aliasSymbol || !checker.isArrayType(result) || checker.isTupleType(result)) return;
+  const element = checker.getIndexTypeOfType(result, ts.IndexKind.Number);
+  if (!element || element.aliasSymbol) return;
+  if (element === checker.getNumberType()) return arrayOf(policy.defaultSort);
+  if (element === checker.getStringType()) return arrayOf('string');
+  if (element === checker.getBooleanType()) return arrayOf('boolean');
+  if (element === checker.getBigIntType()) return arrayOf('bigint');
+}
+
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2683,7 +2695,9 @@ export function lower(
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
-          : arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter');
+          : plain && !written && !external && !givesPromise(node)
+            ? inferredArray(result, checker, numericPolicy)
+            : arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter');
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
