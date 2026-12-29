@@ -24,6 +24,38 @@ In a top-level TypeScript function, an assignment such as `a[i] = value` can upd
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                      |
 | Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                |
 
+## Spread into Math.max
+
+In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
+
+```ts
+/**
+ * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
+ * @ensures result >= 0
+ */
+function maximum(xs: readonly number[]): number {
+  return Math.max(0, ...xs);
+}
+```
+
+The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
+
+## Collect match lengths
+
+`Array.from` can take a fresh string match iterator and an inline arrow that reads the length of each whole match. Use a global regular expression literal that cannot match the empty string. For example, each run of `a` contributes one length in source order.
+
+```ts
+/**
+ * @requires s.length <= 8
+ * @ensures result >= 0 && result <= s.length
+ */
+function longest(s: string): number {
+  return Math.max(0, ...Array.from(s.matchAll(/a+/g), (m) => m[0].length));
+}
+```
+
+The input bound leaves room for the initial zero. The verifier tracks the first three lengths precisely and uses bounds for later matches.
+
 ## Element reads
 
 A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element, and a `const` can hold the read until this test.
