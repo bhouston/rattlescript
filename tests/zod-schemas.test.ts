@@ -1012,10 +1012,10 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
     'z.input is the type of a value before the parse, so no rule holds. Use z.infer',
     'Expected Schema.parse(value) with one argument',
     expect.stringContaining('Read an array of a parse result through a name for its data'),
-    expect.stringContaining('push is supported only on a local array'),
-    expect.stringContaining('a checked function can only read it'),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
     expect.stringContaining('Unsupported array method sort'),
-    expect.any(String),
+    expect.stringContaining('A parameter with the type of a schema has rules that a write could break'),
   ]);
 });
 
