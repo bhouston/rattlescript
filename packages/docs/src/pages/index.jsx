@@ -159,9 +159,9 @@ const openIssues = {
 
 const verifiedExamples = {
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
-  'Floating-point rounding': ['Small-angle bounds', '/docs/numbers#small-angles-on-a-known-runtime'],
+  'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
-  'Infers loop invariants': ['Index bounds', '/docs/loop-invariants'],
+  'Infers loop invariants': ['Binary search', '/docs/loop-invariants#binary-search'],
   'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
   'null and undefined': ['Nullable array elements', '/docs/supported/values#missing-elements-and-fields'],

@@ -1,5 +1,6 @@
 import type { Expr, Fn } from './ir.js';
 
+import { nextState } from './verified-sampling.js';
 export const sampleSeed = 114;
 
 // Evaluate only scalar expressions. An unsupported term discards the sample.
@@ -54,7 +55,7 @@ function* samples(count: number, random: boolean) {
     return;
   }
   let state = sampleSeed;
-  const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const next = () => (state = nextState(state)) / 2 ** 32;
   for (let i = 0; i < 256; i++) {
     const x = next();
     yield row(x).map(() =>
