@@ -118,3 +118,21 @@ test('byte reads need an explicit encoding before accessing any cells', async ()
     }),
   ).toThrow('Byte decoding requires @encoding');
 });
+
+test('a guarded next-byte index stays in range under the default solver budget', async () => {
+  const file = join(dir, 'index.ts');
+  const checkIndex = async (guard: string) => {
+    writeFileSync(
+      file,
+      `/**
+      * @requires Number.isSafeInteger(offset) && offset >= 0 && offset < data.length
+      * @requires Number.isSafeInteger(offset + 1) ${guard}
+      * @ensures result >= 0 && result <= 255
+      */
+      export function next(data: Uint8Array, offset: number): number { return data[offset + 1]; }`,
+    );
+    return verify([file]);
+  };
+  expect(await checkIndex('&& offset + 1 < data.length')).toMatchObject({ verified: ['next'], diagnostics: [] });
+  expect((await checkIndex('')).diagnostics[0]?.message).toBe('Read out of bounds: indexed read');
+});
