@@ -38,7 +38,7 @@ import { isParse, parsesDate, unnamedParse } from './zod-schemas.js';
 // is a statement, and after it the fields and elements of these parameters have any values of their types. Such an
 // object has no second name in a local that is in use at an `await`. An array, a Map or a Set that the function makes
 // has no name outside it, so nothing changes it. A parameter can also be a promise of a number, a bigint, a boolean or a
-// string. Such a promise is the only one that the function can name.
+// string. A call may also have a name if the very next statement awaits it once.
 
 /** Whether a function is declared with `async`. */
 export const isAsync = (node: ts.Node): boolean =>
@@ -159,6 +159,49 @@ const startsOrWaits = (node: ts.Node) =>
   ts.isAwaitExpression(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
+/**
+ * With no evaluation between starting a call and awaiting it, both statements have the same semantics as
+ * `await f(args)`. Check the whole block, including uses in closures or shorthand properties.
+ */
+export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const list = d.parent;
+  const call = d.initializer;
+  if (
+    !ts.isIdentifier(d.name) ||
+    !call ||
+    !ts.isCallExpression(call) ||
+    !ts.isIdentifier(call.expression) ||
+    call.questionDotToken ||
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    list.declarations.length !== 1 ||
+    !ts.isVariableStatement(list.parent) ||
+    !ts.isBlock(list.parent.parent)
+  )
+    return;
+  const block = list.parent.parent;
+  const next = block.statements[block.statements.indexOf(list.parent) + 1];
+  if (!next) return;
+  const value =
+    ts.isReturnStatement(next) || ts.isExpressionStatement(next)
+      ? next.expression
+      : ts.isVariableStatement(next) && next.declarationList.declarations.length === 1
+        ? next.declarationList.declarations[0]!.initializer
+        : undefined;
+  if (!value || !ts.isAwaitExpression(value) || !ts.isIdentifier(value.expression)) return;
+  const symbol = checker.getSymbolAtLocation(d.name);
+  if (!symbol || checker.getSymbolAtLocation(value.expression) !== symbol) return;
+  const otherUse = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) &&
+      node !== d.name &&
+      node !== value.expression &&
+      (checker.getSymbolAtLocation(node) === symbol ||
+        (ts.isShorthandPropertyAssignment(node.parent) &&
+          checker.getShorthandAssignmentValueSymbol(node.parent) === symbol))) ||
+    !!ts.forEachChild(node, otherUse);
+  if (!otherUse(block)) return { call, value };
+}
+
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
 export function checkAsync(
   node: ts.SignatureDeclaration,
@@ -223,7 +266,7 @@ export function checkAsync(
         n,
         `An async function inside a checked function is unsupported. Declare it at the top level${ts.isCallExpression(n.parent) ? ', and pass a call of it, as in xs.map((x) => f(x))' : ''}`,
       );
-    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker))
+    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !immediateAwait(n, checker))
       fail(
         n,
         `Only a parameter can hold a promise. Read the value with await, as in const ${n.name.getText()} = await ...`,
@@ -450,8 +493,8 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
  * A call of an async function gives a promise, and its guarantees describe the value. Only `await` reads the value, or
  * `return` in an async function, which gives it to the caller in the same way.
  */
-export function refuseUnawaited({ declaration, started }: Lowering, node: ts.CallExpression) {
-  if (started.has(node)) return;
+export function refuseUnawaited({ declaration, started, localAwaits }: Lowering, node: ts.CallExpression) {
+  if (started.has(node) || [...localAwaits.values()].includes(node)) return;
   const parent = skipParentheses(node);
   const read = ts.isAwaitExpression(parent) || returnsPromise(declaration, node);
   if (!read || ts.findAncestor(parent, ts.isFunctionLike) !== declaration)
@@ -472,7 +515,7 @@ export function awaited(
   const { checker, declaration, fn } = lowering;
   let operand: ts.Expression | undefined = ts.isAwaitExpression(node) ? node.expression : undefined;
   while (operand && ts.isParenthesizedExpression(operand)) operand = operand.expression;
-  const value = operand ?? node;
+  const value = lowering.localAwaits.get(node) ?? operand ?? node;
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   const name = param && ts.isParameter(param) && param.parent === declaration ? param.name.getText() : undefined;
   const promise = name !== undefined && fn.functions?.[name]?.promise ? fn.functions[name] : undefined;

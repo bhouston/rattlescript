@@ -1311,8 +1311,8 @@ test.each([
     'A promise of a value of the type float64|null is unsupported. Use number, bigint, boolean or string',
   ],
   [
-    'a promise in a local',
-    one + wrap('const q = one(); return await q;', 'x: number'),
+    'a promise in a local used twice',
+    one + wrap('const q = one(); await q; return await q;', 'x: number'),
     'Only a parameter can hold a promise. Read the value with await, as in const q = await ...',
   ],
   ['a promise as a value', wrap('return p === p ? 1 : 1;'), 'p is a promise. Read its value with await p'],
@@ -2134,4 +2134,46 @@ export async function change(${params}):Promise<void> {
 }`);
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain(reason);
+});
+
+test('an immediately awaited call keeps its preconditions and postconditions', async () => {
+  const source = `
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function step(x: bigint): Promise<bigint> { return x; }
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function wait(x: bigint): Promise<bigint> {
+  const p = step(x);
+  return await p;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['step', 'wait'], messages: [] });
+  expect((await check(source.replace('step(x);', 'step(-1n);'))).messages).toContain(
+    'Precondition failed calling step',
+  );
+  expect((await check(source.replace('step(x);', 'step(x + 1n);'))).messages).toContain('Postcondition failed');
+  for (const code of ['return p;', 'return x;', 'await null; return await p;'])
+    expect((await check(source.replace('return await p;', code))).messages[0]).toContain('Only a parameter');
+});
+
+test('an immediately awaited rejection reaches catch and a fulfilled call forgets shared fields', async () => {
+  const source = `
+/** @ensures result === x */
+export async function step(x: bigint): Promise<bigint> {
+  if (x < 0n) throw new Error('negative');
+  return x;
+}
+/** @ensures result */
+export async function wait(o: { x: bigint }): Promise<boolean> {
+  const before = o.x;
+  try {
+    const p = step(before);
+    const resultOfStep = await p;
+    return resultOfStep === before;
+  } catch { return true; }
+}`;
+  expect((await check(source)).messages).toEqual([]);
+  expect((await check(source.replace('return true;', 'return false;'))).messages).toContain('Postcondition failed');
+  expect((await check(source.replace('=== before', '=== o.x'))).messages).toContain('Postcondition failed');
+  expect(await run(source, 'wait').wait({ x: -1n })).toBe(true);
 });

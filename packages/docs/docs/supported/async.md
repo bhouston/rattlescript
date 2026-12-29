@@ -29,6 +29,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - `await p` gives any value of the type of the promise. Each `await` gives a value of its own, also two of the same parameter. Await once and keep the value in a `const`.
 - A rejected promise throws at the `await`. A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](statements.md#functions-that-throw).
 - `await f(x)` is a call. The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`. `f` can also be a function with `@trusted` or of a package that [gives a promise](../contracts.md#a-function-that-gives-a-promise).
+- A direct call returning a scalar can have a name, as in `const p = f(x); return await p;`. The next statement must await it once, as a statement, a return value or the initializer of one local. The call and the wait have the same checks as `await f(x)`, including rejection in a `try` block.
 - `return p` and `return f(x)` behave like `return await`.
 - `await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.
 - `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change.
@@ -38,7 +39,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 
 - In a `try` statement, `return p` and `return f(x)` are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
-- A promise is a parameter, and a call is awaited where it is written. Rejected are `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
+- Rejected are a local promise that escapes or is left unobserved, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
 - Loops need a measure as in any function. VerifyScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
 - Not checked: async functions inside a function, async generators, `for await`, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
 - [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
