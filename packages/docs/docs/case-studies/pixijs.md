@@ -18,10 +18,6 @@ npm ci
 npm run verify
 ```
 
-## What the contracts cover
-
-The branch verifies 94 functions and methods, including geometry helpers. The [five additional study contracts](https://github.com/bhouston/verifyscript/blob/main/studies/projects/pixijs.patch) bring the total to 99 without changing their implementations. For example, `removeUrlParams` must remove both `?` and `#` and preserve any URL containing neither.
-
 PixiJS compiles without `strictNullChecks`. The fork corrects four places that failed under stricter null checks.
 
 - `Bounds._rectangle`, `Transform.observer` and `UboBatch.data` can be empty, but their types did not say so. `UboBatch` also got two guards, which throw where the code throws today.

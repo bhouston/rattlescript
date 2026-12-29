@@ -14,7 +14,7 @@ We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.co
 
 The [full report](https://github.com/bhouston/verifyscript/blob/main/packages/three/threejs-formal-verification.md) lists the cases and includes examples. Some methods may require a separate output object.
 
-We also reproduced [six shared-input cases](#shared-inputs-to-try-in-node) and [a rounding error](#why-the-upper-bound-matters) by running unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1).
+We also reproduced [six shared-input cases](#shared-inputs-to-try-in-node) and [a rounding error](#a-large-divisor-changes-the-remainder) by running unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1).
 
 ## How it was integrated
 
@@ -175,16 +175,9 @@ Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are
 
 **The correct behavior.** The code is right for every caller in the library, and the documentation was wrong. Without the brackets, the contract verifies, and so do the seven methods. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
 
-## Study annotations for four files
+### A large divisor changes the remainder
 
-The total uses the [full check](https://github.com/bhouston/verifyscript/actions/runs/52397269451) for every file except the four below. For those files we count only the results with these JSDoc edits. Each file is checked in isolation.
-
-To reproduce the check, copy `submodules/three.js/src` to `build/three`. Make these edits in the copy.
-
-- **`NodeManager.getForRenderCacheKey`** returns the initial cache key of the render object. Add `/** @import RenderObject from '../RenderObject.js' */` at the top of `renderers/common/nodes/NodeManager.js`. The checker can see that `initialCacheKey` is a data field.
-- **`Node.getHash`** returns the node's integer ID. In `nodes/core/Node.js`, change the method's `@return {int|string}` to `@return {int}`. This checks the base implementation only. Overrides may return strings.
-- **`Timer.update`** stores the scaled time difference and adds it to the elapsed time. In `core/Timer.js`, replace `[timestamp]` with `timestamp` in the parameter tag. This covers calls with an explicit timestamp when the page visibility handler is absent. It leaves out calls that read the clock.
-- **`euclideanModulo`** returns the nonnegative remainder. In `math/MathUtils.js`, replace the function's JSDoc with the following contract. Keep the body as it is.
+The contract for `euclideanModulo` bounds the divisor to keep the intermediate sum exact.
 
 ```js
 /**
@@ -199,15 +192,6 @@ function euclideanModulo(n, m) {
   return ((n % m) + m) % m;
 }
 ```
-
-```sh
-pnpm vsc check --isolated --float64 build/three/core/Timer.js build/three/math/MathUtils.js \
-  build/three/nodes/core/Node.js build/three/renderers/common/nodes/NodeManager.js
-```
-
-The four files give `27 verified, 0 diagnostics`. JavaScript gives a negative remainder for `-5 % 3`. The second postcondition says to add 3 in that case, so the answer must be 1. The contract covers safe integers only.
-
-### Why the upper bound matters
 
 With `m` at most 2⁵², the sum in the middle is at most 2⁵³ − 1, the largest safe integer. Change the precondition to just `@requires m > 0` and VerifyScript reports `Unsafe integer arithmetic` for `n = 1` and `m = 9007199254740991`. The sum is still exactly representable for that input. Increasing `n` by one shows the first lost unit.
 
@@ -287,7 +271,7 @@ pnpm vsc check --isolated --float64 submodules/three.js/src/math/Line3.js
 
 It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
 
-`pnpm check:three` checks the whole fork. For the study total, substitute the [four annotated files](#study-annotations-for-four-files) when tallying the results.
+`pnpm check:three` checks the whole fork.
 
 ## Limits to further coverage
 

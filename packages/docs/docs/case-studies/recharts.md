@@ -18,11 +18,17 @@ npm ci
 npm run verify
 ```
 
-## What the contracts cover
+## Example contract
 
-We kept the original code for 139 functions and changed 24.
+[`selectMargin`](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/state/selectors/containerSelectors.ts)
 
-The proofs cover chart helpers and selectors. For example, `selectMargin` returns all four margins from the layout in the chart state. `getActiveCartesianCoordinate` returns the origin if no tick has the active index, and preserves the pointer's vertical coordinate for a matching tick in a horizontal chart.
+```ts
+/**
+ * @ensures same: Object.is(result.top, state.layout.margin.top) && Object.is(result.right, state.layout.margin.right) && Object.is(result.bottom, state.layout.margin.bottom) && Object.is(result.left, state.layout.margin.left)
+ */
+```
+
+The selector must preserve each margin independently. If the left margin is 12 and the right is 8, swapping them violates the contract.
 
 ## Bugs found
 

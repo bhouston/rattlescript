@@ -7,7 +7,7 @@ sidebar_label: tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4. It sends a page view when a visitor navigates between routes in a single-page application.
 
-We added and verified contracts on **4 of 11 functions**. VerifyScript checks that the loader URL uses the expected endpoint with no unescaped `&` or `#` in the ID on normal return.
+We added and verified contracts on **4 of 11 functions**.
 
 ## How it was integrated
 
@@ -22,7 +22,15 @@ See the [contract changes](https://github.com/bhouston/tanstack-router-ga4/pull/
 
 ## Bugs found
 
-**Contract.** Each automatic page view must target the active measurement ID. The verified event builder ensures `result.send_to === measurementId`.
+**Contract.** [`pageViewParams`](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts)
+
+Each automatic page view must target the active measurement ID. The verified event builder ensures `result.send_to === measurementId`.
+
+```ts
+/**
+ * @ensures result.send_to === measurementId
+ */
+```
 
 **Error.** Configure stream A, switch to stream B and navigate. The automatic event omitted `send_to`, which left previously configured destinations in the [default group](https://developers.google.com/tag-platform/gtagjs/routing). An unrelated script mentioning the loader URL in a query parameter could also prevent the real loader from starting.
 

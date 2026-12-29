@@ -7,7 +7,7 @@ sidebar_label: axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. It tracks the last event ID and decides how long to wait before reconnecting.
 
-We added and verified contracts on **6 of 30 functions**. VerifyScript checks the order and limits of reconnect delays. A successful media type match also implies enough input characters for `text/event-stream`.
+We added and verified contracts on **6 of 30 functions**.
 
 ## How it was integrated
 
@@ -19,15 +19,6 @@ pnpm verify
 ```
 
 See the [contract changes](https://github.com/bhouston/axios-eventsource/pull/108/files) for the implementation.
-
-| Function                   | What the contract guarantees                                                                                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `reconnectDelays`          | The effective initial delay is nonnegative and no larger than the effective maximum, which fits the timer range.                                                               |
-| `getNextDelay`             | A delay in range doubles up to the maximum.                                                                                                                                    |
-| `timerDelay`               | Missing and `NaN` delays use a valid fallback. Other delays stay within the timer range, with valid values unchanged.                                                          |
-| `retryLimitReached`        | An omitted limit permits another attempt. A specified limit stops retries when the failure count reaches it.                                                                   |
-| `toParsedEvent`            | An event keeps its data, defaults a missing type to `message` and inherits the previous ID when its ID is absent.                                                              |
-| `isEventStreamContentType` | The helper accepts `text/event-stream` with or without a semicolon suffix and rejects `application/json`. A match requires at least as many characters as `text/event-stream`. |
 
 ## Bugs found
 
@@ -60,25 +51,13 @@ The [stream reader](https://github.com/bhouston/axios-eventsource/blob/71cc4b420
  */
 ```
 
-**The error.** With `reconnect: { maxDelayMs: 100 }`, the default initial delay of 1,000 ms raised the effective maximum to 1,000 ms. Both numbers still satisfied the earlier guarantee that the initial delay was at most the maximum. That guarantee alone allowed the bug.
+**The error.** With `reconnect: { maxDelayMs: 100 }`, the default initial delay of 1,000 ms raised the effective maximum to 1,000 ms. Both numbers still satisfied the guarantee that the initial delay was at most the maximum. That guarantee alone allowed the bug.
 
 **The correct behavior.** [PR #108](https://github.com/bhouston/axios-eventsource/pull/108/files) caps the default before choosing the effective maximum. With a server message of `retry: 5000`, the client retries at 100 and 200 ms. An explicitly supplied initial delay still takes precedence if the caller supplies two conflicting values.
 
 ### A five-second wait with a 100 ms maximum
 
 **The contract.** The backoff helper assumes the current delay is already within the maximum. Where does the first delay come from?
-
-```ts
-/**
- * @requires currentDelayMs >= 0 && currentDelayMs <= maxDelayMs
- * @ensures result >= currentDelayMs && result <= maxDelayMs
- * @ensures result <= currentDelayMs * 2
- * @ensures result === maxDelayMs || result === currentDelayMs * 2
- */
-export function getNextDelay(currentDelayMs: number, maxDelayMs: number): number {
-  return Math.min(currentDelayMs * 2, maxDelayMs);
-}
-```
 
 **The error.** A server sent `retry: 5000`. The client copied 5,000 ms into both the next wait and the base delay it restored after a successful connection. A 100 ms maximum still allowed a five-second wait.
 
@@ -91,15 +70,7 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 ### A one-second delay collapses to one millisecond
 
-**The contract.** A configured delay must fit a timer. These clauses from `timerDelay` also specify what to use when the option is absent or `NaN`.
-
-```ts
-/**
- * @requires fallback >= 0 && fallback <= MAX_TIMER_MS
- * @ensures result >= 0 && result <= MAX_TIMER_MS
- * @ensures (ms !== undefined && !Number.isNaN(ms)) || result === fallback
- */
-```
+**The contract.** A configured delay must fit a timer. The contract on `timerDelay` also specifies what to use when the option is absent or `NaN`.
 
 **The error.** With an initial delay of 1,000 ms and `maxDelayMs: NaN`, the next delay was `Math.min(2000, NaN)`. Node.js warned that the timeout was `NaN` and scheduled it for 1 ms. An infinite or overflowing delay could also cause an immediate retry.
 
@@ -107,7 +78,7 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 ### A reconnect forgets which event came last
 
-**The contract.** An omitted ID inherits the last one. An explicit empty ID clears it. The later contract on `toParsedEvent` makes that distinction precise.
+**The contract.** An omitted ID inherits the last one. An explicit empty ID clears it. The contract on `toParsedEvent` makes that distinction precise.
 
 ```ts
 /** @ensures result.lastEventId === (event.id === undefined ? previousId : event.id) */

@@ -31,6 +31,6 @@ We found these bugs while adding contracts and verifying projects with VerifyScr
 | [yargs-file-commands](yargs-file-commands.md) | [Upstream CI](https://github.com/bhouston/yargs-file-commands)                     |                        5 of 25 | Hidden commands ran and array exports lost handlers.                                           |
 | [zstdify](zstdify.md)                         | [Upstream CI](https://github.com/bhouston/zstdify)                                 |                       7 of 172 | A 64-byte dictionary limit allowed 256 bytes.                                                  |
 
-Each function counts once, even if it has several contracts. The figures include the additional study contracts described on individual pages. A proof covers the stated properties for inputs that meet the preconditions.
+Each function counts once, even if it has several contracts. The figures cover each study as a whole. Current CI counts can differ. A proof covers the stated properties for inputs that meet the preconditions.
 
 Across date-fns, es-toolkit, Hono, PixiJS and Recharts, we verified 588 of 5,500 functions. For 436, only comments or numeric types changed.

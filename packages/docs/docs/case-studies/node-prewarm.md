@@ -7,7 +7,7 @@ sidebar_label: node-prewarm
 
 [node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. A later start can reuse the compiled code.
 
-We added and verified contracts on **6 of 17 functions**. VerifyScript checks properties of formatted sizes and durations.
+We added and verified contracts on **6 of 17 functions**.
 
 ## How it was integrated
 
@@ -22,7 +22,15 @@ See the [contract changes](https://github.com/bhouston/node-prewarm/pull/86/file
 
 ## Bugs found
 
-**Contract.** A valid port is an integer from 1 through 65,535. A timeout in seconds must satisfy `seconds > 0 && seconds <= 2147483.647`. That upper bound keeps the delay within a signed 32-bit millisecond timer.
+**Contract.** [`validPort`](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts)
+
+A valid port is an integer from 1 through 65,535. A timeout in seconds must satisfy `seconds > 0 && seconds <= 2147483.647`. That upper bound keeps the delay within a signed 32-bit millisecond timer.
+
+```ts
+/**
+ * @ensures result === (Number.isInteger(port) && port >= 1 && port <= 65535)
+ */
+```
 
 **Error.** With `PORT=1234oops`, the probe tried port 1234 while the child received the malformed string. The CLI also accepted `--port 1.5`. An oversized shutdown timeout could fire after just one millisecond.
 

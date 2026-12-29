@@ -7,7 +7,7 @@ sidebar_label: zstdify
 
 [zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript. It can train a dictionary from examples to compress similar inputs more efficiently.
 
-We added and verified contracts on **7 of 172 functions**. VerifyScript checks byte arrays and histograms for element-by-element equality.
+We added and verified contracts on **7 of 172 functions**.
 
 ## How it was integrated
 
@@ -19,26 +19,6 @@ pnpm verify
 ```
 
 See the [contract changes](https://github.com/bhouston/zstdify/pull/16/files) for the implementation.
-
-### Additional study contracts
-
-CI verifies 6 functions. The study adds 1 more with the following annotations.
-
-In `packages/zstdify/src/entropy/huffman.ts`, `weightsToNumBits` produces one bit count per symbol. A zero weight gives a zero count. The loop invariant states the same conversion for the prefix already written.
-
-```ts
-// Above weightsToNumBits
-/**
- * @ensures result.length === weights.length
- * @ensures forall(0, weights.length, k => Object.is(result[k], weights[k] ? maxNumBits + 1 - weights[k] : 0))
- */
-
-// Above its for loop
-/**
- * @invariant 0 <= i && i <= weights.length && result.length === i
- * @invariant forall(0, i, k => Object.is(result[k], weights[k] ? maxNumBits + 1 - weights[k] : 0))
- */
-```
 
 ## Bugs found
 

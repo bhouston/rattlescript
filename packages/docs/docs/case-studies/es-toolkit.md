@@ -18,11 +18,17 @@ yarn install --immutable
 yarn verify
 ```
 
-## What the contracts cover
+## Example contract
 
-We kept the original code for 145 functions and rewrote 16.
+[`every`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/set/every.ts)
 
-The contracts for `every` and `some` on a `Map` or `Set` say that the result agrees with the corresponding array method on the entries. The callback must be pure. The three search contracts are weaker. For example, `findKey` must return `undefined` if there is no match, and any key it returns other than `undefined` must match. This allows it to miss a match or return a later one.
+```ts
+/**
+ * @ensures result === [...set].every((value) => doesMatch(value, value, set))
+ */
+```
+
+For a pure predicate, checking every value in a set must give the same answer as checking its entries in an array. The callback receives the value twice because a set uses its values as keys.
 
 ## Bugs found
 

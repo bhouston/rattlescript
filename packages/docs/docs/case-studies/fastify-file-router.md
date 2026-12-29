@@ -7,7 +7,7 @@ sidebar_label: fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories. A file’s location determines the URL where Fastify serves its handler.
 
-We added and verified contracts on **8 of 30 functions**. VerifyScript checks that merging literal dots cannot add segments or leave an empty segment. Optional suffix expansion produces two variants per input up to the JavaScript array length limit.
+We added and verified contracts on **8 of 30 functions**.
 
 ## How it was integrated
 
@@ -22,7 +22,13 @@ See the [contract changes](https://github.com/bhouston/fastify-file-router/pull/
 
 ## Bugs found
 
-**Contract.** If a mount starts and ends with a slash and the route has no leading slash, `buildUrl` must return `mount + routePath`.
+**Contract.** If a mount starts and ends with a slash and the route has no leading slash, [`buildUrl`](https://github.com/bhouston/fastify-file-router/blob/main/packages/fastify-file-router/src/routeRegistration.ts) must return `mount + routePath`.
+
+```ts
+/**
+ * @ensures !mount.startsWith('/') || !mount.endsWith('/') || routePath.startsWith('/') || result === mount + routePath
+ */
+```
 
 **Error.** Joining `/api/` and `health` produced `/api//health`. A global exclusion pattern could let the second of two matching routes through. A filename containing the literal text `__LITERAL_DOT__` changed because the parser used that text as a temporary marker.
 

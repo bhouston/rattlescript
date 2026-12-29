@@ -7,7 +7,7 @@ sidebar_label: yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a command-line interface for yargs from a directory of JavaScript or TypeScript files. Files define commands and subdirectories group them into subcommands.
 
-We added and verified contracts on **5 of 25 functions**. The contract describes every segment returned by `segmentPath`.
+We added and verified contracts on **5 of 25 functions**.
 
 ## How it was integrated
 
@@ -22,7 +22,15 @@ See the [contract changes](https://github.com/bhouston/yargs-file-commands/pull/
 
 ## Bugs found
 
-**Contract.** A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory.
+**Contract.** [`isHiddenEntry`](https://github.com/bhouston/yargs-file-commands/blob/main/packages/yargs-file-commands/src/lib/scanDirectory.ts)
+
+A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory.
+
+```ts
+/**
+ * @ensures result === name.startsWith('.')
+ */
+```
 
 **Error.** A dot-prefixed JavaScript file or a command inside a hidden directory could be loaded. A global ignore expression could skip every other match because `RegExp.test` advances `lastIndex`. An absolute command root ending in `/./` could produce a command named after an ancestor. Array exports also lost aliases and handlers.
 

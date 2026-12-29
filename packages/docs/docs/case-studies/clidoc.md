@@ -20,6 +20,19 @@ pnpm verify
 
 See the [contract changes](https://github.com/bhouston/clidoc/pull/246/files) for the implementation.
 
+## Example contract
+
+[`renderFlagUsage`](https://github.com/bhouston/clidoc/blob/main/packages/core/src/document.ts)
+
+```ts
+/**
+ * @ensures result.includes('--' + flag.name)
+ * @ensures !flag.required || result.startsWith('--')
+ */
+```
+
+The usage text must contain the long flag name. A required flag starts with `--`, so a required `verbose` flag cannot appear inside optional brackets.
+
 ## Bugs found
 
 We found no bugs while adding these contracts.

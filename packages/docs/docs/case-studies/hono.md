@@ -18,9 +18,18 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-## What the contracts cover
+## Example contract
 
-`signalToText` accepts an `unknown` parameter. It returns an empty string for `null`, `undefined` and booleans, and leaves strings unchanged. Other verified helpers include `dirname`, `colorStatus` and `endsWithWildcard`.
+[`signalToText`](https://github.com/bhouston/hono/blob/rattlescript-contracts/src/jsx/dom/render.ts)
+
+```ts
+/**
+ * @ensures empty: implies(value === null || value === undefined || typeof value === 'boolean', result === '')
+ * @ensures text: implies(typeof value === 'string', result === value)
+ */
+```
+
+The renderer preserves strings. A boolean, `null` or `undefined` contributes no text, so `false` never shows up as the word “false”.
 
 ## Bugs found
 

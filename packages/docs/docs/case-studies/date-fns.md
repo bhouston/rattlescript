@@ -18,15 +18,17 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-## What the contracts cover
-
-The 13 functions that depend on the rewrite include `isSameDay` and `differenceInCalendarYears`. The checker also verifies the new helper, `normalizeDate`, outside the original 360. It trusts `toDate` and `constructFrom`.
-
-`isBefore` compares the two times exactly. `getQuarter` returns a whole number from 1 to 4. Many other proofs cover only a special case, such as what happens when one of the two dates is invalid.
-
 ## Bugs found
 
 ### getDaysInMonth returns 1 for a month of 30 days
+
+The contract on [`getDaysInMonth`](https://github.com/bhouston/date-fns/blob/rattlescript-contracts/pkgs/core/src/getDaysInMonth/index.ts) permits 1. That lower bound matters when a time zone skips the last day of a month.
+
+```ts
+/**
+ * @ensures range: Number.isNaN(result) || (Number.isInteger(result) && result >= 1 && result <= 31)
+ */
+```
 
 **The correct behavior.** In the time zone Asia/Manila, 30 December 1844 was followed by 1 January 1845. That December had 30 days there, so 30 is right:
 
