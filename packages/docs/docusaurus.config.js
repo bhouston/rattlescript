@@ -122,7 +122,7 @@ module.exports = {
     footer: {
       style: 'dark',
       links: [{ label: 'Contributing', href: 'https://github.com/bhouston/verifyscript/blob/main/CONTRIBUTING.md' }],
-      copyright: 'VerifyScript · MIT · Ben Houston · Independent project, not affiliated with Anthropic',
+      copyright: 'Made with ❤️ by <a href="https://ben3d.ca">Ben Houston</a>',
     },
   },
 };
