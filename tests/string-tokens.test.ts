@@ -148,7 +148,7 @@ test.each(['string | number', "'xyz' | number", "('xyz' | null)", "'xyz' | strin
     }`);
     expect(report.verified).toEqual(['Helper.hide']);
     expect(report.diagnostics.map((d) => d.message)).toEqual([
-      expect.stringMatching(type.includes('null') ? /this\.color/ : /Only plain string.*color/),
+      expect.stringMatching(type.includes('null') ? /Postcondition failed/ : /Only plain string.*color/),
     ]);
   },
 );
@@ -354,13 +354,20 @@ test('a declared union result must hold', async () => {
   });
 });
 
-test.each(["('low'|null)", "?('low'|'high')", "('low'|number)", "('low'|string)"])(
-  'rejects a mixed union parameter %s',
+test.each(["('low'|null)", "?('low'|'high')"])(
+  'a nullable string literal union parameter %s admits null',
   async (type) => {
-    const result = await method('/** @param {' + type + '} value\n * @ensures true */\nbad(value) { return this; }');
-    expect(result).toHaveProperty('message');
+    const checkUnion = (claim: string) =>
+      method('/** @param {' + type + '} value\n * @ensures ' + claim + ' */\nbad(value) { return value === null; }');
+    expect(await checkUnion('result === (value === null)')).toEqual(['Node.bad']);
+    expect(await checkUnion('!result')).toMatchObject({ message: 'Postcondition failed' });
   },
 );
+
+test.each(["('low'|number)", "('low'|string)"])('rejects a mixed union parameter %s', async (type) => {
+  const result = await method('/** @param {' + type + '} value\n * @ensures true */\nbad(value) { return this; }');
+  expect(result).toHaveProperty('message');
+});
 
 test('a call must pass one of the literals of the parameter', async () => {
   const call = (value: string) =>
