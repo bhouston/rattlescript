@@ -54,10 +54,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       # The thresholds apply to the merged report, not to a single shard.
+      # Tests run about a third slower with coverage, so they get twice the time.
       - run: >-
           pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           ${{ github.event_name == 'push' && '--reporter=default --reporter=github-actions --reporter=blob
-          --coverage --coverage.reporter=json-summary
+          --testTimeout=120000 --coverage --coverage.reporter=json-summary
           --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
           --coverage.thresholds.functions=0 --coverage.thresholds.lines=0' || '' }}
       - uses: actions/upload-artifact@v7
