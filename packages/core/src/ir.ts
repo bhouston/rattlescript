@@ -718,6 +718,11 @@ export interface Fn {
   collectionResult?: 'Map' | 'Set';
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
+  /**
+   * The same type, but a return gives a parameter itself, so the caller can have this array already. Callers never take
+   * it for a new one. See `returnsInput`.
+   */
+  sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each

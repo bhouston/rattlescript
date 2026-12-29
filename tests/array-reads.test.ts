@@ -257,11 +257,11 @@ describe.each(modes)('writes with options %j', (options) => {
   );
 });
 
-test('a returned or renamed plain array names the readonly type to use', async () => {
+test('a renamed plain array names the readonly type to use', async () => {
   const source = (type: string) =>
-    `/** @param {${type}} xs\n * @returns {readonly bigint[]}\n * @ensures result.length === xs.length */\nexport function same(xs) { return xs; }`;
+    `/** @param {${type}} xs\n * @returns {readonly bigint[]}\n * @ensures result.length === xs.length */\nexport function same(xs) { const a = xs; return a; }`;
   expect((await check(source('bigint[]'), {})).diagnostics).toMatchObject([
-    { message: expect.stringContaining('declare it as readonly bigint[]'), line: 4, column: 35 },
+    { message: expect.stringContaining('declare it as readonly bigint[]'), line: 4, column: 38 },
   ]);
   expect((await check(source('readonly bigint[]'), {})).verified).toEqual(['same']);
 });

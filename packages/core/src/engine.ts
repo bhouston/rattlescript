@@ -2077,6 +2077,40 @@ class Execution {
   }
 
   // A readonly array binding or the current state of a local array.
+  /** What says which array a value is. See {@link identityOf}. */
+  private readonly identities = new Map<ArrayValue, Arith>();
+  /** The array that one of two paths gives. */
+  private readonly choices = new Map<ArrayValue, { test: Bool; yes: ArrayValue; no: ArrayValue }>();
+
+  /** The value of an array expression under a name of its own. Only a name and a call can give an array that is known. */
+  private named(e: Expr, given: ArrayValue): ArrayValue {
+    if (e.kind === 'array' || e.kind === 'call') return given;
+    const array = { ...given };
+    // Each of these gives an array that nothing has yet. Parameters have no negative number.
+    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+      this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
+    return array;
+  }
+
+  /**
+   * A number for an array. Equal numbers mean one array. Two parameters can be one array, and nothing is known of any
+   * other array that this function did not make, not even that it is another one.
+   */
+  private identityOf(array: ArrayValue): Arith {
+    const known = this.identities.get(array);
+    if (known) return known;
+    const { ctx } = this;
+    const choice = this.choices.get(array);
+    const own = ctx.Int.const('#array' + this.fresh++);
+    const id = choice
+      ? ctx.If(choice.test, this.identityOf(choice.yes), this.identityOf(choice.no))
+      : this.inputs.has(array)
+        ? ctx.If(own.ge(0), own, ctx.Int.val(0))
+        : own;
+    this.identities.set(array, id);
+    return id;
+  }
+
   private array(name: string, env: Env): ArrayValue | undefined {
     const local = env.get(name);
     if (local?.sort === 'shared') return local.array;
@@ -3224,6 +3258,12 @@ class Execution {
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
       case 'binary': {
+        if (e.left.kind === 'array' && e.right.kind === 'array') {
+          const [x, y] = [e.left, e.right].map((side) => this.arrayValue(side, env, path));
+          const same = this.identityOf(x!).eq(this.identityOf(y!));
+          if (!this.quantifierDepth) this.queries.push({ assume: same.implies(x!.length.eq(y!.length)) });
+          return bool(same);
+        }
         const a = this.anyExpr(e.left, env, path);
         if (a.sort === 'unknown' && ['??', '&&', '||'].includes(e.op)) {
           const holds = e.op === '??' ? hasTag(a, 'null', 'undefined').not() : this.truth(a, loc, env, path);
@@ -4549,7 +4589,7 @@ class Execution {
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
-        const array = this.arrayValue(stmt.expr, env, path);
+        const array = this.named(stmt.expr, this.arrayValue(stmt.expr, env, path));
         path = this.step.returned ?? path;
         if (stmt.kind === 'const') {
           this.arrays.set(stmt.name, array);
@@ -5134,7 +5174,9 @@ class Execution {
         const length = fn.object ? this.ctx.If(exit.path, yes.length, no.length) : z;
         if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
         const read: ArrayValue['read'] = (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc);
-        return { length, sort: yes.sort, read };
+        const array = { length, sort: yes.sort, read };
+        this.choices.set(array, { test: exit.path, yes, no });
+        return array;
       });
     }
     // A caller goes on with the fields that the taken return left.

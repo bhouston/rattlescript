@@ -1045,7 +1045,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
 
 /** Refuse to return an array that is not new, if the result type lets a caller change it. */
 export function refuseSharedArray({ fn }: Lowering, node: ts.Expression) {
-  if (fn.newArray)
+  if (fn.newArray ?? fn.sharesInput)
     fail(
       node,
       `A caller can change a result of this type, but ${fn.name} may not have made this array. Return a copy, as in ${fn.recordResult ? 'xs.slice()' : '[...xs]'}, or declare the result as a readonly array`,
