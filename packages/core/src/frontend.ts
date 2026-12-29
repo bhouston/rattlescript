@@ -437,11 +437,12 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return testsMissingIndex(lowering, parent, scope);
   if (ts.isBinaryExpression(parent)) {
-    if (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return parent.left === node;
-    return (
-      /^[!=]==?$/.test(parent.operatorToken.getText()) &&
-      isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope)
-    );
+    const op = parent.operatorToken.getText();
+    // Between booleans, || is a test and no fallback.
+    if (op === '||' && lowering.checker.getTypeAtLocation(node).flags & ts.TypeFlags.BooleanLike) return false;
+    // The right operand is itself the value, as xs[j] in `xs[i] || xs[j] || 0`.
+    if (op === '??' || op === '||') return parent.left === node || testsMissingIndex(lowering, parent, scope);
+    return /^[!=]==?$/.test(op) && isUndefined(lowering, parent.left === node ? parent.right : parent.left, scope);
   }
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (
