@@ -292,7 +292,7 @@ export function recordValues(
   fields: Field[],
   expected: (e: ts.Expression, sort: Sort) => Expr,
   fail: Fail,
-  ordered: boolean,
+  ordered = false,
 ): Expr[] {
   let node = givenNode;
   // A concise arrow must put its literal in parentheses.
