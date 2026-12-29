@@ -8,6 +8,14 @@
  * @packageDocumentation
  */
 export * from './annotations.js';
+export {
+  findPromiseCounterexample,
+  replayPromises,
+  type PromiseProperty,
+  type PromiseObservation,
+  type PromiseSearchOptions,
+  type PromiseLimits,
+} from './promise-order.js';
 export * from './verify.js';
 export { suggestContracts, type ContractSuggestion, type ContractSuggestionReport } from './suggest-contracts.js';
 export type { FieldAccess, Permissions } from './field-access.js';
