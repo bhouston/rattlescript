@@ -1023,23 +1023,22 @@ function classInputs(
   const rewrite = (file: string, source: ts.SourceFile) => {
     try {
       const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
-      if ('text' in rewritten) {
-        generated.set(file + '.js', { ...rewritten, source });
-        const { statements } = program.getSourceFile(file)!;
-        const members = source.statements.flatMap((cls, i) =>
-          ts.isClassDeclaration(cls)
-            ? cls.members.map((member, j) => {
-                return { member, names: schemaNames((statements[i] as ts.ClassDeclaration).members[j]!, checker) };
-              })
-            : [],
-        );
-        schemas.set(
-          resolve(source.fileName),
-          members.filter(({ names }) => names.length),
-        );
-        return true;
-      }
-      diagnostics.push({ ...location(rewritten.unsupported), file, message: rewritten.message });
+      for (const { unsupported, message } of rewritten.problems)
+        diagnostics.push({ ...location(unsupported), file, message });
+      generated.set(file + '.js', { ...rewritten, source });
+      const { statements } = program.getSourceFile(file)!;
+      const members = source.statements.flatMap((cls, i) =>
+        ts.isClassDeclaration(cls)
+          ? cls.members.map((member, j) => {
+              return { member, names: schemaNames((statements[i] as ts.ClassDeclaration).members[j]!, checker) };
+            })
+          : [],
+      );
+      schemas.set(
+        resolve(source.fileName),
+        members.filter(({ names }) => names.length),
+      );
+      return rewritten.hasContracts;
     } catch (e) {
       diagnostics.push({ file, line: 1, column: 1, message: (e as Error).message });
     }

@@ -485,6 +485,8 @@ function lowerWith(
   /** The classes of the objects that the checked method makes for omitted arguments. */
   const newDefaults: ClassRef[] = [];
   let readsCell: ts.Node | undefined;
+  let indexedCell: ts.Node | undefined;
+  let fixedCell: ts.Node | undefined;
   let storesCell: ts.Node | undefined;
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
@@ -1753,17 +1755,37 @@ function lowerWith(
       }
       const index = fixed(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
-      if (width === undefined || index === undefined || !validMatrixIndex(index, width))
+      const { elements: type, items, field: arrayField } = object.object ?? {};
+      // Ordinary array elements have identity by array and index, without the overlapping storage of views.
+      const dynamic =
+        index === undefined &&
+        kind === 'read' &&
+        !code &&
+        object.object?.array &&
+        !inLoop(node) &&
+        arrayField?.owner &&
+        methods.fieldTypeNode(arrayField.owner, arrayField.key) &&
+        ts.isIdentifier(node.argumentExpression) &&
+        scope.get(lowering.irName(node.argumentExpression)) === 'number';
+      if (!dynamic && (width === undefined || index === undefined || !validMatrixIndex(index, width)))
         return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
       if (kind === 'write') storesCell = node;
-      const { elements: type, items } = object.object!;
       const invariantClass = type && classOf(type, node);
       const declared: Declared = type
         ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
         : items
           ? numericType(items, node)
           : number;
+      if (dynamic) {
+        indexedCell = node;
+        const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
+        field('length', lengthField, node);
+        const key = field('#array cells', declared, node);
+        if (!mode.inContract) accesses.push({ root: path, key, kind, array: { field: arrayField } });
+        return { object, key, declared, index: at };
+      }
+      fixedCell = node;
       const key = String(index);
       field(key, declared, node);
       if (!mode.inContract || inLoop(node))
@@ -3085,6 +3107,8 @@ function lowerWith(
     undefined,
     base && { runs: member as Overridable },
   ).fn;
+  if (indexedCell && fixedCell)
+    fail(indexedCell, 'Use only variable indices or only fixed indices to read array fields in one method');
   if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
   // A number that is stored in the field would leave it null.
   for (const [key, node] of absent)

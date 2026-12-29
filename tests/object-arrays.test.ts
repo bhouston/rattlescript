@@ -118,3 +118,109 @@ test('ordered calls in a fixed loop preserve alias effects', async () => {
   const distinct = '@requires this.points[0] !== this.points[1]\n * ' + contract;
   expect((await check(distinct, body)).diagnostics).toEqual([]);
 });
+
+async function indexed(body: string) {
+  const path = join(directory, 'indexed' + ++index + '.js');
+  writeFileSync(
+    path,
+    `
+export class Point {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+}
+export class Path {
+  constructor() {
+    /** @type {Array<Point>} */
+    this.points = [];
+    /** @type {Array<number>} */
+    this.weights = [];
+  }
+  ${body}
+}`,
+  );
+  const { verified, diagnostics } = await verify([path], { isolated: true, numericMode: 'float64' });
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+
+test('a variable index into an ordinary array field needs its own bounds proof', async () => {
+  const body = `
+  /**
+   * @requires 0 <= i && i < this.points.length
+   * @ensures result === this.points[i]
+   * @param {int} i
+   * @returns {Point}
+   */
+  getPoint(i) { return this.points[i]; }
+  /**
+   * @requires 0 <= i && i < this.weights.length
+   * @ensures Object.is(result, this.weights[i])
+   * @param {int} i
+   * @returns {number}
+   */
+  getWeight(i) { return this.weights[i]; }`;
+  expect(await indexed(body)).toEqual({ verified: ['Path.getPoint', 'Path.getWeight'], messages: [] });
+  expect((await indexed(body.replaceAll('0 <= i && ', ''))).verified).toEqual([]);
+});
+
+test('array elements at different positions can be different objects or the same object', async () => {
+  const body = `
+  /** @param {int} i
+   * @param {int} j
+   * @requires 0 <= i && i < this.points.length
+   * @requires 0 <= j && j < this.points.length
+   * @requires i !== j
+   * @ensures this.points[i].x === 1 */
+  set(i, j) {
+    this.points[i].x = 1;
+    this.points[j].x = 2;
+  }`;
+  expect(await indexed(body)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(await indexed(body.replace('i !== j', 'this.points[i] !== this.points[j]'))).toEqual({
+    verified: ['Path.set'],
+    messages: [],
+  });
+});
+
+test('an index and an array both contribute to the identity of a numeric element', async () => {
+  const body = `
+  /** @param {int} i
+   * @param {int} j
+   * @requires 0 <= i && i < this.weights.length
+   * @requires 0 <= j && j < this.weights.length
+   * @ensures Object.is(result, this.weights[j])
+   * @returns {number} */
+  get(i, j) { return this.weights[i]; }`;
+  expect(await indexed(body)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(await indexed(body.replace('@ensures', '@requires i === j\n   * @ensures'))).toEqual({
+    verified: ['Path.get'],
+    messages: [],
+  });
+});
+
+test('an unguarded read is rejected even when the contract does not read the element', async () => {
+  const result = await indexed(`
+  /** @param {int} i
+   * @ensures true
+   * @returns {number} */
+  get(i) { return this.weights[i]; }`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContain('Array index out of bounds');
+});
+
+test('two arrays of the same length can have different elements at the same index', async () => {
+  const body = `
+  /** @param {int} i
+   * @param {Path} other
+   * @requires 0 <= i && i < this.weights.length
+   * @requires other.weights.length === this.weights.length
+   * @ensures Object.is(result, other.weights[i])
+   * @returns {number} */
+  get(i, other) { return this.weights[i]; }`;
+  expect(await indexed(body)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(await indexed(body.replace('@ensures', '@requires this === other\n   * @ensures'))).toEqual({
+    verified: ['Path.get'],
+    messages: [],
+  });
+});
