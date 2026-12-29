@@ -129,7 +129,6 @@ test.each([
   ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
   ['x: number', 'const e: Date | null = new Date(x); return +e;', 'A local for new Date(x) must have the type Date'],
   ['x: number', 'const e = new Date(x); const g = e; g.setTime(0); return +e;', use],
-  ['x: number', 'const e = new Date(x); return maybe(e);', use],
   ['x: number', 'const e = new Date(x); const o = { e }; return +o.e;', use],
   ['x: number', 'const e = new Date(x); return [e].length;', use],
   ['x: number', 'const e = new Date(x); return e ? 1 : 0;', use],
@@ -584,4 +583,27 @@ export function f(b: boolean): number {
   const early = await verify(save({ 'early.ts': code('!b || result === 8') }));
   expect(early.diagnostics[0]?.counterexample).not.toHaveProperty('$throw');
   expect(await check(code('result === 7 || result === 8'))).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('passing a local date to a checked reader captures its time at the call', async () => {
+  expect((await check(f('x: number', 'const e = new Date(x); return maybe(e);', 'true'))).verified).toContain('f');
+  const code = (value: string) =>
+    f('', 'const e = new Date(1); e.setTime(7); const t = valid(e); e.setTime(8); return t;', 'result === ' + value);
+  expect((await check(code('7'))).messages).toEqual([]);
+  expect((await check(code('8'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(f('', 'const e = new Date(NaN); return valid(e);', 'true'))).messages).toEqual([
+    'Precondition failed calling valid',
+  ]);
+});
+
+test('a call that can return the same Date is only a final handoff', async () => {
+  const read = `/** @ensures result === d */
+function read(d: Date): Date { return d; }
+`;
+  const code = (body: string, claim: string) =>
+    read + f('', 'const e = new Date(3); e.setTime(5); ' + body, 'result.getTime() === ' + claim, 'Date');
+  expect((await check(code('return read(e);', '5'))).messages).toEqual([]);
+  expect((await check(code('return read(e);', '3'))).messages).toEqual(['Postcondition failed']);
+  for (const body of ['const x=read(e); e.setTime(7); return x;', 'try { return read(e); } finally { e.setTime(7); }'])
+    expect((await check(code(body, '5'))).verified).not.toContain('f');
 });
