@@ -154,7 +154,16 @@ export function dateUpdate(lowering: Lowering, call: ts.CallExpression, scope: S
     method === 'setTime'
       ? { kind: 'date', of: 'own', operand: clipped, loc }
       : { kind: 'date', of: 'set', name: field, operand, args, loc };
-  return [{ loc, kind: 'assign', name: operand.operand.name, expr, calls: 'Date.' + method }];
+  // This distinction only changes how a modeled interruption is explained.
+  const literalArguments = call.arguments.every(
+    (arg) =>
+      ts.isNumericLiteral(arg) ||
+      (ts.isPrefixUnaryExpression(arg) &&
+        (arg.operator === ts.SyntaxKind.MinusToken || arg.operator === ts.SyntaxKind.PlusToken) &&
+        ts.isNumericLiteral(arg.operand)),
+  );
+  const calls = { dateSetter: 'Date.' + method, literalArguments };
+  return [{ loc, kind: 'assign', name: operand.operand.name, expr, calls }];
 }
 
 /** `+d`, `d1 < d2`, a call of a method of a Date, and `new Date(x)` where it cannot be. */

@@ -271,7 +271,7 @@ export interface Problem {
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
-  guardedCalls: { name: string; loc: Location; interrupted: Bool }[];
+  guardedCalls: { dateSetter: string; literalArguments: boolean; loc: Location; interrupted: Bool }[];
 }
 
 // Entry values and possible aliases take part in models like parameters.
@@ -992,12 +992,15 @@ export class Answering {
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
               counterexample[key] = !fn.object || none ? display(this.ctx, model, q.result) : '{…}';
             }
-            for (const { name, loc, interrupted } of problem.guardedCalls) {
+            for (const { dateSetter, literalArguments, loc, interrupted } of problem.guardedCalls) {
               if (!this.ctx.isTrue(model.eval(interrupted, false))) continue;
               let key = '$throw';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
+              const reason = literalArguments
+                ? 'if the stack is full'
+                : 'while evaluating an argument or if the stack is full';
               counterexample[key] =
-                `${name} at line ${loc.line} may throw while evaluating an argument or if the stack is full`;
+                `${dateSetter} at line ${loc.line} may throw ${reason}. On this path the Date keeps its previous time`;
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(

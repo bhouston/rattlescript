@@ -509,3 +509,32 @@ test('a rising counter can advance by two smaller increments', async () => {
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('i++; i++;', 'i++;'))).verified).toEqual([]);
 });
+
+test.each([
+  ['s += 2n*i - 1n; i--;', 'result === n*n'],
+  ['i--; s += i*2n + 1n;', 'result === n*n'],
+  ['s -= 3n*(i-1n); i--;', '2n*result === -3n*n*(n-1n)'],
+  ['s += 5n - i; i--;', '2n*result === (9n-n)*n'],
+  ['i--; s += 2n*i; i--;', '2n*result === n*n || 2n*result === n*n-1n'],
+])('infers an arithmetic series for %s', async (step, claim) => {
+  const source = body('while (i > 0n) {' + step + '}', claim);
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('return s;', 'return s+1n;'))).verified).toEqual([]);
+});
+
+test('sums odd integers under a safe int limit', async () => {
+  const source = `/** @param {int} n
+ * @returns {int}
+ * @requires 0 <= n && n <= 100
+ * @ensures result === n * n */
+export function fn(n) {
+  /** @type {int} */
+  let i = n;
+  /** @type {int} */
+  let s = 0;
+  while (i > 0) { s += 2 * i - 1; i--; }
+  return s;
+}`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace('2 * i - 1', '2 * i + 1'))).verified).toEqual([]);
+});

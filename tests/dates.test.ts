@@ -603,10 +603,36 @@ export function f(b: boolean): number {
     {
       message: 'Postcondition failed',
       abstract: true,
-      counterexample: { b: 'false', $result: '7', $throw: expect.stringContaining(`Date.${setter} at line 6`) },
+      counterexample: {
+        b: 'false',
+        $result: '7',
+        $throw: `Date.${setter} at line 6 may throw if the stack is full. On this path the Date keeps its previous time`,
+      },
     },
   ]);
   const early = await verify(save({ 'early.ts': code('!b || result === 8') }));
   expect(early.diagnostics[0]?.counterexample).not.toHaveProperty('$throw');
   expect(await check(code('result === 7 || result === 8'))).toEqual({ verified: ['f'], messages: [] });
+});
+
+test('a date setter can be interrupted before the update even with literal arguments', async () => {
+  const code = (value: string) => `/** @ensures result === (b ? 7 : 8) */
+export function f(d: Date, b: boolean): number {
+  const e = new Date(d);
+  try {
+    e.setTime(7);
+    if (b) throw new Error('x');
+    e.setTime(${value});
+  } catch {}
+  return e.getTime();
+}`;
+  const report = await verify(save({ 'two.ts': code('8') }));
+  expect(report.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    abstract: true,
+    counterexample: { $throw: expect.stringMatching(/^Date.setTime at line (5|7) may throw if the stack is full/) },
+  });
+  const argument = code('Math.abs(-8)').replace('    e.setTime(7);', '').replace('new Date(d)', 'new Date(7)');
+  const other = await verify(save({ 'argument.ts': argument }));
+  expect(other.diagnostics[0]?.counterexample?.$throw).toContain('while evaluating an argument');
 });

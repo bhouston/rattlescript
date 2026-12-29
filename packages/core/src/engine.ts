@@ -2638,7 +2638,7 @@ class Execution {
     this.step.risky = true;
     const completes = this.ctx.Bool.const('completes' + this.fresh++);
     const interrupted = path.and(completes.not());
-    if (typeof stmt.calls === 'string') this.guardedCalls.push({ name: stmt.calls, loc: stmt.loc, interrupted });
+    if (typeof stmt.calls === 'object') this.guardedCalls.push({ ...stmt.calls, loc: stmt.loc, interrupted });
     this.raise(env, interrupted, stmt.loc);
     return path.and(completes);
   }
