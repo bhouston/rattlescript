@@ -1,3 +1,4 @@
+import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
 import { arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
 import type { Expr, Scalar, Sort, Stmt } from './ir.js';
@@ -118,7 +119,14 @@ function loop(
     fail(first, 'Unsupported loop. Put invariants before decreases');
   const inner = new Map(scope);
   lowering.loops++;
-  const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
+  const remaining = statements.slice(annotations);
+  const body = [
+    ...head(inner),
+    ...(lowering.bucket
+      ? bucketStep(lowering, inner, node, remaining, lowering.bucket)
+      : remaining.flatMap((s) => lowering.statement(s, inner))),
+    ...tail,
+  ];
   lowering.loops--;
   const inferred: Extract<Stmt, { kind: 'while' }>['inferred'] = {};
   const candidates: Expr[] = [];
