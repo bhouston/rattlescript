@@ -113,6 +113,47 @@ test('void 0 in a class method', async () => {
   });
 });
 
+test('void 0 for a missing object', async () => {
+  const source = (claim: string) => `interface Item { readonly id: int }
+/** @ensures ${claim} */
+export function first(xs: readonly Item[], skip: boolean): Item | undefined {
+  if (skip) return void 0;
+  let best: Item | undefined = void 0;
+  for (const x of xs) if (x.id === 1) best = x;
+  return best;
+}`;
+  expect(await check(source('result === undefined || !skip'))).toMatchObject({ verified: ['first'], messages: [] });
+  expect(await check(source('result !== undefined || !skip'))).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: expect.stringMatching(/^Postcondition failed/), counterexample: { skip: 'true' } }],
+  });
+});
+
+test('a constructor helper that returns if a field is unset', async () => {
+  const source = (value: number) => `export class Emitter {
+  /** @ensures true */
+  emit() {
+    if (this._names === void 0) return;
+    this._names = undefined;
+  }
+}
+export class Group extends Emitter {
+  constructor() {
+    super();
+    /** @type {number} */
+    this.count = 0;
+    this.emit();
+  }
+  /**
+   * @ensures result === ${value}
+   * @returns {number}
+   */
+  one() { return 1; }
+}`;
+  expect((await check(source(1), { isolated: true }, 'js')).verified).toContain('Group.one');
+  expect((await check(source(2), { isolated: true }, 'js')).messages).toContain('Postcondition failed');
+});
+
 test.each([
   'return x === void g();',
   'void g(); return true;',

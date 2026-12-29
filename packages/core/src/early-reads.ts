@@ -160,9 +160,10 @@ function emptyReturnGuard(code: Code) {
     test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
     !ts.isPropertyAccessExpression(test.left) ||
     test.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-    !ts.isIdentifier(test.right) ||
-    test.right.text !== 'undefined' ||
-    !isGlobal(test.right)
+    !(
+      isVoidZero(test.right) ||
+      (ts.isIdentifier(test.right) && test.right.text === 'undefined' && isGlobal(test.right))
+    )
   )
     return;
   return test.left;
