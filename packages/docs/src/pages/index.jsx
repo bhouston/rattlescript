@@ -310,11 +310,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
-            and source.{' '}
-            <a href="https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
-              See how to use these features in VerifyScript
-            </a>
-            .
+            and source. <Link to="/docs/comparisons">Compare VerifyScript with other verifiers</Link>.
           </p>
         </section>
       </main>

@@ -1,10 +1,14 @@
+---
+sidebar_label: Verus
+---
+
 # VerifyScript and Verus
 
 [Verus](https://github.com/verus-lang/verus) verifies Rust programs. It separates executable code, mathematical specifications and [proof functions](https://verus-lang.github.io/verus/guide/proof_functions.html) so a proof can be reused without running it in the program.
 
 ## Prove a recursive sum
 
-The [Verus induction guide](https://verus-lang.github.io/verus/guide/induction.html) sums the integers from one to a given bound. VerifyScript’s [triangular function](../../examples/native/triangular.vts) expresses the same formula with exact JavaScript integers.
+The [Verus induction guide](https://verus-lang.github.io/verus/guide/induction.html) sums the integers from one to a given bound. VerifyScript’s [triangular function](https://github.com/bhouston/verifyscript/blob/main/examples/native/triangular.vts) expresses the same formula with exact JavaScript integers.
 
 ```text
 export function triangular(n: bigint): bigint
@@ -23,4 +27,4 @@ The Verus example uses a 32-bit result and must rule out overflow. With `bigint`
 
 ## Reuse a proof
 
-Use a [specification function](../../packages/docs/docs/vts/proofs.md#specify-an-algorithm) to name a property and a [lemma](../../packages/docs/docs/vts/proofs.md#reuse-a-proof-in-a-native-module) to prove it once. VerifyScript removes both from emitted JavaScript. In an existing JavaScript file, use [`@lemma`](../../packages/docs/docs/jsdoc.md#state-and-use-a-lemma) in a comment.
+Use a [specification function](../vts/proofs.md#specify-an-algorithm) to name a property and a [lemma](../vts/proofs.md#reuse-a-proof-in-a-native-module) to prove it once. VerifyScript removes both from emitted JavaScript. In an existing JavaScript file, use [`@lemma`](../jsdoc.md#state-and-use-a-lemma) in a comment.

@@ -13,16 +13,13 @@ We added contracts, as JSDoc comments, to a [fork of the ES module build of loda
 
 ## How it was integrated
 
-Clone the branch with the lodash-es 4.18.1 contracts.
+Check out the fork of lodash-es 4.18.1. Before running the checker, [restore the upstream trimming loops](#trimming-loops) and [add the study contracts](#prefix-and-reduction-contracts) to the project.
 
 ```sh
 git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
 cd lodash
-```
-
-[Restore the upstream trimming loops](#trimming-loops) and [add the study contracts](#prefix-and-reduction-contracts), then run the checker.
-
-```sh
+git checkout f35254a68bab355bdb5817645367f9a575ee1815
+# Apply the edits below, then run
 npx verifyscript check -p rattlescript.tsconfig.json
 ```
 

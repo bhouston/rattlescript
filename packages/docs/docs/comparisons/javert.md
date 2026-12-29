@@ -1,3 +1,7 @@
+---
+sidebar_label: JaVerT
+---
+
 # VerifyScript and JaVerT
 
 [JaVerT](https://gillianplatform.github.io/publications/javert.html) uses separation logic to reason about JavaScript objects. Its specifications can describe property descriptors, prototype lookup and whether an object permits new properties.
@@ -6,8 +10,8 @@
 
 For a method that assigns `this.x = other.x`, there are two questions.
 
-1. **Which value gets written?** In VerifyScript, specify `@ensures Object.is(this.x, old(other.x))` and [check the method in isolation](../../packages/docs/docs/classes.md#check-class-methods-in-isolation). Use `--assumptions` to see which fields the proof expects to read or write.
-2. **Can the receiver accept that write?** Use [`assertDataFields`](../../packages/docs/docs/classes/isolated.md#check-field-assumptions-in-library-tests) in a test on the actual object.
+1. **Which value gets written?** In VerifyScript, specify `@ensures Object.is(this.x, old(other.x))` and [check the method in isolation](../classes.md#check-class-methods-in-isolation). Use `--assumptions` to see which fields the proof expects to read or write.
+2. **Can the receiver accept that write?** Use [`assertDataFields`](../classes/isolated.md#check-field-assumptions-in-library-tests) in a test on the actual object.
 
 ```js
 import { assertDataFields } from '@verifyscript/core';

@@ -1,3 +1,7 @@
+---
+sidebar_label: Overview
+---
+
 # Compare VerifyScript with other verifiers
 
 Choose a tool you know or a task you want to perform. Each guide shows the corresponding VerifyScript code and explains which guarantees carry over.
@@ -21,4 +25,4 @@ Choose a tool you know or a task you want to perform. Each guide shows the corre
 | [Dafny](dafny.md)   | Quantified loop invariants and termination checks | Describe the part of an array already searched with `forall` and track the remaining length. |
 | [Verus](verus.md)   | Induction and reusable proofs in Rust             | Give recursive functions a decreasing measure and share facts with lemmas.                   |
 
-For a first example, follow the [JavaScript tutorial](../../packages/docs/docs/tutorial.md). For a language feature such as `await` or a particular array method, see [supported JavaScript and TypeScript](../../packages/docs/docs/supported.md).
+For a first example, follow the [JavaScript tutorial](../tutorial.md). For a language feature such as `await` or a particular array method, see [supported JavaScript and TypeScript](../supported.md).

@@ -87,7 +87,7 @@ It is experimental. The checked subset, diagnostics and API may change. JSDoc co
 
 ## Why not Dafny?
 
-[Dafny](https://dafny.org/) has its own language for programs and proofs and can compile to JavaScript. VerifyScript checks the JavaScript or TypeScript you already have. See [how to prove a search finds the first match](https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/dafny.md) or [compare other verifiers](https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/README.md).
+[Dafny](https://dafny.org/) has its own language for programs and proofs and can compile to JavaScript. VerifyScript checks the JavaScript or TypeScript you already have. See [how to prove a search finds the first match](comparisons/dafny.md) or [compare other verifiers](comparisons/index.md).
 
 ## Is this made by Anthropic?
 

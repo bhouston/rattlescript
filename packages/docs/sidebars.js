@@ -82,6 +82,22 @@ module.exports = {
     },
     {
       type: 'category',
+      label: 'Comparisons',
+      link: { type: 'doc', id: 'comparisons/index' },
+      items: [
+        'comparisons/dafny',
+        'comparisons/esverify',
+        'comparisons/formver-ts',
+        'comparisons/javert',
+        'comparisons/lemmascript',
+        'comparisons/rattle',
+        'comparisons/refscript',
+        'comparisons/theoremts',
+        'comparisons/verus',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Troubleshooting',
       collapsed: false,
       items: ['diagnostics', 'supported/rejections', 'unsupported', 'supported/older-javascript'],

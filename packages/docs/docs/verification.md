@@ -90,7 +90,7 @@ An `@invariant` and a field with a type such as `uint8` hold only if no other co
 
 ## How it compares with Rattle
 
-[Anthropic’s Rattle](https://github.com/anthropics/rattle) and VerifyScript both let callers rely on several guarantees about a result. See [how to specify a pair of values](https://github.com/bhouston/verifyscript/blob/main/docs/comparisons/rattle.md) and use both guarantees in a proof.
+[Anthropic’s Rattle](https://github.com/anthropics/rattle) and VerifyScript both let callers rely on several guarantees about a result. See [how to specify a pair of values](comparisons/rattle.md) and use both guarantees in a proof.
 
 | In Rattle                                | In VerifyScript                                                                                                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
