@@ -5,7 +5,7 @@ sidebar_label: lodash
 
 # Verifying lodash with VerifyScript
 
-We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/f35254a68bab355bdb5817645367f9a575ee1815) and checked them with one project file.
+We added contracts, as JSDoc comments, to a [fork of the ES module build of lodash](https://github.com/bhouston/lodash/tree/rattlescript-contracts) and checked them with one project file.
 
 - **Verified** 107 of 478 functions (22.4%). The study uses 11 trusted helpers and changes executable code in 13 files.
 - **Found** one bug. `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
@@ -14,7 +14,7 @@ We added contracts, as JSDoc comments, to a [fork of the ES module build of loda
 
 ## How it was integrated
 
-Run the check on [the lodash-es study branch](https://github.com/bhouston/lodash/tree/rattlescript-contracts). To reproduce the full study, [restore the original trimming loops](#trimming-loops) and [add the three study contracts](#prefix-and-reduction-contracts) before running §npm run verify§.
+Run the check on [the lodash-es study branch](https://github.com/bhouston/lodash/tree/rattlescript-contracts). To reproduce the full study, [restore the original trimming loops](#trimming-loops) and [add the three study contracts](#prefix-and-reduction-contracts) before running `npm run verify`.
 
 ```sh
 npm ci

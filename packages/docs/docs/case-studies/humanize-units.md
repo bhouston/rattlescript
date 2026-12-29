@@ -7,7 +7,7 @@ sidebar_label: humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table. With thresholds of 1,000 for kilometres and 1 for metres, it formats 1,500 as `1.5km`. What happens if a custom table gives metres a threshold of −1?
 
-We added and verified a contract on **1 of 3 functions**, §selectUnit§.
+We added and verified a contract on **1 of 3 functions**, `selectUnit`.
 
 ## How it was integrated
 

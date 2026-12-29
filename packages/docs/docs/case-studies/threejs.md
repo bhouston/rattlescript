@@ -272,7 +272,7 @@ Only the correction of the optional parameters has been proposed to Three.js. [I
 
 ## Run it yourself
 
-On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run §npm ci§ and §npm run verify§ to check §Line3.js§.
+On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`.
 
 From a [VerifyScript checkout](https://github.com/bhouston/verifyscript/tree/main):
 
