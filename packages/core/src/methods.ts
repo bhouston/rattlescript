@@ -833,7 +833,7 @@ export class Methods {
     );
     if (!method) return;
     const shadows = (n: ts.Node): boolean =>
-      (ts.isVariableDeclaration(n) && (!ts.isIdentifier(n.name) || n.name.text === id.text)) ||
+      (ts.isVariableDeclaration(n) && boundNames(n.name).some((name) => name.text === id.text)) ||
       !!ts.forEachChild(n, shadows);
     if (shadows(method)) throw new Error('Shadowed numeric import ' + id.text);
     // importedScript resolves native paths. TypeScript uses forward slashes on Windows.
@@ -1074,8 +1074,29 @@ export class Methods {
     const { text } = value.expression;
     const type = { file: value.getSourceFile(), name: text };
     // A parameter can hide the class.
-    if (value.arguments?.length || method.parameters.some(({ name }) => name.getText() === text)) return;
-    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+    if (method.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => {
+      if (this.invariants(type).length || !this.storesOnly(type)) return;
+      if (value.arguments?.length) {
+        const ctor = this.creator(type, false);
+        // The standalone method has no caller to check the arguments for effects or narrower types.
+        for (const [i, arg] of value.arguments.entries()) {
+          const param = ctor.parameters[i];
+          if (!param || ts.getJSDocType(param)?.kind !== syntax.NumberKeyword) return;
+          if (
+            !ts.isNumericLiteral(arg) &&
+            !(
+              ts.isBinaryExpression(arg) &&
+              arg.operatorToken.kind === syntax.SlashToken &&
+              ts.isNumericLiteral(arg.left) &&
+              ts.isNumericLiteral(arg.right)
+            )
+          )
+            return;
+        }
+      }
+      return type;
+    });
   }
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
@@ -2831,6 +2852,7 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
   if (!value) return false;
   const numeric = (q: ts.ParameterDeclaration) =>
     ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
+  if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword && ts.isStringLiteral(value)) return true;
   if (!numeric(p))
     return (
       ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&

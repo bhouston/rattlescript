@@ -324,3 +324,44 @@ function f(x) { return x <= 255; }`;
     'Shadowed numeric type uint8 is unsupported in isolated mode',
   );
 });
+
+test('an isolated method reads scalar fields once and initializes a local in both arms', async () => {
+  writeFileSync(join(directory, 'numbers.js'), 'export const LIMIT = 2;');
+  const source = `import { LIMIT } from './numbers.js';
+export class Size {
+  constructor() {
+    /** @type {number} */
+    this.width = 1;
+    /** @type {number} */
+    this.height = 2;
+  }
+}
+export class View {
+  constructor() {
+    /** @type {Size} */
+    this.size = new Size();
+    /** @type {number} */
+    this.n = 0;
+  }
+  /** @ensures Object.is(result, old(this.size.width))
+   * @returns {number} */
+  getWidth() {
+    const { width, height: h } = this.size;
+    this.size.width = h + LIMIT;
+    return width;
+  }
+  /** @ensures result === (this.n > 0 ? 1 : 2)
+   * @returns {number} */
+  pick() {
+    let v;
+    if (this.n > 0) v = 1; else v = 2;
+    return v;
+  }
+}`;
+  const report = await check(source);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['View.getWidth', 'View.pick']);
+  const wrong = await check(source.replace('return width;', 'return h;').replace('else v = 2;', 'else v = 1;'));
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect((await check(source.replace('else v = 2;', ''))).verified).not.toContain('View.pick');
+});
