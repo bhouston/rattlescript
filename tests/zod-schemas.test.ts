@@ -1663,3 +1663,32 @@ export function tooLarge(x: unknown): Box { const o = S.parse(x); return o; }`);
   expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
   expect(verified).toEqual(['good']);
 });
+
+test('transparent wrappers around a parse preserve only the schema facts', async () => {
+  const expressions = [
+    '(Order.parse(input))',
+    'Order.parse(input)!',
+    'Order.parse(input) as Order',
+    'Order.parse(input) satisfies Order',
+  ];
+  const result = await check(
+    order +
+      expressions
+        .map(
+          (e, i) => `
+ /** @ensures result >= 1 */
+ export function good${i}(input: unknown): number { const o = ${e}; return o.quantity; }
+ /** @ensures result >= 2 */
+ export function bad${i}(input: unknown): number { const o = ${e}; return o.quantity; }`,
+        )
+        .join('\n'),
+  );
+  expect(result.messages).toEqual(expressions.map(() => 'Postcondition failed'));
+  expect(result.verified.toSorted()).toEqual(expressions.map((_, i) => 'good' + i));
+  const narrow = await check(
+    order +
+      `
+ export function f(input: unknown): number { const o = Order.parse(input) as Order & { quantity: 42 }; return o.quantity; }`,
+  );
+  expect(narrow.messages.join(' ')).toContain('cannot narrow a parse result');
+});
