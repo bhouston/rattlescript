@@ -59,7 +59,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A type predicate such as `x is number` is checked in the same way.
-- A predicate that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
+- A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
 
@@ -156,12 +156,14 @@ export function step(d: Dir): number {
 - The same holds for an alias, a JSDoc type, `keyof typeof table`, the constraint of a type parameter, a field of a record parameter and the elements of an array parameter. `null` and `undefined` can join the union.
 - A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
 - For a package function, a call proves the types of the parameters and assumes the type of the result.
+- A type predicate of a top-level function can list strings, as in `(value: string | undefined): value is 'start' | 'end'`. The check proves that the result is `true` for exactly these arguments, also without an `@ensures`. Callers can rely on it in both branches.
 - With [`--checked-exports`](../jsdoc.md#check-calls-at-run-time), an exported function tests the values.
 
 **Limits.**
 
 - `-0` has the type `0`, and `NaN` has no literal type.
 - The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
+- A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
 
 ## Unions of scalar types
@@ -193,7 +195,7 @@ export function css(value: string | bigint): string {
 
 - **Precondition.** The type is a precondition, like a [literal type](#literal-types). A result, a declared local, each assignment to one and an argument for a record field are proved too.
 - **Uses.** `typeof`, `===`, `??`, conditions and text need no test, as for a value [of any type](#values-of-any-type). For arithmetic, `<`, properties and methods, test the type first. A test can also leave some of the types, as in ``if (typeof x === 'number') return 'n'; return `${x}`;`` with `x: string | number | null`. `x!` proves that `x` is neither `null` nor `undefined`.
-- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union.
+- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union. If TypeScript finds one type for the result of `||`, as in `(s && parseFloat(s)) || 0`, where only `''` could be a string, the check proves that type.
 - **Same value.** `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Loops.** For a local such as `let v: string | number = 0`, the verifier tries to prove that the type stays the same on every iteration. If it needs help, write an invariant such as `@invariant typeof v === 'number'`.
 - **Keys.** `PropertyKey` means `string | number | symbol`. Test `typeof key === 'symbol'` before converting the other keys to text. A symbol compares by identity. A union such as `string | symbol` works too.
@@ -232,6 +234,7 @@ export function toCount(value: any): number {
 
 - **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
+- **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Comparisons.** Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - **Conditions.** `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
 - **Conversions.** `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#conversions-of-a-value-of-any-type) the value.
@@ -245,7 +248,7 @@ export function toCount(value: any): number {
 - Fields of an object with an unknown type, and objects other than a [`Date`](dates.md) as a result, are unsupported. So are `unknown` and `any` in records, `Map`, `Set` and class members, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - `instanceof` with a class of your own and `x?.length` are unsupported.
 - A local that keeps `typeof x` cannot have a type, be assigned again, be used in any other way or be declared in an array callback.
-- VerifyScript does not accept a value of type `any` for another type, such as the parameter `x: 0 | 1` of a package function, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
+- VerifyScript does not accept a value of type `any` for a type such as `0 | 1` where the solver does not prove that type, as in the field of an object for a package function, also where it knows that the value is a number. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript give a value the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 - The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes. It leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.

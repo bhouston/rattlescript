@@ -229,6 +229,7 @@ import {
   arraySort,
   arrayType,
   checkClaims,
+  literalPredicate,
   hasDate,
   isDate,
   isAny,
@@ -803,6 +804,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     !mode.inContract && !mode.quantified && !mode.inCallback,
     lowering.fn.requires,
   );
+  // The result of || has one type where only a false value can have another, as in `(s && n) || 0` for a string s.
+  if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
+    return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
   if (string) return string;
@@ -1699,6 +1703,20 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     at,
     fn.arrayResult ?? fn.sort,
   );
+  // TypeScript narrows the argument where the result is false too, so the result has to be true exactly for these values.
+  // Where the result has no type, TypeScript infers a predicate only from a body that proves it.
+  const claimed = written && literalPredicate(declaration, checker);
+  if (claimed) {
+    const loc = location(at);
+    const input = fn.params.find(({ name }) => name === claimed.name);
+    const { base } = input ? sortParts(input.sort as Sort) : {};
+    const member = input && predicate(claimed.values, { kind: 'var', name: claimed.name, loc }, base);
+    if (!member || fn.sort !== 'boolean')
+      fail(at, 'The checker cannot prove this type predicate. Return a boolean instead');
+    const result: Expr = { kind: 'var', name: resultName, loc };
+    const expr: Expr = { kind: 'binary', op: '===', left: result, right: member, loc };
+    fn.ensures.push({ result: resultName, expr, refinement: `${claimed.name} is ${claimed.values}` });
+  }
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
   if (fn.object)
@@ -3092,7 +3110,7 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
+      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
   }
