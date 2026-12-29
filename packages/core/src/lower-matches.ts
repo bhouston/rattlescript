@@ -1,11 +1,13 @@
 import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
+import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
 import { nullable, type Expr, type Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { stringType, withoutGlobal } from './lower-strings.js';
-import { always } from './evaluation-order.js';
 import { convert, executable, nothing, type Lowering } from './lowering.js';
+import { valueSymbol } from './module-scope.js';
+import { isAccess } from './module-writes.js';
 import { parseMatch, type Match } from './regex.js';
 import type { Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
@@ -37,7 +39,8 @@ function isNext({ checker }: Lowering, node: ts.Node): node is ts.CallExpression
   if (!ts.isCallExpression(node) || node.arguments.length || ts.isOptionalChain(node)) return false;
   const { expression: callee } = node;
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'next') return false;
-  return builtIn(checker.getSymbolAtLocation(callee.name)?.declarations?.[0]);
+  const found = checker.getSymbolAtLocation(callee.name)?.declarations;
+  return !!found?.length && found.every(builtIn);
 }
 
 /** `const it = s.matchAll(/a+/g)`, and `const m = it.next()`, whose call `matchReads` has lowered. */
@@ -83,7 +86,7 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   const own = ts.findAncestor(d, ts.isFunctionLike);
   const symbol = checker.getSymbolAtLocation(d.name)!;
   const check = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node !== d.name && checker.getSymbolAtLocation(node) === symbol) {
+    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, checker) === symbol) {
       const call = ts.isPropertyAccessExpression(node.parent) && node.parent.parent;
       if (!call || !isNext(lowering, call) || ts.findAncestor(node, ts.isFunctionLike) !== own)
         fail(node, useForm(node.text));
@@ -117,8 +120,13 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
     const { expression: receiver } = call.expression as ts.PropertyAccessExpression;
     const iterator = matchIterators.get(checker.getSymbolAtLocation(receiver)!);
     if (!iterator || !scope.has(iterator.name)) return;
-    // A handler could tell how far the iterator got before an exception.
-    if (!always(call, node) || proofOnly(node) || ts.findAncestor(node, ts.isTryStatement)) fail(call, nextForm);
+    // What a chain starts with always runs, as in `it.next().value?.[0]`.
+    let head: ts.Node = call;
+    while (isAccess(head.parent) && head.parent.expression === head) head = head.parent;
+    // A handler could tell how far the iterator got before an exception, and a default in a pattern may not run.
+    const inPattern = ts.findAncestor(call, ts.isBindingElement);
+    if (!always(head, node) || inPattern || proofOnly(node) || ts.findAncestor(node, ts.isTryStatement))
+      fail(call, nextForm);
     const { name, regex } = iterator;
     const loc = location(call);
     const rest: Expr = { kind: 'var', name, loc };
@@ -139,17 +147,20 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
 export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
   const { checker, matches, matchIterators } = lowering;
   if (isMatchAll(node, checker)) return fail(node, createForm);
-  if (ts.isPropertyAccessExpression(node) && isNext(lowering, node.expression)) {
-    const receiver = (node.expression.expression as ts.PropertyAccessExpression).expression;
-    if (isMatchAll(receiver, checker)) return fail(receiver, createForm);
-    if (!matches.has(node.expression) && matchIterators.has(checker.getSymbolAtLocation(receiver)!))
-      return fail(node.expression, nextForm);
-  }
-  if (!matchIterators.size) return;
   const resultOf = (given: ts.Expression) => {
     const of = unwrap(given);
-    const name = matches.get(of) ?? matches.get(checker.getSymbolAtLocation(of)!);
-    return name !== undefined && scope.has(name) ? name : undefined;
+    const symbol = checker.getSymbolAtLocation(of);
+    const name = matches.get(of) ?? (symbol && matches.get(symbol));
+    if (name !== undefined) return scope.has(name) ? name : undefined;
+    if (!isNext(lowering, of)) return;
+    const receiver = unwrap((of.expression as ts.PropertyAccessExpression).expression);
+    if (isMatchAll(receiver, checker)) return fail(receiver, createForm);
+    const iterator = checker.getSymbolAtLocation(receiver);
+    return iterator && matchIterators.has(iterator) ? fail(of, nextForm) : undefined;
+  };
+  const valueOf = (given: ts.Expression) => {
+    const value = unwrap(given);
+    return ts.isPropertyAccessExpression(value) && value.name.text === 'value' ? resultOf(value.expression) : undefined;
   };
   const loc = location(node);
   const textOf = (name: string): Expr => ({ kind: 'var', name, loc });
@@ -158,13 +169,12 @@ export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope)
   };
   if (ts.isPropertyAccessExpression(node)) {
     const name = resultOf(node.expression);
-    if (name === undefined) return;
+    if (name === undefined) return valueOf(node.expression) === undefined ? undefined : fail(node, readForm);
     return node.name.text === 'done' ? { sort: 'boolean', expr: is('===', name) } : fail(node, readForm);
   }
   if (ts.isElementAccessExpression(node)) {
-    const value = unwrap(node.expression);
-    const name = ts.isPropertyAccessExpression(value) && value.name.text === 'value' && resultOf(value.expression);
-    if (!name) return;
+    const name = valueOf(node.expression);
+    if (name === undefined) return;
     if (!ts.isNumericLiteral(node.argumentExpression) || node.argumentExpression.text !== '0') fail(node, readForm);
     if (!node.questionDotToken || !lowering.nullable) {
       const message = 'The iterator can be done here, so there may be no match to read';
@@ -176,10 +186,6 @@ export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope)
     const no = convert({ sort: 'string', expr: textOf(name) }, sort, node);
     return { sort, expr: { kind: 'conditional', test: is('===', name), yes, else: no, loc } };
   }
-  if (isNext(lowering, node)) {
-    const { expression: receiver } = node.expression as ts.PropertyAccessExpression;
-    if (matchIterators.has(checker.getSymbolAtLocation(receiver)!))
-      return fail(node, resultOf(node) === undefined ? nextForm : readForm);
-  }
-  return ts.isIdentifier(node) && resultOf(node) !== undefined ? fail(node, readForm) : undefined;
+  const whole = ts.isIdentifier(node) || ts.isCallExpression(node);
+  return whole && resultOf(node) !== undefined ? fail(node, readForm) : undefined;
 }

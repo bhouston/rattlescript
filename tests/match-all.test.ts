@@ -115,8 +115,7 @@ test.each([
   async (ensures, body, message) => {
     const report = await check(f(ensures, body));
     expect(report.verified).toEqual([]);
-    expect(report.messages.length).toBeGreaterThan(0);
-    if (message) expect(report.messages.join('\n')).toContain(message);
+    expect(report.messages.join('\n')).toContain(message);
   },
   60_000,
 );
@@ -128,7 +127,7 @@ test.each([
   ['const it = value.matchAll(/`+/);' + done, 'matchAll throws a TypeError without the g flag'],
   ['const it = value.matchAll(/`*/g);' + done, 'a pattern that can match an empty string'],
   ['const it = value.matchAll(/`?/g);' + done, 'a pattern that can match an empty string'],
-  ['const it = value.matchAll(/(?:)/g);' + done, 'a group'],
+  ['const it = value.matchAll(/a{0}/g);' + done, 'a pattern that can match an empty string'],
   ['const it = value.matchAll(/^a+/g);' + done, 'without ^ and $'],
   ['const it = value.matchAll(/a+$/g);' + done, 'without ^ and $'],
   ['const it = value.matchAll(/a+/gy);' + done, 'the y flag'],
@@ -138,8 +137,15 @@ test.each([
   ['const it = value.matchAll(/(a)/g);' + done, 'a group'],
   ['const it = value.matchAll(/\\ba/g);' + done, 'word boundaries'],
   ["const it = value.matchAll(new RegExp('a', 'g'));" + done, 'needs a regular expression literal in the call'],
-  ['const re = /a/g; re.lastIndex = 1; const it = value.matchAll(re);' + done, ''],
-  ['const it = value.matchAll(stateful);' + done, 'a regular expression that other code could change'],
+  [
+    'const re = /a/g; re.lastIndex = 1; const it = value.matchAll(re);' + done,
+    'Unsupported expression: RegularExpressionLiteral',
+  ],
+  ['const it = value.matchAll(stateful);' + done, 'stateful is a regular expression that other code could change'],
+  [
+    'const it = value.matchAll(Object.assign(/a/g, { lastIndex: 1 }));' + done,
+    'needs a regular expression literal in the call',
+  ],
   [
     'const it = value.matchAll({ [Symbol.matchAll]: () => [][Symbol.iterator]() } as any);' + done,
     'needs a regular expression literal in the call',
@@ -147,10 +153,11 @@ test.each([
   ['let it = value.matchAll(/a/g);' + done, 'matchAll is supported only as the value of a const'],
   ['const it = value.matchAll(/a/g), m = it.next(); return !m.done;', 'matchAll is supported only as'],
   ['return !value.matchAll(/a/g).next().done;', 'matchAll is supported only as the value of a const'],
-  ['for (const m of value.matchAll(/a/g)) return true; return false;', ''],
+  ['for (const m of value.matchAll(/a/g)) return true; return false;', 'for...of is only supported over'],
   // Its uses.
   [start + 'const other = it; other.next();' + done, using],
   [start + 'Array.from(it);' + done, using],
+  [start + 'const o = { it }; o.it.next();' + done, using],
   [start + 'const all = [...it]; return all.length > 0;', using],
   [start + 'for (const m of it) return true; return false;', using],
   [start + 'const read = () => it.next();' + done, using],
@@ -171,16 +178,14 @@ test.each([
   // Its result.
   [start + 'let m = it.next(); return !m.done;', 'Name the result of next() in a const'],
   [start + 'const { done } = it.next(); return !done;', 'Name the result of next() in a const'],
-  [start + 'const m = it.next(); return !m.done && m.value.index > 0;', ''],
-  [start + 'const m = it.next(); return !m.done && m.value.length > 0;', ''],
+  [start + 'const m = it.next(); return !m.done && m.value.index > 0;', 'Read the result of next() only as'],
+  [start + 'const m = it.next(); return !m.done && m.value.length > 0;', 'Read the result of next() only as'],
   [start + 'const m = it.next(); return !m.done && m.value[1] !== undefined;', 'Read the result of next() only as'],
   [start + 'const m = it.next(); const same = m; return !same.done;', 'Read the result of next() only as'],
 ])('does not support %s', async (body, message) => {
-  const more = 'const stateful = /a/g;\n';
-  const report = await check(more + f('true', body));
+  const report = await check('const stateful = /a/g;\n' + f('true', body));
   expect(report.verified, body).toEqual([]);
-  expect(report.messages.length).toBeGreaterThan(0);
-  if (message) expect(report.messages.join('\n')).toContain(message);
+  expect(report.messages.join('\n')).toContain(message);
   // A type error would hide what the verifier says.
   expect(report.messages.join('\n')).not.toMatch(/TS\d/);
 });

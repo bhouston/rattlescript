@@ -68,8 +68,6 @@ export function always(node: ts.Node, statement: ts.Statement): boolean {
   const { parent } = node;
   if (parent === statement) return true;
   if (ts.isConditionalExpression(parent) && parent.condition !== node) return false;
-  // The default of a name in a pattern.
-  if (ts.isBindingElement(parent)) return false;
   if (
     ts.isBinaryExpression(parent) &&
     parent.right === node &&
@@ -77,7 +75,6 @@ export function always(node: ts.Node, statement: ts.Statement): boolean {
   )
     return false;
   // A call can be a contract, which does not run, or have a callback. `?.` can skip what follows it.
-  if (ts.isCallLikeExpression(parent) || ts.isFunctionLike(parent)) return false;
-  if (ts.isOptionalChain(parent) && parent.expression !== node) return false;
+  if (ts.isCallLikeExpression(parent) || ts.isFunctionLike(parent) || ts.isOptionalChain(parent)) return false;
   return always(parent, statement);
 }
