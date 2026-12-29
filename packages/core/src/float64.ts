@@ -569,14 +569,19 @@ export function math(ctx: Context, method: string, args: FP[]): FP | undefined {
 
 // fp.to_ieee_bv is unspecified for NaN. Test NaN first, then decode the
 // precise 64 bits, since decimal numeral conversion can lose a zero sign.
-export function displayFloat(ctx: Context, model: Model, x: FP): string {
-  if (ctx.isTrue(model.eval(x.isNaN(), true))) return 'NaN';
+export function modelFloat(ctx: Context, model: Model, x: FP): number | undefined {
+  if (ctx.isTrue(model.eval(x.isNaN(), true))) return NaN;
   const bits = model.eval(x.toIEEEBV(), true);
   // The value can depend on a quantifier, such as whether an array includes it.
-  if (!ctx.isBitVecVal(bits)) return 'unknown';
+  if (!ctx.isBitVecVal(bits)) return;
   const bytes = new DataView(new ArrayBuffer(8));
   bytes.setBigUint64(0, bits.value());
-  const value = bytes.getFloat64(0);
+  return bytes.getFloat64(0);
+}
+
+export function displayFloat(ctx: Context, model: Model, x: FP): string {
+  const value = modelFloat(ctx, model, x);
+  if (value === undefined) return 'unknown';
   return Object.is(value, -0) ? '-0' : String(value);
 }
 

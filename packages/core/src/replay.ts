@@ -1,5 +1,6 @@
 import type { Diagnostic, Report } from './ir.js';
 import { analyze } from './pipeline.js';
+import { renderInputs } from './replay-arrays.js';
 import type { replayPlan } from './regression.js';
 import type { Options } from './verify.js';
 
@@ -39,6 +40,7 @@ export function replayCounterexample(file: string, plan: Plan, timeout: number):
   const input = `
 import { writeFileSync } from 'node:fs';
 import { inspect } from 'node:util';
+const inputs = ${plan.structured ? renderInputs(plan.structured) : '[]'};
 function observe(subject) {
   if (!(${plan.guard})) return { status: 'precondition-failed' };
   let result;
@@ -82,7 +84,7 @@ try {
 }
 
 /**
- * Verify, then execute each reproducible scalar postcondition failure in a separate Node process.
+ * Verify, then execute each reproducible postcondition failure in a separate Node process.
  * Only use on trusted source and dependencies. The timeout is in milliseconds per diagnostic.
  */
 export async function verifyWithReplay(paths: string[], config: Options = {}, timeout = 5000): Promise<ReplayReport> {
