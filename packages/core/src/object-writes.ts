@@ -534,6 +534,27 @@ export class ObjectWrites {
       const { value: owner, shape } = object(lowering, target.expression, scope, {});
       const key = keyOf(target);
       const field = this.field(shape, key, target);
+      const id = this.temporaries++;
+      const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
+      const before: Stmt[] = [{ kind: 'const', name: '#owner' + id, expr: owner.expr, loc }];
+      let operand: Typed | undefined;
+      if (waitsToStore(update)) {
+        if (field.shape) return fail(update, 'Await a scalar value before assigning the field');
+        // A nested path can point to a new object after suspension. Keep its original
+        // owner, and for += etc. read the old value before the call on the right starts.
+        if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) {
+          before.push({
+            kind: 'const',
+            name: '#operand' + id,
+            expr: { kind: 'field', object: name('#owner'), field: key, loc },
+            loc,
+          });
+          operand = { sort: field.sort, expr: name('#operand') };
+        }
+        const value = lowering.expression(update.right, scope, {});
+        before.push({ kind: 'const', name: '#awaited' + id, expr: value.expr, loc }, ...afterWait(lowering, loc));
+        lowering.updates.set(update.right, { sort: value.sort, expr: name('#awaited') });
+      }
       let stored: Typed;
       if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         if (field.shape) stored = object(lowering, update.right, scope, {}).value;
@@ -559,7 +580,7 @@ export class ObjectWrites {
           loc,
           op,
           target,
-          read(lowering, target, scope, {}),
+          operand ?? read(lowering, target, scope, {}),
           right,
           assignment ? lowering.expression(right, scope, {}) : one,
           float64,
@@ -570,12 +591,10 @@ export class ObjectWrites {
         if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
         stored = { sort: field.sort, expr: convert(value, field.sort, update) };
       }
-      // JavaScript finds the object before it evaluates the value, and a call in the value can change a field.
-      const id = this.temporaries++;
-      const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
+      if (waitsToStore(update)) lowering.updates.delete(update.right);
       const domain = field.refinement && numericRefinement(field.refinement, '#stored' + id, loc, false, field.sort);
       return [
-        { kind: 'const', name: '#owner' + id, expr: owner.expr, loc },
+        ...before,
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(domain ? [{ kind: 'assert', expr: domain, refinement: field.refinement!, loc } as Stmt] : []),
         { kind: 'write', object: name('#owner'), field: key, value: name('#stored'), loc },
@@ -617,23 +636,12 @@ export class ObjectWrites {
           ts.isAwaitExpression(unwrap(effect.right)) &&
           !ts.isIdentifier(effect.left)
         ) {
-          // Evaluate the right side once and forget all shared fields *before* the store. A nested
-          // path or a compound assignment would need a saved owner or operand as well.
           if (
             !waitsToStore(effect) ||
-            !ts.isPropertyAccessExpression(effect.left) ||
-            effect.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-            !ts.isIdentifier(effect.left.expression) ||
+            (effect.operatorToken.kind !== ts.SyntaxKind.EqualsToken && !compoundOperator(effect.operatorToken.kind)) ||
             !refers(lowering, effect.left, scope)
           )
             return fail(effect, 'Give the awaited value a name first, then assign the field in a separate statement');
-          const loc = location(effect);
-          const name = '#awaited' + this.temporaries++;
-          const { sort, expr } = lowering.expression(effect.right, scope, {});
-          lowering.updates.set(effect.right, { sort, expr: { kind: 'var', name, loc } });
-          const stored = store(lowering, effect, scope)!;
-          lowering.updates.delete(effect.right);
-          return [{ kind: 'const', name, expr, loc }, ...afterWait(lowering, loc), ...stored];
         }
         const stored = store(lowering, effect, scope);
         if (stored) return stored;

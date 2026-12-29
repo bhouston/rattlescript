@@ -949,8 +949,8 @@ test.each([
     'Other code can change o during this await',
   ],
   [
-    'a compound write across an await',
-    '/** @ensures result */ (o: P): Promise<boolean> { o.x += await load(1n); return true; }',
+    'a computed field write across an await',
+    '/** @ensures result */ (o: P): Promise<boolean> { o["x"] += await load(1n); return true; }',
     'Give the awaited value a name',
   ],
   [
@@ -1954,4 +1954,70 @@ test('async writes cannot rely on a narrow number type after waiting', async () 
 /** @ensures result <= 255 */
 export async function read(a: { x: uint8 }): Promise<number> { a.x = 0; await null; return a.x; }`;
   expect((await check(source)).messages.join('\n')).toContain('Other code can store any number');
+});
+
+test('a compound assignment keeps its owner and value from before the awaited call', async () => {
+  const source = `
+type Box = { x: bigint };
+type Outer = { child: Box };
+/** @ensures result === 2n */
+async function change(box: Box): Promise<bigint> {
+  box.x = 5n;
+  return 2n;
+}
+/** @ensures result === old(a.child.x) + 2n */
+export async function right(a: Outer): Promise<bigint> {
+  const original = a.child;
+  a.child.x += await change(a.child);
+  return original.x;
+}
+/** @ensures result === old(a.child.x) + 2n */
+export async function wrong(a: Outer): Promise<bigint> {
+  a.child.x += await change(a.child);
+  return a.child.x;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['change', 'right']);
+  const { right, wrong } = run(source, 'right', 'wrong');
+  for (const fn of [right, wrong]) {
+    const box = { x: 1n };
+    const outer = { child: box };
+    const pending = fn(outer);
+    expect(box.x).toBe(5n);
+    outer.child = { x: 10n };
+    expect(await pending).toBe(fn === right ? 3n : 10n);
+    expect(box.x).toBe(3n);
+  }
+});
+
+test('waiting on a compound assignment retains only the value about to be stored', async () => {
+  const source = `
+type Pair = { x: bigint; y: bigint };
+/** @ensures result === 3n */
+async function load(): Promise<bigint> { return 3n; }
+/** @ensures result */
+export async function right(a: Pair): Promise<boolean> {
+  a.x = 1n;
+  a.x += await load();
+  return a.x === 4n;
+}
+/** @ensures result */
+export async function wrong(a: Pair): Promise<boolean> {
+  a.y = 1n;
+  a.x += await load();
+  return a.y === 1n;
+}`;
+  const report = await check(source);
+  expect(report.messages).toEqual(['Postcondition failed']);
+  expect(report.verified).toEqual(['load', 'right']);
+  const { right, wrong } = run(source, 'right', 'wrong');
+  for (const fn of [right, wrong]) {
+    const pair = { x: 1n, y: 1n };
+    const pending = fn(pair);
+    pair.x = 8n;
+    pair.y = 8n;
+    expect(await pending).toBe(fn === right);
+    expect(pair.x).toBe(4n);
+  }
 });
