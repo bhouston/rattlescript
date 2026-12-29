@@ -51,7 +51,7 @@ return this.delta(target).multiplyScalar(t).add(this.start);
 ```
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:160:14  Postcondition failed
   160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
       | 	            ^
@@ -97,7 +97,7 @@ this.end.copy(end);
 ```
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Line3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
 build/three/math/Line3.js:55:14  Postcondition failed
   55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
      | 	            ^
@@ -150,7 +150,7 @@ console.log(m.elements[0], m.determinant()); // undefined NaN
 **The error.** VerifyScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
 
 ```console
-$ pnpm vsc check --isolated --float64 build/three/math/Matrix3.js
+$ npm run vsc -- check --isolated --float64 build/three/math/Matrix3.js
 build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
   114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
       | 		          ^

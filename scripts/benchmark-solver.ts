@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createVerificationSession, type QueryTiming } from '@verifyscript/core';
 
 const cases = {
-  isolated: ['examples/isolated/queue.js', 'examples/isolated/strided-write.js'],
+  isolated: ['examples/isolated/queue.js'],
   mixed: ['examples/native/samples.vts'],
 };
 const name = process.argv[2];
