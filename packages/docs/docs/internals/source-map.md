@@ -82,6 +82,8 @@ In `engine.ts`, start at `solve` near the end, then read `build`, `invoke`, `blo
 | `unknown`, `any` | `unknown`                        | An `UnknownTerm`: the number of its type, one view for each scalar type, and an identity for symbols, functions and objects |
 | A type parameter | `Generic`, as in `<T>`           | Integer codes that are equal exactly when `Object.is` holds. Nothing converts to or from them                               |
 
+**Unions of scalars.** A type such as `string | number` or `boolean | 'auto'` has the sort `unknown` too, and its `refinement` lists the members. A field of an object can hold a union of booleans and string literals (`booleanOrLiterals` in `string-tokens.ts`).
+
 **Missing values.** `expr` rejects a `NullableTerm`, so a form that does not handle one cannot read its value by mistake. A `convert` to the plain sort proves that the value is there. A nullable field of an object has the same states, but the heap holds only plain values, so `method-lowering.ts` keeps them in a hidden integer field beside the value.
 
 **Unknown values.** Only the view of the actual type counts. TypeScript says where a test has narrowed such a value, and the `convert` there proves it.

@@ -178,7 +178,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { known, typeTest, unknownLength } from './lower-unknown.js';
+import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
 import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
@@ -643,7 +643,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   // A call or an alias can invalidate TypeScript's narrowing of a mutable field.
-  if (own) return own.expr.kind === 'field' && isNullable(own.sort) ? narrowed(lowering, node, own, mode) : own;
+  if (own) return own.expr.kind === 'field' && isMixed(own.sort) ? narrowed(lowering, node, own, mode) : own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
   if (named) {
@@ -773,7 +773,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ? (objectAnd(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
-    : undefined;
+    : asksTypeof(node)
+      ? typeTest(lowering, node, scope, mode)
+      : undefined;
   if (tested) return tested;
   const only =
     ts.isConditionalExpression(node) && !mode.inContract && !lowering.proofContext(mode) && onlyBranch(node, checker);

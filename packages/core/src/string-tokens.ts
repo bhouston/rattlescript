@@ -23,6 +23,29 @@ export const listedValues = (type: ts.TypeNode | undefined) =>
     .map((value) => JSON.stringify(value))
     .join('|');
 
+/**
+ * A union of booleans and string literals, such as `boolean | 'class_only'`, as the refinement that `scalarUnion` gives
+ * it, or undefined for any other type. A value of it has the sort 'unknown'.
+ */
+export function booleanOrLiterals(type: ts.TypeNode | undefined): string | undefined {
+  const booleans = new Set<string>();
+  const strings = new Set<string>();
+  const add = (member: ts.TypeNode): boolean => {
+    if (ts.isParenthesizedTypeNode(member)) return add(member.type);
+    if (ts.isUnionTypeNode(member)) return member.types.every(add);
+    if (member.kind === ts.SyntaxKind.BooleanKeyword) booleans.add('true').add('false');
+    else if (!ts.isLiteralTypeNode(member)) return false;
+    else if (ts.isStringLiteral(member.literal)) strings.add(JSON.stringify(member.literal.text));
+    else if (member.literal.kind === ts.SyntaxKind.TrueKeyword) booleans.add('true');
+    else if (member.literal.kind === ts.SyntaxKind.FalseKeyword) booleans.add('false');
+    else return false;
+    return true;
+  };
+  if (!type || !add(type) || !strings.size || !booleans.size) return;
+  const listed = [...strings].toSorted();
+  return (booleans.size === 2 ? ['boolean', ...listed] : [...listed, ...booleans]).join('|');
+}
+
 export function isStringType(type: ts.TypeNode | undefined) {
   return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
 }
@@ -59,11 +82,14 @@ export function checkStringField(name: string, type: ts.TypeNode) {
   while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
   if (
     !isStringType(type) &&
+    !booleanOrLiterals(type) &&
     (ts.isUnionTypeNode(inner) ? inner.types : [inner]).some(
       (t) => t.kind === ts.SyntaxKind.StringKeyword || (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)),
     )
   )
-    throw new Error('Only plain string or string literal union fields are supported. Check the type of ' + name);
+    throw new Error(
+      'Only plain string fields and unions of string literals and booleans are supported. Check the type of ' + name,
+    );
 }
 
 /** A direct copy of a string parameter at constructor entry also declares a string field. */

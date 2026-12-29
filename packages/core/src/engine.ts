@@ -810,12 +810,20 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort)) return this.symbol(this.termSort(sort), name);
+          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm;
+          return term as NullableTerm | UnknownTerm;
         },
         same: (a, b) => {
+          // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.
+          if (a.sort === 'unknown' && b.sort === 'unknown')
+            return this.ctx.And(
+              a.tag.eq(b.tag),
+              a.identity!.eq(b.identity!),
+              ...Object.entries(a.views).map(([tag, view]) => same(view, b.views[tag]!)),
+            );
+          if (a.sort === 'unknown' || b.sort === 'unknown') throw new Error('Incompatible field types');
           if (a.sort !== 'nullable' && b.sort !== 'nullable') return same(a, b);
           if (a.sort !== 'nullable' || b.sort !== 'nullable' || a.type !== b.type || !a.value || !b.value)
             throw new Error('Incompatible field types');
@@ -833,7 +841,7 @@ class Execution {
             if (field.arrayLength) facts.push(minusZero(value).not());
           }
           const loc = { file: '', line: 0, column: 0 };
-          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false);
+          const type = field.refinement && numericRefinement(field.refinement, 'value', loc, false, field.sort);
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
@@ -4452,7 +4460,7 @@ class Execution {
         for (const { object: kept, field: name, path: at } of this.preserved)
           if (name === stmt.field)
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
-        if (map?.sort !== 'field' || value.sort === 'unknown' || !this.fits(value, field.sort))
+        if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
