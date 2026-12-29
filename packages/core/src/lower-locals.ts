@@ -296,7 +296,14 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
   if (!ts.isIdentifier(left))
-    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+    fail(
+      left,
+      unsupportedStyle(left, lowering.checker) ??
+        'Assignment only supported for let locals and parameters' +
+          (ts.isPropertyAccessExpression(left) && declaration.typeParameters?.length
+            ? '. Move the field write to a top-level function with a concrete object type'
+            : ''),
+    );
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
