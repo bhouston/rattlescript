@@ -194,17 +194,18 @@ test('a value that can be null has no field', async () => {
   expect(await check(code('x !== null'))).toMatchObject({ verified: ['f'], messages: '' });
 });
 
+const optionalReader = (fallback: string) =>
+  fn(
+    "result === (x.id ?? '')",
+    `f<T extends { readonly id?: string }>(x: T): string { return x.id ?? '${fallback}'; }`,
+  );
+
 test('optional fields can be guarded in code and contracts', async () => {
-  const source = (fallback: string) =>
-    fn(
-      "result === (x.id ?? '')",
-      `f<T extends { readonly id?: string }>(x: T): string { return x.id ?? '${fallback}'; }`,
-    );
-  expect(await check(source(''))).toMatchObject({ verified: ['f'], messages: '' });
-  expect(await check(source('other'))).toMatchObject({ verified: [], messages: 'Postcondition failed' });
-  const read = run(source(''));
+  expect(await check(optionalReader(''))).toMatchObject({ verified: ['f'], messages: '' });
+  expect(await check(optionalReader('other'))).toMatchObject({ verified: [], messages: 'Postcondition failed' });
+  const read = run(optionalReader(''));
   for (const x of [{}, { id: undefined }, { id: '' }, { id: 'value' }]) expect(read(x)).toBe(x.id ?? '');
-  expect(run(source('other'))({})).toBe('other');
+  expect(run(optionalReader('other'))({})).toBe('other');
 });
 
 test('an optional number can be read after a test', async () => {

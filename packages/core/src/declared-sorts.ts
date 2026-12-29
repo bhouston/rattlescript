@@ -887,19 +887,19 @@ export function arrayType(
   checker: ts.TypeChecker,
 ): { type: ts.TypeNode; element: ts.TypeNode; readonly: boolean } | undefined {
   if (!type) return;
-  const plain = (node: ts.TypeNode): ts.TypeNode => {
-    if (ts.isParenthesizedTypeNode(node)) return plain(node.type);
+  const elementNode = (node: ts.TypeNode): ts.TypeNode => {
+    if (ts.isParenthesizedTypeNode(node)) return elementNode(node.type);
     // Keep the written scalar annotation (including numeric ranges) beside null or undefined.
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
-      const type = checker.getTypeFromTypeNode(node);
+      const given = checker.getTypeFromTypeNode(node);
       if (
-        type.isUnion() &&
-        checker.getNonNullableType(type).flags &
+        given.isUnion() &&
+        checker.getNonNullableType(given).flags &
           (ts.TypeFlags.Number | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean | ts.TypeFlags.String)
       ) {
-        const nil = nilOf(type);
+        const nil = nilOf(given);
         const alias = (nil.null || nil.undefined) && aliased(node, checker);
-        if (alias) return plain(alias);
+        if (alias) return elementNode(alias);
       }
     }
     return node;
@@ -910,7 +910,7 @@ export function arrayType(
     return array && { ...array, readonly: true };
   };
   if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) return frozen(type.type);
-  if (ts.isArrayTypeNode(type)) return { type, element: plain(type.elementType), readonly: false };
+  if (ts.isArrayTypeNode(type)) return { type, element: elementNode(type.elementType), readonly: false };
   const name = ts.isTypeReferenceNode(type) ? type.typeName.getText() : '';
   const argument = ts.isTypeReferenceNode(type) && type.typeArguments?.[0];
   // The project can declare a type of the same name.
@@ -921,7 +921,7 @@ export function arrayType(
   )
     return name === 'Readonly'
       ? frozen(argument)
-      : { type, element: plain(argument), readonly: name === 'ReadonlyArray' };
+      : { type, element: elementNode(argument), readonly: name === 'ReadonlyArray' };
   // In a comment of a .js file, `Array` alone is an array of any.
   if (
     name === 'Array' &&
