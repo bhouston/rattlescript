@@ -424,28 +424,6 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
-// Sufficient conditions for bounds on a product or quotient. Overflow can give positive infinity and
-// underflow can give a signed zero. Neither changes the comparison. Exclude the operations that produce NaN.
-export function productOrQuotientImplies(op: string, a: FP, b: FP): Bool | undefined {
-  if (op !== '>=' && op !== '<=') return;
-  const [value, lower] = op === '>=' ? [a, b] : [b, a];
-  // Multiplication is monotone on [0, 1], and both endpoints are exactly representable.
-  if (roundedProduct(lower) && constant(value) === 1) {
-    const x = lower.arg(1) as FP;
-    const y = lower.arg(2) as FP;
-    if (value.ctx.isConst(x) && value.ctx.isConst(y)) return x.ge(0).and(x.le(1)).and(y.ge(0)).and(y.le(1));
-  }
-  if (!value.ctx.isApp(value)) return;
-  const kind = value.decl().kind();
-  if ((kind !== Op.Z3_OP_FPA_MUL && kind !== Op.Z3_OP_FPA_DIV) || constant(lower) !== 0) return;
-  const x = value.arg(1) as FP;
-  const y = value.arg(2) as FP;
-  // Compound operands can reintroduce the very arithmetic the relaxed query aims to avoid.
-  if (!value.ctx.isConst(x) || !value.ctx.isConst(y)) return;
-  if (kind === Op.Z3_OP_FPA_DIV) return x.ge(0).and(y.gt(0)).and(y.isInf().not());
-  return x.ge(0).and(y.ge(0)).and(x.isZero().and(y.isInf()).not()).and(y.isZero().and(x.isInf()).not());
-}
-
 // A sufficient condition for the comparison. The caller must keep the original
 // test for every other input, so this never depends on who established it.
 export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
@@ -1095,46 +1073,6 @@ export function upperInteger(path: Bool, x: FP) {
     const n = promoted(choice ? choice[2] : upper);
     if (n) return { bound, n, limit: choice ? x.ctx.If(choice[0], x.ctx.Int.val(0), n) : n };
   }
-}
-
-// Bound a calculated argument over the closed unit interval. Each operation
-// rounds separately. Include both zero signs and all discontinuities.
-export function finiteOnUnit(x: FP): Bool | undefined {
-  const { ctx } = x;
-  const inputs = new Map<number, FP>();
-  const operators = new Map([
-    [Op.Z3_OP_FPA_ADD, '+'],
-    [Op.Z3_OP_FPA_SUB, '-'],
-    [Op.Z3_OP_FPA_MUL, '*'],
-    [Op.Z3_OP_FPA_DIV, '/'],
-  ]);
-  let remaining = 24;
-  function range(z: FP): Binary64Range | undefined {
-    if (--remaining < 0 || !ctx.isApp(z)) return;
-    const literal = constant(z);
-    if (literal !== undefined) return hull([literal]);
-    const op = operators.get(z.decl().kind());
-    if (!op || !z.arg(0).eqIdentity(ctx.FloatRM.RNE())) {
-      inputs.set(z.id(), z);
-      return hull([-0, 1]);
-    }
-    const left = range(z.arg(1) as FP);
-    const right = range(z.arg(2) as FP);
-    if (!left || !right) return;
-    const apply = operations.get(op)!;
-    return hull(corners(left).flatMap((a) => corners(right).map((b) => apply(a, b))));
-  }
-  const result = range(x);
-  if (
-    !result ||
-    inputs.has(x.id()) ||
-    !inputs.size ||
-    result.mayNaN ||
-    !Number.isFinite(result.min) ||
-    !Number.isFinite(result.max)
-  )
-    return;
-  return ctx.And(...[...inputs.values()].map((z) => z.ge(0).and(z.le(1)))).implies(x.isInf().or(x.isNaN()).not());
 }
 
 // Preserve identical arguments across calls without assuming that a given
