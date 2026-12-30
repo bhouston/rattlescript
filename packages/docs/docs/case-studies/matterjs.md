@@ -167,7 +167,6 @@ Other limitations made us rewrite code or drop a claim:
 - In isolated functions, a changed parameter needs a class as its type ([#1630](https://github.com/bhouston/verifyscript/issues/1630)), a function with such a parameter cannot return a new object ([#1633](https://github.com/bhouston/verifyscript/issues/1633)), and a result cannot use a `@typedef` ([#1634](https://github.com/bhouston/verifyscript/issues/1634)).
 - A test whether a built-in method exists is refused ([#1640](https://github.com/bhouston/verifyscript/issues/1640)).
 - Proofs are undecided for a quotient with a default ([#1642](https://github.com/bhouston/verifyscript/issues/1642)) and for a loop over the edges of a shape ([#1641](https://github.com/bhouston/verifyscript/issues/1641)).
-- `vsc replay` does not read CommonJS files ([#1648](https://github.com/bhouston/verifyscript/issues/1648)), so we called the original functions with each counterexample.
 
 ## Example contract
 

@@ -136,6 +136,19 @@ export function importedScript(from: string, name: string): string | undefined {
   return target && !pathCandidates(path).rival(target, (file) => ts.sys.fileExists(file)) ? target : undefined;
 }
 
+/**
+ * The JavaScript file that a relative import in the file `from` loads although TypeScript finds the declaration file
+ * beside it, as in a published package. The declarations of a package and those without a script stay as they are.
+ */
+export function describedScript(found: ts.ResolvedModule | undefined, from: string, name: string): string | undefined {
+  if (!found || found.isExternalLibraryImport || declarationFile.test(from)) return;
+  const declaration = resolve(found.resolvedFileName);
+  if (!declarationFile.test(declaration)) return;
+  const script = importedScript(from, name);
+  const beside = script?.replace(/\.([cm]?)jsx?$/, '.d.$1ts') === declaration;
+  return beside && ts.sys.fileExists(script!) ? script : undefined;
+}
+
 // The files that are accepted as not code: shaders, styles, images, fonts, audio, video and plain text. A bundler can
 // load any other file as a script, whatever its extension.
 export const assetExtension = new RegExp(

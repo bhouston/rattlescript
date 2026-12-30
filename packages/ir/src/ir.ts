@@ -55,6 +55,7 @@ export type StringMethod =
   | 'startsWith'
   | 'endsWith'
   | 'slice'
+  | 'substr'
   | 'substring'
   | 'replace'
   | 'replaceAll'

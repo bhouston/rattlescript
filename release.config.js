@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 const packages = ['packages/ir', 'packages/core', 'packages/cli', 'packages/typescript-plugin'];
 
 export default {
-  branches: ['main'],
+  branches: ['release'],
   repositoryUrl: 'https://github.com/bhouston/verifyscript.git',
   tagFormat: 'v${version}',
   plugins: [

@@ -53,6 +53,7 @@ const texts = new Set<string>([
   ...numberFormats,
   'charAt',
   'slice',
+  'substr',
   'substring',
   'replace',
   'replaceAll',
