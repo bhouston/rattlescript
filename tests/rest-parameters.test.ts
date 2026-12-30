@@ -187,11 +187,6 @@ test.each([
     'Pass each fixed argument before a method rest parameter separately',
   ],
   [
-    'a rest parameter of a type parameter',
-    'export function probe<T>(...xs: T[]): int { return xs.length; }',
-    'A rest parameter must be an array of scalars, as in ...xs: number[]',
-  ],
-  [
     'a rest parameter of arrays',
     'export function probe(...xs: int[][]): int { return xs.length; }',
     'Expected bigint, number, boolean or string, found an array',
@@ -266,4 +261,21 @@ export function good(xs: readonly uint8[]): int { return bytes(...xs); }`,
   );
   expect(report.verified, report.messages).toEqual(['bytes', 'good']);
   expect(report.messages).toContain('Precondition failed calling bytes');
+});
+
+test('a generic rest parameter is an array of its type parameter', async () => {
+  expect(await check(int + 'export function probe<T>(...xs: T[]): int { return xs.length; }')).toEqual({
+    verified: ['probe'],
+    messages: '',
+  });
+});
+
+test.each(['first(3n,4n)', 'first(...a,4n)', 'first(3n,...a)'])('a generic rest call %s', async (call) => {
+  const code = (answer: number) => `/** @requires xs.length > 0
+ * @ensures Object.is(result,xs[0]) */
+function first<T>(...xs:T[]):T { return xs[0]!; }
+/** @ensures result === ${answer}n */
+export function probe():bigint { const a=[3n]; return ${call}; }`;
+  expect(await check(code(3))).toEqual({ verified: ['first', 'probe'], messages: '' });
+  expect((await check(code(4))).messages).toContain('Postcondition failed');
 });

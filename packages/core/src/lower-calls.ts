@@ -357,6 +357,7 @@ function instantiation(
   node: ts.CallExpression,
   fn: Fn,
   inputs: string[],
+  rest: number,
   offset: number,
   scope: Scope,
   mode: Mode,
@@ -405,7 +406,21 @@ function instantiation(
     const own = sort && parameter(sort);
     const base = own && sortParts(own).base;
     if (!own || !isGeneric(base)) continue;
-    if (isArray(sort)) {
+    if (i === rest) {
+      // Infer from the elements at this call, including every named spread.
+      // Cache ordinary arguments so the array construction uses the same reads.
+      for (const item of node.arguments.slice(offset + i)) {
+        if (ts.isSpreadElement(item)) {
+          const sort = arrayArgument(lowering, item.expression, scope);
+          if (!isArray(sort)) return fail(item, 'Spread a named array of scalars for a generic rest parameter');
+          learn(own, item, elementSort(sort));
+        } else {
+          const value = lowering.expression(item, scope, mode);
+          lowered.set(item, value);
+          learn(own, item, value.sort);
+        }
+      }
+    } else if (isArray(sort)) {
       const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
       if (records) lowered.set(arg, records);
       const array = records ? undefined : arrayArgument(lowering, arg, scope);
@@ -717,7 +732,7 @@ export function functionCall(
       fail(value, 'Expected a bigint literal or binding for the callback context');
     lowering.expected(value, scope, mode, 'bigint');
   }
-  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, rest, offset, scope, mode);
   const elements = target.fn.arrayResult && sortParts(elementSort(sortOf(target.fn.arrayResult))).base;
   if (recordFields(elements))
     fail(
@@ -916,11 +931,14 @@ export function functionCall(
       return [];
     }
     if (i === rest) {
-      const sort = target.fn.params.find((p) => p.name === input)!.sort as ArraySort;
+      const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort) as ArraySort;
       const start = rest + offset;
       const remaining = node.arguments.slice(start);
-      if (remaining.some(ts.isSpreadElement)) return [joined(lowering, node, scope, mode, sort, start).expr];
-      const values = remaining.map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
+      if (remaining.some(ts.isSpreadElement)) return [joined(lowering, node, scope, mode, sort, start, lowered).expr];
+      const values = remaining.map((arg) => {
+        const value = lowered.get(arg);
+        return value ? convert(value, elementSort(sort), arg) : lowering.expected(arg, scope, mode, elementSort(sort));
+      });
       return [{ kind: 'elements', loc: location(node.arguments[start] ?? node), sort, values }];
     }
     // A default also replaces undefined.

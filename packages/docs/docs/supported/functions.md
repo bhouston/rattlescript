@@ -269,13 +269,14 @@ export function pick(a: bigint, b: bigint): bigint {
 - A call passes each element, and the caller has to prove what the contract requires of the array.
 - Elements are `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so.
 - A call evaluates the arguments from left to right, and can pass none. The arguments can include array spreads such as `at(1, ...xs, ...ys)`. The rest array gets a copy of the elements.
+- For `...xs: T[]`, pass scalar arguments or spread named scalar arrays. The verifier infers `T` from all of them and any earlier parameter of that type. At least one argument must determine the type.
 - Parameters before the rest parameter can have defaults. Supply those parameters individually.
 - In a `.js` file, declare the type as an array: `@param {number[]} xs`.
 
 **Limits.**
 
 - The call may throw if the argument list exceeds the engine limit.
-- Unsupported: a spread argument that supplies a fixed parameter, elements that are objects, arrays or values of a type parameter, and a change of the array, as in `xs.push(1)`.
+- Unsupported: a spread argument that supplies a fixed parameter, elements that are objects or arrays, and a change of the array, as in `xs.push(1)`.
 - Unsupported places: a constructor, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
 - A function with a rest parameter cannot be [passed](#functions-as-arguments) to another one.
 
