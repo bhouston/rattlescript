@@ -125,7 +125,18 @@ export function tableOf(
 }
 
 /** Methods that only read a table. Another one can change it, return it or pass it on. */
-const reads = ['has', 'get', 'includes', 'indexOf', 'join', 'keys', 'values', 'entries', 'hasOwnProperty'];
+const reads = [
+  'has',
+  'get',
+  'includes',
+  'indexOf',
+  'lastIndexOf',
+  'join',
+  'keys',
+  'values',
+  'entries',
+  'hasOwnProperty',
+];
 /** These pass the table itself to a callback, after the element and its position. */
 const callbacks = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex'];
 

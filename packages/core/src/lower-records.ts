@@ -202,7 +202,9 @@ export function optionalPath(
     if (
       !records ||
       !records.array ||
-      ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf'].includes(name.text)
+      ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf', 'lastIndexOf'].includes(
+        name.text,
+      )
     )
       return;
     if (!['find', 'findLast', 'at'].includes(name.text) || lowering.chains(node))
