@@ -270,8 +270,13 @@ export function wrongStores(
     if (operand !== unwrap(operand)) return false;
     const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
     const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    // The type any says nothing about what the cast leaves out.
+    const written = [operand, node].map((at) =>
+      checker.typeToString(checker.getTypeAtLocation(at), at, ts.TypeFormatFlags.NoTruncation),
+    );
     return (
       given!.length > 1 &&
+      !written.some((type) => /\bany\b/.test(type)) &&
       chosen!.every((part) => given!.includes(part)) &&
       given!.every((part) => !isNil(part) || chosen!.includes(part))
     );
@@ -391,8 +396,32 @@ export function wrongStores(
     }
     return !receivers.has(cls);
   };
-  /** The stores of a value that the code copies from a field with a wrong one, each with the reason. */
-  const copies = new Map<ts.Node, string>();
+  /** The stores of a value that the code copies from a field with a wrong one, each with the reason, by the wrong member. */
+  const copies = new Map<ts.Node, { member: string; message: string }[]>();
+  /** Why a store can give the field, or what a path of members reads from it, a copy of such a value. */
+  const copyIn = (store: ts.Node, path?: readonly string[]) => {
+    const wanted = path?.join('.');
+    const starts = (a: string, b: string) => `${a}.`.startsWith(`${b}.`);
+    return copies
+      .get(store)
+      ?.find(({ member }) =>
+        wanted && member ? starts(wanted, member) || starts(member, wanted) : wanted === undefined || wanted === member,
+      )?.message;
+  };
+  /** The members of a new object that a value can be, also in an object in it, each as a path. */
+  const membersOf = (type: ts.Type, depth = 2): string[][] =>
+    partsOf(checker.getNonNullableType(type)).flatMap((part) => {
+      if (!depth || !(part.flags & ts.TypeFlags.Object) || !part.symbol || part.isClass()) return [];
+      // The members of an array and of a function are not those of a new object.
+      if (part.getNumberIndexType() ?? part.getCallSignatures()[0]) return [];
+      return checker
+        .getPropertiesOfType(part)
+        .filter(({ declarations }) => declarations?.some((d) => !d.getSourceFile().isDeclarationFile))
+        .flatMap((member) => [
+          [member.name],
+          ...membersOf(checker.getTypeOfSymbol(member), depth - 1).map((path) => [member.name, ...path]),
+        ]);
+    });
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: readonly string[] = []) => {
     const found: { node: ts.Node; object: ts.Expression; message: string }[] = [];
@@ -413,8 +442,14 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        const problem = hidden?.message ?? copies.get(place.node);
-        if (problem && !path.length) found.push({ node: place.node, object, message: problem });
+        const problem = path.length ? undefined : hidden?.message;
+        const copy =
+          problem ??
+          copyIn(
+            place.node,
+            path.filter((step) => step !== element),
+          );
+        if (copy) found.push({ node: place.node, object, message: copy });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
     for (const call of reflections(source)) {
@@ -584,11 +619,11 @@ export function wrongStores(
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
     const mayBe = (object: FieldChange['object'], anyKey = false) => {
-      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field.
+      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field of an interface.
       const from = ts.isClassLike(object) ? object : origin(object);
       const type = checker.getTypeAtLocation(from);
       // The type of `this` is a type parameter too, with the class as its constraint.
-      const unknown = !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+      const unknown = !cls && !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
       const hidden = from !== object && !(anyKey && unknown);
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
@@ -663,7 +698,7 @@ export function wrongStores(
               (hiding(store)
                 ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
                 : undefined));
-        const copy = path?.length ? undefined : copies.get(store.node);
+        const copy = copyIn(store.node, path);
         // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
         const read =
           path && misfit && target && value && replaces(store.node)
@@ -714,8 +749,14 @@ export function wrongStores(
       const { node } = changedElement(store);
       const value = placeValue({ node, object: store.object });
       const values = addedValues(node)?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
-      const given: Given[] = (values ?? (value ? [value] : [])).map((one) => ({ value: one, from: [] }));
-      return (given.length ? given : givenTo(node)).map((one) => ({ store, ...one }));
+      const given = (values ?? (value ? [value] : [])).flatMap((one): (Given & { member: string })[] => [
+        { value: one, from: [], member: '' },
+        ...membersOf(checker.getTypeAtLocation(one)).map((from) => ({ value: one, from, member: from.join('.') })),
+      ]);
+      return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map((one) => ({
+        store: store.node,
+        ...one,
+      }));
     });
     const copied = copiedValues(sources, checker);
     const fields = new Map<string, ts.Symbol[]>();
@@ -725,9 +766,9 @@ export function wrongStores(
         for (const field of checker.getPropertiesOfType(type))
           fields.set(field.name, [...(fields.get(field.name) ?? []), field]);
     }
-    let before: number;
+    let isNew: boolean;
     do {
-      before = copies.size;
+      isNew = false;
       const known = new Map<string, Map<ts.Node, string | undefined>>();
       const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path?: readonly string[]) => {
         const cls = d && ts.findAncestor(d, ts.isClassLike);
@@ -749,13 +790,16 @@ export function wrongStores(
         if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => wrong(field)));
         return named.get(name)!;
       });
-      for (const { store, value, from } of stores) {
-        const message = copies.has(store.node)
-          ? undefined
-          : ((from.length ? undefined : wrongCopy(value, { ...context, passed: names })) ?? copy(value, from));
-        if (message) copies.set(store.node, message);
+      for (const { store, value, from, member } of stores) {
+        const all = copies.get(store) ?? [];
+        if (all.some((one) => one.member === member)) continue;
+        const message =
+          (from.length ? undefined : wrongCopy(value, { ...context, passed: names })) ?? copy(value, from);
+        if (!message) continue;
+        copies.set(store, [...all, { member, message }]);
+        isNew = true;
       }
-    } while (copies.size > before);
+    } while (isNew);
   };
   return (given, key, isStatic = false) => {
     if (!followed) follow();

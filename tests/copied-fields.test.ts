@@ -221,6 +221,8 @@ export class B extends A {
     ],
     ['o', 'for (const { v } of [this.o]) this.n = v;'],
     ['o', 'const q = { ...this.o }; this.n = q.v;'],
+    ['o', 'this.p = { m: this.o.v }; this.n = this.p.m;', 'p: { m: number } = { m: 1 };'],
+    ['o', 'this.r = { p: { k: this.o.v } }; this.n = this.r.p.k;', 'r: { p: { k: number } } = { p: { k: 1 } };'],
     ['o', 'const q = { r: { s: 1 } }; q.r = { s: this.o.v }; this.n = q.r.s;'],
     ['o', 'const q = Object.assign({}, this.o); this.n = q.v;'],
     ['o', '({ v: this.n } = this.o);'],
@@ -238,6 +240,7 @@ export class B extends A {
     ['xs', 'this.n = this.xs.some((x) => x > 0) ? 1 : 0;'],
     ['o', 'const q = { r: 1, s: this.o.v }; this.n = q.r;'],
     ['o', 'const q = { ...this.o, v: 1 }; this.n = q.v;'],
+    ['o', 'this.p = { w: this.o.v, u: 1 }; this.n = this.p.u;', 'p: { w: number; u: number } = { w: 1, u: 1 };'],
   ];
   const wrong = { xs: "(l.xs as any)[0] = 'a';", o: "(l.o as any).v = 'a';", a: "(l.a.x as any).v = 'a';" };
   const right = { xs: 'l.xs[0] = 3;', o: 'l.o.v = 3;', a: 'l.a.x!.v = 3;' };

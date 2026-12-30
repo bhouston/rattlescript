@@ -372,21 +372,22 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       const read: { symbol: ts.Symbol; at: number }[] = [];
       const steps: string[] = [];
       let type = path.length ? typeOf(node) : undefined;
-      const intoElement = () => {
-        type = type && (type.getNumberIndexType() ?? type.getStringIndexType());
+      const elementOf = (of: ts.Type) => {
         steps.push(element);
+        return of.getNumberIndexType() ?? of.getStringIndexType();
       };
       for (const name of path) {
         // The path has no name for an element of an array.
         // ponytail: an array can contain itself, so this looks in five.
-        for (let depth = 0; type && depth < 5 && !checker.getPropertyOfType(type, name); depth++) intoElement();
+        for (let depth = 0; type && depth < 5 && !checker.getPropertyOfType(type, name); depth++)
+          type = elementOf(type);
         const symbol = type && checker.getPropertyOfType(type, name);
         steps.push(name);
         if (symbol) read.push({ symbol, at: steps.length });
         type = symbol && checker.getNonNullableType(checker.getTypeOfSymbol(symbol));
       }
-      const isList = (of: ts.Type) => !!of.getNumberIndexType();
-      if (to && type && isList(type) && !isList(to)) intoElement();
+      const isList = (of: ts.Type) => !!(of.getNumberIndexType() ?? of.getStringIndexType());
+      if (to && type && isList(type) && !isList(to)) type = elementOf(type);
       // A value keeps its type on the way. If the types have nothing in common, only the paths are too rough.
       if (to && type && !partsOf(type).some((part) => partsOf(to).some((other) => related(part, other)))) return;
       for (const { symbol, at } of read) {
@@ -397,7 +398,11 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
       if (!canCopy(value, from)) return;
       const reads: Read[] = [[value, from]];
-      const to = from.length ? undefined : typeOf(value);
+      let to: ts.Type | undefined = typeOf(value);
+      for (const name of from) {
+        const member: ts.Symbol | undefined = to && checker.getPropertyOfType(to, name);
+        to = member && checker.getNonNullableType(checker.getTypeOfSymbol(member));
+      }
       const goal = to && !(to.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) ? to : undefined;
       const kind = goal && checker.typeToString(goal);
       const visited = new Set<string>();
