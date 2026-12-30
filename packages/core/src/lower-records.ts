@@ -1307,7 +1307,10 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'A test whether an object has a member is unsupported in a contract, a loop condition or a callback. Compare the field with undefined',
     );
-  if (takesScalar(checker.getNonNullableType(checker.getTypeAtLocation(object!)), checker))
+  if (
+    ts.isBinaryExpression(node) &&
+    takesScalar(checker.getNonNullableType(checker.getTypeAtLocation(object!)), checker)
+  )
     fail(
       object!,
       'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
@@ -1325,7 +1328,8 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
   };
   const field = path.sort.find(({ name }) => name === text);
   let expr: Expr = either;
-  if (field && !field.array && !field.when && !field.nil) {
+  // The object can inherit the field, for example a class from another one.
+  if (field && ts.isBinaryExpression(node) && !field.array && !field.when && !field.nil) {
     const { sort } = field;
     const value = readField(lowering, fieldOf(path, field), loc);
     const missing =
