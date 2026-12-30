@@ -407,6 +407,12 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   const entries: RecordPath | undefined = local?.lists[1]
     ? { name: '#visit' + node.pos, sort: local.lists.map(({ name, sort }) => ({ name, sort })), array: true, map: true }
     : lowering.entriesOf(source);
+  // `for (const [low, high] of ranges)`
+  const { checker } = lowering;
+  const visitedType = checker.getTypeAtLocation(source);
+  const ofPairs =
+    checker.isArrayType(visitedType) &&
+    checker.isTupleType(checker.getTypeArguments(visitedType as ts.TypeReference)[0]!);
   if (enumeration === 'entries') {
     const [k, v] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
     if (
@@ -426,7 +432,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
       fail(binding, 'Write for (const [key, value] of Object.entries(o))');
     key = k.name;
     element = v.name;
-  } else if (ts.isArrayBindingPattern(binding) && !entries && !local) {
+  } else if (ts.isArrayBindingPattern(binding) && !entries && !local && !ofPairs) {
     const [i, x] = binding.elements;
     if (
       binding.elements.length !== 2 ||

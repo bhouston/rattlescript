@@ -573,6 +573,8 @@ export interface Policy {
   defaultSort: Numeric;
   /** Set for a method, where no element, key or value can be null or undefined. */
   method?: boolean;
+  /** The function changes an object. See `partPair`. */
+  changes?: boolean;
 }
 
 function annotationSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker): Numeric | undefined {

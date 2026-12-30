@@ -24,7 +24,7 @@ import {
   type Param,
   type Shape,
   type When,
-  isPair,
+  holdsPair,
 } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
@@ -509,7 +509,7 @@ export function guardExports(
       );
       continue;
     }
-    if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
+    if ([...(fn.records ?? []), fn.object, fn.recordResult].some((r) => r && holdsPair(r.sort))) {
       diagnostics.push(
         error(
           fn.loc,
