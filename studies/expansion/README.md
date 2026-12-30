@@ -23,7 +23,7 @@ The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-
 
 ## Contracts on the original project
 
-An `upstream` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
+An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
 
 ## Projects with additional patches
 
