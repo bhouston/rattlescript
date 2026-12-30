@@ -365,7 +365,7 @@ const rowUses =
 export const rowSort = (sort: RecordPath['sort']) => (typeof sort === 'string' ? undefined : sort[0]?.row);
 
 /** The way to an element of a row. See `readField`. */
-const cellOf = ({ name, sort, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
+const cellOf = ({ name, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
   ...row,
   name: name + '.#cell',
   sort: of,
