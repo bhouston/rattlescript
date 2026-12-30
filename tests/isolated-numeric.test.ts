@@ -604,7 +604,7 @@ export function length(a) {
   return Math.sqrt(x * x + y * y);
 }`);
   expect(report).toMatchObject({ verified: ['length'], diagnostics: [] });
-}, 180000);
+});
 
 test('a quotient of calculated values keeps its cheap proof', async () => {
   const report = await isolatedMixed(`/**
@@ -620,4 +620,4 @@ export function distance(slope, intercept, angle) {
   return d < 0 ? Infinity : d;
 }`);
   expect(report).toMatchObject({ verified: ['distance'], diagnostics: [] });
-}, 180000);
+});
