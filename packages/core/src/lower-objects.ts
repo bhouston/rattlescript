@@ -12,10 +12,11 @@ import {
   numericRefinement,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, platformGlobal } from './library.js';
+import { type Library, packFile, platformFile, platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
 import { webAttribute, webDeclaration } from './patches.js';
+import { packageName } from './schema-parts.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
@@ -131,6 +132,153 @@ export function whole(lowering: Lowering, node: ts.Expression): never {
   return fail(node, 'Whole library objects cannot be used as values' + hint);
 }
 
+const primitives =
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.Null |
+  ts.TypeFlags.Undefined;
+const primitive = (type: ts.Type): boolean =>
+  type.isUnion()
+    ? type.types.every(primitive)
+    : type.isIntersection()
+      ? type.types.some(primitive)
+      : !!(type.flags & primitives);
+
+/** An object of a class that a package declares. */
+function packageObject(type: ts.Type): Library | undefined {
+  const symbol = type.flags & ts.TypeFlags.Object ? type.getSymbol() : undefined;
+  const declarations = symbol?.declarations ?? [];
+  const ofPackage = (d: ts.Declaration) => {
+    const file = d.getSourceFile();
+    // A class can have a namespace with its name.
+    const kind = ts.isClassDeclaration(d) || ts.isModuleDeclaration(d);
+    return kind && file.isDeclarationFile && !!packageName(file.fileName) && !platformFile(file);
+  };
+  if (!symbol || !declarations.some(ts.isClassDeclaration) || !declarations.every(ofPackage)) return;
+  return {
+    file: declarations[0]!.getSourceFile().fileName,
+    fields: new Map(),
+    objects: new Map(),
+    methods: new Map(),
+    external: new Map(),
+    accessors: new Map(),
+    unknown: symbol.name,
+  };
+}
+
+/** Whether a function calls a method of a parameter, itself or through a function that it passes the parameter to. */
+function callsMethod(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.ParameterDeclaration>(),
+): boolean {
+  if (seen.has(param) || !ts.isIdentifier(param.name)) return false;
+  seen.add(param);
+  const symbol = checker.getSymbolAtLocation(param.name);
+  const isParam = (node: ts.Expression) => ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol;
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node)) {
+      const { expression: callee } = node;
+      if (ts.isPropertyAccessExpression(callee) && isParam(callee.expression))
+        if ((checker.getSymbolAtLocation(callee.name)?.flags ?? 0) & ts.SymbolFlags.Method) return true;
+      const parameters = checker.getResolvedSignature(node)?.declaration?.parameters;
+      const passed = node.arguments.some((arg, i) => {
+        const to = isParam(arg) ? parameters?.[i] : undefined;
+        return !!to && ts.isParameter(to) && callsMethod(to, checker, seen);
+      });
+      if (passed) return true;
+    }
+    return !!ts.forEachChild(node, visit);
+  };
+  return visit(param.parent);
+}
+
+/**
+ * The parameter of a checked function whose type is a class of a package without contracts, if a method of it is called.
+ * Any other one is read as a record, whose fields do not change.
+ */
+export function packageParameter(
+  param: ts.ParameterDeclaration,
+  fn: ts.FunctionLikeDeclaration,
+  checker: ts.TypeChecker,
+  approves: (name: string) => boolean,
+) {
+  const opaque = (p: ts.ParameterDeclaration) => {
+    const found = packageObject(checker.getTypeAtLocation(p));
+    return found && callsMethod(p, checker) ? found : undefined;
+  };
+  const object = opaque(param);
+  if (!object) return;
+  const from = packageName(object.file)!;
+  if (!approves(from) && !approves(object.file))
+    fail(param, `Cannot use ${object.unknown}: the types of ${from} are not approved`);
+  // Nothing says what its methods change. They cannot reach a primitive value or an object that the function makes.
+  const changed = fn.parameters.find((p) => p !== param && !primitive(checker.getTypeAtLocation(p)) && !opaque(p));
+  if (changed)
+    fail(
+      changed,
+      `The methods of ${param.name.getText()} can change this object, because no contract describes ${object.unknown}. Pass the values that the function needs`,
+    );
+  return object;
+}
+
+/** A call of a method that a package declares without a contract. It can throw, and only the type of its result is known. */
+function packageCall(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  receiver: string,
+  type: string,
+  scope: Scope,
+  mode: Mode,
+): ExternalCall {
+  const { checker, mixed, float64 } = lowering;
+  if (lowering.proofContext(mode) || mode.quantified)
+    fail(call, 'External methods are only supported in executable code');
+  const name = type + '.' + (call.expression as ts.PropertyAccessExpression).name.text;
+  const signature = checker.getResolvedSignature(call);
+  const at = signature?.declaration;
+  if (!at || !(ts.isMethodDeclaration(at) || ts.isMethodSignature(at)))
+    return fail(call, `Expected a method that the package declares, found ${name}`);
+  // The caller chooses the type arguments, so the package does not declare what they say about the result.
+  if (at.typeParameters)
+    fail(call, `${name} has type parameters of its own, so its declaration does not give the type of its result`);
+  const result = checker.getReturnTypeOfSignature(signature);
+  const sort = result.flags & ts.TypeFlags.Void ? 'void' : scalarSort(result, checker);
+  if (!sort)
+    return fail(call, `${name} gives an object. Only a method that gives a scalar or nothing can be called here`);
+  if (sort.startsWith('float') && !mixed && !float64) fail(call, `${name} gives a number, which requires float64 mode`);
+  const args = call.arguments.map((arg) => {
+    if (ts.isSpreadElement(arg) || !primitive(checker.getTypeAtLocation(arg)))
+      fail(arg, `Pass only scalars to ${name}, because no contract says what it changes`);
+    return lowering.expression(arg, scope, executable);
+  });
+  return {
+    kind: 'external',
+    loc: location(call),
+    receiver,
+    args: args.map(({ expr }) => expr),
+    guard: [],
+    spec: {
+      name,
+      params: args.map((arg, i) => ({ name: 'arg' + i, sort: arg.sort })),
+      fields: new Set(),
+      float64: sort.startsWith('float'),
+      sort,
+      requires: [],
+      ensures: [],
+      throws: true,
+      declaration: {
+        package: packageName(at.getSourceFile().fileName),
+        name,
+        declaration: at.getText(),
+        ...location(at),
+      },
+    },
+  };
+}
+
 export function external(
   lowering: Lowering,
   call: ts.CallExpression,
@@ -152,6 +300,7 @@ export function external(
   const receiver = path ?? owner?.getText() ?? 'Number';
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
   const method = ts.isPropertyAccessExpression(access) ? access.name.text : access.getText();
+  if (object?.unknown) return packageCall(lowering, call, path!, object.unknown, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
   if (!spec) return;
   if (owner && !object && !builtIn(checker.getSymbolAtLocation(owner)?.valueDeclaration))
@@ -313,6 +462,7 @@ export function objectRead(
   }
   const key = ts.isPropertyAccessExpression(node) ? node.name.text : '';
   if (object.objects.has(key)) whole(lowering, node);
+  if (object.unknown) return fail(node, `No contract describes ${object.unknown}, so only its methods can be used`);
   const read = ts.isPropertyAccessExpression(node) && accessorCall(lowering, node, 'get', mode, []);
   if (read) return { sort: read.spec.sort as Sort, expr: read };
   if (!object.fields.has(key)) {
@@ -333,6 +483,12 @@ function webField(node: ts.PropertyAccessExpression, checker: ts.TypeChecker): {
   if (!symbol || !at || !symbol.declarations!.every(webDeclaration)) return;
   // The declared type, not the one that TypeScript narrows after an assignment.
   const declared = checker.getTypeOfSymbol(symbol);
+  const sort = nilOf(declared).undefined ? undefined : scalarSort(declared, checker);
+  return sort && { sort, at };
+}
+
+/** The sort of a string, boolean, number or bigint that can also be null or undefined. */
+function scalarSort(declared: ts.Type, checker: ts.TypeChecker): Sort | undefined {
   const nil = nilOf(declared);
   const { flags } = checker.getBaseTypeOfLiteralType(checker.getNonNullableType(declared));
   const sort =
@@ -342,8 +498,10 @@ function webField(node: ts.PropertyAccessExpression, checker: ts.TypeChecker): {
         ? 'string'
         : flags & ts.TypeFlags.Number
           ? 'float64'
-          : undefined;
-  return sort && !nil.undefined ? { sort: nullable(sort, nil), at } : undefined;
+          : flags & ts.TypeFlags.BigInt
+            ? 'bigint'
+            : undefined;
+  return sort && nullable(sort, nil);
 }
 
 /**
