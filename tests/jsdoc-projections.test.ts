@@ -300,6 +300,6 @@ function digits(s) {
 }`;
   expect(await check(code, { isolated: true })).toEqual({ verified: ['digits'], diagnostics: [] });
   expect((await check(code.replace('n === 0', 'n$ === 0'), { isolated: true })).diagnostics[0]?.message).toContain(
-    'Names and comments',
+    "Cannot find name 'n$'",
   );
 });

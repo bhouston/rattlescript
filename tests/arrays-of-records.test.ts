@@ -702,7 +702,7 @@ test.each([
 const element = 'Expected an element of an array of objects, or a new object';
 test.each([
   ['Wide', 'return xs[0] as Wide;', 'without as'],
-  ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
+  ['{ readonly x: int }', 'return items[0].pos;', element],
   ['Pos', 'return items[0].pos;', element],
   ['readonly S[]', 'return xs.concat(xs);', 'Array method concat is unsupported'],
   ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],

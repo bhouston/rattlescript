@@ -1,0 +1,98 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-regressions-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+test.each([false, true])('#1751 isolated=%s', async (isolated) => {
+  const file = join(dir, '1751.js');
+  writeFileSync(
+    file,
+    String.raw`/** @type {Record<string, string>} */
+const plain = {
+        a: 'one item',
+        b: 'one box',
+        c: 'one car',
+        cc: '%d cars',
+        d: 'one road',
+        e: 'one tree',
+        ee: '%d trees',
+        f: 'one bird',
+        ff: '%d birds',
+    },
+    /** @type {Record<string, string>} */
+    marked = {
+        a: 'any item',
+        b: 'any box',
+        c: 'any car',
+        cc: '%d of the cars',
+        d: 'any road',
+        e: 'any tree',
+        ee: '%d of the trees',
+        f: 'any bird',
+        ff: '%d of the birds',
+    };
+
+/**
+ * @param {string} key
+ * @param {int} count
+ * @param {boolean} mark
+ * @returns {string}
+ * @requires 0 <= count
+ * @requires key === 'a' || key === 'b' || key === 'c' || key === 'cc' || key === 'd' || key === 'e' || key === 'ee' || key === 'f' || key === 'ff'
+ * @ensures cars: implies(key === 'cc' && mark, result === String(count) + ' of the cars')
+ * @ensures start: implies(key === 'cc' || key === 'ee' || key === 'ff', result.startsWith(String(count) + ' '))
+ */
+export function describe(key, count, mark) {
+    const text = mark ? marked[key] : plain[key];
+    return text.replace('%d', String(count));
+}
+`,
+  );
+  const report = await verify([file], { isolated });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified.length).toBeGreaterThan(0);
+});
+test.each([false, true])('#1752 isolated=%s', async (isolated) => {
+  const file = join(dir, '1752.js');
+  writeFileSync(
+    file,
+    String.raw`/** @type {Record<string, string>} */
+const units = {
+${Array.from({ length: 60 }, (_, index) => `k${index}: 'v${Math.floor(index / 3)}'`).join(',\n')}
+};
+
+/**
+ * @param {string} key
+ * @returns {string}
+ * @requires Object.hasOwn(units, key)
+ * @ensures first: implies(key === 'k0' || key === 'k1' || key === 'k2', result === 'v0')
+ */
+export function unit(key) {
+    return units[key] || units[key.toLowerCase()];
+}
+`,
+  );
+  const report = await verify([file], { isolated });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified.length).toBeGreaterThan(0);
+});
+
+test.each([false, true])('keeps the second key and an empty value, isolated=%s', async (isolated) => {
+  const file = join(dir, 'wrong.js');
+  writeFileSync(
+    file,
+    `/** @type {Record<string,string>} */
+ const labels={a:'yes',b:''};
+ /** @param {string} key
+  * @returns {string}
+  * @requires Object.hasOwn(labels,key)
+  * @ensures implies(key==='a' || key==='b',result==='yes') */
+ export function f(key){return labels[key] || 'no';}`,
+  );
+  const report = await verify([file], { isolated });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('Postcondition failed');
+});
