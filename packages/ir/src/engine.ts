@@ -18,6 +18,7 @@ import { contractStrength, reviewFunction, type ContractSummary, type Review } f
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
+  arithmeticWord,
   compareWords,
   complement,
   equalsSource,
@@ -4005,6 +4006,7 @@ class Execution {
             if (b.integer) result.product = { factor: a, bound: b.integer };
             else if (a.integer) result.product = { factor: b, bound: a.integer };
           }
+          if (result) result.word = arithmeticWord(e.op, a, b, result.z);
           const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
           if (result && this.wholeMeasure && (e.op === '+' || e.op === '-')) {
             const [left, right] = [leftPart, rightPart].map((part) => part && { z: part.z, limit: 2 ** 53 });
