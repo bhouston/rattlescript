@@ -1,6 +1,18 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Fn, ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
+import type {
+  Expr,
+  Fn,
+  ArraySort,
+  CollectionSort,
+  Kind,
+  Location,
+  Nullable,
+  Param,
+  Scalar,
+  Shape,
+  Sort,
+} from '@verifyscript/ir';
 import { arrayOf, isNullable, nullable, sortParts, numericRefinement, numericSort } from '@verifyscript/ir';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
@@ -542,7 +554,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
         !(predicate.type.flags & ts.TypeFlags.Never) &&
         !plain(predicate.type, given && anything(given)) &&
         !same(predicate.type, given) &&
-        !(proves && child === node && literalPredicate(node, checker))
+        !(proves && child === node && (literalPredicate(node, checker) || arrayPredicate(node, checker)))
       )
         fail(result!, unproved + '. Return a boolean instead');
     }
@@ -992,7 +1004,77 @@ export function arrayType(
     checker.isArrayType(checker.getTypeFromTypeNode(type))
   )
     return { type, element: type, readonly: false };
+  if (ts.isUnionTypeNode(type))
+    return (
+      arrayKinds(type, checker) && {
+        type,
+        element: type,
+        readonly: arraysIn(type, checker).every((array) => array?.readonly),
+      }
+    );
   return arrayType(aliased(type, checker), checker);
+}
+
+const arraysIn = (type: ts.UnionTypeNode, checker: ts.TypeChecker) =>
+  type.types.map((member) => arrayType(member, checker));
+
+/**
+ * What the elements of a union of arrays are in each of its types, such as number or Array for `number[] | number[][]`.
+ * Undefined for any other type. The elements have the sort of a value of any type.
+ */
+export function arrayKinds(type: ts.TypeNode | undefined, checker: ts.TypeChecker): string[] | undefined {
+  if (!type) return;
+  if (
+    ts.isParenthesizedTypeNode(type) ||
+    (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
+  )
+    return arrayKinds(type.type, checker);
+  if (!ts.isUnionTypeNode(type)) return arrayKinds(aliased(type, checker), checker);
+  const kinds = arraysIn(type, checker).map((array) => {
+    const element = array && checker.getTypeFromTypeNode(array.element);
+    // A range such as int needs a check of its own.
+    if (!element || array.element === array.type || numericAnnotationName(array.element, checker)) return;
+    if (checker.isArrayType(element)) return 'Array';
+    return [
+      checker.getNumberType(),
+      checker.getStringType(),
+      checker.getBooleanType(),
+      checker.getBigIntType(),
+    ].includes(element)
+      ? checker.typeToString(element)
+      : undefined;
+  });
+  return kinds.every((kind) => kind !== undefined) && new Set(kinds).size === kinds.length ? kinds : undefined;
+}
+
+/** Whether all elements of an array of any values are of one of these kinds. */
+export const allOfOneKind = (kinds: string[], name: string, loc: Location): Expr =>
+  kinds
+    .map((kind) => numericRefinement(kind, name, loc, true, 'unknown')!)
+    .reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
+
+/**
+ * The parameter of a type predicate such as `rows is number[]` for the type `number[] | number[][]`, with the kinds of
+ * its elements where the result is true and where it is false.
+ */
+export function arrayPredicate(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const signature = checker.getSignatureFromDeclaration(node);
+  const { kind, type, parameterIndex = -1 } = (signature && checker.getTypePredicateOfSignature(signature)) ?? {};
+  const parameter = node.parameters[parameterIndex];
+  if (kind !== ts.TypePredicateKind.Identifier || !type || !parameter || !ts.isIdentifier(parameter.name)) return;
+  const given = parameterType(parameter, checker);
+  const kinds = arrayKinds(given, checker);
+  if (!kinds || nilOf(checker.getTypeAtLocation(parameter)).undefined) return;
+  const members = (checker.getTypeFromTypeNode(given!) as ts.UnionType).types;
+  const claimed = type.isUnion() ? type.types : [type];
+  if (members.length !== kinds.length || claimed.length === kinds.length || !claimed.every((t) => members.includes(t)))
+    return;
+  const kindOf = (t: ts.Type) => {
+    const element = checker.getTypeArguments(t as ts.TypeReference)[0]!;
+    return checker.isArrayType(element) ? 'Array' : checker.typeToString(element);
+  };
+  const yes = claimed.map(kindOf);
+  return { name: parameter.name.text, yes, no: kinds.filter((one) => !yes.includes(one)) };
 }
 
 // `plain` also admits a type without readonly, for a local that the body can

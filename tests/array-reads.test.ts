@@ -338,6 +338,20 @@ test.each(modes)('a built-in method exists with options %j', async (options) => 
   expect(report.verified).toEqual(['named', 'typed', 'others']);
 });
 
+test.each([
+  ["const u = 'x'; const f = () => (typeof u.trim === 'function' ? 1 : 2); return f();", true],
+  ["const f = () => (typeof u.trim === 'function' ? 1 : 2); const r = f(); const u = 'x'; return r;", false],
+  ["const r = f(); const u = 'x'; function f() { return typeof u.trim === 'function' ? 1 : 2; } return r;", false],
+  ["switch (n) { case 0: const u = 'x'; case 1: return typeof u.trim === 'function' ? 1 : 2; } return 1;", false],
+  ["if (n === 0) { var u = 'x'; } return typeof u.trim === 'function' ? 1 : 2;", false],
+])('a method exists only on a local that has its value: %s', async (body, runs) => {
+  const source = `/** @param {number} n\n * @returns {number}\n * @ensures result === 1 */\nexport function f0(n) { ${body} }`;
+  expect((await check(source, {})).verified).toEqual(runs ? ['f0'] : []);
+  const { f0 } = evaluate(source, 'f0');
+  if (runs) expect(f0!(1)).toBe(1);
+  else expect(() => f0!(1)).toThrow();
+});
+
 test('only a method that the language declares on a present value is known to exist', async () => {
   const report = await check(
     `declare global {

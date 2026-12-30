@@ -349,6 +349,8 @@ export class ObjectWrites {
   private readonly changing: Set<ts.Node>;
   /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
   private readonly called = new Set<ts.Node>();
+  /** Those of `called` that change an object and can lead back to themselves. */
+  private readonly recursive = new Set<ts.Node>();
   /** The fields in use. */
   private readonly heap: HeapField[] = [];
   /** The type of each field name that a parameter of these functions declares. */
@@ -379,6 +381,17 @@ export class ObjectWrites {
         open.push(callee);
         return false;
       });
+    for (const fn of this.changing) if (!isAsync(fn as Callable) && this.reaches(fn, fn)) this.recursive.add(fn);
+  }
+
+  /** Whether the calls in a function can lead to another one. */
+  private reaches(from: ts.Node, to: ts.Node, seen = new Set<ts.Node>()): boolean {
+    return some((from as Callable).body, (node) => {
+      const callee = calleeOf(node, this.checker);
+      if (!callee || !this.called.has(callee) || seen.has(callee)) return false;
+      seen.add(callee);
+      return callee === to || this.reaches(callee, to, seen);
+    });
   }
 
   /**
@@ -390,7 +403,10 @@ export class ObjectWrites {
     if (!node || node !== at) return;
     if (this.called.has(node)) {
       try {
-        this.bodies.push(this.declare(node, copyName(name), policy, true));
+        const body = this.declare(node, copyName(name), policy, true);
+        // Running the body would never end, so each call relies on the contract, which the function itself proves.
+        if (this.recursive.has(node)) Object.assign(body.fn, { recursive: true, relies: [name] });
+        this.bodies.push(body);
       } catch (error) {
         if (!(error instanceof Unsupported)) throw error;
         this.copyErrors.set(name, error.message);

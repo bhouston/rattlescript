@@ -126,6 +126,31 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 - A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
 - JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a proof can use that the code after a spread runs only if the array is not longer. An assertion [cannot call a function with such a proof](../strings.md#the-longest-string).
 
+## Sort numbers
+
+`sort` changes its array, so sort a copy. The checker knows that the result has the same elements in rising order.
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0 && xs.every((v) => Number.isFinite(v))
+ * @ensures xs.every((v) => result <= v)
+ */
+export function smallest(xs) {
+  const sorted = xs.slice().sort((a, b) => a - b);
+  return sorted[0];
+}
+```
+
+**Limits.**
+
+- The comparator is `a - b`, `b - a` for falling order, or a three-way comparison such as `a < b ? -1 : a > b ? 1 : 0`. `sort()` without a comparator compares numbers as strings and is rejected.
+- With a `NaN` in the array nothing is known about the order, only that the elements are the same. A precondition such as `xs.every((v) => !Number.isNaN(v))` excludes it. `Infinity` is allowed.
+- `sort` needs an array that the function made and that has no other name, such as `xs.slice()`, `[...xs]` or a local built with `push`. The array of a parameter is rejected.
+- `sort` returns the same array, so for a local call it as a statement, as in `ys.sort((a, b) => a - b);`, or return it. `xs.toSorted((a, b) => a - b)` gives a new array.
+- The elements are numbers without `null` and `undefined`. [Arrays of objects](#read-an-array-of-records) have `toSorted` only.
+
 ## Read an array of records
 
 The elements of an array parameter can be records, with the same types and the same assumptions as a [record parameter](records.md#pass-a-record).
