@@ -182,11 +182,11 @@ const limitations = {
   'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
   'Reads Zod and Effect 3 schemas': ['Zod transforms', '/docs/contracts#what-is-rejected'],
   'null and undefined': ['Nullable promises', '/docs/supported/async#promises-and-await'],
-  'Arrays of objects': issue(598, 'Element writes'),
+  'Arrays of objects': issue(1628, 'Element writes in loops'),
   'Generic functions': ['Methods on type parameters', '/docs/supported/generics#values-of-a-type-parameter'],
   'Closures and function parameters': issue(491, 'Writes to captured variables'),
-  Classes: ['Overridden getters with writes', '/docs/classes/inheritance#override-a-method'],
-  await: ['Loop conditions', '/docs/supported/async#promises-and-await'],
+  Classes: issue(1670, 'Array fields through locals'),
+  await: issue(1660, 'Async methods returning records in arrays'),
 };
 
 const verifiedExamples = {
@@ -198,17 +198,19 @@ const verifiedExamples = {
   'Generated sequences of model commands': ['Account balances', '/docs/comparisons/fast-check#command-sequences'],
   'Randomized delivery of wrapped promises': ['Stale results', '/docs/comparisons/fast-check#promise-order'],
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
+  'Library contracts': ['UTC timestamps', '/docs/supported/dates#bound-a-utc-timestamp'],
+  'Contents of split() results': ['Month names', '/docs/strings#split-a-constant-into-a-lookup-table'],
   'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
   'Infers loop invariants': ['Exact array sums', '/docs/vts/loops#sum-an-array-in-order'],
   'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
   'Handwritten lemmas': ['Import a lemma', '/docs/jsdoc#use-native-proofs-without-a-runtime-import'],
-  'null and undefined': ['Optional callbacks', '/docs/supported/values#properties-of-a-global-object'],
+  'null and undefined': ['Nullable records', '/docs/classes/fields#read-a-nullable-record'],
   'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
   'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
   'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
-  'Writes to object parameters': ['Array outputs', '/docs/supported/arrays'],
-  Classes: ['Error subclasses', '/docs/classes/inheritance#subclasses'],
+  'Writes to object parameters': ['Swap elements', '/docs/supported/arrays#swap-two-elements'],
+  Classes: ['Getter contracts', '/docs/classes/accessors#read-a-getter-with-an-early-return'],
   await: ['Async generators', '/docs/supported/async#async-generators'],
 };
 
@@ -328,7 +330,7 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We found <strong>97 bugs affecting 280 functions in 22 of 29 projects</strong> that are tested and widely
+            We found <strong>122 bugs affecting 317 functions in 24 of 31 projects</strong> that are tested and widely
             used, while adding contracts to our forks.
           </p>
           <table className={styles.studies}>
