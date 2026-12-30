@@ -807,3 +807,30 @@ export function ${name}(${more && 'x'}) { ${body} }
   expect(verified).toEqual(['three', 'after', 'nested', 'sum']);
   expect(diagnostics.map(({ message }) => message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
+
+test('a function reads constants with a text or a boolean of its file (#2059)', async () => {
+  const run = async (constants: string, ensures: string, value: string) => {
+    const { verified, diagnostics } = await check(`${constants}
+/** @param {string} name
+ * @returns {string}
+ * @ensures ${ensures} */
+export function f(name) { return ${value}; }`);
+    return verified.length ? 'verified' : diagnostics.map((d) => d.message).join('\n');
+  };
+  const greeting = "const greeting = 'hello';";
+  expect(await run(greeting, 'result.length === name.length + 5', 'greeting + name')).toBe('verified');
+  expect(await run(greeting, 'result.length === name.length + 4', 'greeting + name')).toBe('Postcondition failed');
+  expect(await run(`${greeting} const you = greeting + ' you';`, "result === 'hello you'", 'you')).toBe('verified');
+  // A $, an escape and a tag in a text are not names of the projection or contracts.
+  const text = String.raw`const text = '$5 \u0024 @requires false';`;
+  expect(await run(text, String.raw`result === '$5 $ \x40requires false'`, 'text')).toBe('verified');
+  expect(await run(text, 'result === name', 'text')).toBe('Postcondition failed');
+  expect(await run('const DEBUG = false;', 'result === name', "DEBUG ? 'a' : name")).toBe('verified');
+  expect(await run('const DEBUG = true;', 'result === name', "DEBUG ? 'a' : name")).toBe('Postcondition failed');
+  expect(await run("/** @type {string} */ const typed = 'ab';", "result === 'ab'", 'typed')).toBe('verified');
+  // Another function can change these.
+  for (const kind of ['let', 'var'])
+    expect(
+      await run(`${kind} text = 'a'; export function set() { text = 'b'; }`, "result === 'a'", 'text'),
+    ).not.toMatch(/^(verified|Postcondition failed)$/);
+});
