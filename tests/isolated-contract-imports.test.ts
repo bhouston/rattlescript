@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -8,11 +8,17 @@ const dir = mkdtempSync(join(tmpdir(), 'verifyscript-contract-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
 // Each case gets its own directory so that module names can repeat.
-function check(files: Record<string, string>) {
+function check(files: Record<string, string>, names = ['main.js']) {
   const base = join(dir, String(id++));
   mkdirSync(base);
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(base, name), text);
-  return verify([join(base, 'main.js')], { isolated: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(base, name)), { recursive: true });
+    writeFileSync(join(base, name), text);
+  }
+  return verify(
+    names.map((name) => join(base, name)),
+    { isolated: true },
+  );
 }
 
 test('a rest parameter can flow to an imported contract through a renamed binding', async () => {
@@ -83,4 +89,173 @@ test('both sides of an import use function lowering', async () => {
    export function read(){switch(choose("a")){case 1:return weekday(2024);default:return 99;}}`,
     }),
   ).toMatchObject({ verified: expect.arrayContaining(['present', 'read']), diagnostics: [] });
+});
+
+const head = `import { first } from './first.js';
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0
+ * @ensures Object.is(result, xs[0]) */
+export function head(xs) { return first(xs); }`;
+const firstBody = `/** @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0
+ * @ensures Object.is(result, xs[0]) */
+`;
+const first = firstBody + 'export function first(xs) { return xs[0]; }';
+
+test('an array parameter can be passed to an imported function', async () => {
+  expect(await check({ 'first.js': first, 'main.js': head })).toMatchObject({
+    verified: ['first', 'head'],
+    diagnostics: [],
+  });
+  const wrong = await check({ 'first.js': first, 'main.js': head.replace('Object.is(result, xs[0])', 'result === 0') });
+  expect(wrong.verified).toEqual(['first']);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  const unsafe = await check({ 'first.js': first, 'main.js': head.replace(' * @requires xs.length > 0\n', '') });
+  expect(unsafe.verified).toEqual(['first']);
+  expect(unsafe.diagnostics[0]?.message).toMatch(/^Precondition/);
+});
+
+test.each([
+  ['a default export', { 'first.js': first.replace('export function', 'export default function') }],
+  ['a separate export', { 'first.js': firstBody + 'function one(xs) { return xs[0]; }\nexport default one;' }],
+  [
+    'a re-export',
+    { 'first.js': "export { one as default } from './deep/one.js';", 'deep/one.js': first.replace('first', 'one') },
+  ],
+])('the contract of a helper is found behind %s', async (_, files) => {
+  const main = head.replace('{ first }', 'first');
+  expect(await check({ ...files, 'main.js': main })).toMatchObject({
+    verified: expect.arrayContaining(['head']),
+    diagnostics: [],
+  });
+  const wrong = await check({ ...files, 'main.js': main.replace('Object.is(result, xs[0])', 'result === 0') });
+  expect(wrong.verified).not.toContain('head');
+});
+
+test('a body says more than its contract if the method checker can read it', async () => {
+  const files = {
+    'square.js': `/** @param {number} x
+      * @returns {number}
+      * @requires Number.isFinite(x)
+      * @ensures result >= 0 */
+      export function sq(x) { return x * x; }`,
+    'main.js': `import { sq } from './square.js';
+      /** @param {number} x
+       * @returns {number}
+       * @requires x === 3
+       * @ensures result === 9 */
+      export function nine(x) { return sq(x); }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['nine'], diagnostics: [] });
+  // The false claim fails once. The other path does not get a try.
+  files['main.js'] = files['main.js'].replace('=== 9', '=== 10');
+  const { verified, diagnostics } = await check(files);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+const half = `/** @param {number} x
+ * @returns {number} */
+export function half(x) { return x / 2; }`;
+const applyToHalf = `import { half } from './half.js';
+/** @pure f
+ * @param {(x: number) => number} f
+ * @param {number} x
+ * @returns {number}
+ * @ensures implies(x === 4, Object.is(result, f(2))) */
+export function applyToHalf(f, x) { return f(half(x)); }`;
+
+test('a function parameter does not rule out an imported helper without a contract', async () => {
+  expect(await check({ 'half.js': half, 'main.js': applyToHalf })).toMatchObject({
+    verified: ['half', 'applyToHalf'],
+    diagnostics: [],
+  });
+  const wrong = await check({ 'half.js': half, 'main.js': applyToHalf.replace('f(2)', 'f(3)') });
+  expect(wrong.verified).toEqual(['half']);
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('a helper is found in a file that was read before', async () => {
+  const files = { 'half.js': half, 'main.js': applyToHalf };
+  for (const order of [
+    ['half.js', 'main.js'],
+    ['main.js', 'half.js'],
+  ])
+    expect((await check(files, order)).verified.toSorted()).toEqual(['applyToHalf', 'half']);
+});
+
+test('a problem of the other file stops only the functions that need it', async () => {
+  const other = `
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */
+export function same(x) { return x; }`;
+  // The function is refused, a proof fails, or the whole file has a problem.
+  const broken = first.replace('return xs[0];', 'return eval("xs[0]");');
+  const wrong = first.replace('return xs[0];', 'return 0;');
+  const file = first + '\n/** @ensurez true */\nfunction g() {}';
+  for (const text of [broken, wrong, file]) {
+    const { verified, diagnostics } = await check({ 'first.js': text, 'main.js': head + other });
+    expect(verified).toEqual(['same']);
+    expect(diagnostics.length).toBeGreaterThan(0);
+  }
+});
+
+test('a file that only a call leads to is checked for the called functions', async () => {
+  const wrong = '\n/** @returns {number}\n * @ensures result === 2 */\nexport function one() { return 1; }';
+  expect(await check({ 'first.js': first + wrong, 'main.js': head })).toMatchObject({
+    verified: ['first', 'head'],
+    diagnostics: [],
+  });
+  const both = await check({ 'first.js': first + wrong, 'main.js': head }, ['main.js', 'first.js']);
+  expect(both.verified.toSorted()).toEqual(['first', 'head']);
+  expect(both.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a chain of files keeps each contract', async () => {
+  const files = {
+    'first.js': first,
+    'main.js': head.replaceAll('first', 'second').replace("'./first.js'", "'./second.js'"),
+    'second.js': head.replace('function head', 'function second'),
+  };
+  expect(await check(files)).toMatchObject({ verified: ['first', 'second', 'head'], diagnostics: [] });
+  files['first.js'] = first.replace('return xs[0]', 'return xs[0] + 1');
+  expect((await check(files)).verified).toEqual([]);
+});
+
+test('a circle of files cannot prove itself', async () => {
+  const one = `import { b } from './b.js';
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @ensures result === 1 */
+export function a(xs) { return b(xs); }`;
+  const two = `import { a } from './main.js';
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @ensures result === 1 */
+export function b(xs) { return a(xs); }`;
+  const { verified } = await check({ 'main.js': one, 'b.js': two });
+  expect(verified).toEqual([]);
+});
+
+test('a helper that changes its array is refused with both messages', async () => {
+  const files = {
+    'put.js': `/** @param {number[]} xs
+      * @returns {number} */
+      export function put(xs) { xs[0] = 7; return 1; }`,
+    'main.js': `import { put } from './put.js';
+      /** @param {number[]} xs
+       * @returns {number}
+       * @requires xs.length > 0 && xs[0] === 3
+       * @ensures result === 3 */
+      export function f(xs) { put(xs); return xs[0]; }`,
+  };
+  const { verified, diagnostics } = await check(files);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('Array parameter xs is changed here'),
+    'Unverified callee put',
+  ]);
 });

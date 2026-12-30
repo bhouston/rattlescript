@@ -64,6 +64,28 @@ The call to `clampX` runs the body of the helper, including its preconditions. T
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 
+## Call an imported helper
+
+A function can pass an array or a function to a helper from another file. The check then uses the contract of the helper, and proves it too.
+
+```js
+import { first } from './first.js';
+
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.length > 0
+ * @ensures Object.is(result, xs[0]) */
+export function head(xs) {
+  return first(xs);
+}
+```
+
+- If a function has only numbers, strings, booleans and objects of classes, the check runs the body of the helper instead. It then also knows what the contract of the helper does not say.
+- Write a JSDoc type for each parameter of the helper. A helper without a contract is checked too, and its body says what it returns.
+- The helper can be `@trusted`, but it cannot take or create an object of a class.
+- A function that uses the contract of a helper cannot call another function of its own file that runs the body of a helper, or one without a contract.
+- If you name only the file of the caller, the other file is checked only for the helpers that the check needs.
+
 ## Use a plain object
 
 Give an options parameter an inline JSDoc type with required numeric fields. A result can have such a type too.

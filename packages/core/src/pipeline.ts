@@ -50,7 +50,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
-import { leaveCallers } from './isolated.js';
+import { importsHelper, leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
@@ -280,7 +280,7 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
 // comment declares counts for the whole file.
 function functionOf(source: ts.SourceFile, position: number) {
   const found = source.statements.find((s) => s.pos <= position && position < s.end);
-  if (!found || !(ts.isFunctionDeclaration(found) || boundArrow(found))) return;
+  if (!found || !(ts.isFunctionDeclaration(found) || importsHelper(found) || boundArrow(found))) return;
   const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
   const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
   return position >= (doc ?? found).getStart() && !declares ? found : undefined;
@@ -406,10 +406,12 @@ function checkTypes(
     }
     const errors = typeErrors(program, source);
     const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
+    // The projection of the other file has no such function, and says why. Only the functions that call it need it.
+    const missing = (i: number) => !!owners[i] && importsHelper(owners[i]);
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     for (const [i, error] of errors.entries()) {
       const problem = typeError(error, parsedSource(file)?.imported);
-      diagnostics.push(problem);
+      if (!contained || !missing(i)) diagnostics.push(problem);
       if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
