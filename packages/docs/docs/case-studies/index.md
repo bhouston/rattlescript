@@ -92,6 +92,21 @@ A proof says that a function meets its contract. It does not say whether the con
 
 The [study run](https://github.com/bhouston/verifyscript/actions/runs/52618529649) has the status of each function, with an example for each loose contract, in `strength.json`. The totals for date-fns and es-toolkit include helpers outside their inventories, so they are higher than in the table above.
 
+## Which changes could extend coverage?
+
+A function can fail several checks. Counting the first diagnostic overstates the benefit of fixing it. For example, accepting `ArrayLike<T>` as a dense array in an exploratory copy of es-toolkit removed the first obstacle for 30 functions. None verified and 22 next needed nullable arrays. A real array-like object can have holes and a fractional length.
+
+The [blocker survey](https://github.com/bhouston/verifyscript/issues/813) measured groups of changes together. The table orders candidates by the upper bound in those probes. Each row counts functions with no other known obstacle. The projects used different inventories, and the bounds do not contribute to the proof totals above.
+
+| Project                     | Changes to investigate together                                                                                              |   Upper bound |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| [PixiJS](pixijs.md)         | Resolve class dependencies, strict type errors, receiver identities and allocations before base classes and optional members |   910 methods |
+| [Recharts](recharts.md)     | Read optional, nested and union records, return records and follow array expressions                                         | 165 functions |
+| [Hono](hono.md)             | Model platform objects, application records and the classes that use both                                                    |  31 functions |
+| [es-toolkit](es-toolkit.md) | Combine typed callbacks with map and set operations and array expressions in the collection helpers                          |  18 functions |
+
+Start with a small group of callers and their dependencies. In PixiJS the bound was just 59 before resolving base classes, then 531 with them. The [study artifacts](https://github.com/bhouston/verifyscript/actions/runs/52666500754) show how to check a change against actual contracts. Compare the names in `baseline.json` and `expanded.json`. PixiJS retains all 103 baseline names among 105 expanded proofs. The separate warning for the replacement of `Rectangle.containsRect` remains.
+
 ## Reproduce the results
 
 The [study runner](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) pins the source revisions and commands for 33 projects. The [Study coverage run](https://github.com/bhouston/verifyscript/actions/runs/52608270666) provides a JSON artifact for each project.

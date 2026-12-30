@@ -242,7 +242,18 @@ The contracts and the fixes are on the fork, [bhouston/three.js](https://github.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
-Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/verifyscript/issues/871) tracks the fixes in the full report.
+### Which changes reached Three.js?
+
+The upstream project merged the [optional parameter corrections](https://github.com/mrdoob/three.js/pull/36146) from the work in [#425](https://github.com/bhouston/three.js/pull/425) and [#427](https://github.com/bhouston/three.js/pull/427). The maintainer of the fork decides which other changes to submit upstream.
+
+| Change                                                          | Status on the fork                                                |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Required `frame` and texture options                            | [Merged in #427](https://github.com/bhouston/three.js/pull/427)   |
+| Nullable return values and string types for update methods      | [Merged in #434](https://github.com/bhouston/three.js/pull/434)   |
+| Default for the storage texture store node                      | [Proposed in #431](https://github.com/bhouston/three.js/pull/431) |
+| Constructor initialization and getter rewrites for verification | [Merged in #432](https://github.com/bhouston/three.js/pull/432)   |
+
+The getter rewrite changes what subclasses can observe. For example, overriding `clearcoat` no longer changes `useClearcoat`. Keep this separate from the documentation corrections when preparing an upstream patch. [Issue #871](https://github.com/bhouston/verifyscript/issues/871) records the individual findings and reproductions.
 
 ## How it was integrated
 
