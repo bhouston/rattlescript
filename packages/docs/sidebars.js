@@ -59,6 +59,7 @@ module.exports = {
             'case-studies/turf',
             'case-studies/tweenjs',
             'case-studies/underscore',
+            'case-studies/validatorjs',
             'case-studies/verifyscript',
             'case-studies/vitest-gpu',
             'case-studies/yargs-file-commands',
