@@ -142,6 +142,7 @@ import {
   Z3_error_code,
   type Z3_context,
   type Context,
+  type Expr as Z3Expr,
   type Bool,
   type Arith,
   type BitVec,
@@ -787,6 +788,23 @@ interface Formatted {
   args: Numeric[];
   text: Seq;
   assumption: Assumption;
+}
+
+/** The exact text of an integer in a radix, where it is safe. */
+interface RadixText {
+  text: Seq;
+  x: Arith;
+  /** The value that the integer is made of. */
+  float?: FP;
+  safe: Bool;
+  radix: number;
+  upper: boolean;
+}
+/** The integer that has this text, and undefined if no safe one has it. */
+function radixValue(text: string, { radix, upper }: RadixText): number | undefined {
+  const value = Number.parseInt(text, radix);
+  const print = value.toString(radix);
+  return Number.isSafeInteger(value) && (upper ? print.toUpperCase() : print) === text ? value : undefined;
 }
 
 /** An assumption that a formula with a quantifier cannot have. */
@@ -1468,6 +1486,7 @@ class Execution {
   private wholeMeasure = false;
   private comparesDateCalls = false;
   private usesDates = false;
+  private readonly radixTexts = new Map<number, RadixText>();
   private readonly hexLiterals = new Set<string>();
   private readonly decimalLiterals = new Set<string>();
   private readonly caseLiterals = new Set<string>();
@@ -2310,6 +2329,51 @@ class Execution {
     return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
   }
 
+  /** Whether two strings are equal. The text of a safe integer in a radix is a literal only for the number that it writes. */
+  private sameText(a: Seq, b: Seq): Bool {
+    const { ctx } = this;
+    const same = a.eq(b) as Bool;
+    for (const [text, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const known = this.radixTexts.get(text.id());
+      const literal = known && constantText(other);
+      if (literal === undefined) continue;
+      const value = radixValue(literal, known!);
+      const equal = value === undefined ? ctx.Bool.val(false) : known!.x.eq(value);
+      return ctx.If(known!.safe, equal, same) as Bool;
+    }
+    return same;
+  }
+
+  /**
+   * Different integers whose texts in a radix are equal, also after a literal of the function, as in `'a' + x === y`. The
+   * solver needs long to find some.
+   */
+  private radixSamples(): [Z3Expr, Z3Expr][][] {
+    const { ctx } = this;
+    const known = [...this.radixTexts.values()];
+    const chosen = ({ x, float, text }: RadixText, value: number, print: string): [Z3Expr, Z3Expr][] => [
+      [text, stringLiteral(ctx, print)],
+      [x, ctx.Int.val(value)],
+      ...(float ? [[float, ctx.Float.val(value, ctx.Float.sort64())] as [Z3Expr, Z3Expr]] : []),
+    ];
+    const samples = known.flatMap((a) =>
+      known.flatMap((b) =>
+        ['', ...this.texts].flatMap((start) => {
+          for (let n = 0; n <= a.radix && !a.x.eqIdentity(b.x); n++) {
+            const own = a.upper ? n.toString(a.radix).toUpperCase() : n.toString(a.radix);
+            const m = radixValue(start + own, b);
+            if (m !== undefined && m !== n) return [[...chosen(a, n, own), ...chosen(b, m, start + own)]];
+          }
+          return [];
+        }),
+      ),
+    );
+    return samples.slice(0, 4);
+  }
+
   /** The text of a float64 in a radix. JavaScript leaves the digits of a fraction to the engine. */
   private radixText(x: fp.FloatTerm, radix: Whole, upper?: Whole): StringTerm {
     const { ctx } = this;
@@ -2331,6 +2395,14 @@ class Execution {
       const args = upper ? [integer, radix, upper] : [integer, radix];
       const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
       text = ctx.If(this.isSafe(x), exact.z, text) as Seq;
+      this.radixTexts.set(text.id(), {
+        text,
+        x: integer.z,
+        float: z,
+        safe: this.isSafe(x),
+        radix: base,
+        upper: !!upper,
+      });
     } else if (!this.quantifierDepth) {
       this.relaxed.push([any, ctx.String.const('#digits' + any.id())]);
       const assumption = { assume: ctx.Bool.val(true) };
@@ -3907,7 +3979,7 @@ class Execution {
           switch (e.op) {
             case '===':
             case '!==': {
-              const test = a.z.eq(b.z);
+              const test = this.sameText(a.z, b.z);
               this.testCased(a.z, test, e.right, '^', '$');
               this.testCased(b.z, test, e.left, '^', '$');
               return bool(e.op === '===' ? test : test.not());
@@ -4737,6 +4809,12 @@ class Execution {
           });
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
           this.fresh++;
+        }
+        if (e.method === 'radixText') {
+          const [x, radix, upper] = args as Whole[];
+          const base = Number(this.ctx.isIntVal(radix!.z) && radix!.z.value());
+          const text = result.z as Seq;
+          this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
         // The same holds for the tables of a normal form.
         if (e.method === 'normalize') this.fresh++;
@@ -6553,6 +6631,7 @@ class Execution {
       hasGuardedIntegers: this.checkedIntegers.size > 0 || this.integerTests.size > 0,
       guardedCalls: this.guardedCalls,
       hosted: this.hosted,
+      radixSamples: this.radixSamples(),
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
   }
