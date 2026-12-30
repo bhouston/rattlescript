@@ -146,9 +146,10 @@ For each one, save a reproduction in `<results>/<slug>/`: the smallest file that
 A bug is **confirmed** if all of these hold:
 
 - It came up through a contract: `vsc check` or `vsc replay` showed a counterexample, the built-in generated inputs found a failure, a proof needed a precondition that callers do not know about, or no honest contract could be written.
+- You did not know it from the original project. Do not read its issues or pull requests for ideas. A bug that you read about first does not count, and a contract written for a reported bug does not change that. List such bugs in `rejected`.
 - You saw the original code of the base commit misbehave on that input, through the public API.
 - The expected result follows from the project's documentation, types, tests or name, from a language standard or from a sibling function.
-- The project does not intend it. Search its tests, documentation, comments and issues first.
+- The project does not intend it. Once you have the finding, search its tests, documentation, comments and issues.
 
 If VerifyScript points to a problem but one of these is unclear, it is a **suspected bug**. For example, the documentation is ambiguous, a test expects the behavior, the maintainers might disagree, or you cannot reach it through the public API. Report it with the reason. Only confirmed bugs count in the totals.
 
@@ -267,7 +268,8 @@ Write `<results>/<slug>.json`:
       "expected": "",
       "why_expected": "",
       "inputs": "ordinary | unusual | extreme",
-      "known_upstream": "link or null"
+      "known_upstream": "link or null",
+      "origin": "the contract or the code that showed it first, and whether you had read a report before"
     }
   ],
   "limitations": [{ "kind": "", "message": "", "reproduction": "path", "functions": [""], "rewrite_helps": false }],
@@ -281,7 +283,7 @@ End with a short message: the counts, the limitations that block the most functi
 
 ## Coordinator: merge the results
 
-1. **Check every bug yourself.** See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
+1. **Check every bug yourself.** For a bug with a report in the original project, check in the transcript that the worker found it before reading the report. See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
 2. Check the commit messages on each branch for backlinks.
 3. Add the entry to [projects.json](studies/expansion/projects.json) and run `node studies/expansion/compare.mjs <repo> <fresh checkout of ref>`.
 4. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to the index, sorted by number of bugs. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
