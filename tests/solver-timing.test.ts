@@ -322,7 +322,7 @@ export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toD
 
 test('a violation without the facts about a float64 is no counterexample', async () => {
   const file = join(directory, 'needed.ts');
-  // The result is 1 only because the cube of a number from 1 to 2 is at least 1, which takes many steps.
+  // The result is 1 only because x * x is at most 2 * x for a number from 1 to 2, which takes many steps.
   writeFileSync(
     file,
     `import type { int } from '@verifyscript/core';
@@ -330,7 +330,7 @@ test('a violation without the facts about a float64 is no counterexample', async
  * @ensures result >= 1 && result <= 2 */
 function some(): number { return 1; }
 /** @trusted
- * @ensures implies(x * x * x >= 1, result === 1) */
+ * @ensures implies(x * x <= 2 * x, result === 1) */
 function pick(x: number): int { return 1; }
 /** @ensures result === 1 */
 export function one(): int { return pick(some()); }`,
