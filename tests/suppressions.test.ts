@@ -788,6 +788,7 @@ const wrong = "function build(): number {\n  // @ts-ignore\n  return 'x';\n}\n";
 const open = closed('n: number = 0;', 'set(x: number): void { this.n = x; }');
 const only = 'const only = new L();\nfunction run(f: (o: { n: number }) => void): void { f(only); }\n';
 const counted = closed(counter, 'up(): void { this.n++; }');
+const registry = 'const reg = new Map<string, number>();\n';
 const lend = (code: string) => start2(`const o = { n: build(), f: (): boolean => true }; ${code}`);
 test.each<[string, string, string, boolean]>([
   ['a function', open, `function put(l: L, x: number): void { l['n'] = x; }\n${start2('put(l, build());')}`, false],
@@ -809,6 +810,44 @@ test.each<[string, string, string, boolean]>([
     false,
   ],
   ['a cast to a record', counted, start2("const o = l as unknown as Record<string, number>; o['n'] = build();"), false],
+  [
+    'a record of a variable with the type unknown',
+    counted,
+    start2('const u: unknown = l; const o = u as Record<string, number>; o[k] = build();', 'l: L, k: string'),
+    false,
+  ],
+  [
+    'an object with a type parameter',
+    counted,
+    `function mix<T extends object>(o: T, p: object): void { Object.assign(o, p); }\n${start2('mix(l, { n: build() });')}`,
+    false,
+  ],
+  [
+    'a constant with a Map',
+    open,
+    `${registry}export function put(): void { reg.set('a', build()); }\n${start2("l.n = reg.get('a')!;")}`,
+    false,
+  ],
+  [
+    'another name of such a constant',
+    open,
+    `${registry}export function put(): void { const r = reg; r.set('a', build()); }\n${start2("l.n = reg.get('a')!;")}`,
+    false,
+  ],
+  [
+    'a constant with an object that two functions get',
+    open,
+    `class Box { x: number = 0; }\nconst box = new Box();
+function put(b: Box): void { b.x = build(); }\nfunction use(b: Box, l: L): void { l.n = b.x; }
+export const on1 = (): void => { put(box); };\nexport const on2 = (l: L): void => { use(box, l); };\n`,
+    false,
+  ],
+  [
+    'no code beside a constant with a Map',
+    open,
+    `${registry}export function put(): void { reg.set('a', build()); }\n${start2('l.n = 3;')}`,
+    true,
+  ],
   ['another this', counted, lend('l.bad.call(o as unknown as L);'), false],
   ['a method of another object', counted, lend('o.f = l.bad; o.f();'), false],
   ['a method from a pattern', counted, lend('const { bad } = l; o.f = bad; o.f();'), false],
@@ -850,4 +889,85 @@ test.each<[string, string, string, boolean]>([
   expect((await check(files)).verified).toEqual(verified);
   const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
   expect((await check(files, project, ['a.ts'])).verified).toEqual(verified);
+  // Without the comment, the error is visible, but a project check does not report it for this file.
+  const visible = { 'a.ts': cls, 'b.ts': (im + wrong + code).replaceAll(/\/\/ @ts-ignore\n/g, '\n') };
+  expect((await check(visible)).verified).toEqual(verified);
+  const { problems, ...found } = await check(visible, project, ['a.ts']);
+  expect(found.verified).toEqual(verified);
+  if (holds) expect(problems).toEqual([]);
+  else expect(problems.join()).toMatch(/b\.ts:\d+ L uses code with a type error\. TS2322 Type 'string'/);
+});
+
+test('a name or a module that TypeScript cannot find has the type any, not a wrong one', async () => {
+  const code = "import { test } from 'missing';\ntest('a', () => { l.set(1); }); other(new L());\nconst l = new L();\n";
+  const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
+  expect(await check({ 'a.ts': open, 'b.ts': im + code }, project, ['a.ts'])).toEqual({
+    verified: ['L.bad'],
+    problems: [],
+  });
+});
+
+const text = (name: string) => `export function ${name}(): number { return 'x'; }\n`;
+const goes = (code: string) => `export function go(l: L): void { ${code} }\n`;
+test.each([
+  ['a method', open, `${im}export function go(l: L): void { COMMENT l.set(); }\n`],
+  [
+    'a constructor',
+    'export class L { n: number; constructor(x: number) { this.n = x; }\n' +
+      bad("typeof this.n === 'number'") +
+      '\n}\n',
+    `${im}COMMENT export const l = new L();\n`,
+  ],
+])('a call of %s without an argument that it needs gives undefined', async (_, cls, code) => {
+  const files = (comment: string) => ({ 'a.ts': cls, 'b.ts': code.replace('COMMENT', comment) });
+  for (const comment of ['', '\n// @ts-ignore\n']) expect((await check(files(comment))).verified).toEqual([]);
+});
+
+test.each<[string, Record<string, string>]>([
+  [
+    'in the file of the class',
+    { 'a.ts': open + text('v'), 'b.ts': "import { L, v } from './a.js';\n" + wrong + goes('v(); l.set(build());') },
+  ],
+  [
+    'in the file of another class',
+    {
+      'a.ts': "import { K } from './k.js';\n" + closed('n: number = 0;', 'load(k: K): void { this.n = k.k; }'),
+      'k.ts': `export class K { k: number = 0;\nput(x: number): void { this.k = x; }\n/** @ensures result === this.k */\nget(): number { return this.k; } }\n${text('v')}`,
+      'b.ts': "import { K, v } from './k.js';\n" + wrong + 'export function go(k: K): void { v(); k.put(build()); }',
+    },
+  ],
+  [
+    'in the file of the class, before a visible one of another file',
+    {
+      'a.ts': open + text('v'),
+      'b.ts': text('build'),
+      'c.ts': "import { L, v } from './a.js';\nimport { build } from './b.js';\n" + goes('v(); l.set(build());'),
+    },
+  ],
+  [
+    'in the same function, in a field of another object',
+    { 'a.ts': open, 'b.ts': im + goes("const o = { k: 1 };\no.k = 'x';\nconst y: number = 'x';\nl.set(y);") },
+  ],
+  [
+    'in a file with an unrelated comment',
+    {
+      'a.ts': open,
+      'b.ts': `${im}// @ts-ignore\nexport const other: number = 'x';\n${text('build')}${goes('l.set(build());')}`,
+    },
+  ],
+])('a visible error %s hides no wrong value', async (_, files) => {
+  expect((await check(files)).verified).not.toContain('L.bad');
+});
+
+test.each([
+  ['const o: number[] = [1];', "o['0']", 'l.set(o[0]!);'],
+  ['const o: [number, number] = [1, 2];', "o['0']", 'const [x] = o; l.set(x);'],
+  ['const o: Record<string, number> = {};', "o['k']", 'for (const v of Object.values(o)) l.set(v);'],
+  ['const o: Record<string, number> = {};', 'o.k', 'for (const v of Object.values(o)) l.set(v);'],
+])('a wrong value in an element is read without its key: %s %s', async (declared, element, read) => {
+  for (const comment of ['', '// @ts-ignore'])
+    expect(
+      (await check({ 'a.ts': open, 'b.ts': im + goes(`${declared}\n${comment}\n${element} = 'x';\n${read}`) }))
+        .verified,
+    ).toEqual([]);
 });

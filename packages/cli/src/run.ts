@@ -3,6 +3,7 @@ import { handleOpenCliRequest } from '@clidoc/core';
 import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
+import { configArguments } from './load-config.js';
 import { printError } from './crash-report.js';
 
 const name = 'vsc';
@@ -21,7 +22,19 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
       return fromYargs(documented, { title: name, binary: name, version, summary: description });
     };
     if (!(await handleOpenCliRequest(argv, document))) {
-      await yargs(argv)
+      const settings = await configArguments(argv);
+      await yargs(settings.argv)
+        .option('config', {
+          type: 'string',
+          describe: 'Load a JS or TS config file. Use --no-config to skip discovery',
+        })
+        .config(settings.defaults ?? {})
+        .middleware((args) => {
+          if (Array.isArray(args.files) && !args.files.length && args.project === undefined) {
+            if (settings.files) args.files = settings.files;
+            if (settings.project) args.project = settings.project;
+          }
+        })
         .scriptName(name)
         .command(commands)
         .strict()

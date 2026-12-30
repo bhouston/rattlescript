@@ -497,6 +497,17 @@ export function binary(
     if (!numeric(b.sort)) fail(rightNode, wordOperands);
     return word({ loc, kind: 'binary', op, left: a.expr, right: b.expr }, float64 && !mixed);
   }
+  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean') {
+    // true counts as 1 and false as 0. JavaScript evaluates both sides, so this is no && or ||.
+    const digit = ({ expr }: Typed): Expr => ({
+      loc: expr.loc,
+      kind: 'conditional',
+      test: expr,
+      yes: { kind: 'literal', value: 1, loc: expr.loc },
+      else: { kind: 'literal', value: 0, loc: expr.loc },
+    });
+    return { sort: 'boolean', expr: { loc, kind: 'binary', op, left: digit(a), right: digit(b) } };
+  }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);
     return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };

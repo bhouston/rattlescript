@@ -526,6 +526,98 @@ test.each([
   expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
 });
 
+// `++` and the arithmetic operators store a number, a bigint or a text. A cast hides that from TypeScript.
+test.each<[string, string[], string[]]>([
+  [
+    "string = 'a'",
+    [
+      '(l as any).f++',
+      '--(l as any).f',
+      "(l as any)['f']++",
+      '(<any>l).f -= 1',
+      '(l as any).f **= 2',
+      '(l as unknown as { f: number }).f++',
+      '(l.f as any)++',
+      '(l.f as any) = 1',
+      '[(l as any).f] = [1]',
+      '[...(l as any).f] = [1]',
+      '({ a: (l as any).f } = { a: 1 })',
+      '({ a: { b: (l as any).f } } = { a: { b: 1 } })',
+      '({ a: (l as any).f = 1 } = {} as { a?: string })',
+      'for ((l as any).f of [1]);',
+      'delete (l as any).f',
+      'const a: any = l; a.f++',
+      'const a: any = l; const b = a; b.f = 1',
+      'const o: { f: any } = l; o.f = 1',
+    ],
+    [
+      "(l as any).f += 'b'",
+      "(l.f as any) = 'b'",
+      "[(l as any).f] = ['b']",
+      "({ a: { b: (l as any).f = 'c' } } = { a: { b: 'b' } } as { a: { b?: string } })",
+      "for ((l as any).f of ['b']);",
+      'for ((l as any).f in { b: 1 });',
+      "const a: any = l; a.f = 'b'",
+    ],
+  ],
+  ['boolean = true', ['(l as any).f++', '(l as any).f += true', '(l as any).f |= 1'], ['(l as any).f &&= false']],
+  ['number = 0', ["(l as any).f += 'b'"], ['(l as any).f++', '(l as any).f -= 1', '(l as any).f += l.f']],
+  ['bigint = 0n', ["(l as any).f += 'b'"], ['(l as any).f++', '(l as any).f += 2n']],
+])('compares the result of an operator behind a cast with the field f: %s', async (type, wrongStores, valid) => {
+  const name = type.split(' ')[0]!;
+  const code = `export class L {\n  f: ${type};\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === '${name}'; }\n}\n`;
+  const stores = async (store: string) => {
+    const other = `import { L } from './main.js';\nexport function s(l: L): void { ${store}; }\n`;
+    return run({ 'main.ts': `import './b.js';\n${code}`, 'b.ts': other });
+  };
+  for (const store of wrongStores)
+    expect((await stores(store)).messages.join(), store).toMatch(
+      /^Field f is given a value of another type in line 2 of b\.ts: Type .* is not assignable to type /,
+    );
+  for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
+});
+
+test('compares the new element of an array behind a cast or in a wider type', async () => {
+  const code = `export class L {\n  xs: number[] = [1];\n  /** @ensures result === true */\n  read(): boolean { return this.xs.every((x) => typeof x === 'number'); }\n}\n`;
+  const store = (change: string) =>
+    run({
+      'main.ts': `import './b.js';\n${code}`,
+      'b.ts': `import { L } from './main.js';\nexport function s(l: L): void { ${change}; }\n`,
+    });
+  for (const change of [
+    "(l as any).xs[0] = 'a'",
+    "(l.xs as any)[0] += 'a'",
+    "(l.xs[0] as any) = 'a'",
+    "[(l.xs as any)[0]] = ['a']",
+    "(l as any).xs.push(1, 'a')",
+    "(l.xs as any).push(...['a'])",
+    "(l.xs as any).splice(0, 1, 'a')",
+    "(l.xs as any).fill('a')",
+    "const xs: any = l.xs; xs[0] = 'a'",
+    "(l.xs as any[]).push('a')",
+    "const xs: (number | string)[] = l.xs; xs.push('a')",
+    "const o: { xs: (number | string)[] } = l; o.xs.push('a')",
+  ])
+    expect((await store(change)).messages.join(), change).toMatch(
+      /^Field xs is given a value of another type in line 2 of b\.ts: Type .* is not assignable to type number/,
+    );
+  for (const change of [
+    '(l as any).xs[0] = 2',
+    '(l.xs as any).push(2, ...[3])',
+    '(l.xs as any).splice(0, 1, 5)',
+    '(l.xs as any).fill(3, 0, 1)',
+    '(l.xs as any)[0]++',
+    'const xs: (number | string)[] = l.xs; xs.push(2)',
+  ])
+    expect((await store(change)).verified, change).toEqual(['L.read']);
+  // An object of a generic class says which types its parameters stand for.
+  const box = await run({
+    'main.ts': `import './b.js';\nexport class Box<T> {\n  xs: T[] = [];\n  /** @ensures result >= 0 */\n  size(): number { return this.xs.length; }\n}\n`,
+    'b.ts': `import { Box } from './main.js';\nexport function s(b: Box<string>): void { b.xs.push('a'); b.xs[0] = 'b'; }\n`,
+  });
+  expect(box.verified, box.messages.join()).toEqual(['Box.size']);
+});
+
 // A subclass is read with the classes, so the message is that of a JavaScript file.
 test.each([
   [
@@ -592,7 +684,10 @@ test.each([
     const { verified, messages } = await run({ 'lamp.js': base, 'main.js': start + code }, ['lamp.js', 'main.js']);
     expect(verified).toEqual(valid ? ['Lamp.read'] : []);
     expect(messages).toEqual(
-      valid ? [] : [expect.stringMatching(/^Field f .* of main\.js: the base class gives it the type number, not /)],
+      // TypeScript reports the text itself, as TS2415, and that error stops the base class.
+      valid || store.includes("'a'")
+        ? []
+        : [expect.stringMatching(/^Field f .* of main\.js: the base class gives it the type number, not /)],
     );
   }
 });

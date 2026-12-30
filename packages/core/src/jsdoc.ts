@@ -628,6 +628,9 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+/** The name that `export default (x) => x` gets in the copy to prove. */
+export const defaultArrowName = 'vsArrow';
+
 /**
  * A function expression that neither uses its private name nor observes the
  * call's receiver or arguments has the same call semantics as an arrow.
@@ -644,7 +647,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       ts.isArrowFunction(statement.expression) &&
       hasContractTag(statement) &&
       !defaultArrow &&
-      !source.text.includes('vsArrow') &&
+      !source.text.includes(defaultArrowName) &&
       !/\\u/.test(source.text)
     ) {
       const start = statement.getStart();
@@ -652,7 +655,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       if (/^export[ \t]+default[ \t]+$/.test(header)) {
         // Keep the original offsets and expose only the default export to importers.
         chars ??= source.text.split('');
-        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length).split(''));
+        chars.splice(start, header.length, ...`const ${defaultArrowName} =`.padEnd(header.length).split(''));
         defaultArrow = true;
       }
     }
@@ -705,7 +708,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
     const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
     for (let i = 0; i < arrow.length; i++) chars[start + i] = arrow[i]!;
   }
-  if (defaultArrow) chars!.push('\n;export { vsArrow as default };\n');
+  if (defaultArrow) chars!.push(`\n;export { ${defaultArrowName} as default };\n`);
   return chars?.join('');
 }
 

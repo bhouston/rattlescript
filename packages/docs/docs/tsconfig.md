@@ -120,6 +120,8 @@ An import or re-export names the compiled file, as in TypeScript:
 
 The last two need project options that allow them, as with `moduleResolution: bundler`.
 
+A JavaScript file can import a TypeScript file in the same ways, also a class whose methods it calls. `--isolated` reads only JavaScript files, so it refuses such an import where a contract needs it.
+
 An import is rejected as ambiguous if a tool could load another file, and the message names both:
 
 - the compiled file is next to the source file, because TypeScript and Node.js would then load different files
@@ -232,7 +234,7 @@ export class Loader {
 
 This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members and the objects that code can reach. It rejects the whole class in these cases:
 
-- Code that uses the hidden error stores something outside its own variables, or passes an argument to a call, and can reach an object of the class. It can reach one if it names the class, or a function, type or constant that leads to the class. It can also reach one if both use the same variable or static field. The code can be in a method of the class, in another class or in a function.
+- Code that uses the hidden error stores something outside its own variables, or passes an argument to a call, and can reach an object of the class. It can reach one if it names the class, or a function, type or constant that leads to the class. It can also reach one if both use the same variable or static field, or if other code that uses this variable can reach one. The code can be in a method of the class, in another class or in a function.
 - That code, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`.
 - The comment is in the class itself.
 
@@ -242,21 +244,22 @@ If the error itself is in a store such as `loader.name = 1;`, VerifyScript rejec
 
 A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`. A field with `#` counts as private. VerifyScript rejects such a class if other code can still get to the fields or the methods:
 
-- It casts an object of the class to `any` or `unknown`, or passes it to a function of `Object`, such as `Object.create`.
+- It casts an object of the class to `any` or `unknown`, stores it in a variable with such a type, or passes it to a function of `Object`, such as `Object.create`.
 - It uses a checked method without a call, as in `const { stop } = loader` or `loader.stop.call(other)`.
 - It stores a value under the name of the field in an object whose type is not a class, such as `{ n: number }`.
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
-`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one. In both cases, some errors do not reject the classes that the code can reach:
+`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, also in a file without a contract. If you name files, a type error rejects only the classes of other files that its code can reach, because VerifyScript reports the error for its own file. Some errors do not reject these classes:
 
-- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
+- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564). A name or a module that TypeScript cannot find (such as TS2304 and TS2307) has the type `any` too, unless a comment hides the error or the file has contracts.
 - In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
 
 [A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:
 
-- One function puts the value in an object that a constant holds, such as a `Map`, and another function reads it from there and stores it in the class.
-- A function gets the object as `unknown`, casts it to a record and stores the value in a private field under a calculated name.
+- Two exported functions get the same object from code outside the project. One stores the value in it, and the other copies it to the class.
+- A function has a parameter of the type `unknown`, casts it to a record and stores the value in a private field under a calculated name.
+- The code gives the object the type of another class without a cast of the object itself, as in `[loader] as unknown as Other[]`, or runs a method with another object as `this` without naming the method.
 - With `--isolated`, code outside the class calls a method that stores the value, as in `loader.setName(build())`.
 
 **What else a comment stops**
