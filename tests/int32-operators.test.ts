@@ -401,3 +401,25 @@ test('a selected word that can be -0 is not converted from its bits', async () =
   expect(selectWord(choice, a, zero)?.native).toBe(true);
   expect(selectWord(choice, a, { ...zero, negativeZero: ctx.Bool.val(true) })?.native).toBe(false);
 });
+
+test.each([false, true])('booleans compare as 0 and 1, isolated: %s', async (isolated) => {
+  const types = { x: 'boolean', y: 'boolean' };
+  const contract = (op: string, claim: string) =>
+    fn('f', { ...types }, `@returns {boolean}\n * @ensures ${claim}`, `return x ${op} y;`);
+  const claims = { '<': '!x && y', '<=': '!x || y', '>': 'x && !y', '>=': 'x || !y' };
+  for (const [op, claim] of Object.entries(claims)) {
+    for (const x of [false, true])
+      for (const y of [false, true])
+        expect(new Function('x', 'y', `return (x ${op} y) === (${claim})`)(x, y)).toBe(true);
+    expect(await check(contract(op, `result === (${claim})`), { isolated })).toMatchObject({
+      verified: ['f'],
+      diagnostics: [],
+    });
+    const other = claims[op === '<' ? '<=' : op === '<=' ? '<' : op === '>' ? '>=' : '>'];
+    expect(await messages(contract(op, `result === (${other})`), { isolated })).toEqual(['Postcondition failed']);
+  }
+  // Both sides are evaluated.
+  const read =
+    '/** @param {boolean[]} xs\n * @returns {boolean}\n * @ensures true */\nexport function g(xs) { return false > xs[0]; }';
+  expect(await messages(read, { isolated })).toEqual(['Array index out of bounds']);
+});

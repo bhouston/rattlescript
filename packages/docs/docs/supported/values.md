@@ -12,7 +12,7 @@ This page lists the types that a checked function can use and shows how to handl
 | `number`                      | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
 | `int` (safe integers)         | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
 | `bigint`                      | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
-| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
+| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is. With `<`, `<=`, `>` and `>=` between two booleans, `false` is 0 and `true` is 1.                             |
 | `string`                      | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
 | Regular expressions           | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
 | `null` and `undefined`        | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
