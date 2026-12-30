@@ -1,0 +1,142 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/index.js';
+
+// Contracts on the methods of a constant object literal (#1841).
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-object-methods-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+async function check(code: string, isolated = false, extension = 'js') {
+  const file = join(dir, `f${++count}.${extension}`);
+  writeFileSync(file, code);
+  const { verified, diagnostics } = await verify([file], { isolated });
+  return { verified: verified.toSorted(), found: diagnostics.map((d) => `${d.line}:${d.column} ${d.message}`) };
+}
+const modes = [false, true];
+const five = '/** @returns {number}\n * @ensures result === 5 */\n';
+const object = (members: string, more = '') => `export const P = {\n${members}\n};\n${more}`;
+
+const projection = (limit: number) => `const MAX = 85;
+export const Projection = {
+	MAX,
+	/**
+	 * @param {number} lat
+	 * @returns {number}
+	 * @requires !Number.isNaN(lat)
+	 * @ensures low: -MAX <= result
+	 * @ensures result <= ${limit}
+	 */
+	clamp(lat) {
+		return Math.max(-MAX, Math.min(MAX, lat));
+	},
+	/** @returns {number} */
+	max() { return this.MAX; },
+};
+`;
+test.each(modes)('a method verifies like a function with the same body (isolated %s)', async (isolated) => {
+  expect(await check(projection(85), isolated)).toEqual({ verified: ['Projection.clamp'], found: [] });
+  expect(await check(projection(84), isolated)).toEqual({ verified: [], found: ['9:14 Postcondition failed'] });
+});
+
+test.each(modes)('function fields, loops, names and frozen objects (isolated %s)', async (isolated) => {
+  const code = `export const P = Object.freeze({
+${five}arrow: () => 5,
+${five}expression: function () { return 5; },
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */
+calls(x) { return same(x); },
+/** @param {readonly number[]} xs
+ * @returns {boolean}
+ * @ensures result === xs.some((x) => x < 0) */
+negative(xs) {
+  /** @invariant 0 <= i && i <= xs.length && forall(0, i, (k) => !(xs[k] < 0))
+   * @decreases xs.length - i */
+  for (let i = 0; i < xs.length; i++) if (xs[i] < 0) return true;
+  return false;
+},
+/** @param {number} P
+ * @returns {number}
+ * @ensures Object.is(result, P) */
+shadow(P) { return P; },
+});
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */
+export function same(x) { return x; }
+${five}export function arrow() { return 5; }
+export class Q {
+${five}arrow() { return 5; }
+}
+`;
+  const verified = ['P.arrow', 'P.calls', 'P.expression', 'P.negative', 'P.shadow', 'Q.arrow', 'arrow', 'same'];
+  expect(await check(code, isolated)).toEqual({ verified, found: [] });
+  const wrong = await check(code.replaceAll('=> 5', '=> 6').replace('return true', 'return false'), isolated);
+  expect(wrong.verified).toEqual(verified.filter((name) => name !== 'P.arrow' && name !== 'P.negative'));
+});
+
+test('methods in TypeScript', async () => {
+  const code = (value: number) => `export const P = {
+  /** @ensures result === ${value} */
+  two(): number { return 2; },
+  /** @ensures Object.is(result, x) */
+  same<T extends number>(x: T): T { return x; },
+};
+`;
+  expect(await check(code(2), false, 'ts')).toEqual({ verified: ['P.same', 'P.two'], found: [] });
+  expect(await check(code(3), false, 'ts')).toEqual({ verified: ['P.same'], found: ['2:16 Postcondition failed'] });
+});
+
+test.each<[string, string, string]>([
+  ['this', object(`a: 5,\n${five}m() { return this.a; }`), 'P.m uses this'],
+  ['this in an arrow function', object(`${five}m() { const f = () => this; return 5; }`), 'P.m uses this'],
+  ['this in the contract', object(`a: 5,\n${five.replace('5', 'this.a')}m() { return 5; }`), 'P.m uses this'],
+  ['super', object(`${five}m() { return super.a ?? 5; }`), 'P.m uses this'],
+  ['let', object(`${five}m() { return 5; }`).replace('const', 'let'), 'Declare P with const'],
+  ['a new method', object(`${five}m() { return 5; }`, 'P.m = () => 6;'), 'P.m may be replaced'],
+  ['Object.assign', object(`${five}m() { return 5; }`, 'Object.assign(P, { m: () => 6 });'), 'P.m may be replaced'],
+  [
+    'Object.assign from a name',
+    object(`${five}m() { return 5; }`, 'const o = { m: () => 6 };\nObject.assign(P, o);'),
+    'P.m may be replaced',
+  ],
+  [
+    'a calculated name',
+    object(`${five}m() { return 5; }`, 'export function set(k, v) { P[k] = v; }'),
+    'P.m may be replaced',
+  ],
+  [
+    'defineProperty',
+    object(`${five}m() { return 5; }`, "Object.defineProperty(P, 'm', { value: () => 6 });"),
+    'P.m may be replaced',
+  ],
+  ['a second method', object(`${five}m() { return 5; },\nm() { return 6; }`), 'Another member of P may replace P.m'],
+  [
+    'a later spread',
+    'const Q = { m() { return 6; } };\n' + object(`${five}m() { return 5; },\n...Q`),
+    'Another member of P may replace P.m',
+  ],
+  ['a getter', object(`${five}get m() { return 5; }`), 'In an object, a contract works only'],
+  ['a generator', object(`${five}*m() { yield 5; }`), 'In an object, a contract works only'],
+  ['a calculated member', object(`${five}['m']() { return 5; }`), 'In an object, a contract works only'],
+  ['@trusted', object(`${five.replace('@ensures', '@trusted\n * @ensures')}m() { return 6; }`), '@trusted works only'],
+  ['eval', object(`${five}m() { return 5; }`, 'export const g = eval;'), 'eval is unsupported'],
+])('a contract on a method is refused with %s', async (_, code, message) => {
+  for (const isolated of modes) {
+    const { verified, found } = await check(code, isolated);
+    expect(verified).toEqual([]);
+    expect(found.join('\n')).toContain(message);
+    expect(found.join('\n')).not.toContain('Postcondition');
+  }
+});
+
+test('an earlier spread and a tag in a string change nothing, and an error is reported once', async () => {
+  const spread = 'const Q = { m() { return 6; } };\n' + object(`...Q,\na: 'see @requires',\n${five}m() { return 5; }`);
+  expect(await check(spread)).toEqual({ verified: ['P.m'], found: [] });
+  expect(await check(object(`${five}m() { return 'a'; }`))).toEqual({
+    verified: [],
+    found: ["4:7 TS2322 Type 'string' is not assignable to type 'number'."],
+  });
+});

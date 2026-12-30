@@ -131,6 +131,34 @@ A file that imports `isBoolean` cannot assign to it, so only its own file counts
 
 In each case, declare it with `const`. In a `.vts` file, it has to be a `const`.
 
+## Methods of a constant object
+
+A method in a top-level object literal can have a contract. It is checked like a function with the same body, and a report calls it `Projection.clamp`:
+
+```js
+export const Projection = {
+  /**
+   * @param {number} lat
+   * @returns {number}
+   * @requires !Number.isNaN(lat)
+   * @ensures -85 <= result && result <= 85
+   */
+  clamp(lat) {
+    return Math.max(-85, Math.min(85, lat));
+  },
+};
+```
+
+A field with an arrow function or a function expression works too, and so does `Object.freeze({ ... })` around the object.
+
+**Limits.**
+
+- The method cannot use `this` or `super`, because `this` depends on the call. Move the values that it needs to constants of the module, or [declare a class](../classes.md).
+- The object is a `const`, and nothing in the file writes a field with the name of the method or a calculated field of the object. No later member can replace the method.
+- The name is written out, as in `clamp(lat)`. Getters, setters, generators, methods of an inner object and `@trusted` are rejected.
+- Checked code cannot call such a method. Write a top-level function for that, and use it in the object.
+- `vsc replay` and `vsc test` skip these methods.
+
 ## Functions inside functions
 
 A function can declare a function and call it.
