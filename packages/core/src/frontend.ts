@@ -2779,6 +2779,8 @@ export function lower(
                   const type = parameterType(p, checker);
                   const present = presentType(type, checker);
                   return (
+                    // String lengths and positions are integer indices too.
+                    (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                     array(type, 'parameter') ||
                     readsFieldArray(p, type, checker) ||
                     ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
@@ -3133,8 +3135,18 @@ export function lower(
         const setResult = setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
+        const readonlyResult = (type?: ts.TypeNode) =>
+          type &&
+          ts.isTypeLiteralNode(type) &&
+          type.members.every(
+            (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
+          );
         const freshFields =
-          projected && node.flags & ts.NodeFlags.JavaScriptFile && !trusted && !callback && !proofOnly(node)
+          node.flags & ts.NodeFlags.JavaScriptFile &&
+          !trusted &&
+          !callback &&
+          !proofOnly(node) &&
+          (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
         const fields =

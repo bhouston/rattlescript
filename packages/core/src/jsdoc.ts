@@ -1,3 +1,5 @@
+import { bindingsOf } from './scopes.js';
+import { contains, letProblem } from './var-scope.js';
 import { clauseSyntax } from './clause-syntax.js';
 import { callbackAlias, callbackTags } from './callback-contract.js';
 import { notificationTag } from './notifications.js';
@@ -610,6 +612,81 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+/**
+ * A function expression that neither uses its private name nor observes the
+ * call's receiver or arguments has the same call semantics as an arrow.
+ * Leave every body and contract at its original offset.
+ */
+function boundExpressions(source: ts.SourceFile): string | undefined {
+  if (!(source.flags & ts.NodeFlags.JavaScriptFile)) return;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
+    const list = statement.declarationList;
+    const [d] = list.declarations;
+    if (
+      list.declarations.length !== 1 ||
+      !d ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isFunctionExpression(d.initializer)
+    )
+      continue;
+    const fn = d.initializer;
+    if (
+      fn.asteriskToken ||
+      fn.modifiers?.length ||
+      fn.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+    )
+      continue;
+    if (
+      contains(
+        fn.body,
+        (n) =>
+          n.kind === ts.SyntaxKind.ThisKeyword ||
+          ts.isMetaProperty(n) ||
+          (ts.isIdentifier(n) && (n.text === 'arguments' || n.text === 'eval' || n.text === fn.name?.text)),
+      )
+    )
+      continue;
+    // A contract inserted in the body can refer to the private name too.
+    if (
+      fn.name &&
+      [...ts.getJSDocTags(statement), ...bodyTags(statement)].some(
+        (tag) =>
+          tag
+            .getText()
+            .match(/[\w$]+/g)
+            ?.includes(fn.name!.text) || tag.getText().includes('\\'),
+      )
+    )
+      continue;
+    const start = fn.getStart();
+    const header = source.text.slice(start, fn.body.getStart());
+    if (!/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,\s]*\)\s*$/.test(header) || /[\r\n]/.test(header)) continue;
+    if (!(list.flags & ts.NodeFlags.BlockScoped)) {
+      // A var reads as undefined before initialization. Only convert a
+      // unique, stable module binding before any code could have run.
+      if (
+        bindingsOf(d.name).length !== 1 ||
+        letProblem(d as typeof d & { name: ts.Identifier }) ||
+        source.statements.some(
+          (s) =>
+            ts.isImportDeclaration(s) ||
+            ts.isExportDeclaration(s) ||
+            (s.pos < statement.pos && !ts.isFunctionDeclaration(s)),
+        )
+      )
+        continue;
+    }
+    chars ??= source.text.split('');
+    if (!(list.flags & ts.NodeFlags.BlockScoped)) chars.splice(list.getStart(), 3, 'l', 'e', 't');
+    const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
+    for (let i = 0; i < arrow.length; i++) chars[start + i] = arrow[i]!;
+  }
+  return chars?.join('');
+}
+
 /** Why a file cannot be read. `others` has its further problems. */
 export type Rejection = Diagnostic & { others?: Diagnostic[] };
 
@@ -636,6 +713,9 @@ export function annotate(
   const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
   if (!project && !tagged && !input.includes(prefix)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
+  const expressions = boundExpressions(source);
+  if (expressions !== undefined)
+    source = ts.createSourceFile(file, (input = expressions), ts.ScriptTarget.ES2022, true);
   const plain = withoutExamples(source);
   if (plain !== undefined) source = ts.createSourceFile(file, (input = plain), ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {

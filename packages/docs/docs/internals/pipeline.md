@@ -220,3 +220,13 @@ VerifyScript has no verified backend and no proof that its translation is correc
 These can be wrong without making a false proof: guessed loop invariants, which the engine must prove, suggested properties, which the verifier checks, and the display of counterexamples.
 
 For what this means to a user, see [what you still have to trust](../verification.md#what-you-still-have-to-trust).
+
+### JavaScript bindings and isolated checks
+
+`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
+
+`constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. Writes to a local that shadows a function leave the outer binding unchanged.
+
+For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
+
+When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.

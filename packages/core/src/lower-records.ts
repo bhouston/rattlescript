@@ -247,8 +247,7 @@ export function optionalPath(
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
-  if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
-    return fail(node, 'Read record fields by name, as in p.x');
+  if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {

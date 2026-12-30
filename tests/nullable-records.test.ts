@@ -134,8 +134,8 @@ describe('optional chaining', () => {
     expect((await f('r === null ? result === undefined : result === r.a')).verified).toEqual(['f']);
     expect((await f('r === null || result !== undefined')).messages).toEqual(['Postcondition failed']);
   });
-  test('stays rejected for an object that is always there', async () => {
-    expect((await one('v: View', 'return v?.x;')).messages).toEqual(['Read record fields by name, as in p.x']);
+  test('reads an object that is always there directly', async () => {
+    expect((await one('v: View', 'return v?.x;', 'result === v.x')).verified).toEqual(['f']);
   });
 });
 

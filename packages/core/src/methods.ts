@@ -2904,6 +2904,21 @@ export function reserved(code: ts.Node): boolean {
     ts.forEachChild(node, visit);
   };
   visit(code);
+  // Ask the parser about trivia. A slash pair inside a string, regex or
+  // block comment must never hide an escaped identifier later on the line.
+  if (chars.includes('\\')) {
+    const text = code.getSourceFile().text;
+    function comments(node: ts.Node) {
+      const skip = (pos: number, end: number, kind: ts.CommentKind) => {
+        if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
+          for (let i = pos - start; i < end - start; i++) if (chars[i] === '\\') chars[i] = '';
+      };
+      ts.forEachLeadingCommentRange(text, node.pos, skip);
+      ts.forEachTrailingCommentRange(text, node.end, skip);
+      ts.forEachChild(node, comments);
+    }
+    comments(code);
+  }
   return /[$\\]/.test(chars.join(''));
 }
 
