@@ -202,11 +202,11 @@ function unknownFloats(...rest: Z3Expr[]): FP[] {
   return found;
 }
 
-/** A call of a built-in with an unknown result, and what this engine gives for a value of the input. */
+/** A call of a built-in with an unknown result, and what this engine gives for the values of the inputs. */
 export interface HostCall {
-  input: Seq | FP;
+  inputs: (Seq | FP)[];
   result: Seq | FP;
-  value: (input: string | number) => string | number | undefined;
+  value: (...inputs: (string | number)[]) => string | number | undefined;
   /** An input that has this result. */
   inverse?: (result: number) => string;
 }
@@ -218,15 +218,18 @@ function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; r
     ctx.isFP(z)
       ? (z.eq(ctx.Float.val(value as number, ctx.Float.sort64())) as Bool)
       : z.eq(stringLiteral(ctx, value as string));
-  return calls.flatMap(({ input, result, value, inverse }) => {
-    const given = read(input);
-    const right = given === undefined ? undefined : value(given);
+  const all = (inputs: (Seq | FP)[], values: (string | number)[]) =>
+    ctx.And(...inputs.map((input, i) => is(input, values[i]!)));
+  return calls.flatMap(({ inputs, result, value, inverse }) => {
+    const given = inputs.map(read);
+    if (!given.every((input) => input !== undefined)) return [];
+    const right = value(...given);
     const found = read(result);
-    if (given === undefined || right === undefined || Object.is(found, right)) return [];
+    if (right === undefined || Object.is(found, right)) return [];
     const text = typeof found === 'number' ? inverse?.(found) : undefined;
     const other =
-      text !== undefined && Object.is(value(text), found) ? is(input, text).and(is(result, found!)) : undefined;
-    return [{ is: is(input, given), right: is(result, right), other }];
+      text !== undefined && Object.is(value(text), found) ? all(inputs, [text]).and(is(result, found!)) : undefined;
+    return [{ is: all(inputs, given), right: is(result, right), other }];
   });
 }
 

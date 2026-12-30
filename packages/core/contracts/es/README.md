@@ -44,29 +44,29 @@ The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` a
 
 In float64 and mixed mode, VerifyScript checks these additional calls in executable code. Every argument must exclude NaN, except for `tan`. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
 
-| Method on `Math`                | Input domain            | Result guarantee                                                                        |
-| ------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
-| `random()`                      | No arguments            | At least 0 and below 1. Each call gives an unrelated value.                             |
-| `sqrt(x)`                       | `x >= 0`                | The correctly rounded square root                                                       |
-| `pow(x, y)`                     | Finite `y`, non-NaN `x` | See [below](#powers). `x` can be NaN if `y` is 0.                                       |
-| `cbrt(x)`                       | Any non-NaN value       | Has the sign of `x`. Finite for finite `x`.                                             |
-| `hypot(x, y)`                   | Two non-NaN values      | Nonnegative. Zero if both are zero. Finite if neither exceeds 1e150 in size.            |
-| `exp(x)`                        | Any non-NaN value       | Nonnegative. At most 1 for `x <= 0`. Exactly 1 at zero.                                 |
-|                                 |                         | Above 0.5 for `x >= 0`, positive for `x >= -700` and finite for `x <= 709`              |
-| `expm1(x)`                      | Any non-NaN value       | Has the sign of `x`. At least −1. Finite for `x <= 709`.                                |
-| `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`                | Nonpositive for `x <= 1` and nonnegative for `x >= 1`. Finite for finite `x > 0`.       |
-| `log1p(x)`                      | `x >= -1`               | Has the sign of `x`. Finite for finite `x > -1`.                                        |
-| `sin(x)`, `cos(x)`              | Finite                  | Between −1 and 1 inclusive. Exactly 0 and 1 at zero.                                    |
-| `tan(x)`                        | Any binary64 value      | Zero at either signed zero. Finite for finite `x`.                                      |
-| `asin(x)`                       | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −2 and 2 radians.                                 |
-| `acos(x)`                       | `-1 <= x && x <= 1`     | At least 0 and below 4 radians. Below 2 for `x >= 0`, above 1 for `x <= 0`, 0 at 1.     |
-| `atan(x)`                       | Any non-NaN value       | Has the sign of `x`. Strictly between −2 and 2 radians.                                 |
-| `atan2(y, x)`                   | Two non-NaN values      | Strictly between −4 and 4 radians. Has the sign of a nonzero `y`. Within 2 for `x > 0`. |
-| `sinh(x)`, `asinh(x)`           | Any non-NaN value       | Has the sign of `x`. Finite up to 709 and 1e150 in size.                                |
-| `cosh(x)`                       | Any non-NaN value       | Above 0.5. Exactly 1 at zero. Finite up to 709 in size.                                 |
-| `tanh(x)`                       | Any non-NaN value       | Has the sign of `x`. Between −1 and 1 inclusive.                                        |
-| `acosh(x)`                      | `x >= 1`                | Nonnegative. Zero at 1. Below 1,000 for `x <= 1e150`.                                   |
-| `atanh(x)`                      | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −100 and 100 unless `x` is −1 or 1.               |
+| Method on `Math`                | Input domain            | Result guarantee                                                                                       |
+| ------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `random()`                      | No arguments            | At least 0 and below 1. Each call gives an unrelated value.                                            |
+| `sqrt(x)`                       | `x >= 0`                | The correctly rounded square root                                                                      |
+| `pow(x, y)`                     | Finite `y`, non-NaN `x` | See [below](#powers). `x` can be NaN if `y` is 0.                                                      |
+| `cbrt(x)`                       | Any non-NaN value       | Has the sign of `x`. Finite for finite `x`.                                                            |
+| `hypot(x, y)`                   | Two non-NaN values      | Nonnegative. Zero if both are zero. Finite if neither exceeds 1e150 in size.                           |
+| `exp(x)`                        | Any non-NaN value       | Nonnegative. At most 1 for `x <= 0`. Exactly 1 at zero.                                                |
+|                                 |                         | Above 0.5 for `x >= 0`, positive for `x >= -700` and finite for `x <= 709`                             |
+| `expm1(x)`                      | Any non-NaN value       | Has the sign of `x`. At least −1. Finite for `x <= 709`.                                               |
+| `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`                | Nonpositive for `x <= 1` and nonnegative for `x >= 1`. `-Infinity` at zero. Finite for finite `x > 0`. |
+| `log1p(x)`                      | `x >= -1`               | Has the sign of `x`. `-Infinity` at −1. Finite for finite `x > -1`.                                    |
+| `sin(x)`, `cos(x)`              | Finite                  | Between −1 and 1 inclusive. Exactly 0 and 1 at zero.                                                   |
+| `tan(x)`                        | Any binary64 value      | Zero at either signed zero. Finite for finite `x`. Has the sign of `x` from −1.57 to 1.57.             |
+| `asin(x)`                       | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −2 and 2 radians.                                                |
+| `acos(x)`                       | `-1 <= x && x <= 1`     | At least 0 and below 4 radians. Below 2 for `x >= 0`, above 1 for `x <= 0`, 0 at 1.                    |
+| `atan(x)`                       | Any non-NaN value       | Has the sign of `x`. Strictly between −2 and 2 radians.                                                |
+| `atan2(y, x)`                   | Two non-NaN values      | Strictly between −4 and 4 radians. Has the sign of a nonzero `y`. Within 2 for `x > 0`.                |
+| `sinh(x)`, `asinh(x)`           | Any non-NaN value       | Has the sign of `x`. Finite up to 709 and 1e150 in size.                                               |
+| `cosh(x)`                       | Any non-NaN value       | Above 0.5. Exactly 1 at zero. Finite up to 709 in size.                                                |
+| `tanh(x)`                       | Any non-NaN value       | Has the sign of `x`. Between −1 and 1 inclusive.                                                       |
+| `acosh(x)`                      | `x >= 1`                | Nonnegative. Zero at 1. Below 1,000 for `x <= 1e150`.                                                  |
+| `atanh(x)`                      | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −100 and 100 unless `x` is −1 or 1.                              |
 
 "Has the sign of `x`" allows a zero result for any `x`.
 
@@ -84,6 +84,7 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 | `y === 1`                                  | `x`              |
 | `x === 1`                                  | 1                |
 | `x === 0 && y > 0`                         | 0                |
+| `y === 2`                                  | Nonnegative      |
 | `x > 0`, or `x === 0 && y >= 0`            | Nonnegative      |
 | `0 <= x && x <= 1 && y >= 0`               | At most 1        |
 | `x >= 1 && y <= 0`                         | At most 1        |
@@ -93,7 +94,7 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 The specification fixes the results for an exponent of 0 and for a base of 0. For a finite `x`, it leaves the powers `x ** 1` and `1 ** y` to the engine, and these contracts trust the engine to return them exactly. For an exponent of 1 the sign of a zero is not stated.
 
-A negative base has no other guarantee, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
+A negative base has no other guarantee, except for an exponent of 2, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
 
 ### Numbers from text
 

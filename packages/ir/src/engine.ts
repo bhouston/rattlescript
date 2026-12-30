@@ -2310,7 +2310,7 @@ class Execution {
     this.fresh++;
     if (!this.quantifierDepth) {
       this.queries.push({ assume: text.eq(ctx.String.val('')).not() });
-      this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
+      this.hosted.push({ inputs: [z], result: text, value: (input) => print(Number(input).toString(base)) });
     }
     return { sort: 'string', z: text };
   }
@@ -2348,7 +2348,7 @@ class Execution {
     const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
     const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
     this.hosted.push({
-      input: z,
+      inputs: [z],
       result: number,
       value: (input) => numberOf(String(input)),
       inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
@@ -3870,7 +3870,7 @@ class Execution {
               // Most proofs need only the bounds of the power, and not the bits of its exponent.
               this.relaxed.push([power.z, this.ctx.Float.const('#power' + power.z.id(), this.ctx.Float.sort64())]);
               this.relaxFacts.push(...fp.powerBounds(b.z, power.z));
-              this.hosted.push({ input: b.z, result: power.z, value: (x) => 2 ** Number(x) });
+              this.hosted.push({ inputs: [b.z], result: power.z, value: (x) => 2 ** Number(x) });
             }
             return power;
           }
@@ -5496,6 +5496,12 @@ class Execution {
             ? this.anything(spec.sort as Mixed, spec.name, path)
             : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
     this.fresh++;
+    const inputs = spec.params.map((p) => env.get(p.name)).flatMap((x) => (x?.sort === 'float64' ? [x.z] : []));
+    if (/^Math\.(?!random$)/.test(spec.name) && result.sort === 'float64' && !this.quantifierDepth) {
+      const value = Math[method as 'atan2'];
+      if (inputs.length === spec.params.length)
+        this.hosted.push({ inputs, result: result.z, value: (...xs) => value(...(xs as [number, number])) });
+    }
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
     if (result.sort === 'string')
