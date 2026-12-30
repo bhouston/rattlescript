@@ -117,6 +117,7 @@ Declare the field with an object type, such as `/** @type {Object} */ this.reque
 
 - The field type is never inferred.
 - A field cannot share its name with an accessor or method of the class or of a base class.
+- The code of a method cannot name a member with a `$`, as in `this.$total`. A parameter or a local can have such a name.
 - A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them.
 - A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`, and `@ensures this.attributes !== old(this.attributes)` checks that the replacement is fresh. Reading and writing entries by key and looping over the keys are unsupported.
 - For a parameter such as `Array<number> | Attribute`, store the other value with `if (Array.isArray(index)) { ... } else { this.index = index; }`. The assignment must be the first statement of the `else` arm.

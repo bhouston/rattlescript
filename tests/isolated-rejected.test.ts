@@ -107,15 +107,15 @@ export class W {
   });
 
   test('is a function that a method calls', async () => {
-    const helper = fn('function helper(x) { const a$ = x; return a$; }', 'requires true\n * @ensures result === x');
+    const helper = fn('function helper(x) { const \\u0061 = x; return a; }', 'requires true\n * @ensures result === x');
     const { verified, problems } = await check(
       helper + same + cls(member('uses() { return helper(1); }'), member('more() { return this.uses(); }'), one),
     );
     expect(verified).toEqual(['same', 'V.one']);
     expect(problems).toEqual([
-      '5:1 Names and comments in an isolated function cannot contain $ or an escape',
-      '15:3 Names and comments in the function helper cannot contain $ or an escape',
-      '18:3 Names and comments in the function helper cannot contain $ or an escape',
+      '5:1 A member name with $, a reserved name or an escape outside a string is unsupported in an isolated function',
+      '15:3 A member name with $, a reserved name or an escape outside a string is unsupported in the function helper',
+      '18:3 A member name with $, a reserved name or an escape outside a string is unsupported in the function helper',
     ]);
   });
 
@@ -214,12 +214,12 @@ describe('a function that is left out', () => {
     ],
     [
       'a reserved name',
-      'function bad(x) { const a$ = x; return a$; }',
+      'function bad(x) { const \\u0061 = x; return a; }',
       '4:1 Names and comments in an isolated function',
     ],
     [
       'a reserved name in an arrow function',
-      'const bad = (x) => { const a$ = x; return a$; };',
+      'const bad = (x) => { const \\u0061 = x; return a; };',
       '4:1 Names and comments in an isolated function',
     ],
     ['a second value', 'function bad(x) { return x; }\nbad = null;', '4:1 bad is assigned or declared again'],
@@ -330,14 +330,49 @@ export function f(s) { ${body} }
     for (const source of text(body, wrong)) expect((await check(source)).verified).toEqual([]);
   });
 
-  test.each(["const s$ = 'x'; return s;", 'const \\u0061 = s; return a;', '/* a$ */ return s;', "return this['a$b'];"])(
-    'is refused in a name or a comment: %s',
-    async (body) => {
-      for (const source of text(body, 'true')) {
-        const { verified, problems } = await check(source);
-        expect(verified).toEqual([]);
-        expect(problems.join('\n')).toMatch(/Names and comments in .* cannot contain \$ or an escape/);
-      }
-    },
-  );
+  test.each([
+    'const s$ = s; let $t = s$; /* $5 */ $t = `${$t}`; return $t;',
+    "const $s = s; { const $s = 'b'; if ($s.length > 1) return $s; } return $s;",
+  ])('is accepted in the name of a local and in a comment: %s', async (body) => {
+    for (const source of text(body, 'result === s')) expect((await check(source)).verified).toHaveLength(1);
+    for (const source of text(body, 'result === "a"')) {
+      const { verified, problems } = await check(source);
+      expect(verified).toEqual([]);
+      expect(problems.join('\n')).toContain('Postcondition failed');
+    }
+  });
+
+  test('is accepted in a parameter, which is no path of a field', async () => {
+    const source = (body: string) => `export class C {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /** @param {C} this$other
+   * @param {number} $n
+   * @writes this.x
+   * @ensures Object.is(this.x, $n) */
+  f(this$other, $n) { ${body} }
+}`;
+    expect((await check(source('this.x = $n;'))).verified).toEqual(['C.f']);
+    expect((await check(source('$n = 1; this.x = $n;'))).problems.join('\n')).toContain('Postcondition failed');
+    const { verified, problems } = await check(source('this$other.x = $n; this.x = $n;'));
+    expect(verified).toEqual([]);
+    expect(problems.join('\n')).toContain('Undeclared write of this$other.x');
+  });
+
+  test.each([
+    'const \\u0061 = s; return a;',
+    "return this['a$b'];",
+    'return s.a$;',
+    'const { a$ } = s; return a$;',
+    'post$$assert(false); return s;',
+    'C$constructor(); return s;',
+  ])('is refused in a member name and in names of the projection: %s', async (body) => {
+    for (const source of text(body, 'true')) {
+      const { verified, problems } = await check(source);
+      expect(verified).toEqual([]);
+      expect(problems.join('\n')).toContain('A member name with $, a reserved name or an escape outside a string');
+    }
+  });
 });
