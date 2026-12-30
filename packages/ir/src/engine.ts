@@ -4302,14 +4302,25 @@ class Execution {
             const right = exact(b, e.right);
             if (left && right) {
               const shift = Math.min(left[1], right[1]);
-              const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
+              const lift = ([t, k]: [IntegerTerm, number]): IntegerTerm => {
+                if (k === shift) return t;
+                const power = 2n ** BigInt(k - shift);
+                return {
+                  sort: 'number',
+                  z: this.ctx.isIntVal(t.z) ? this.ctx.Int.val(t.z.value() * power) : t.z.mul(power),
+                };
+              };
+              const [x, y] = [lift(left), lift(right)];
               const op = e.op === 'is' ? '===' : e.op;
               const words =
                 !left[1] && !right[1]
                   ? (this.compareRemainder(op, left[0].z, right[0].z) ??
                     compareWords(op, left[0], right[0], this.words))
-                  : undefined;
-              const comparison = words ?? compareIntegers(op, lift(left), lift(right));
+                  : // The bits of `(x >>> 0) / 2 ** 32` show at once that it is below 1, however x is made.
+                    this.ctx.isIntVal(x.z) || this.ctx.isIntVal(y.z)
+                    ? compareWords(op, x, y, false)
+                    : undefined;
+              const comparison = words ?? compareIntegers(op, x.z, y.z);
               if (comparison && !left[1] && !right[1]) this.alsoWords(op, left[0], right[0], comparison);
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
