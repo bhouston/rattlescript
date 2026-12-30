@@ -251,4 +251,4 @@ interface Heater {
 
 Each read has a value of its own, so `heater.power` can differ from the last value that code set. The `@ensures` of `get`
 must hold for every read. A contract of a function cannot read such a field. Leave out `get` or `set` to allow only one of the
-two. The verifier assumes that a write changes no `readonly` field of any object.
+two. `set` can also take library objects, listed after the scalar type, as in `value: string | CanvasGradient`. The verifier assumes that a write changes no `readonly` field of any object.
