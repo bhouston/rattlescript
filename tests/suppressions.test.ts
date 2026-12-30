@@ -9,7 +9,11 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let count = 0;
 /** Verified names, and `file:line name` for each hidden error. Any other message is kept as it is. */
-async function check(files: Record<string, string>, options: Options = {}, names = Object.keys(files)) {
+async function check(
+  files: Record<string, string>,
+  options: Options | ((dir: string) => Options) = {},
+  names = Object.keys(files),
+) {
   const dir = join(root, String(count++));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
@@ -17,7 +21,7 @@ async function check(files: Record<string, string>, options: Options = {}, names
   }
   const report = await verify(
     names.map((name) => join(dir, name)),
-    options,
+    typeof options === 'function' ? options(dir) : options,
   );
   const hidden =
     /^TypeScript diagnostic suppressions are unsupported in (?:code that )?(\S+?)(?: uses)?\. Fix the error and remove this comment$/;
@@ -675,6 +679,34 @@ test.each([
   ['a function with a pattern', '', 'export function copy({ n }: L, l: L): void { l.m = n; }', false],
   ['the values of the object', '', 'export function copy(l: L): void { l.m = Object.values(l)[0] as number; }', false],
   ['a calculated name', '', "export function copy(l: L, k: 'n' | 'm'): void { l.m = l[k]; }", false],
+  ['a method with #', '#get(): number { return this.n; }\ncopy(): void { this.m = this.#get(); }', '', false],
+  ['a getter with #', 'get #g(): number { return this.n; }\ncopy(): void { this.m = this.#g; }', '', false],
+  [
+    'a method with a quoted name',
+    "'get'(): number { return this.n; }\ncopy(): void { this.m = this.get(); }",
+    '',
+    false,
+  ],
+  [
+    'a method of another class with a calculated name',
+    '',
+    `const K = 'zz';\nclass M { l = new L(); [K](): number { return this.l.n; } }
+export function copy(q: M, l: L): void { l.m = q.zz(); }`,
+    false,
+  ],
+  [
+    'an iterator',
+    '*[Symbol.iterator](): Generator<number> { yield this.n; }',
+    'export function copy(l: L): void { for (const v of l) l.m = v; }',
+    false,
+  ],
+  [
+    'an alias of Object.values',
+    '',
+    'const { values } = Object;\nexport function copy(l: L): void { l.m = values(l)[0] as number; }',
+    false,
+  ],
+  ['an object', '', 'export function copy(l: L, o: object): void { l.m = Object.values(o)[0] as number; }', false],
   [
     'an object of another class',
     '',
@@ -748,4 +780,74 @@ size(): number { return this.cache.size; }\n}\n`;
     });
   expect((await run(cache('<K, V>'))).verified).toEqual(['L.size']);
   expect((await run(cache('<K, V extends N>'))).verified).toEqual([]);
+});
+
+// `a.ts` has the class, and no other file has a contract. A project check lists only `a.ts` as its input.
+const im = "import { L } from './a.js';\n";
+const wrong = "function build(): number {\n  // @ts-ignore\n  return 'x';\n}\n";
+const open = closed('n: number = 0;', 'set(x: number): void { this.n = x; }');
+const only = 'const only = new L();\nfunction run(f: (o: { n: number }) => void): void { f(only); }\n';
+const counted = closed(counter, 'up(): void { this.n++; }');
+const lend = (code: string) => start2(`const o = { n: build(), f: (): boolean => true }; ${code}`);
+test.each<[string, string, string, boolean]>([
+  ['a function', open, `function put(l: L, x: number): void { l['n'] = x; }\n${start2('put(l, build());')}`, false],
+  ['a method', open, start2('l.set(build());'), false],
+  ['a callback', open, `${only}${start2('run((o) => { o.n = build(); });', '')}`, false],
+  [
+    'an array',
+    `export class L { b: number[] = [];\n${bad("this.b.every((x) => typeof x === 'number')")}\n}\n`,
+    start2('l.b.push(build());'),
+    false,
+  ],
+  ['no code', open, '', true],
+  ['no code, for a private field', counted, start2('l.up(); if (build() > 0) l.bad();'), true],
+  ['a cast', counted, start2('const o = l as unknown as { n: number }; o.n = build();'), false],
+  [
+    'a cast of a variable',
+    counted,
+    start2('const u: unknown = l; const o = u as { n: number }; o.n = build();'),
+    false,
+  ],
+  ['a cast to a record', counted, start2("const o = l as unknown as Record<string, number>; o['n'] = build();"), false],
+  ['another this', counted, lend('l.bad.call(o as unknown as L);'), false],
+  ['a method of another object', counted, lend('o.f = l.bad; o.f();'), false],
+  ['a method from a pattern', counted, lend('const { bad } = l; o.f = bad; o.f();'), false],
+  ['a prototype', counted, start2('(Object.create(l, { n: { value: build() } }) as L).bad();'), false],
+  [
+    'a private field of a generic class',
+    'export class L<T = string> { private n: number = 0; t?: T;\n/** @ensures result === true */\n' +
+      "bad(): boolean { return typeof this.n === 'number'; }\n}\n",
+    start2("// @ts-ignore\n l['n'] = build();"),
+    false,
+  ],
+  [
+    'no code beside a size of another object',
+    counted,
+    start2('const o = { bad: build() }; const { bad } = o; l.up();'),
+    true,
+  ],
+  [
+    'no code beside a record',
+    counted,
+    start2('o[k] = build(); l.up();', 'l: L, o: Record<string, number>, k: string'),
+    true,
+  ],
+  [
+    'no code, for a field with #',
+    closed('#n = 0;', 'up(): void { this.#n++; }', "typeof this.#n === 'number'"),
+    start2('l.up(); if (build() > 0) l.bad();'),
+    true,
+  ],
+  [
+    'no code, for a text',
+    closed("private n: string = '';", 'up(x: string): void { this.n += x; }', "typeof this.n === 'string'"),
+    start2('l.up(String(build()));'),
+    true,
+  ],
+])('a hidden error in a file without contracts reaches a class through %s', async (_, cls, code, holds) => {
+  const files = { 'a.ts': cls, 'b.ts': im + wrong + code };
+  const verified = holds ? ['L.bad'] : [];
+  expect((await check(files)).verified).toEqual(verified);
+  const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
+  expect((await check(files, project, ['a.ts'])).verified).toEqual(verified);
 });

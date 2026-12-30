@@ -238,7 +238,11 @@ A store in a field of `this` with a number, a string or a boolean, as in `start`
 
 If the error itself is in a store such as `loader.name = 1;`, VerifyScript rejects the proofs that read `name`. It rejects the whole class only if code can copy the value of `name` to another place.
 
-A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`.
+A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`. A field with `#` counts as private. VerifyScript rejects such a class if other code can still get to the fields or the methods:
+
+- It casts an object of the class to `any` or `unknown`, or passes it to a function of `Object`, such as `Object.create`.
+- It uses a checked method without a call, as in `const { stop } = loader` or `loader.stop.call(other)`.
+- It stores a value under the name of the field in an object whose type is not a class, such as `{ n: number }`.
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
@@ -246,6 +250,12 @@ To keep the proofs of a class, give `build` a correct result type, for example w
 
 - Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
 - In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
+
+[A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:
+
+- One function puts the value in an object that a constant holds, such as a `Map`, and another function reads it from there and stores it in the class.
+- A function gets the object as `unknown`, casts it to a record and stores the value in a private field under a calculated name.
+- With `--isolated`, code outside the class calls a method that stores the value, as in `loader.setName(build())`.
 
 **What else a comment stops**
 

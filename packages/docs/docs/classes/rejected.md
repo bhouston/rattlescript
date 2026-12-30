@@ -136,7 +136,7 @@ export class Span {
 
 VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
-A helper function can read the field early if the type of its parameter says that the field can be missing:
+A helper function can spread the field into a new object early if the type of its parameter says that the field can be missing:
 
 ```js
 /**
@@ -160,7 +160,7 @@ export class Shape {
 }
 ```
 
-The helper has to handle the missing value, as with a test, `??`, `?.` or a spread. The value itself cannot go to another function, to the result or to a field. An object with such a spread has to fit the declared result of the helper without the spread, and the constructor stores that result directly in a field, as in the example.
+A spread adds nothing if the value is `undefined`. The other properties of the object have to give each field that the declared result requires, with no other spread after them, and the constructor has to store the result directly in a field. The helper can also test the value or replace it, as in `object.options ?? { size: 1 }`.
 
 A method can also read a field that the constructor leaves without a value:
 
@@ -184,8 +184,8 @@ VerifyScript rejects a method if its code or its contract reads a field that som
 - A field counts as set if a function that certainly runs before the read sets it. The code has to call that function by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to. A value that a callback, a helper function or a pattern such as `[this.x] = pair` stores does not count.
 - In a method, the `@ensures` and the code below an unconditional store of the field can read it. So can a postcondition after a direct, unconditional call such as `this.set(0)` to a method of the same class that subclasses leave in place. An `old(...)` read still needs an entry value.
 - A read that only tests the value, as in `if (this.cache === undefined)`, is accepted in a constructor and in a method that it calls. It is not accepted in a method with a contract, in a class with an `@invariant`, or in a method that these call.
-- An early read through an optional field of a parameter is not accepted if the constructor, the helper or the code that calls them has a contract, or if the class has an `@invariant`. It is also not accepted if the parameter has the type `any`, `object`, the class itself or an index signature, or if a type assertion hides that the value is missing.
-- After `if (!Object.hasOwn(object, 'options'))`, the field counts as set where the test finds it, unless a class declares it.
+- An early read in a spread is not accepted if the constructor, the helper or the code that calls them has a contract, or if the class has an `@invariant`. It is also not accepted if the type of the value leaves out `undefined`, as with `any`, `object`, the class itself or an index signature.
+- In a JavaScript file, a statement such as `this.start;` with a `@type` comment in front of it only declares the field, like `start: number;` in TypeScript. It gives no value, so the constructor still has to set the field.
 - A field in a JavaScript file that has no `@type` and gets a number that can be `undefined`, such as an optional parameter, counts as a field that may not be set.
 - A field that only an interface with the name of the class declares has to be declared in the class itself if its type is `any` or a union such as `number | undefined`, or if it comes from an index signature.
 - `undefined!`, `null as any` and the like count as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#stores-that-do-not-fit-the-type-of-a-field).
