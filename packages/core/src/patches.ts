@@ -21,11 +21,13 @@ export function builtinUse(
   checker: ts.TypeChecker,
   constants: Constants,
   /** The names that are written, if only those can be replaced. `limits.max = 5` cannot change `Math.max`. */
-  names?: ReadonlySet<string>,
+  names?: { has(name: string): boolean },
   /** Whether no code that writes to the name can replace this declaration of it. */
   isKept: (declaration: ts.Declaration) => boolean = () => false,
 ): ts.Node | undefined {
   if (ts.isTypeNode(node)) return;
+  // The question which declaration a name has takes time.
+  if (names && !constants.size && ts.isIdentifier(node) && !names.has(node.text)) return;
   // A read of a missing field reaches Object.prototype, and code that only reads a table calls built-in methods.
   if (!names && constantTable(node, checker, constants)) return node;
   if (ts.isIdentifier(node) && !['undefined', 'NaN', 'Infinity'].includes(node.text)) {

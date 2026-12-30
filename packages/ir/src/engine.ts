@@ -151,6 +151,7 @@ import {
   type FP,
   type Seq,
   type SMTArray,
+  type AnyExpr,
   type AnySort,
   type AstVector,
   type Z3_ast_vector,
@@ -1774,15 +1775,19 @@ class Execution {
     return seconds.mul(1000);
   }
 
+  /** A time value, made of a term for each of its parts. */
+  private timeFrom(part: (name: string, sort: AnySort) => AnyExpr): fp.FloatTerm {
+    const { Bool, Float, Int } = this.ctx;
+    if (!this.wholeTimes) return fp.dateTime(part('parsed', Float.sort64()) as FP);
+    const z = part('#time', Int.sort()) as Arith;
+    const valid = (part('#valid', Bool.sort()) as Bool).and(inRange(z));
+    return { ...fp.fromWhole({ valid, z, limit: maxTime }), time: true };
+  }
+
   /** Any time value. */
   private someTime(): fp.FloatTerm {
     const id = this.fresh++;
-    if (!this.wholeTimes) return fp.dateTime(this.ctx.Float.const('parsed' + id, this.ctx.Float.sort64()));
-    const z = this.ctx.Int.const('#time' + id);
-    return {
-      ...fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime }),
-      time: true,
-    };
+    return this.timeFrom((name, sort) => this.ctx.Const(name + id, sort));
   }
 
   /** The time value of a Date that the function makes, after a setter or from its parts in local time. */
@@ -1879,10 +1884,10 @@ class Execution {
             time: true,
           };
       }
-      // Other strings may use the time zone of the host, which can change.
-      // Keep their parses independent even for equal inputs.
+      // Other strings may use the time zone of the host. It stays the same for a whole run, so equal texts give equal
+      // times, but nothing is known of the zone or of the format.
       const text = (value.views.string as StringTerm).z;
-      let parsed = this.someTime();
+      let parsed = this.timeFrom((name, sort) => this.ctx.Function.declare(name + 'Text', text.sort, sort).call(text));
       for (const [literal, milliseconds] of this.utcLiterals) {
         const known = fp.floating(this.ctx.Float.val(milliseconds, this.ctx.Float.sort64()));
         const match = text.eq(stringLiteral(this.ctx, literal));
@@ -2728,18 +2733,22 @@ class Execution {
   private flatMap(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { ctx } = this;
     const map = (body: Expr) => this.arrayValue({ ...e, method: 'map', body }, env, path);
-    if (e.body.kind === 'elements') {
+    // An element without a row adds nothing, as if a filter took it out before.
+    const kept = e.body.kind === 'conditional' ? this.keptPositions({ ...e, body: e.body.test }, env, path) : undefined;
+    const rows = e.body.kind === 'conditional' ? e.body.yes : e.body;
+    if (rows.kind === 'elements') {
       // Each output position selects one column of a fixed-width row.
-      const columns = e.body.values.map(map);
+      const columns = rows.values.map(map);
       const width = columns.length;
-      const { sort, length } = columns[0]!;
-      const total = length.mul(width);
+      const { sort } = columns[0]!;
+      const total = (kept ?? columns[0]!).length.mul(width);
       // FlattenIntoArray uses CreateDataProperty. Keys above the last array index do not grow length.
       return {
         length: ctx.If(total.le(maxLength), total, ctx.Int.val(maxLength)),
         sort,
         read: (index) => {
-          const row = index.div(width);
+          const place = index.div(width);
+          const row = kept ? kept.at(place) : place;
           const column = index.mod(width);
           return columns
             .slice(1)
@@ -2817,7 +2826,8 @@ class Execution {
     return { ...value, partly: true, guardedSum: { guard: some, z: result.z as Arith } };
   }
 
-  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+  /** The number of elements that pass the test of the body, and the position of each. */
+  private keptPositions(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool) {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
     const { array, index } = visit;
@@ -2829,8 +2839,12 @@ class Execution {
       same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
       this.kept.push(same);
     }
-    const { length, at, facts } = same;
-    this.queries.push({ assume: facts });
+    this.queries.push({ assume: same.facts });
+    return { array, length: same.length, at: same.at };
+  }
+
+  private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
+    const { array, length, at } = this.keptPositions(e, env, path);
     const read = (i: Arith) => array.read(at(i));
     const sort = elementSort(e.sort!);
     if (!isNullable(array.sort) || array.sort === sort) return { length, sort: array.sort, read };
@@ -3237,7 +3251,11 @@ class Execution {
           read: (at) => {
             const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
-              if (term.sort === 'float64') return fp.floating(replace(term.z));
+              if (term.sort === 'float64') {
+                // An index stays an integer, so that a comparison of it does not go through its bits.
+                const integer = term.integer && (moved(term.integer) as IntegerTerm);
+                return { ...fp.floating(replace(term.z)), ...(integer && { integer }) };
+              }
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
               if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
@@ -3268,8 +3286,12 @@ class Execution {
         return mapped;
       }
       case 'conditional': {
-        const test = predicate(this.expr(e.test, env, path), e.loc);
-        const [yes, no] = [this.arrayValue(e.yes, env, path), this.arrayValue(e.else, env, path)];
+        const value = this.expr(e.test, env, path);
+        const test = predicate(value, e.loc);
+        const [left, right] = [new Map(env), new Map(env)];
+        const yes = this.within(apart(value).yes, () => this.arrayValue(e.yes, left, path.and(test)));
+        const no = this.within(apart(value).no, () => this.arrayValue(e.else, right, path.and(test.not())));
+        this.join(env, test, left, right, apart(value), e.loc);
         return {
           length: this.ctx.If(test, yes.length, no.length),
           sort: yes.sort,
@@ -5509,7 +5531,7 @@ class Execution {
     /** The value of a local that the loop does not change, where the path gives one. */
     const bounds = (name: string) => {
       const term = changed.has(name) ? undefined : env.get(name);
-      return term?.sort === 'float64' ? fp.constant(term.z) : undefined;
+      return term?.sort === 'float64' && Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER;
     };
     for (const name of changed) {
       const old = env.get(name);
@@ -5561,7 +5583,7 @@ class Execution {
         old.sort === 'float64' &&
         this.wholeMeasure &&
         this.integers.allowed &&
-        isWhole(invariants, name, true, bounds)
+        isWhole(invariants, name, true, this.heap?.fields, bounds)
       ) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
@@ -5862,10 +5884,20 @@ class Execution {
   }
 
   /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
-  private getter({ name }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
-    const id = 'getter' + this.fresh;
-    if (name.endsWith('getTimezoneOffset')) return this.symbol('float64', id) as fp.FloatTerm;
-    return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
+  private getter({ spec: { name }, host }: ExternalCall, time: fp.FloatTerm, invalid: Bool): fp.FloatTerm {
+    const { ctx } = this;
+    // The time zone of the host stays the same, so there a getter is a function of the time. A subclass can have others.
+    const some = (sort: AnySort) => {
+      if (!host) return ctx.Const('getter' + this.fresh, sort);
+      const { z } = (this.wholeTimes && this.whole(time)) || time;
+      return ctx.Function.declare('#' + name, z.sort, sort).call(z);
+    };
+    if (name.endsWith('getTimezoneOffset')) {
+      const sort = ctx.Float.sort64();
+      // An invalid time can have the integer of a valid one.
+      return fp.floating(ctx.If(invalid, ctx.Float.NaN(sort), some(sort) as FP));
+    }
+    return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: some(ctx.Int.sort()) as Arith });
   }
 
   /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
@@ -5908,9 +5940,10 @@ class Execution {
       spec.params.length === fp.trigArity(method) &&
       spec.params.every((p) => p.sort === 'float64');
     if (abstractTrig) this.hasExpensiveMath = true;
-    const invalid = call.date && fp.classify('isNaN', this.expr(call.date, caller, path) as fp.FloatTerm);
+    const time = call.date && (this.expr(call.date, caller, path) as fp.FloatTerm);
+    const invalid = time && fp.classify('isNaN', time);
     const result = invalid
-      ? this.getter(spec, invalid)
+      ? this.getter(call, time, invalid)
       : abstractTrig
         ? fp.trig(
             this.ctx,
@@ -6799,7 +6832,9 @@ class Execution {
       }
       // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
       const exact = this.wholeTimes || remainder || narrowsNumbers(fn);
-      const whole = (exact && isWhole(fn.requires, name)) || (this.wholeMeasure && isWhole(fn.requires, name, true));
+      const isInt = (other: string) => fn.params.some((x) => x.name === other && x.sort === 'number');
+      const says = (words: boolean) => isWhole(fn.requires, name, words, this.heap?.fields, isInt);
+      const whole = (exact && says(false)) || (this.wholeMeasure && says(true));
       if (sort === 'float64' && whole && this.integers.allowed) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
@@ -6930,23 +6965,36 @@ function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
 
 /**
  * Whether some conditions say in so many words that a value is a safe integer, or -0. With `words`, a comparison with
- * its 32-bit form says so too, as in `(x | 0) === x`. `known` gives the value of another variable that is a constant.
+ * its 32-bit form says so too, as in `(x | 0) === x`. The length of an array or a string is a safe limit, and so is
+ * `xs.length - 1`. `isSmall` tells whether another variable is one: its absolute value is at most 2 ** 53 - 1.
  */
 function isWhole(
   requires: Expr[],
   name: string,
-  words = false,
-  known: (name: string) => number | undefined = () => undefined,
+  words: boolean,
+  fields: HeapField[] | undefined,
+  isSmall: (name: string) => boolean,
 ): boolean {
   const split = (e: Expr): Expr[] =>
     e.kind === 'binary' && e.op === '&&' ? [...split(e.left), ...split(e.right)] : [e];
   const facts = requires.flatMap(split);
   const isName = (e: Expr) => e.kind === 'var' && e.name === name;
   const isTest = (e: Expr, method: string) => e.kind === 'math' && e.method === method && isName(e.args[0]!);
+  // An array has at most 2 ** 32 - 1 elements, and a string at most 2 ** 53 - 1 code units. An array that the code can
+  // change is an object with a length. An object of another class can have any `length`.
+  const isLength = (e: Expr): boolean =>
+    e.kind === 'convert'
+      ? isLength(e.operand)
+      : e.kind === 'length' ||
+        (e.kind === 'string' && e.method === 'length') ||
+        (e.kind === 'field' && !!fields?.some((x) => x.name === e.field && x.arrayLength));
   const isSafe = (e: Expr): boolean => {
     if (e.kind === 'convert' || (e.kind === 'unary' && e.op === '-')) return isSafe(e.operand);
-    const value = e.kind === 'literal' ? e.value : e.kind === 'var' ? known(e.name) : undefined;
-    return typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+    if (e.kind === 'binary' && e.op === '-')
+      return isLength(e.left) && e.right.kind === 'literal' && Number(e.right.value) >= 0 && isSafe(e.right);
+    if (isLength(e)) return true;
+    if (e.kind === 'var') return isSmall(e.name);
+    return e.kind === 'literal' && typeof e.value === 'number' && Math.abs(e.value) <= Number.MAX_SAFE_INTEGER;
   };
   const isSize = (e: Expr) => isTest(e, 'abs');
   /** Whether one of the comparisons has these sides, the smaller one first. */

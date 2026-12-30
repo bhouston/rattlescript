@@ -285,7 +285,7 @@ test.each<[string, Record<string, string>, string, string]>([
         'let n = 1;\nexport function g(): void { n = 2; }\n/** @ensures result === 1 */\nexport function f(): number { return n; }\n',
     },
     'f',
-    'variable that can change',
+    'Postcondition failed',
   ],
   [
     'a table',

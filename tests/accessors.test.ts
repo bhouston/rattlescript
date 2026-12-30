@@ -420,7 +420,6 @@ test.each([
     /^Expected a class without a base class that declares missing$/,
   ],
   ['/** @type {Buffer} */', '', /^Cannot tell whether count is a data field of data/],
-  ['this.count = count;', '/** @type {boolean} */ this.count = true;', /^Expected float64, got boolean$/],
   // Only an ordinary array has a modeled length, and nothing else of it is modeled.
   [
     'this._instanceInfo = [];',
@@ -445,6 +444,18 @@ test.each([
   expect(result.verified).not.toContain(nestedNames[last]);
   expect(result.verified.length).toBeGreaterThan(0);
   expect(result.diagnostics[0]?.message).toMatch(message);
+});
+
+test('a nested getter reads a boolean field', async () => {
+  const text = nested.replace('this.count = count;', '/** @type {boolean} */ this.count = true;');
+  expect((await check(text)).verified).toEqual(nestedNames);
+  for (const claim of ['result', 'Object.is(result, !this.data.count)']) {
+    const changed = text.replace('Object.is(result, this.data.count)', claim);
+    expect(changed).not.toBe(text);
+    const { verified, diagnostics } = await check(changed);
+    expect(verified, claim).toEqual(nestedNames.slice(1));
+    expect(diagnostics[0]?.message, claim).toBe('Postcondition failed');
+  }
 });
 
 test('a setter that reads through another object allows for it being the receiver', async () => {

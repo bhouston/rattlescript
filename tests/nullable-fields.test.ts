@@ -759,6 +759,17 @@ test.each([
   expect(await members(method(claim))).toEqual({ verified: 1, messages: [] });
   expect(await members(method(`!(${claim})`))).toEqual({ verified: 0, messages: ['Postcondition failed'] });
 });
+test('a class next to a function with a contract keeps the ! of a number', async () => {
+  const text = (claim: string) =>
+    slot(`/** @ensures ${claim} */
+  m(a: number): boolean { return this.y !== undefined && a < this.y!; }
+  other(a: number, b?: number): boolean { return a < b!; }`) +
+    '\n/** @ensures result === a */\nexport function same(a: string): string { return a; }';
+  const right = await check(text('result === (this.y !== undefined && a < this.y)'), false);
+  expect(right).toMatchObject({ verified: ['same', 'Slot.m'], diagnostics: [] });
+  const wrong = await check(text('result'), false);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
 test('a precondition gives a nullable number field its value', async () => {
   const read = (requires: string) =>
     `/** @requires ${requires}\n * @ensures Object.is(result, now - this.y!) */\n  m(now: number): number { return now - this.y!; }`;

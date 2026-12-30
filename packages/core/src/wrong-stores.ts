@@ -319,11 +319,13 @@ export function wrongStores(
       given!.every((part) => !isNil(part) || chosen!.includes(part))
     );
   };
+  const isRight = (value: ts.Expression, target: ts.Type) =>
+    testedCast(value, checker) && checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target);
+  const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
   /**
    * The problem of a cast that picks some types of a union, in a value that the code stores: in an element, a branch, a
    * spread or a variable. `path` is what a copy reads from the value.
    */
-  const inElement = (path: readonly string[]) => (path[0] === element ? path.slice(1) : path);
   const pickedMismatch = (
     value: ts.Expression,
     target: ts.Type,
@@ -344,7 +346,14 @@ export function wrongStores(
       const parts = partsOf(given!);
       const picks = parts.length > 1 && partsOf(chosen!).every((part) => parts.includes(part));
       if (!picks) return among(value.expression);
-      return testedCast(value, checker) ? undefined : mismatchAt(given!, target, path);
+      if (isRight(value, target)) return;
+      const found = mismatchAt(given!, target, path);
+      if (!found) return;
+      const type = checker.typeToString(chosen!);
+      const way = checker.isArrayType(chosen!)
+        ? '. Copy the values into a new array instead, with a test of each, as in for (const x of v) p.push(typeof x === "number" ? x : x.x)'
+        : '. Test the value first, so that the code needs no cast';
+      return { message: `${found.message}. The cast to ${type} picks a part of a union without a test${way}` };
     }
     if (wrapper(value)) return among(value.expression);
     if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
@@ -793,6 +802,11 @@ export function wrongStores(
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
     const isParameter = (object: ts.Node) => !!(checker.getTypeAtLocation(object).flags & ts.TypeFlags.TypeParameter);
+    /** Whether the object has a type parameter such as `T` as its type, without a constraint. */
+    const isUnknown = (object: FieldChange['object']) => {
+      const from = ts.isClassLike(object) ? object : unwrap(object);
+      return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
+    };
     const mayBe = (object: FieldChange['object'], dynamic = false) => {
       const from = ts.isClassLike(object) ? object : origin(object);
       // A function reading an interface relies on stores through that same declaration.
@@ -836,7 +850,7 @@ export function wrongStores(
       if (!dynamic && !changes(store, key, checker)) continue;
       // `Object.create(null) as T` has no members, so it is never an object with a required one.
       const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
-      if (dynamic && required && freshDictionary(store.object)) continue;
+      if (dynamic && required && (cls || isUnknown(store.object)) && freshDictionary(store.object)) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;
@@ -878,7 +892,7 @@ export function wrongStores(
           ? hiddenMismatch(store, wanted!)
           : undefined;
       const misfit =
-        from?.[0] === element && value && testedCast(value, checker)
+        from?.[0] === element && value && target && isRight(value, target)
           ? undefined
           : (wrong ??
             override ??
