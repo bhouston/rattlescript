@@ -335,7 +335,7 @@ describe('a method that writes to a browser object', () => {
   constructor(canvas: HTMLCanvasElement) { this.canvas = canvas; }
   /** @ensures ${claim} */
   ${type.startsWith('Promise') ? 'async ' : ''}draw(${type.startsWith('Promise') ? '' : 'context: CanvasRenderingContext2D, other: CanvasRenderingContext2D'}): ${type} { ${body} }
-  ${more}
+  ${more.replaceAll('Given', given)}
 }
 `,
     );
@@ -532,6 +532,43 @@ ${rest}
     expect(messages).toContain(stale);
     expect((await lines(members, 'true', rest)).verified).toContain('Pen.draw');
   });
+  // Each program holds for an object of the type `Line`, and not for a canvas context.
+  test.each([
+    [
+      'a method that writes to its parameter',
+      'constructor(c: Given) { this.line = c; }',
+      'this.set(this.line);',
+      'set(l: Line): void { l.lineWidth = -1; }',
+    ],
+    ['a field of a parameter', 'constructor(o: { c: Given }) { this.line = o.c; }', undefined, ''],
+    ['a parameter with a pattern', 'constructor({ c }: { c: Given }) { this.line = c; }', undefined, ''],
+    ['a constant with the type', 'constructor(c: Given) { const k: Line = c; this.line = k; }', undefined, ''],
+    [
+      'an argument of new',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      '} export const make = (c: Given): Pen => new Pen(c); class Other {',
+    ],
+  ])('follows a browser object through %s', async (_, made, body = 'this.line.lineWidth = -1;', more) => {
+    const check = (given: string) =>
+      run(
+        `interface Line { lineWidth: number }
+export class Pen {
+  line: Line;
+  ${made.replaceAll('Given', given)}
+  /** @ensures this.line.lineWidth === -1 */
+  draw(): void { ${body} }
+  ${more.replaceAll('Given', given)}
+}
+`,
+        false,
+        'ts',
+      );
+    expect((await check('Line')).verified).toContain('Pen.draw');
+    const { verified, messages } = await check('CanvasRenderingContext2D');
+    expect(verified).not.toContain('Pen.draw');
+    expect(messages).toContain(stale);
+  });
   test('an object of the project keeps what a method writes', async () => {
     const own = 'line: Line; constructor(c: Line) { this.line = c; }';
     const wide = 'export const width = (c: { width: number }): number => c.width;';
@@ -539,6 +576,16 @@ ${rest}
     expect((await lines(own)).messages).toEqual([]);
     expect((await lines(own, undefined, other)).verified).toContain('Pen.draw');
     expect((await lines('line: Line = { lineWidth: 1 };')).messages).toEqual([]);
+    // An array is no list of the browser, although both have a length.
+    const list = `export class List {
+  items: number[] = [];
+  /** @ensures this.items.length === 0 */
+  clear(): void { this.items.length = 0; }
+}
+export const size = (list: { length: number }): number => list.length;
+export const options = (select: HTMLSelectElement): number => size(select);
+`;
+    expect((await run(list, false, 'ts')).verified).toContain('List.clear');
   });
   test('a JavaScript class that keeps a browser object in a field without a type', async () => {
     const pens = (claim: string) =>
