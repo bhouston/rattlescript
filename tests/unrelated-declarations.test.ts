@@ -315,7 +315,11 @@ ${abs}export class D {
     '(function () { var s = ERROR.prepareStackTrace; { function s() { return 5; } } ERROR.prepareStackTrace = s; })();',
     'var s = ERROR.stackTraceLimit; { function s() { return 5; } } ERROR.stackTraceLimit = s;',
     '{ function n() {} } ERROR.stackTraceLimit = n;',
-  ])('a function in a block with the name of a value for Error: %s', async (code) => {
+    // `var s` in the block stores in the parameter of `catch`.
+    ...['var s = function () { return 5; };', 'for (var s = function () { return 5; }; ; ) break;'].map(
+      (store) => `try { throw 1; } catch (s) { s = ERROR.prepareStackTrace; ${store} ERROR.prepareStackTrace = s; }`,
+    ),
+  ])('another value with the name of a value for Error: %s', async (code) => {
     const vendor = `const now = Date.now() > 5, n = 10;
 /** @returns {any} */
 function where() { ${code.replaceAll('ERROR', '/** @type {any} */ (Error)')} return new Error('x').stack; }
