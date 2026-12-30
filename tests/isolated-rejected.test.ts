@@ -215,12 +215,12 @@ describe('a function that is left out', () => {
     [
       'a reserved name',
       'function bad(x) { const \\u0061 = x; return a; }',
-      '4:1 Names and comments in an isolated function',
+      '4:1 A member name with $, a reserved name or an escape outside a string',
     ],
     [
       'a reserved name in an arrow function',
       'const bad = (x) => { const \\u0061 = x; return a; };',
-      '4:1 Names and comments in an isolated function',
+      '4:1 A member name with $, a reserved name or an escape outside a string',
     ],
     ['a second value', 'function bad(x) { return x; }\nbad = null;', '4:1 bad is assigned or declared again'],
     ['JSX', 'function bad(x) { return <a />; }', '4:33 JSX is unsupported'],
