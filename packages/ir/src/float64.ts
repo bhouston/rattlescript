@@ -487,12 +487,18 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   const one = ctx.Float.val(1, ctx.Float.sort64());
   if ((op === '*' || op === '/') && b.eqIdentity(one)) return left;
   if (op === '*' && a.eqIdentity(one)) return right;
+  // Rounding a product may overflow or underflow, but only NaN operands
+  // and zero times infinity produce NaN. Keep the actual product for its value.
+  const productNaN = () =>
+    classify('isNaN', left).or(classify('isNaN', right)).or(a.isZero().and(b.isInf())).or(a.isInf().and(b.isZero()));
   // Lift a conditional unit factor or divisor out of the arithmetic.
   if ((op === '*' || op === '/') && ctx.isApp(b) && b.decl().kind() === Op.Z3_OP_ITE) {
     const [condition, factor, other] = b.children();
     if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(one)) {
       const scaled = op === '*' ? a.mul(rounding, factor) : a.div(rounding, factor);
-      return floating(ctx.If(condition, scaled, a));
+      const result = floating(ctx.If(condition, scaled, a));
+      if (op === '*') result.nanCondition = productNaN();
+      return result;
     }
   }
   // Doubling a binary32 value is exact in binary64, even for subnormals.
@@ -551,7 +557,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       const product = a.id() < b.id() ? a.mul(rounding, b) : b.mul(rounding, a);
       if (left.binary32 && constant(b) === 2) return doubled(product, a);
       if (right.binary32 && constant(a) === 2) return doubled(product, b);
-      return floating(product);
+      return { ...floating(product), nanCondition: productNaN() };
     }
     case '/':
       // Classifying a quotient does not require solving a 53-bit division.
