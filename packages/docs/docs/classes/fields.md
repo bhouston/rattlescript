@@ -239,7 +239,7 @@ An array has at most 4294967295 elements, so the method needs a precondition or 
 
 **Limits.**
 
-- VerifyScript does not know what the new elements are. A method that adds elements, and every method that it calls, uses only the lengths of arrays, not their elements.
+- VerifyScript does not know what the new elements are. A method that adds elements or changes a length, and every method that it calls, uses only the lengths of arrays, not their elements. Another field can hold the same array.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
 
@@ -277,7 +277,8 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object.
 - Another method cannot call or override a method that reads the elements or has such an array as a parameter.
-- A method that uses only the length of the field has neither limit. It can also set the length, as in `this.items.length = 0`, and [add elements](#add-an-element-to-an-array-in-a-field).
+- A method that uses only the length of the field has neither limit. It can also make the array shorter, as in `this.items.length = 0`, and [add elements](#add-an-element-to-an-array-in-a-field).
+- A new length has to be at most the old one, because a longer array has [holes](../supported/older-javascript.md#arrays-with-holes). This also holds for a field `length` of an object whose type is no class, because the object can be an array.
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`. Elements of a parameter can.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method. VerifyScript does not look for such a getter elsewhere.

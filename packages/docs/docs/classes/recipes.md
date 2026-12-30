@@ -109,7 +109,7 @@ The [bounded queue](https://github.com/bhouston/verifyscript/blob/main/examples/
 
 **Limits.**
 
-- A method can change such an array only with `push`, `shift` and an assignment to `length`, or store a new array with `this.items = []`. It cannot read the elements.
+- A method can change such an array only with `push`, `shift` and an assignment of a length that is at most the old one, or store a new array with `this.items = []`. It cannot read the elements.
 - Each record is an object literal with numeric fields. The order in which its fields are enumerated is outside the contract.
 - `appended`, `appendedRange` and `shifted` compare with the array at entry, so they work only in `@ensures`.
 - The contract can also name a getter of `this` that only returns the field.
