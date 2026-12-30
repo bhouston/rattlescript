@@ -16,9 +16,18 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { privateRows, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, reservedNames, stable, isStaticMember, type Overridable } from './methods.js';
+import {
+  classInvariants,
+  Methods,
+  reserved,
+  reservedNames,
+  stable,
+  isStaticMember,
+  type Overridable,
+} from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
+import { written } from './object-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
@@ -518,6 +527,64 @@ function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identif
   return ts.forEachChild(node, (child) => (child === body ? undefined : useOf(child, test)));
 }
 
+/** Whether an expression leads to a parameter, or to a field of one, also through locals. */
+function fromParameter(node: ts.Node, seen = new Set<ts.Node>()): boolean {
+  if (wrapper(node) || isAccess(node)) return fromParameter(node.expression, seen);
+  const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
+  if (!declaration || seen.has(declaration)) return false;
+  seen.add(declaration);
+  if (ts.isParameter(declaration)) return true;
+  return ts.isVariableDeclaration(declaration) && !!declaration.initializer
+    ? fromParameter(declaration.initializer, seen)
+    : false;
+}
+
+/**
+ * Refuse a function that changes a field which the invariant of a class reads. The type of its parameter names no
+ * class, so nothing else checks that an instance of the class keeps its invariant.
+ */
+function keepInvariants(fn: CheckedFunction, methods: Methods) {
+  const changes: { node: ts.Node; key: string | undefined }[] = [];
+  const visit = (node: ts.Node): void => {
+    const target = written(node);
+    const callee = ts.isCallExpression(node) && isAccess(node.expression) ? node.expression : undefined;
+    if (target && isAccess(target) && fromParameter(target.expression)) {
+      const name = ts.isElementAccessExpression(target) ? target.argumentExpression : target.name;
+      const key =
+        ts.isPropertyAccessExpression(target) || ts.isStringLiteralLike(name)
+          ? (name as ts.Identifier).text
+          : undefined;
+      changes.push({ node: target, key });
+    }
+    // Any array can be the one in a field.
+    if (
+      callee &&
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'push' &&
+      fromParameter(callee.expression)
+    )
+      changes.push({ node: callee, key: undefined });
+    ts.forEachChild(node, visit);
+  };
+  visit(fn.body!);
+  if (!changes.length) return;
+  for (const cls of methods.withInvariants()) {
+    const reads = new Set<string>();
+    const collect = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node)) for (const key of methods.dataKeys(node.name.text)) reads.add(key);
+      ts.forEachChild(node, collect);
+    };
+    for (const { comment } of classInvariants(cls))
+      collect(ts.createSourceFile('invariant.js', String(comment), ts.ScriptTarget.ES2022, true));
+    const found = changes.find(({ key }) => key === undefined || reads.has(key));
+    if (found)
+      fail(
+        found.node,
+        `${found.node.getText()} is changed here, which can break the @invariant of ${cls.name!.text}. Move the change to a method of the class, or declare the parameter with the class`,
+      );
+  }
+}
+
 /** Leave out the statements that use one that is left out, directly or through others. */
 export function leaveCallers(
   statements: readonly ts.Statement[],
@@ -670,6 +737,7 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
+    keepInvariants(fn, methods);
     if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);

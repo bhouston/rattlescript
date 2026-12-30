@@ -115,7 +115,7 @@ class Point {
 }
 ```
 
-The checker considers aliases between the argument, other object parameters and the receiver. Results and read-only `const` locals can have scalar fields such as numbers, strings and booleans. An isolated JavaScript function can return such a literal too.
+The checker considers aliases between the argument, other object parameters and the receiver. Results and read-only `const` locals can have scalar fields such as numbers, strings and booleans. An isolated JavaScript function can return such a literal too. A function without a class parameter can also [change a plain object](../vts/records.md#change-a-record) with scalar, object and array fields.
 
 **Limits.**
 
