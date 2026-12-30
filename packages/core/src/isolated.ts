@@ -15,7 +15,7 @@ import {
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
+import { onlyTested, privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import {
   classInvariants,
@@ -158,13 +158,18 @@ function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
     table,
     (value) =>
       literal(value) ||
+      ts.isRegularExpressionLiteral(value) ||
       (table.kind === 'object' &&
         ts.isArrayLiteralExpression(value) &&
         privateRows(d) &&
         value.elements.every(literal)),
   );
   // The names that a projection adds contain $.
-  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : table);
+  const text = table.entries.reduce(
+    (rest, { value }) => (ts.isRegularExpressionLiteral(value) ? rest.replace(value.text, '') : rest),
+    d.getText(),
+  );
+  return problem ?? (/[$\\]/.test(text) ? 'It has a $ or an escape, which isolated mode reserves' : table);
 }
 
 /** A bigint literal with its sign. No numeric type describes one, so a constant with a declared type is not copied. */
@@ -222,20 +227,7 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
   )
     return false;
   const names = namesOf(stmt.getSourceFile());
-  return (
-    !names.has('eval') &&
-    names.get(d.name.text)!.every((id) => {
-      if (id === d.name) return true;
-      const member = id.parent;
-      return (
-        ts.isPropertyAccessExpression(member) &&
-        member.expression === id &&
-        member.name.text === 'test' &&
-        ts.isCallExpression(member.parent) &&
-        member.parent.expression === member
-      );
-    })
-  );
+  return !names.has('eval') && names.get(d.name.text)!.every((id) => id === d.name || onlyTested(id));
 }
 
 // Copy numeric initializers, including the numbers of imported consts. The copies stand

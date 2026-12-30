@@ -52,7 +52,7 @@ import {
   objectLocal,
   unnamed,
 } from './record-results.js';
-import { splitLocal, splitPattern } from './lower-strings.js';
+import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
@@ -98,7 +98,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
-    const matches = !ghost && matchLocal(lowering, d, scope);
+    const matches = !ghost && (patternLocal(lowering, d, scope) ?? matchLocal(lowering, d, scope));
     if (matches) return matches;
     const note = d.type ?? ts.getJSDocType(d);
     const record =

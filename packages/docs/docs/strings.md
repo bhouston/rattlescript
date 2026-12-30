@@ -247,7 +247,7 @@ Everything else reports `Unsupported regular expression`:
 
 - The `g` and `y` flags on `test`, which make it depend on `lastIndex`, and the `u`, `v` and `d` flags.
 - Backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`.
-- A regular expression stored in a local variable, `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
+- A regular expression in a local variable, unless the code [only tests it](#choose-between-regular-expressions), `exec` and the properties of a regular expression other than [`source`](#name-a-regular-expression).
 
 ### Name a regular expression
 
@@ -273,6 +273,24 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 - Class methods and `--isolated` functions need the literal.
 - The `source` property keeps the pattern text and escapes without the delimiters or flags. The value of `typeof slug` is `"object"`.
 - A fresh `new RegExp(pattern, flags).test(s)` can use string literals and module string constants. The flags are optional. A fresh global expression starts at zero. A sticky expression must match at zero, and cannot also use multiline mode.
+
+### Choose between regular expressions
+
+A function can test one of several constant patterns, from a condition or from an object of regular expressions:
+
+```ts
+const patterns = { DE: /^[0-9]{5}$/, US: /^[0-9]{5}(-[0-9]{4})?$/ };
+
+/** @ensures !(country === 'DE' && result) || code.length === 5 */
+export function isPostalCode(code: string, country: 'DE' | 'US'): boolean {
+  return patterns[country].test(code);
+}
+```
+
+- The forms are `(strict ? re : other).test(s)`, `patterns[key].test(s)`, and a `const` in the function with one of these values, as in `const pattern = strict ? re : other`.
+- The key must be the name of a field. For a key of the type `string`, test `Object.hasOwn(patterns, key)` first.
+- Other code could change a pattern that it gets, also in a frozen object. So the file cannot export the object, and every use of it and of the `const` in the file must be a `test`, `key in patterns`, `Object.hasOwn(patterns, key)` or `Object.keys(patterns)`.
+- An `--isolated` function can use such constants too.
 
 ### Search and match
 

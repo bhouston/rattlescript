@@ -497,3 +497,123 @@ export const found = 'x'.search(re);`;
     expect(await messages('export function g(s: string) { return s.search(re); }')).toEqual([]);
   });
 });
+
+describe.each([false, true])('one of several constant patterns, isolated=%s', (isolated) => {
+  const run = async (rest: string, body: string, claim: string) => {
+    const code = `const digits = /^[0-9]+$/;
+const plain = /^[1-9][0-9]*$/;
+const patterns = { DE: /^[0-9]{5}$/, US: /^[0-9]{5}(-[0-9]{4})?$/, 'x-y': /^\\$$/i };
+${rest}
+/**
+ * @param {string} s
+ * @param {boolean} strict
+ * @param {'DE' | 'US'} key
+ * @param {string} name
+ * @returns {boolean}
+ * @ensures ${claim}
+ */
+export function f(s, strict, key, name) { ${body} }
+`;
+    const report = await verify([fixture(code, 'js')], { isolated });
+    return { verified: report.verified, messages: report.diagnostics.map((d) => d.message).join('\n') };
+  };
+  test.each([
+    [
+      'const p = strict ? plain : digits; return p.test(s);',
+      'implies(result, digits.test(s))',
+      'implies(result, plain.test(s))',
+    ],
+    [
+      'return (strict ? plain : digits).test(s);',
+      'implies(strict && result, plain.test(s))',
+      'implies(result, strict)',
+    ],
+    [
+      "const p = strict ? plain : name === '' ? /^a$/ : digits; return p.test(s);",
+      "implies(!strict && name === '', result === (s === 'a'))",
+      "implies(!strict, result === (s === 'a'))",
+    ],
+    ['const p = digits; return p.test(s) && p.test(s);', 'result === digits.test(s)', 'result'],
+    // The condition has its value from before the assignment.
+    [
+      'const p = strict ? plain : digits; strict = false; return p.test(s);',
+      "implies(result, s !== '')",
+      'result === digits.test(s)',
+    ],
+    [
+      'return patterns[key].test(s);',
+      "implies(key === 'DE' && result, s.length === 5)",
+      'implies(result, s.length === 5)',
+    ],
+    [
+      'const p = patterns[key]; return p.test(s);',
+      'implies(result, s.length === 5 || s.length === 10)',
+      'implies(result, s.length === 10)',
+    ],
+    [
+      "return patterns.DE.test(s) || patterns['x-y'].test(s);",
+      "implies(result, s.length === 5 || s === '$')",
+      'implies(result, s.length === 5)',
+    ],
+    [
+      'return (strict ? patterns[key] : digits).test(s);',
+      'implies(!strict, result === digits.test(s))',
+      'result === digits.test(s)',
+    ],
+    [
+      "return name in patterns && s === '';",
+      "implies(result && name !== 'DE' && name !== 'US' && name.length === 3, name === 'x-y')",
+      "implies(result, name === 'DE')",
+    ],
+  ])('%s', async (body, claim, wrong) => {
+    expect(await run('', body, claim)).toEqual({ verified: ['f'], messages: '' });
+    const refuted = await run('', body, wrong);
+    expect(refuted.verified).toEqual([]);
+    expect(refuted.messages).toMatch(/^(Postcondition failed|Inconclusive)/);
+  });
+  test.each([
+    ['export const leak = () => patterns.DE;', 'patterns[key]'],
+    ['export function other() { patterns.DE = /x/; }', 'patterns[key]'],
+    ['export function other() { return patterns; }', 'patterns[key]'],
+    ['export function other() { return Object.values(patterns); }', 'patterns[key]'],
+    ['export function other() { return { ...patterns }; }', 'patterns[key]'],
+    ["export function other() { const p = patterns.DE; p.compile('x'); }", 'patterns[key]'],
+    ['export function other() { patterns.DE.lastIndex = 3; }', 'patterns[key]'],
+    ['export { patterns };', 'patterns[key]'],
+    [
+      'export function other(/** @type {boolean} */ a) { const p = a ? digits : plain; return p; }',
+      '(strict ? plain : digits)',
+    ],
+    [
+      "export function other(/** @type {boolean} */ a) { const p = a ? digits : plain; p.compile('x'); }",
+      '(strict ? plain : digits)',
+    ],
+    ['const all = [digits]; export { all };', '(strict ? plain : digits)'],
+  ])('refuses a pattern that other code gets: %s', async (rest, pattern) => {
+    const report = await run(rest, `return ${pattern}.test(s);`, "implies(s === '', !result)");
+    expect(report.verified).not.toContain('f');
+    expect(report.messages).not.toBe('');
+  });
+  test.each([
+    ['let p = strict ? plain : digits; return p.test(s);', ''],
+    ['const p = strict ? /a/g : digits; return p.test(s);', 'the g flag makes test() stateful'],
+    ['const p = strict ? plain : digits; return p.source === s;', ''],
+    ['return patterns[/** @type {any} */ (name)].test(s);', ''],
+    ['return patterns.FR.test(s);', ''],
+    ['return Object.freeze({ a: /a/ }).a.test(s);', ''],
+  ])('refuses %s', async (body, message) => {
+    const report = await run('', body, 'true');
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain(message);
+    expect(report.messages).not.toBe('');
+  });
+});
+
+test('a frozen table of patterns can change', async () => {
+  const code = `export const patterns = Object.freeze({ DE: /^a$/ });
+/** @param {string} s @returns {boolean} @ensures implies(result, s === 'a') */
+export function f(s) { return patterns.DE.test(s); }`;
+  const report = await verify([fixture(code, 'js')]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]!.message).toContain('Other code can change its regular expressions');
+});
