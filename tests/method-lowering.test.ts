@@ -2565,7 +2565,7 @@ function receiver(v) { return this.x; }
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
-    ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
+    ['a module variable', 'return count(1) > 0;', 'can run as a script'],
     ['a nested function', 'return nested(1) > 0;', 'Expected a top-level function: inner'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);

@@ -58,6 +58,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
+import { moduleVariable } from './lower-math.js';
 import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 
@@ -398,6 +399,9 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  const ofModule = !target && !ts.isIdentifier(unwrap(update)) && moduleVariable(lowering, update, scope, executable);
+  // The expression can still have calls and obligations.
+  if (ofModule) return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: ofModule.expr, loc }];
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {

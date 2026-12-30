@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // Small syntax with an exact meaning in plain JavaScript (#171): defaults,
@@ -213,8 +213,8 @@ test('module let bindings only prevent checking functions that use them', async 
   ).toEqual({
     verified: ['clamp', 'shadow'],
     messages: [
-      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
-      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
+      'The module variable calls can hold any number, so a function that uses it needs the float64 mode',
+      'The module variable calls can hold any number, so a function that uses it needs the float64 mode',
       'Postcondition failed',
     ],
   });
@@ -539,4 +539,99 @@ test('a concise arrow checks the return expression for overflow', async () => {
   const report = await check('export const inc = (n: number): number => n + 1;');
   expect(report.verified).toEqual([]);
   expect(report.messages[0]).toContain('safe integer');
+});
+
+describe('a module variable with a number (#2166)', () => {
+  const run = (code: string, ensures: string, body: string, result = 'number') =>
+    check(
+      `let count = 0;
+${code}
+/** @ensures ${ensures} */
+export function f(xs: readonly number[]): ${result} { ${body} }`,
+      'mixed',
+    );
+  const problem = 'may get a value that is no number';
+  const others = 'export function other(x: number): void { count = x * 1; }';
+
+  test.each([
+    ['', 'result >= 0', 'return Math.max(0, count++);'],
+    ['', 'result >= 1', 'return ++count;'],
+    ['export function reset(): void { count = 5; }', 'result >= 0', 'const id = count; count++; return id;'],
+    [others, 'result >= 1', 'const c = count; return c > 1 ? c : 1;'],
+    [others, 'result === 3', 'count = 7; count += +xs.length; count -= 1; return 3;'],
+    [others, 'result === 5', 'return (count = 5);'],
+    // Another variable with the same name.
+    ['export function g(): void { let count = 5; count = -1; }', 'result >= 0', 'return count;'],
+  ])('%s verifies %s: %s', async (code, ensures, body) => {
+    const { verified, messages } = await run(code, ensures, body);
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+
+  test.each([
+    ['', 'result === 0', 'return count++;'],
+    ['', 'result > 0', 'return count++;'],
+    ['', 'result >= 0', 'count--; return count;'],
+    ['export function reset(): void { count = -5; }', 'result >= 0', 'return count;'],
+    ['export function g(): void { count++; }', 'result < 9007199254740992', 'return count;'],
+    ['export function g(): void { count = 0 / 0; }', 'result === result', 'return count;'],
+    [others, 'result >= 0', 'return Math.max(0, count);'],
+    [others, 'result === 0', 'return count - count;'],
+    [others, 'result === 5', 'count = 5; return count;'],
+    [`${others}\nexport function peek(): number { return count; }`, 'result === 0', 'return peek() - peek();'],
+  ])('%s refutes %s: %s', async (code, ensures, body) => {
+    const { verified, messages } = await run(code, ensures, body);
+    expect(messages).toEqual(['Postcondition failed']);
+    expect(verified).not.toContain('f');
+  });
+
+  test.each([
+    ['export function g(x: any): void { count = x; }', problem],
+    ["export function g(): void { count = 'a' as any; }", problem],
+    ["export function g(): void { (count as any) = 'a'; }", problem],
+    ['export function g(x: any): void { count += x; }', problem],
+    ['export function g(x: any): void { [count] = x; }', problem],
+    ['export function g(x: any): void { ({ count } = x); }', problem],
+    ['export function g(x: any): void { for (count of x) {} }', problem],
+    ['const start: number = JSON.parse("[]"); export function g(): void { count = start; }', problem],
+    ['export function g(text: string): void { eval(text); }', 'eval'],
+  ])('no function can read it with %s', async (code, message) => {
+    const { verified, messages } = await run(code, 'true', 'return count;');
+    expect(verified).not.toContain('f');
+    expect(messages.join('\n')).toContain(message);
+  });
+
+  test.each([
+    ['result === count', 'return count;', 'only executable code can read it'],
+    ['true', 'let i = 0; while (i < count) i++; return i;', 'Read it into a const before the loop'],
+    ['true', 'return xs.map((x) => x + count).length;', 'The module variable count can'],
+  ])('stays unsupported with %s: %s', async (ensures, body, message) => {
+    const { verified, messages } = await run('', ensures, body);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+});
+
+test('an isolated check reads the writes in the whole file (#2166)', async () => {
+  const file = (set: string) => `let count = 0;
+export function set(x) { ${set} }
+/**
+ * @returns {number}
+ * @ensures result >= 0 */
+export function next() { const id = count++; return id >= 0 ? id : 0; }
+/**
+ * @returns {number}
+ * @ensures result >= 0 */
+export function wrong() { return count; }
+`;
+  const run = async (set: string) => {
+    const path = join(dir, `module-${++id}.js`);
+    writeFileSync(path, file(set));
+    return verify([path], { isolated: true });
+  };
+  expect(await run('count = +x;')).toMatchObject({
+    verified: ['next'],
+    diagnostics: [{ message: 'Postcondition failed' }],
+  });
+  expect((await run('count = x;')).verified).toEqual([]);
 });

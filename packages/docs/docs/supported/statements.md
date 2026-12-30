@@ -21,7 +21,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                                                 |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](../tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                                             |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
-| Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
+| Module-level `let`                  | Partial     | With a [number](#module-variables-that-change) or an [arrow function](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                    |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and as `2 ** x` or `x ** 2`.                                                                                                                                         |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
@@ -247,6 +247,27 @@ It is checked as `value = +value` before the statement, so everything after it r
 - Whatever JavaScript evaluates before it in the statement can only be a name or a constant, and cannot read the variable. So `f(x, x = 1)` and `g() + (x = 1)` are rejected.
 - The value is a string, a number, a boolean, another scalar or a `Date`. An array, an object, a `Map` or a `Set` needs a statement of its own, with the [rules for its type](../vts/collections.md).
 - Elsewhere, write the assignment in its own statement. `++` and compound assignments such as `+=` have [their own places](../vts/loops.md#update-a-counter-in-an-index).
+
+## Module variables that change
+
+A function can read and change a top-level `let` that holds a number, such as a counter for ids:
+
+```ts
+let count = 0;
+
+/** @ensures result >= 0 */
+export function nextId(): number {
+  return count++;
+}
+```
+
+Other functions can change the variable during any call or `await`. So each read gives an unknown number, also directly after a write, and two reads can differ. Read the variable into a `const` to use one value twice.
+
+- If the file only counts, with `++`, `--` and assignments of number literals, each read is between the least and the greatest value that this can give. Above, it is never negative and never `NaN`. After any other assignment, a read can also give `NaN`.
+- Each assignment in the file must give a number whatever its types say, because a value of type `any` could be a string. Arithmetic with literals or with the variable does, and so does a unary plus, as in `count = +value`. After `count = value`, no function can use the variable.
+- Assignments can be `=`, `++`, `--` or arithmetic, such as `+=`. The variable cannot be read in a contract, the condition or update of a loop, or a function inside the function.
+- The variable must start with such a value, and its type can only be `number` or left out. It must be in a module, and the function in the same file. Methods of a class in a TypeScript file cannot use it.
+- With `--isolated`, each read gives any number, also if the file only counts.
 
 ## Powers of constants
 

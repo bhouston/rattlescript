@@ -27,7 +27,7 @@ import { isNative, proofOnly } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { shownName } from './object-methods.js';
-import { contains, isModule, letProblem, varProblem } from './var-scope.js';
+import { contains, isModule, letProblem, numberVariable, varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
 // an earlier constant or a global Math or Number member, so evaluation is
@@ -519,7 +519,8 @@ export function moduleValue(
   return !kind || kind === ts.NodeFlags.Const
     ? `${name} is ${a} constant whose value is unknown here. ${inexactPower(declaration, checker, constants) ?? initialize}` +
         (typed ? '. Its type can only be number, bigint, boolean or string, or left out' : '')
-    : `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
+    : (!imported && numberVariable(declaration, checker)) ||
+        `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
 }
 
 /** Whether a declaration is a value of the module itself that is no function with a report of its own. */
