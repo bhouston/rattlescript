@@ -525,3 +525,60 @@ test.each([
     holds ? { verified: ['f'], messages: [] } : { verified: [], messages: ['Postcondition failed'] },
   );
 });
+
+test('a formatted flag still contains its name when a helper wraps the whole token', async () => {
+  // clidoc's renderFlagUsage can pass a concatenation through a helper with
+  // only a containment guarantee. The result need not equal the token.
+  const file = fixture(`type FlagItemObject = {
+  name: string;
+  type: 'string'|'boolean'|'integer'|'number';
+  variadic?: boolean;
+  minItems?: number;
+  required?: boolean;
+  hint?: string;
+}
+/**
+ * @ensures result.startsWith('<') && result.endsWith('>')
+ * @ensures hint !== undefined || result === '<' + name + '>'
+ */
+function placeholder(name: string, hint?: string): string {
+  const value = hint?.trim();
+  if (value?.startsWith('<') && value.endsWith('>')) return value;
+  return \`<\${value || name}>\`;
+}
+/**
+ * @ensures result.endsWith(']...') && result.includes(token)
+ * @ensures !required || result.startsWith(token + ' ')
+ * @ensures required || result.startsWith('[')
+ */
+function repeatable(token: string, required: boolean): string {
+  return required ? \`\${token} [\${token}]...\` : \`[\${token}]...\`;
+}
+/**
+ * @ensures result.includes('--' + flag.name)
+ * @ensures !flag.required || result.startsWith('--')
+ * @ensures !flag.variadic || result.endsWith(']...')
+ * @ensures flag.type !== 'boolean' || flag.variadic || !flag.required || result === '--' + flag.name
+ */
+function renderFlagUsage(
+  flag: Pick<FlagItemObject, 'name' | 'type' | 'hint' | 'required' | 'minItems' | 'variadic'>,
+): string {
+  const token = \`--\${flag.name}\${flag.type === 'boolean' ? '' : \` \${placeholder(flag.name, flag.hint)}\`}\`;
+  const required = Boolean(flag.required) || (flag.minItems ?? 0) > 0;
+  if (flag.variadic) return repeatable(token, required);
+  return required ? token : \`[\${token}]\`;
+}
+`);
+  const report = await verify([file], { contractsOnly: true, queryResourceLimit: 250_000 });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('renderFlagUsage');
+}, 120_000);
+
+test('containing both parts does not imply containing their concatenation', async () => {
+  const file = fixture(`/**
+   * @requires s.includes(a) && s.includes(b)
+   * @ensures result.includes(a+b)
+   */
+  export function join(s:string,a:string,b:string):string {return s;}`);
+  expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
+});
