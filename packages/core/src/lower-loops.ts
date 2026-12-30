@@ -561,5 +561,19 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
           fail(incrementor, 'Expected an update such as i++, i--, i += c or i -= c'),
       )
     : [];
-  return [...start, ...loop(lowering, node, inner, test, undefined, update)];
+  const result = [...start, ...loop(lowering, node, inner, test, undefined, update)];
+  const fill = lowering.filling.get(node);
+  if (fill) {
+    lowering.filling.delete(node);
+    const loc = location(node);
+    const left: Expr = { kind: 'length', name: fill.name, loc };
+    const right: Expr = { kind: 'var', name: fill.capacity, loc };
+    result.push({
+      kind: 'assert',
+      expr: { kind: 'binary', op: '===', left, right, loc },
+      refinement: 'all array positions initialized',
+      loc,
+    });
+  }
+  return result;
 }

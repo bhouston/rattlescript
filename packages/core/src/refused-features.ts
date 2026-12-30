@@ -8,6 +8,34 @@ const argumentsUnsupported = 'arguments is unsupported in checked code. Give eac
 const arrayUnsupported =
   'The Array constructor is unsupported, because Array(3) makes an array with holes. List the elements, as in [1, 2], or push them to an empty array';
 
+/** A preallocated local must be filled before the array itself can be observed. */
+export function fillLoop(node: ts.Expression, checker: ts.TypeChecker) {
+  if (
+    !ts.isCallOrNewExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'Array' ||
+    !builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration) ||
+    node.arguments?.length !== 1 ||
+    ts.isSpreadElement(node.arguments[0]!)
+  )
+    return;
+  const d = node.parent;
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    d.parent.declarations.length !== 1 ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const line = d.parent.parent;
+  if (!ts.isVariableStatement(line) || !ts.isBlock(line.parent)) return;
+  const lines = line.parent.statements;
+  const next = lines[lines.indexOf(line) + 1];
+  if (!next || !ts.isForStatement(next)) return;
+  return { loop: next, capacity: node.arguments[0]! };
+}
+
 /** Whether an array literal is a pattern, as in `[, b] = xs`. */
 const isPattern = (node: ts.ArrayLiteralExpression) =>
   ts.isBinaryExpression(node.parent) &&
@@ -40,7 +68,13 @@ export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker): void {
     const declaration = symbol?.valueDeclaration;
     // The object that JavaScript makes has no declaration, unlike a parameter or a field of this name.
     if (text === 'arguments' && symbol && !symbol.declarations) fail(node, argumentsUnsupported);
-    if (text === 'Array' && ts.isCallOrNewExpression(parent) && parent.expression === node && builtIn(declaration))
+    if (
+      text === 'Array' &&
+      ts.isCallOrNewExpression(parent) &&
+      parent.expression === node &&
+      builtIn(declaration) &&
+      !fillLoop(parent, checker)
+    )
       fail(parent, arrayUnsupported);
     // This is for the methods of a TypeScript class. `checkNames` finds what a function uses.
     if (declaration && ts.isModuleDeclaration(declaration) && declaration.getSourceFile() === node.getSourceFile()) {
