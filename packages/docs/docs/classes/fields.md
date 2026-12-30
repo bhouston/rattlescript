@@ -210,7 +210,8 @@ A synchronous method can use a field declared as an array of numbers, strings, b
 
 **Limits.**
 
-- Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
+- A method that reads only the length can also store `[]` in the field of another object, as in `other.xs = []`, or call a method that does. Any other new value, such as `this.xs = [1]` or `this.xs = ys`, is unsupported.
+- Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads. A single element such as `this.xs[0]` [can be read after `push`](#add-an-element-to-an-array-in-a-field).
 
 ## Add an element to an array in a field
 
@@ -237,11 +238,64 @@ export class Best {
 
 An array has at most 4294967295 elements, so the method needs a precondition or a test that bounds the length. Two fields can hold the same array, and then both lengths change. To rule that out for fields declared as `Array<number>`, write `@requires this.xs !== this.ys`.
 
+If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
+
+A method can also remove the last element with `pop()` as a statement. The length then is one less, or still `0` if the array was empty. To use the element, read it first, as in `const last = this.scores[this.scores.length - 1]`.
+
+The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. An object of another type needs the same numeric types in its own fields.
+
 **Limits.**
 
-- VerifyScript does not know what the new elements are. A method that adds elements, and every method that it calls, uses only the lengths of arrays, not their elements.
+- The elements are unknown after a `push` of objects, or of values of a type such as `string | null`. A method that adds these, and every method that it calls, cannot read elements of arrays.
+- A method that changes a length cannot use an element at a constant index of an array whose length is stated with `===`. State a limit instead, such as `@requires this.scores.length >= 2`.
+- Elements cannot be read in a loop.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
-- The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
+- The result of `push` or `pop`, a spread such as `push(...xs)`, and other methods that change an array, such as `shift`, are unsupported.
+
+## Use a typed array in a field
+
+A method can read and write the elements of a typed array in a field, at any index that it proves to be in bounds:
+
+```ts
+export class Lengths {
+  used = 0;
+  items = new Uint32Array(16);
+
+  /**
+   * @requires Number.isSafeInteger(this.used) && 0 <= this.used && this.used < this.items.length
+   * @ensures this.items[old(this.used)] === length >>> 0
+   * @ensures this.used === old(this.used) + 1
+   */
+  add(length: number): void {
+    this.items[this.used] = length;
+    this.used += 1;
+  }
+
+  /**
+   * @requires Number.isSafeInteger(i) && 0 <= i && i < this.items.length
+   * @ensures result >= 0
+   */
+  at(i: number): number {
+    return this.items[i];
+  }
+}
+```
+
+The type can be `Float64Array`, `Float32Array`, `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array` or `Uint32Array`. VerifyScript knows the range of the elements and converts each value that the method stores, as JavaScript does. For example, storing `-1` in a `Uint8Array` gives `255`, and storing `NaN` gives `0`.
+
+A method or a constructor can also make a new typed array, as in `this.items = new Uint32Array(n)`. Its elements are `0`. The method has to prove that `n` is an integer from 0.
+
+**Two typed arrays can share memory,** even if they are different objects:
+
+- After a write to one array, VerifyScript knows an element of another array of the same kind only if the arrays cannot share memory at that place. An array that the method made shares memory with no other array.
+- After a write to one kind, such as `Uint8Array`, it knows only the range of the elements of the other kinds.
+
+**Limits.**
+
+- An index outside the array is an error, although JavaScript ignores such a write and reads `undefined`.
+- An `@invariant` can use the length but not the elements.
+- Methods of typed arrays, such as `fill`, `set` and `slice`, and typed arrays of bigints are unsupported. `new Uint32Array(x)` needs a number for `x`, not an array or a buffer.
+- Nothing may detach or resize the buffer, or change it from another thread.
 
 ## Read an array of objects in a method
 
@@ -277,11 +331,13 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object.
 - Another method cannot call or override a method that reads the elements or has such an array as a parameter.
-- A method that uses only the length of the field has neither limit. It can also set the length, as in `this.items.length = 0`, and [add elements](#add-an-element-to-an-array-in-a-field).
+- A method that uses only the length of the field has neither limit. It can also make the array shorter, as in `this.items.length = 0`, and [add elements](#add-an-element-to-an-array-in-a-field).
+- A new length has to be at most the old one, because a longer array has [holes](../supported/older-javascript.md#arrays-with-holes). This also holds for a field `length` of an object whose type is no class, because the object can be an array.
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`. Elements of a parameter can.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method. VerifyScript does not look for such a getter elsewhere.
-- Objects of a class need `Array<Item>`. In a field declared as `Array<Item>` or `Array<number>`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. A method and its callees cannot mix these reads with fixed indices or writes to array cells.
+- Objects of a class need `Array<Item>`. In a field declared as `Array<Item>`, or as an array of scalars such as `number[]`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. A method and its callees cannot mix these reads with fixed indices or writes to array cells.
+- In JavaScript, a parameter such as `@param {Point[]} points` can also hold objects of a class of the same file, and follows the rules for plain objects above. The class cannot have a getter, or a subclass with one, for a field that the method reads. Its `@invariant` is not assumed for the elements.
 - A parameter such as `@param {Array<Point>} points` supports an integer variable or fixed indices with a stated length such as `@requires points.length === 3`.
 - Different positions can hold the same object. When copying points, require distinct destination objects and exclude aliases that would overwrite a later input.
 

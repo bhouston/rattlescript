@@ -40,7 +40,7 @@ import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue, strip } from './inner-functions.js';
-import { functionArgument, isScalar } from './local-functions.js';
+import { changesArgument, functionArgument, isScalar } from './local-functions.js';
 import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
@@ -83,7 +83,7 @@ import {
 import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
-import { givesPromise, isAsync, refuseUnawaited } from './lower-await.js';
+import { fromParse, givesPromise, immutable, isAsync, reachesTrusted, refuseUnawaited } from './lower-await.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
 // captures, exceptions, calls or writes. The solver still has to prove growth.
@@ -569,6 +569,26 @@ export function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts
   return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
 }
 
+/**
+ * Refuse to pass the result of a parse, or a part of it, to a function that runs a trusted one with a change of its
+ * argument. The caller keeps what it knows of the result while it waits.
+ */
+function refuseKept(lowering: Lowering, node: ts.CallExpression, target: Signature) {
+  const { checker } = lowering;
+  const kept = (at: ts.Node): ts.Node | undefined =>
+    ts.isExpression(at) && !immutable(checker.getTypeAtLocation(at)) && fromParse(at, checker)
+      ? at
+      : ts.forEachChild(at, kept);
+  const given = node.arguments.map(kept).find((at) => at);
+  const changes = (each: Signature) => changesArgument(each.declaration as CheckedFunction, checker);
+  const name = given && reachesTrusted(lowering, target, changes);
+  if (name)
+    fail(
+      given,
+      `${name} is trusted and changes an argument, and ${given.getText()} is expected to stay as it is parsed`,
+    );
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -607,7 +627,10 @@ export function functionCall(
       fail(node, `Cannot check ${declaredName(fn.name)} because ${declaredName(callee)} has no checked signature`);
     return fail(node, 'Only direct calls to verified functions are supported');
   }
-  if (givesPromise(target.declaration)) refuseUnawaited(lowering, node);
+  if (givesPromise(target.declaration)) {
+    refuseUnawaited(lowering, node);
+    refuseKept(lowering, node, target);
+  }
   if (target.uncallable)
     fail(
       node,

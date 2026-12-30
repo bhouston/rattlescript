@@ -474,7 +474,7 @@ For any other input the percent escapes are not computed. An unpaired surrogate 
 
 ## Turn a value into JSON
 
-`JSON.stringify(x)` takes a number, a boolean or `null`, in a function and in a method. Its result is never empty. `NaN`, `Infinity` and `-Infinity` give `'null'`, and any other number gives the text of `String(x)`:
+`JSON.stringify(x)` takes a string, a number, a boolean, `null` or an object literal of such values, in a function and in a method. Its result is never empty. `NaN`, `Infinity` and `-Infinity` give `'null'`, and any other number gives the text of `String(x)`:
 
 ```ts
 export class Tally {
@@ -487,7 +487,10 @@ export class Tally {
 }
 ```
 
-Strings, objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method, a bigint throws, and `undefined` gives `undefined` instead of a string.
+- **Strings:** the result has a quote at each end, and its length is from `x.length + 2` to `6 * x.length + 2`. A text without quotes, backslashes, control characters and surrogates stays as it is. Different texts give different results.
+- **Object literals:** write the object in the call, as in `JSON.stringify({ x: point.x, name })`. The result has each field in the order of the code. An object literal can contain another one.
+
+Other objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method or more fields than its type, a bigint throws, and a field that is `undefined` is left out. Spreads, computed names, names that are whole numbers and `__proto__` are unsupported in the object literal.
 
 ## The longest string
 

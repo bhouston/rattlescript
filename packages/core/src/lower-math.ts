@@ -197,11 +197,6 @@ export function mathCall(
       ? quotient
       : undefined;
   const local = rounding && quotient && ts.isIdentifier(quotient) && checker.getSymbolAtLocation(quotient);
-  // Math.round needs an exact quotient, so the divisor must be a power of two.
-  const exact = (divisor: Expr) => {
-    const value = divisor.kind === 'literal' ? Number(divisor.value) : NaN;
-    return method !== 'round' || (value >= 1 && 2 ** Math.round(Math.log2(value)) === value);
-  };
   if (
     name === 'Math' &&
     (libs.get('Math')?.intrinsics?.has(method) ||
@@ -231,7 +226,7 @@ export function mathCall(
       // See integerQuotient in engine.ts.
       const left = lowering.expression(division.left, scope, mode);
       const right = lowering.expression(division.right, scope, mode);
-      if (left.sort === 'number' && right.sort === 'number' && exact(right.expr)) {
+      if (left.sort === 'number' && right.sort === 'number') {
         const args: Expr[] = [{ kind: 'binary', loc: location(division), op: '/', left: left.expr, right: right.expr }];
         return { sort: 'number', expr: { kind: 'math', loc, method, args, quotient: true } };
       }
@@ -270,8 +265,7 @@ export function mathCall(
       const args = operands.map((value, i) => convert(value, sort, fixed[i]!));
       return { sort, expr: { kind: 'math', loc, method, args, spread: array.expr } };
     }
-    const divisor = local && quotients.get(local);
-    if (divisor && exact(divisor))
+    if (local && quotients.has(local))
       return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
     const floating =
       method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');

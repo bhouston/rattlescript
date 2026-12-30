@@ -24,6 +24,7 @@ import {
   padding,
   partCount,
   partsTerm,
+  quoted,
   replaced,
   replacedMatches,
   trimmed,
@@ -226,6 +227,10 @@ export function stringOperation(
       return str(decodedComponent(ctx, s, define));
     case 'encodeURIComponent':
       return str(encodedComponent(ctx, s, define));
+    case 'quote': {
+      const known = constant(s);
+      return str(known === undefined ? quoted(ctx, s, define) : stringLiteral(ctx, JSON.stringify(known)));
+    }
     case 'length':
       return num(n);
     case 'index': {

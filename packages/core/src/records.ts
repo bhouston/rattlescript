@@ -707,9 +707,9 @@ function shapeOf(
 }
 
 /** The type of a field of a class. An error if the field is not plain data in every instance. */
-function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker): ts.Type {
+function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker, policy: Policy): ts.Type {
   const type = checker.getTypeOfSymbol(checker.getSymbolAtLocation(id)!);
-  const problem = fieldProblem(field, type, checker);
+  const problem = policy.instances ? undefined : fieldProblem(field, type, checker);
   if (problem) unsupported(field, problem);
   return type;
 }
@@ -815,7 +815,7 @@ function recordField(
   if (missing) unsupported(prop, `The object can be one of a class that leaves ${name} without a value. ${missing}`);
   const propType = indexed?.type ?? typeOf(prop as Data);
   if (isClassField(prop)) {
-    const own = plainField(prop, id!, checker);
+    const own = plainField(prop, id!, checker, policy);
     if (!propType) return inferredField(id as ts.Identifier, member.type ?? own, member, checker, policy, defaulted);
   }
   if (!propType) return unsupported(prop, 'Expected a field with a type');
@@ -1204,7 +1204,7 @@ export function patternShape(
     if (ts.isObjectBindingPattern(name)) {
       if (initializer) unsupported(initializer, 'A nested pattern cannot have a default. Give its fields defaults');
       if (!prop || !isData(prop) || member.optional) return missingField(element, prop, checker, member);
-      if (isClassField(prop)) plainField(prop, memberName(prop)!, checker);
+      if (isClassField(prop)) plainField(prop, memberName(prop)!, checker, policy);
       if (member.problem) unsupported(element, member.problem);
       return [{ name: key, sort: patternShape(name, typeOf(prop), checker, policy, member) }];
     }

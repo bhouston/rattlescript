@@ -609,6 +609,8 @@ export interface Policy {
   defaultSort: Numeric;
   /** Set for a method, where no element, key or value can be null or undefined. */
   method?: boolean;
+  /** The caller checks each field of a class itself, because no program is known. See `plainFields` in method-lowering.ts. */
+  instances?: boolean;
   /** The function changes an object. See `partPair`. */
   changes?: boolean;
 }

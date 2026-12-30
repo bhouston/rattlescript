@@ -194,19 +194,6 @@ test.each([
   60000,
 );
 
-test.each(['x % 0', 'x % -1', 'x % x', '1 % x', '(x + 0.5) % (x > 0 ? 1 : 2)'])(
-  'refuses the floating remainder %s',
-  async (returned) => {
-    const report = await verify([source(remainder(returned, 'true'))]);
-    expect(report.verified).toEqual([]);
-    // An int helps unless the other operand is a fraction.
-    const hint = /^(?:x|1) % (?:-?\d|x)$/.test(returned) ? '. Declare x as int if it is always whole' : '';
-    expect(report.diagnostics[0]?.message).toBe(
-      'Unsupported float64 remainder. Use a positive finite literal as the divisor' + hint,
-    );
-  },
-);
-
 const divisors = [2, 4, 2 ** 40, 0.5, 0.1, 1.5, 3, 180, 1e6, 2 ** 53 - 1, 1e300, Number.MAX_VALUE, 5e-324, 2 ** -1022];
 const power = (d: number) => d >= 1 && 2 ** Math.round(Math.log2(d)) === d;
 // The model of these is exact. Elsewhere it only knows the range and the sign.
@@ -291,6 +278,77 @@ test.each([
   },
   60_000,
 );
+
+const wrap = (ensures: string, requires = 'true') => `/** @param {number} x
+ * @param {number} size
+ * @returns {number}
+ * @requires ${requires}
+ * @ensures ${ensures}
+ */
+export function wrap(x, size) { return x % size; }`;
+
+test('the remainder by a variable agrees with JavaScript', async () => {
+  const sizes = [0, 1, 0.1, 3, 180, 5e-324, 2 ** -1022, MAX, Number.MAX_VALUE, Infinity].flatMap((y) => [y, -y]);
+  const pairs = [...sizes, NaN].flatMap((y) =>
+    [0, 5e-324, 0.1, 1.5, 5, 270, 2 ** 53, 1e308, Number.MAX_VALUE, Infinity]
+      .flatMap((x) => [x, -x])
+      .concat(NaN)
+      .map((x) => [x, y] as const),
+  );
+  const code = pairs.map(([x, y], i) => {
+    const r = x % y;
+    const known = Number.isNaN(r) || Math.abs(x) < 2 * Math.abs(y);
+    // A larger quotient leaves only the sign and the range.
+    const [low, high] = x < 0 ? [`-Math.abs(y) < result`, 'result <= 0'] : ['0 <= result', 'result < Math.abs(y)'];
+    expect(known || (Math.abs(r) < Math.abs(y) && (x < 0 ? r <= 0 : r >= 0))).toBe(true);
+    return `/** @param {number} x
+ * @param {number} y
+ * @requires Object.is(x, ${literal(x)}) && Object.is(y, ${literal(y)})
+ * @ensures ${known ? `Object.is(result, ${literal(r)})` : `${low} && ${high}`}
+ */
+export function f${i}(x, y) { return x % y; }`;
+  });
+  const report = await verify([source(code.join('\n'))]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(pairs.length);
+}, 120_000);
+
+test.each([
+  ['0 <= result && result < size', '0 <= x && x <= 1e6 && 1 <= size && size <= 1e6'],
+  ['0 <= result && result < size', '0 <= x && x < Infinity && size > 0'],
+  ['Math.abs(result) < Math.abs(size)', 'Number.isFinite(x) && size < 0'],
+  ['Object.is(result, x)', 'Number.isFinite(x) && Math.abs(size) === Infinity'],
+  ['result === 0', 'x === size && 0 < x && x < Infinity'],
+  ['Number.isNaN(result) === (!Number.isFinite(x) || Number.isNaN(size) || size === 0)'],
+])('proves %s for a variable divisor where %s', async (ensures, requires?: string) => {
+  for (const isolated of [false, true])
+    expect(await verify([source(wrap(ensures, requires))], { isolated })).toEqual({
+      verified: ['wrap'],
+      diagnostics: [],
+    });
+});
+
+test.each([
+  ['result < size', '0 <= x && x <= 1e6 && 0 <= size && size <= 1e6'],
+  ['result < size', '0 <= x && size === 3'],
+  ['result >= 0', 'Number.isFinite(x) && size === 3'],
+  ['result < size', '0 <= x && x <= 1 && size < 0 && size > -2'],
+  ['result <= size / 2', '0 <= x && x < 2 * size && 1 <= size && size <= 100'],
+  ['!Object.is(result, -0)', 'x === -5 && size === 5'],
+])('rejects %s for a variable divisor where %s', async (ensures, requires) => {
+  const report = await verify([source(wrap(ensures, requires))]);
+  expect(report.verified).toEqual([]);
+  const { message, counterexample } = report.diagnostics[0]!;
+  expect(message).toBe('Postcondition failed');
+  const run = (code: string, result?: unknown) =>
+    new Function('x', 'size', 'result', `return ${code}`)(
+      Number(counterexample!.x),
+      Number(counterexample!.size),
+      result,
+    );
+  expect(run(requires)).toBe(true);
+  expect(run(ensures, run('x % size'))).toBe(false);
+});
 
 test('a local that starts at an integer keeps its integer remainder', async () => {
   const code = `/** @param {int} n

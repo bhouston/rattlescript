@@ -88,7 +88,9 @@ export type StringMethod =
   | 'radixText'
   | 'fromCharCode'
   | 'decodeURIComponent'
-  | 'encodeURIComponent';
+  | 'encodeURIComponent'
+  /** The text of `JSON.stringify` for a string. */
+  | 'quote';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
 export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
@@ -683,6 +685,8 @@ export interface HeapField {
   keys?: Sort;
 }
 /** Whether the lowering made up the name of a field, such as `#map size`. The name of a private field has no space. */
+/** The elements of one kind of typed array. A write to them can change those of every other kind. */
+export const isViewCells = (field: string) => /^#(?:view|\w+Array) cells$/.test(field);
 export const isHidden = (field: string) => field.startsWith('#') && field.includes(' ');
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.

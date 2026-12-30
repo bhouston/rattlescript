@@ -421,8 +421,8 @@ export class Lowering {
   readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
   /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
   readonly arms = new Map<ts.Expression, ts.Expression>();
-  /** Constants whose initializer divides two safe integers, with the divisor. */
-  readonly quotients = new Map<ts.Symbol, Expr>();
+  /** Constants whose initializer divides two safe integers. */
+  readonly quotients = new Set<ts.Symbol>();
   readonly ghosts = new Set<ts.Symbol>();
   /**
    * Locals written by `x.push(...)` or `x[i] = e`. Such a local must be a
@@ -658,7 +658,7 @@ export class Lowering {
     if (expr.kind !== 'binary' || expr.op !== '/') return;
     const { left, right } = expr;
     const symbol = this.checker.getSymbolAtLocation(name);
-    if (symbol && left.kind === 'convert' && right.kind === 'convert') this.quotients.set(symbol, right.operand);
+    if (symbol && left.kind === 'convert' && right.kind === 'convert') this.quotients.add(symbol);
   }
 
   freshCallbackBinding() {
