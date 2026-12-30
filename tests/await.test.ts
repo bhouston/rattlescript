@@ -380,9 +380,7 @@ export async function f(p: Promise<number>): Promise<boolean> {
 }`;
   const report = await check(source);
   expect(report.verified).not.toContain('f');
-  expect(report.messages).toContain(
-    'counter is a module variable that can change. Declare it with const, or pass its value as a parameter',
-  );
+  expect(report.messages).toContain('Postcondition failed');
   // Node agrees: other code runs while the function waits.
   const { f, bump } = run(source, 'f', 'bump');
   const result = f(Promise.resolve(1));

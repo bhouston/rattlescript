@@ -1170,6 +1170,8 @@ let changing = 5;
     ['this.x === 1', "this.x = on && word === 'a' ? 1 : 2;", undefined],
     ['this.x === 5', 'const five = a.x; this.x = five;', 'Postcondition failed'],
     ['this.x === 2', 'const K = a.x; this.x = K;', 'Postcondition failed'],
+    ['this.x === 5', 'this.x = changing;', undefined],
+    ['this.x === 6', 'this.x = changing;', 'Postcondition failed'],
   ])('%s: %s', async (postcondition, body, message) => {
     const source = head + point('@ensures ' + postcondition, body + ' return this;');
     expect((await check(source, 'Point.change'))?.message).toBe(message);
@@ -1177,8 +1179,7 @@ let changing = 5;
 
   test.each([
     ['this.x = M;', 'Mutable numeric import M'],
-    ['this.x = S;', 'Expected float64, got string'],
-    ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
+      ['this.x = S;', 'Expected float64, got string'],
     ['this.x = list[1];', 'Expected float64, got undefined'],
     ['this.x = list.at(0);', 'The code list.at in line'],
     ['five = 6;', 'Assignment only supported for let locals'],
@@ -2560,7 +2561,7 @@ function receiver(v) { return this.x; }
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
-    ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
+    ['a module variable', 'return count(1) > 0;', 'can run as a script'],
     ['a nested function', 'return nested(1) > 0;', 'Expected a top-level function: inner'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);

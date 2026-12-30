@@ -238,7 +238,7 @@ import {
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
-import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
@@ -335,7 +335,7 @@ import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } fr
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule } from './var-scope.js';
+import { checkVars, isModule, numberVariable } from './var-scope.js';
 import {
   isParse,
   namesType,
@@ -772,6 +772,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const ofModule = moduleVariable(lowering, node, scope, mode);
+  if (ofModule) return ofModule;
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
@@ -2774,7 +2776,13 @@ export function lower(
         : symbol?.valueDeclaration;
       stableArrow(node, d);
       // `typeof limit` as a type only reads the type.
-      if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
+      if (
+        d &&
+        sources.includes(d.getSourceFile()) &&
+        isModuleValue(d) &&
+        !constants.has(d) &&
+        numberVariable(d, checker) !== undefined
+      )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
           !parse &&
