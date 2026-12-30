@@ -171,3 +171,37 @@ test('accepts what the lowering makes on purpose', () => {
   ];
   expect(problems(fn(body))).toEqual([]);
 });
+
+test('accepts a Set result, and a type parameter where undefined is allowed too', () => {
+  const set = fn([], {
+    collectionResult: 'Set',
+    arrayResult: 'string[]',
+    ensures: [],
+    body: [
+      declare('const', 's', { kind: 'collection', sort: 'Set<string>', loc }),
+      { kind: 'return', expr: { kind: 'array', name: 's', of: 'key', loc }, loc },
+    ],
+  });
+  const generic = fn([], {
+    name: 'g',
+    params: [{ name: 'x', sort: '<T>' }],
+    sort: '<T>',
+    ensures: [],
+    body: [
+      declare('let', 'y', { kind: 'convert', target: '<T>|undefined', operand: read('x'), loc }),
+      assign('y', read('x')),
+      { kind: 'return', expr: read('y'), loc },
+    ],
+  });
+  expect(problems(set, generic)).toEqual([]);
+});
+
+test('leaves a call of a function that was refused earlier to the engine', async () => {
+  const caller = fn([
+    declare('const', 'done', { kind: 'call', name: 'gone', args: [], bind: 'r', loc: at }),
+    declare('const', 'x', read('r.x')),
+  ]);
+  expect(problems(caller)).toEqual([]);
+  const { diagnostics } = await solve([caller], {}, { unsupported: new Set(['gone']) });
+  expect(diagnostics).toEqual([{ ...at, message: 'Unverified callee gone' }]);
+});

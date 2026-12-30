@@ -3,7 +3,6 @@ import { verifyWithEvidence } from '@verifyscript/core';
 import {
   integerInRange,
   normalizeClause,
-  trigArity,
   validIntegerBounds,
   validNormalizedValue,
   validQueryLimit,
@@ -16,15 +15,16 @@ import {
   possibleUnderflow,
   validLoopCount,
   validMatrixIndex,
-} from '../packages/ir/src/verified-es.js';
+} from '../packages/core/src/verified-es.js';
+import { trigArity } from '../packages/ir/src/verified-math.js';
 
 test('checks the core helpers and their trusted ES intrinsics', async () => {
-  const report = await verifyWithEvidence(['packages/ir/src/verified-es.js'], {
+  const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
     approvedContracts: ['es'],
     numericMode: 'float64',
   });
   expect(report.diagnostics).toEqual([]);
-  expect(report.evidence).toHaveLength(15);
+  expect(report.evidence).toHaveLength(14);
   expect(new Set(report.evidence.flatMap((fn) => fn.trusted.map((decl) => decl.name)))).toEqual(
     new Set([
       'Math.abs',

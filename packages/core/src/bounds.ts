@@ -1,15 +1,7 @@
-import {
-  boundPredicate,
-  corners,
-  hull,
-  operations,
-  possibleCancellation,
-  possibleUnderflow,
-  rank,
-  type Binary64Range,
-  type BoundContract,
-} from '@verifyscript/ir';
-export type { Binary64Range, BoundContract } from '@verifyscript/ir';
+import { possibleCancellation, possibleUnderflow } from './verified-es.js';
+import { predicate as boundPredicate, rank, type BoundContract } from './error-budget.js';
+import { corners, hull, operations, type Binary64Range } from '@verifyscript/ir';
+export type { Binary64Range } from '@verifyscript/ir';
 import ts from 'typescript';
 import { singleExpression } from './contract-expression.js';
 
@@ -124,3 +116,4 @@ export function verifyBounds(
   const singleton = Object.is(range.min, range.max) && !accept(range.min);
   return { range, possible: [...possible], status: proved ? 'proved' : singleton ? 'refuted' : 'inconclusive' };
 }
+export type { BoundContract } from './error-budget.js';

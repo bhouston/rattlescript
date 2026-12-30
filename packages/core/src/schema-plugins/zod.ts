@@ -1,5 +1,5 @@
+import { validSchemaLength } from '../verified-es.js';
 import type { Scalar } from '@verifyscript/ir';
-import { validSchemaLength } from '@verifyscript/ir';
 import ts from 'typescript';
 import { schemaConst } from '../schema-calls.js';
 import {

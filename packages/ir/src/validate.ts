@@ -5,6 +5,9 @@ import {
   collectionParts,
   declaredName,
   elementSort,
+  arrayOf,
+  isGeneric,
+  sortParts,
   isArray,
   isCollection,
   numberFormats,
@@ -36,8 +39,12 @@ const refuse = (loc: Location, message: string): never => {
   throw new Malformed(loc, message);
 };
 
-/** The engine has one encoding for both kinds of floats. */
-const encoding = (sort: AnySort) => (sort === 'float32' ? 'float64' : sort);
+/** The engine has one encoding for both kinds of floats, and the codes of a type parameter include `undefined`. */
+const encoding = (sort: AnySort) => {
+  if (sort === 'float32') return 'float64';
+  const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
+  return base && isGeneric(base) ? base : sort;
+};
 const agree = (a: AnySort | undefined, b: AnySort | undefined) => !a || !b || encoding(a) === encoding(b);
 
 const numbers = new Set(['length', 'indexOf', 'lastIndexOf', 'search', 'split().length']);
@@ -68,6 +75,8 @@ class Validator {
   private jumps = { break: false, continue: false };
   /** The arrays that can change. The engine keeps them with the locals, and looks there first. */
   private readonly held = new Set<string>();
+  /** The results of calls to functions that were refused earlier. Only their names are known. */
+  private readonly open: string[] = [];
 
   constructor(
     private readonly functions: ReadonlyMap<string, Fn>,
@@ -122,7 +131,7 @@ class Validator {
   }
 
   private named(scope: Scope, name: string, loc: Location, what = 'variable') {
-    if (!scope.has(name)) refuse(loc, `Unknown ${what} ${name}`);
+    if (!scope.has(name) && !this.open.some((bind) => name.startsWith(bind))) refuse(loc, `Unknown ${what} ${name}`);
     return scope.get(name);
   }
 
@@ -237,7 +246,7 @@ class Validator {
           for (const stmt of body) {
             if (stmt.kind !== 'const' || this.held.has(stmt.name)) continue;
             const sort = inner.get(stmt.name);
-            if (sort && isArray(sort)) scope.set(stmt.name, sort);
+            if (sort ? isArray(sort) : this.open.length) scope.set(stmt.name, sort);
           }
         }
         return;
@@ -274,6 +283,8 @@ class Validator {
     if (fn.generator) return;
     const wanted = sort && isArray(sort) ? fn.arrayResult : fn.sort;
     if (!agree(sort, wanted ?? fn.sort)) refuse(expr.loc, `Expected ${wanted ?? fn.sort} for the result, got ${sort}`);
+    // The sorts of what a refused function gives are not known.
+    if (this.open.length) return;
     const isList = (one: AnySort | undefined) => !!one && isArray(one);
     const parts = [
       [sorts.filter((one) => !isList(one)), (fn.fields ?? []).map((field) => field.sort)],
@@ -307,7 +318,6 @@ class Validator {
     const inner = e.indices?.length ? new Map(scope) : scope;
     for (const { name, value } of e.indices ?? []) inner.set(name, this.expr(value, scope));
     const name = declaredName(e.name);
-    // The engine reports a call of a function that has no proof, and a type that a type parameter cannot stand for.
     const types = e.types ?? {};
     // More arguments are values that the callee does not read.
     if (callee && e.args.length < callee.params.length) refuse(e.loc, `Incorrect argument count for ${name}`);
@@ -325,8 +335,12 @@ class Validator {
       if ('parameter' in given) this.parameter(given.parameter, e.loc);
       else this.expr(given.body, new Map([...inner, ...given.params.map((p) => [p.name, p.sort] as const)]));
     }
+    if (e.bind) {
+      if (callee) this.results(scope, e.bind, callee, types);
+      else this.open.push(e.bind);
+    }
+    // The engine says that the callee has no proof.
     if (!callee) return;
-    if (e.bind) this.results(scope, e.bind, callee, types);
     return instantiateSort(callee.arrayResult ?? callee.sort, types);
   }
 
@@ -381,8 +395,8 @@ class Validator {
       case 'conditional': {
         this.test(e.test, scope);
         const [yes, no] = [e.yes, e.else].map((x) => this.expr(x, new Map(scope)));
-        if (!agree(yes, no)) refuse(loc, `Mismatched branch types ${yes} and ${no}`);
-        return yes ?? no;
+        // Code that a user wrote can lead to two sorts, and the engine has a message for it.
+        return agree(yes, no) ? (yes ?? no) : undefined;
       }
       case 'binding': {
         const value = this.expr(e.value, scope);
@@ -406,7 +420,8 @@ class Validator {
         if (e.spread) this.expr(e.spread, scope);
         if (/^(?:is|within)/.test(e.method)) return 'boolean';
         if (e.method === 'BigInt') return 'bigint';
-        return e.method === 'Number' || sorts[0] === 'float64' ? 'float64' : undefined;
+        if (e.quotient) return 'number';
+        return e.method !== 'Number' && sorts[0] === 'float64' ? 'float64' : undefined;
       }
       case 'quantifier':
         for (const x of [e.lower, e.upper]) this.expect(x, 'number', scope, 'a bound');
@@ -451,7 +466,8 @@ class Validator {
       case 'apply':
         all(e.args);
         // The other names are a field of a type parameter and the number of a new object.
-        if (!/^[.#]/.test(e.name)) this.parameter(e.name, loc);
+        // A function that gets an array has the array in its name, as in `f, 0 xs`.
+        if (!/^[.#]/.test(e.name)) this.parameter(e.name.split(', ')[0]!, loc);
         return e.sort;
       case 'record':
         all(e.values);
@@ -460,8 +476,10 @@ class Validator {
         return `${e.sort}[]`;
       case 'array': {
         if (!e.of) return this.array(scope, e.name, loc);
-        this.collection(scope, e.name, loc);
-        return undefined;
+        const { key, value } = this.collection(scope, e.name, loc);
+        if (e.of === 'identity') return 'bigint[]';
+        const element = e.of === 'key' ? key : value;
+        return element && arrayOf(element as Exclude<Sort, 'object'>);
       }
       case 'elements':
       case 'fresh':

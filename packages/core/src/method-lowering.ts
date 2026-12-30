@@ -1,3 +1,4 @@
+import { validLoopCount, validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
@@ -40,8 +41,6 @@ import {
   leaves,
   numericRefinement,
   numericSort,
-  validLoopCount,
-  validMatrixIndex,
 } from '@verifyscript/ir';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';

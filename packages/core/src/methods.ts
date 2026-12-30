@@ -1,4 +1,5 @@
-import { integerInRange, integerDomain } from '@verifyscript/ir';
+import { integerInRange } from './verified-es.js';
+import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';

@@ -1,5 +1,3 @@
-import { rank } from './error-budget.js';
-
 /** Enclosure of possible results including a separate NaN flag. */
 export interface Binary64Range {
   /** Both endpoints are NaN if no ordered value is possible. */
@@ -12,6 +10,9 @@ export interface Binary64Range {
 
 const tiny = Number.MIN_VALUE;
 const largest = Number.MAX_VALUE;
+
+// -0 is immediately below +0.
+const below = (x: number, y: number) => x < y || (Object.is(x, -0) && Object.is(y, 0));
 
 export function hull(values: number[]): Binary64Range {
   const ordered = values.filter((x) => !Number.isNaN(x));
@@ -29,8 +30,7 @@ export function corners({ min, max: upper, mayNaN }: Binary64Range) {
   if (Number.isNaN(min)) return [NaN];
   const values = [min];
   if (!Object.is(min, upper)) {
-    for (const v of [-largest, -tiny, -0, 0, tiny, largest])
-      if (rank(min) < rank(v) && rank(v) < rank(upper)) values.push(v);
+    for (const v of [-largest, -tiny, -0, 0, tiny, largest]) if (below(min, v) && below(v, upper)) values.push(v);
     values.push(upper);
   }
   if (mayNaN) values.push(NaN);

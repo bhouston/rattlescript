@@ -1,4 +1,4 @@
-import { validNormalizedValue } from '@verifyscript/ir';
+import { validNormalizedValue } from './verified-es.js';
 import { fitsWindow } from './verified-ranges.js';
 import { roundStoreValue } from './verified-rounding.js';
 // Executable reference semantics for aligned, homogeneous fixed-length

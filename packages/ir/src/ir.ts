@@ -903,3 +903,6 @@ export interface Report {
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];
 }
+
+/** The methods of a `math` expression that compare a value with an error budget. */
+export const errorChecks = ['withinAbsolute', 'withinRelative', 'withinUlps', 'withinMidpoint'];

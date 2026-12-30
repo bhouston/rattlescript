@@ -112,205 +112,9 @@
     }
   },
   {
-    "key": "ir/src/verified-es.js",
-    "name": "validBounds",
-    "clauses": ["bounded", "complete", "ordered"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "inBounds",
-    "clauses": ["contained", "endpoints", "excluded", "finite"],
-    "requires": ["Number.isFinite(min) && Number.isFinite(max) && min <= max"],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isFinite", "NumberConstructor.isNaN"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 6
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validBudget",
-    "clauses": ["bounded", "complete", "nonnegative"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["Math.abs", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "possibleUnderflow",
-    "clauses": ["inputs", "roundedZero", "small", "subnormal"],
-    "requires": ["Number.isFinite(x) && Number.isFinite(y)"],
-    "mode": "float64",
-    "trusted": ["Math.abs", "NumberConstructor.MIN_VALUE", "NumberConstructor.isFinite"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 6
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "possibleCancellation",
-    "clauses": ["addition", "nonzero", "subtraction"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["Math.sign"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validArrayLength",
-    "clauses": ["empty", "positive", "unsigned"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validMatrixIndex",
-    "clauses": ["complete", "range", "safe"],
-    "requires": ["Number.isInteger(width) && width >= 1 && width <= 0xffffffff"],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 5
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validLoopCount",
-    "clauses": ["complete", "small"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 3
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validIntegerBounds",
-    "clauses": ["complete", "ordered", "safe"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "integerInRange",
-    "clauses": ["complete", "contained", "integral"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validNormalizedValue",
-    "clauses": ["complete", "finite", "magnitude", "unsigned"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["Math.abs", "NumberConstructor.isFinite"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 5
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validSchemaLength",
-    "clauses": ["complete", "unsigned"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 3
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "validQueryLimit",
-    "clauses": ["complete", "positive"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 3
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
+    "key": "ir/src/verified-math.js",
     "name": "trigArity",
     "clauses": ["arity", "binary", "unary"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": [],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "ir/src/verified-es.js",
-    "name": "normalizeClause",
-    "clauses": ["content", "empty", "length"],
     "requires": [],
     "mode": "float64",
     "trusted": [],
@@ -375,6 +179,202 @@
       "linear": 14,
       "replayedSat": 1,
       "solverOnly": 0
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validBounds",
+    "clauses": ["bounded", "complete", "ordered"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "inBounds",
+    "clauses": ["contained", "endpoints", "excluded", "finite"],
+    "requires": ["Number.isFinite(min) && Number.isFinite(max) && min <= max"],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isFinite", "NumberConstructor.isNaN"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 6
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validBudget",
+    "clauses": ["bounded", "complete", "nonnegative"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.MAX_VALUE", "NumberConstructor.isFinite"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "possibleUnderflow",
+    "clauses": ["inputs", "roundedZero", "small", "subnormal"],
+    "requires": ["Number.isFinite(x) && Number.isFinite(y)"],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.MIN_VALUE", "NumberConstructor.isFinite"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 6
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "possibleCancellation",
+    "clauses": ["addition", "nonzero", "subtraction"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.sign"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validArrayLength",
+    "clauses": ["empty", "positive", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validMatrixIndex",
+    "clauses": ["complete", "range", "safe"],
+    "requires": ["Number.isInteger(width) && width >= 1 && width <= 0xffffffff"],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 5
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validLoopCount",
+    "clauses": ["complete", "small"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validIntegerBounds",
+    "clauses": ["complete", "ordered", "safe"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "integerInRange",
+    "clauses": ["complete", "contained", "integral"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validNormalizedValue",
+    "clauses": ["complete", "finite", "magnitude", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["Math.abs", "NumberConstructor.isFinite"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 5
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validSchemaLength",
+    "clauses": ["complete", "unsigned"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "validQueryLimit",
+    "clauses": ["complete", "positive"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
+    "key": "core/src/verified-es.js",
+    "name": "normalizeClause",
+    "clauses": ["content", "empty", "length"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
     }
   },
   {

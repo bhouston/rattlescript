@@ -19,16 +19,6 @@ export {
 } from './certificates.js';
 export { setters } from './dates.js';
 export { dependencies, mayThrow, solve } from './engine.js';
-export {
-  type BoundContract,
-  errorChecks,
-  rank,
-  withinAbsolute,
-  withinMidpoint,
-  withinRelative,
-  withinUlps,
-  predicate as boundPredicate,
-} from './error-budget.js';
 export { type GenerationOptions, findCounterexample } from './generated-inputs.js';
 export { NullableElements, type TypeArguments, instantiateSort, recordFields, recordSort } from './generics.js';
 export { ProofPass, type Wider } from './incremental.js';
@@ -57,19 +47,7 @@ export type { ContractStrength, ContractSummary, NumericAssumptions, Review, Rev
 export { resourceLimits } from './solver-limits.js';
 export { maxRepeat, overlaps, quote } from './strings.js';
 export { tags } from './terms.js';
-export {
-  integerInRange,
-  normalizeClause,
-  possibleCancellation,
-  possibleUnderflow,
-  trigArity,
-  validIntegerBounds,
-  validLoopCount,
-  validMatrixIndex,
-  validNormalizedValue,
-  validQueryLimit,
-  validSchemaLength,
-} from './verified-es.js';
+export { trigArity } from './verified-math.js';
 // The JSDoc of these uses number types that a program without core does not have.
 export const nextState: (state: number) => number = sampling.nextState;
 export const validSeed: (seed: number) => boolean = sampling.validSeed;

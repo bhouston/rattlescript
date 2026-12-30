@@ -10,7 +10,6 @@ import {
   type Query,
   type Simpler,
 } from './answer.js';
-import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
@@ -117,6 +116,7 @@ import {
   withIndexes,
   statements,
   resultField,
+  errorChecks,
 } from './ir.js';
 import type {
   ArraySort,

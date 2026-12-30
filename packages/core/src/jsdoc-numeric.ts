@@ -1,4 +1,5 @@
-import { integerInRange, integerDomain } from '@verifyscript/ir';
+import { integerInRange } from './verified-es.js';
+import { integerDomain } from '@verifyscript/ir';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';

@@ -1,3 +1,4 @@
+import { validQueryLimit } from './verified-es.js';
 import type { ClauseInventory } from './clause-coverage.js';
 import {
   type ProofTape,
@@ -5,7 +6,6 @@ import {
   type ProofGoal,
   type Review,
   type ContractSummary,
-  validQueryLimit,
   dependencies,
   mayThrow,
   solve,

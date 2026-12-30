@@ -1,8 +1,8 @@
+import { validIntegerBounds } from './verified-es.js';
 import {
   type Sort,
   type Range,
   type ReadMethod,
-  validIntegerBounds,
   integerDomain,
   numericSort,
   type ExternalMethod,

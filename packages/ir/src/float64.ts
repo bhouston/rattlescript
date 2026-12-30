@@ -5,7 +5,7 @@ import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import type { Word } from './int32.js';
 
-export { trigArity } from './verified-es.js';
+export { trigArity } from './verified-math.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**

@@ -36,10 +36,7 @@ test.each<[Expr, string, Partial<Fn>?]>([
     { kind: 'conditional', test: zero, yes: zero, else: zero, loc },
     malformed('Expected boolean for a condition, got number'),
   ],
-  [
-    { kind: 'conditional', test: bool, yes: zero, else: bool, loc },
-    malformed('Mismatched branch types number and boolean'),
-  ],
+  [{ kind: 'conditional', test: bool, yes: zero, else: bool, loc }, 'Mismatched branch types'],
   [
     { kind: 'quantifier', op: 'forall', name: 'i', lower: zero, upper: float, body: bool, loc },
     malformed('Expected number for a bound, got float64'),
