@@ -4,7 +4,16 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
-import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
+import {
+  calculates,
+  changed,
+  fieldChanges,
+  modifies,
+  placesOf,
+  placeValue,
+  replaces,
+  type FieldChange,
+} from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns, typeAt } from './class-types.js';
@@ -541,22 +550,49 @@ export function wrongStores(
     }
     return !receivers.has(cls);
   };
+  /** The object in `target[key] = options[key]` that gives the target the member of the same name. */
+  const sameKey = ({ node }: Pick<FieldChange, 'node'>): ts.Expression | undefined => {
+    const keyOfRead = (read: ts.Node) => {
+      if (!ts.isElementAccessExpression(read)) return;
+      let index = unwrap(read.argumentExpression);
+      // `const own = key as keyof T`
+      for (;;) {
+        const given = constantBinding(index, checker)?.declaration.initializer;
+        if (!given || !ts.isIdentifier(unwrap(given))) break;
+        index = unwrap(given);
+      }
+      const binding = ts.isIdentifier(index) && bindingOf(index);
+      const uses = binding ? (namesOf(index.getSourceFile()).get(binding.text) ?? []) : [];
+      return binding && uses.every((use) => bindingOf(use) !== binding || !changed(use)) ? binding : undefined;
+    };
+    const { parent } = node;
+    if (
+      !ts.isBinaryExpression(parent) ||
+      parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      parent.left !== node
+    )
+      return;
+    const value = unwrap(parent.right);
+    const key = keyOfRead(node);
+    return key && keyOfRead(value) === key ? (value as ts.ElementAccessExpression).expression : undefined;
+  };
   /** The stores of a value that the code copies from a field with a wrong one, each with the reason, by the wrong member. */
   const copies = new Map<ts.Node, { member: string; message: string }[]>();
   /** The paths in the values of stores that `follow` still has to trace. */
   const asked = new Map<ts.Node, Map<string, readonly string[]>>();
   /**
    * Why a store can give the field, or what a path of members and elements reads from it, a copy of such a value. If only a
-   * part of the path is known to be wrong, as in `o.a` for `o.a.b`, the rest of it is traced first.
+   * part of the path is known to be wrong, as in `o.a` for `o.a.b`, the rest of it is traced first. With `isNew`, nothing is
+   * known about the path.
    */
-  const copyIn = (store: ts.Node, from?: readonly string[]) => {
-    const all = copies.get(store);
-    if (!all || !from) return all?.[0]?.message;
+  const copyIn = (store: ts.Node, from?: readonly string[], isNew = false) => {
+    const all = copies.get(store) ?? [];
+    if (!from) return all[0]?.message;
     const names = from.filter((step) => step !== element);
     const [wanted, key] = [names.join('.'), from.join('.')];
     const starts = (a: string, b: string) => `${a}.`.startsWith(`${b}.`);
     const found = all.find(({ member }) => member === key || (wanted && starts(member, wanted)));
-    if (!found && key && all.some(({ member }) => !member || starts(wanted, member))) {
+    if (!found && key && (isNew || all.some(({ member }) => !member || starts(wanted, member)))) {
       const paths = asked.get(store) ?? new Map<string, readonly string[]>();
       asked.set(store, paths.set(key, from));
     }
@@ -911,7 +947,10 @@ export function wrongStores(
             (hiding(store)
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));
-      const copy = copyIn(store.node, from);
+      // `target[key] = options[key]` gives `target.x` what `options.x` holds.
+      const copy = sameKey(store)
+        ? (copyIn(store.node, []) ?? copyIn(store.node, [key, ...(from ?? [])], true))
+        : copyIn(store.node, from);
       // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
       const read =
         (target && pickedStore(store, target, from)) ??
@@ -967,15 +1006,21 @@ export function wrongStores(
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };
-  let followed = false;
-  /** Find the copies, and then the copies of those fields. */
+  type Traced = Given & { store: ts.Node; member: string; isElement?: boolean };
+  /** Finds the copies, and then the copies of those fields. The result does it for the paths that are asked later. */
   const follow = () => {
-    followed = true;
     const sources = [...files, ...apart];
-    const changed = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
-    const stores = changed.flatMap((store) => {
+    const changes = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
+    const objects = new Map(
+      changes.flatMap((store) => {
+        const object = sameKey(store);
+        return object ? [[store.node, object] as const] : [];
+      }),
+    );
+    const stores = changes.flatMap((store): Traced[] => {
       const { node } = changedElement(store);
       const value = placeValue({ node, object: store.object });
+      if (value && objects.has(store.node)) return [{ store: store.node, value, from: [], member: '' }];
       const values = addedValues(node)?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
       const given = (values ?? (value ? [value] : [])).flatMap((one): (Given & { member: string })[] => [
         { value: one, from: [], member: '' },
@@ -988,9 +1033,10 @@ export function wrongStores(
           ),
         ].map(([member, from]) => ({ value: one, from, member })),
       ]);
-      return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map(
-        (one): Given & { store: ts.Node; member: string; isElement?: boolean } => ({ store: store.node, ...one }),
-      );
+      return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map((one) => ({
+        store: store.node,
+        ...one,
+      }));
     });
     const { copied } = flows();
     const fields = new Map<string, ts.Symbol[]>();
@@ -1000,71 +1046,85 @@ export function wrongStores(
         for (const field of checker.getPropertiesOfType(type))
           fields.set(field.name, [...(fields.get(field.name) ?? []), field]);
     }
-    let isNew: boolean;
-    do {
-      isNew = false;
-      const known = new Map<string, Map<ts.Node, string | undefined>>();
-      const reason = (symbol: ts.Symbol, path?: readonly string[], exact = false): string | undefined => {
-        // A wrong member makes the field wrong, and most fields have none.
-        if (path && !reason(symbol, undefined, exact)) return;
-        const { valueDeclaration: d, name } = symbol;
-        const cls = d && ts.findAncestor(d, ts.isClassLike);
-        if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
-        // A field, and not a method or a member of an object in it.
-        const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
-        if (!field) return;
-        const at = `${path?.join('.') ?? '.'} ${exact}`;
-        const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
-        known.set(at, found);
-        const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
-        if (!found.has(d)) found.set(d, judge(cls, name, isStatic, path, undefined, undefined, exact));
-        return found.get(d);
-      };
-      const wrong = (field: ts.Symbol, path?: readonly string[]) => reason(field, path);
-      // The long way of a value through other code needs a store that is surely to the field.
-      const exactly = (field: ts.Symbol, path?: readonly string[]) => reason(field, path, true);
-      const context = { checker, unset: () => undefined, wrong };
-      const names = unsetNames(sources, checker, context.unset, wrong);
-      const named = new Map<string, boolean>();
-      const copy = withoutNullChecks
-        ? () => undefined
-        : copied(exactly, (name) => {
-            if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => exactly(field)));
-            return named.get(name)!;
-          });
-      for (const { store, value, from, member, isElement } of stores) {
-        const all = copies.get(store) ?? [];
-        if (all.some((one) => one.member === member)) continue;
-        const message =
-          (from.length
-            ? undefined
-            : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
-                ...context,
-                wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
-                passed: names,
-              })) ?? copy(value, from, isElement);
-        if (!message) continue;
-        copies.set(store, [...all, { member, message }]);
-        isNew = true;
-      }
-      for (const [store, paths] of asked) {
-        const given = stores.filter((one) => one.store === store);
-        for (const [member, from] of paths) {
-          paths.delete(member);
-          if (given.some((one) => one.member === member)) continue;
+    return () => {
+      let isNew: boolean;
+      do {
+        isNew = false;
+        const known = new Map<string, Map<ts.Node, string | undefined>>();
+        const reason = (symbol: ts.Symbol, path?: readonly string[], exact = false): string | undefined => {
+          // A wrong member makes the field wrong, and most fields have none.
+          if (path && !reason(symbol, undefined, exact)) return;
+          const { valueDeclaration: d, name } = symbol;
+          const cls = d && ts.findAncestor(d, ts.isClassLike);
+          if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
+          // A field, and not a method or a member of an object in it.
+          const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
+          if (!field) return;
+          const at = `${path?.join('.') ?? '.'} ${exact}`;
+          const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
+          known.set(at, found);
+          const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
+          if (!found.has(d)) found.set(d, judge(cls, name, isStatic, path, undefined, undefined, exact));
+          return found.get(d);
+        };
+        const wrong = (field: ts.Symbol, path?: readonly string[]) => reason(field, path);
+        // The long way of a value through other code needs a store that is surely to the field.
+        const exactly = (field: ts.Symbol, path?: readonly string[]) => reason(field, path, true);
+        const context = { checker, unset: () => undefined, wrong };
+        const names = unsetNames(sources, checker, context.unset, wrong);
+        const named = new Map<string, boolean>();
+        const copy = withoutNullChecks
+          ? () => undefined
+          : copied(exactly, (name) => {
+              if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => exactly(field)));
+              return named.get(name)!;
+            });
+        for (const { store, value, from, member, isElement } of stores) {
+          const all = copies.get(store) ?? [];
+          if (all.some((one) => one.member === member)) continue;
+          const message =
+            (from.length
+              ? undefined
+              : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
+                  ...context,
+                  wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
+                  passed: names,
+                })) ?? (objects.has(store) && !member ? undefined : copy(value, from, isElement));
+          if (!message) continue;
+          copies.set(store, [...all, { member, message }]);
           isNew = true;
-          const names = from.filter((step) => step !== element);
-          for (const one of given)
-            if (!one.member)
-              stores.push({ ...one, from: [...one.from, ...names], member, isElement: from.at(-1) === element });
         }
-      }
-    } while (isNew);
+        for (const [store, paths] of asked) {
+          const given = stores.filter((one) => one.store === store);
+          for (const [member, from] of paths) {
+            paths.delete(member);
+            if (given.some((one) => one.member === member)) continue;
+            isNew = true;
+            const names = from.filter((step) => step !== element);
+            for (const one of given)
+              if (!one.member)
+                stores.push({
+                  ...one,
+                  value: objects.get(store) ?? one.value,
+                  from: [...one.from, ...names],
+                  member,
+                  isElement: from.at(-1) === element,
+                });
+          }
+        }
+        asked.clear();
+      } while (isNew);
+    };
   };
+  let run: (() => void) | undefined;
   let inner: WrongStore | undefined;
   return (given, key, isStatic = false) => {
-    if (!followed) follow();
-    const found = judge(given, key, isStatic);
+    if (!run) (run = follow())();
+    let found = judge(given, key, isStatic);
+    while (asked.size) {
+      run();
+      found = judge(given, key, isStatic);
+    }
     if (found || !withoutNullChecks) return found;
     inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);
     return inner(given, key, isStatic);

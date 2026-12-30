@@ -363,7 +363,7 @@ export class P {
     const code = `export class A {
   xs: number[] = [1];
   n: number = 0;
-  up(): void { this.n = this.xs[0]!; }
+  up(): void { for (const x of this.xs.slice()) this.n = x; }
   put(): void { (this.xs as any)[0] = ${value}; }
   /** @ensures result === true */
   claim(): boolean { return typeof this.n === 'number'; }
