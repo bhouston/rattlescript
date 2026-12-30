@@ -21,7 +21,7 @@ import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
-import { typedParameter, typedResult } from './lower-arrays.js';
+import { typedParameter, typedResult } from './typed-callbacks.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';

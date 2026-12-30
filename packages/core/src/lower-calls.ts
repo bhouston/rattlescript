@@ -45,7 +45,8 @@ import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
-import { joined, typedParameter, widened } from './lower-arrays.js';
+import { joined, widened } from './lower-arrays.js';
+import { typedParameter } from './typed-callbacks.js';
 import { aliasCall } from './lower-math.js';
 import { nestedPath, objectPath } from './lower-objects.js';
 import {
