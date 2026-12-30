@@ -38,30 +38,31 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 
 ### Values and types
 
-| Feature                      | Status      | Notes                                                                                                                                                                 |
-| ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                     | Supported   | [Real JavaScript numbers](supported/values.md), with fractions, NaN and infinities                                                                                    |
-| `int` (safe integers)        | Supported   | A [type name](numbers.md) for contracts                                                                                                                               |
-| `bigint`                     | Supported   | [Exact](supported/values.md). Division needs a divisor that is not zero.                                                                                              |
-| `boolean`                    | Supported   | [Values and types](supported/values.md)                                                                                                                               |
-| `string`                     | Partial     | [Supported operations](strings.md#supported-operations)                                                                                                               |
-| `encodeURIComponent`         | Partial     | [Length, safe characters, single ASCII characters and possible errors](strings.md#encode-a-uri-component).                                                            |
-| `toFixed`                    | Partial     | [Precision bounds and nonempty text](strings.md#convert-integers-to-strings). Exact digits for constants.                                                             |
-| Regular expressions          | Partial     | A [subset of patterns](strings.md#regular-expressions)                                                                                                                |
-| `null` and `undefined`       | Partial     | [Beside a scalar](supported/values.md#values-that-can-be-null-or-undefined), and for [arrays and objects](supported/values.md#arrays-and-objects-that-can-be-missing) |
-| Optional parameters          | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](vts/records.md#pass-a-record-that-can-be-missing)                                        |
-| Records                      | Partial     | [Object parameters](vts/records.md#pass-a-record) and [instances of a class](classes/instances-in-functions.md#read-an-instance-in-a-function)                        |
-| Changing an object parameter | Partial     | [Assign to fields](vts/records.md#change-a-record) in a top-level function                                                                                            |
-| Unions of object types       | Partial     | [Parameters, elements and fields with a tag](vts/records.md#pass-a-tagged-union) such as `kind`                                                                       |
-| Literal unions               | Partial     | [Literal types](supported/values.md#literal-types)                                                                                                                    |
-| `string \| number`           | Partial     | [Unions of scalar types](supported/values.md#unions-of-scalar-types)                                                                                                  |
-| Generic functions            | Partial     | [Type parameters](supported/generics.md)                                                                                                                              |
-| `unknown` and `any`          | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
-| `Date`                       | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
-| Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
-| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
-| `as` casts                   | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
-| Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
+| Feature                                   | Status      | Notes                                                                                                                                                                 |
+| ----------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                                  | Supported   | [Real JavaScript numbers](supported/values.md), with fractions, NaN and infinities                                                                                    |
+| `int` (safe integers)                     | Supported   | A [type name](numbers.md) for contracts                                                                                                                               |
+| `bigint`                                  | Supported   | [Exact](supported/values.md). Division needs a divisor that is not zero.                                                                                              |
+| `boolean`                                 | Supported   | [Values and types](supported/values.md)                                                                                                                               |
+| `string`                                  | Partial     | [Supported operations](strings.md#supported-operations)                                                                                                               |
+| `decodeURIComponent`                      | Partial     | [Unescaped text, length and possible errors](strings.md#decode-a-uri-component).                                                                                      |
+| `encodeURIComponent`                      | Partial     | [Length, safe characters, single ASCII characters and possible errors](strings.md#encode-a-uri-component).                                                            |
+| `toFixed`, `toExponential`, `toPrecision` | Partial     | [Precision bounds and nonempty text](strings.md#convert-integers-to-strings). Exact digits for constants and values that equal one.                                   |
+| Regular expressions                       | Partial     | A [subset of patterns](strings.md#regular-expressions)                                                                                                                |
+| `null` and `undefined`                    | Partial     | [Beside a scalar](supported/values.md#values-that-can-be-null-or-undefined), and for [arrays and objects](supported/values.md#arrays-and-objects-that-can-be-missing) |
+| Optional parameters                       | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](vts/records.md#pass-a-record-that-can-be-missing)                                        |
+| Records                                   | Partial     | [Object parameters](vts/records.md#pass-a-record) and [instances of a class](classes/instances-in-functions.md#read-an-instance-in-a-function)                        |
+| Changing an object parameter              | Partial     | [Assign to fields](vts/records.md#change-a-record) in a top-level function                                                                                            |
+| Unions of object types                    | Partial     | [Parameters, elements and fields with a tag](vts/records.md#pass-a-tagged-union) such as `kind`                                                                       |
+| Literal unions                            | Partial     | [Literal types](supported/values.md#literal-types)                                                                                                                    |
+| `string \| number`                        | Partial     | [Unions of scalar types](supported/values.md#unions-of-scalar-types)                                                                                                  |
+| Generic functions                         | Partial     | [Type parameters](supported/generics.md)                                                                                                                              |
+| `unknown` and `any`                       | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
+| `Date`                                    | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
+| Zod schemas                               | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
+| Effect 3 schemas                          | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
+| `as` casts                                | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
+| Enums                                     | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 
 ### Arrays and collections
 
@@ -88,7 +89,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Feature                             | Status      | Notes                                                                                                                                                     |
 | ----------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](supported/statements.md#values-as-conditions).                                                                            |
-| `for`, `for...of`, `while`          | Partial     | Some need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                               |
+| `for`, `for...of`, `while`, `do`    | Partial     | Some need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                               |
 | `++` and `--`                       | Partial     | As statements, and as values in [two places](supported/statements.md)                                                                                     |
 | `x = v` as a value                  | Partial     | [Where the statement always runs it](supported/statements.md#assignments-as-values)                                                                       |
 | `break`, `continue`                 | Supported   | [Labels](supported/older-javascript.md#labels-and-the-comma-operator) are rejected.                                                                       |
@@ -98,7 +99,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `throw`                             | Supported   | With a [standard error class](supported/statements.md#functions-that-throw)                                                                               |
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](supported/statements.md#try-catch-and-finally).                                                                             |
 | `async` and `await`                 | Partial     | [Async functions](supported/async.md), with [`Promise.all`](supported/async.md#promiseall)                                                                |
-| Generators                          | Unsupported | Checked functions [return one value](supported/functions.md).                                                                                             |
+| Generators                          | Partial     | [Async generators](supported/async.md#async-generators) of scalars that a `for await` loop reads. Others are unsupported.                                 |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](supported/statements.md#variables-declared-with-var)                                                    |
 | Locals without an initial value     | Supported   | [Scalars](supported/statements.md#locals-without-an-initial-value)                                                                                        |
 | Module-level `let`                  | Unsupported | Use a module-level [constant](supported/statements.md), except for [arrow functions](supported/functions.md#let-arrows).                                  |
@@ -116,8 +117,8 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages)                                                                     |
 | `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.   |
 | Other library calls                 | Unsupported | `JSON.parse`, `console.log` and so on. Call them [outside the checked function](supported/rejections.md#unsupported-statement-or-unsupported-expression). |
-| `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants). Write `x * x` for a variable.                                                        |
-| `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](numbers.md#integer-division)                                                                                           |
+| `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants), and `x ** 2` with a [sign but no exact value](numbers.md#supported-operations).      |
+| `%` on fractions                    | Partial     | [By a positive literal](numbers.md#remainder). Exact for powers of two and small dividends, otherwise the sign and the range.                             |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators)                                                                                                                 |
 
 ### Classes
@@ -125,7 +126,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Feature                                    | Status      | Notes                                                                                                                                                                                     |
 | ------------------------------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                                                  |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes/accessors.md#getters-setters-and-replaced-methods), also for an [override](classes/inheritance.md#override-a-method).    |
+| Getters                                    | Partial     | Local constants, one `return` and no calls. See [the rules](classes/accessors.md#getters-setters-and-replaced-methods), also for an [override](classes/inheritance.md#override-a-method). |
 | Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                                                                |
 | `extends`                                  | Partial     | A [subclass](classes/inheritance.md#subclasses) of a class of the project. An [override](classes/inheritance.md#override-a-method) has to keep the contract of the base method or getter. |
 | Private `#fields` and `#methods`           | Supported   | [Like other members](classes/rules.md#private-fields-and-methods). `#x in obj` is rejected.                                                                                               |

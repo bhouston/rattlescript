@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Expr, ExternalCall, Location, Param, Sort } from './ir.js';
-import type { Library } from './library.js';
+import type { Expr, ExternalCall, Location, Param, Sort } from '@verifyscript/ir';
+import { type Library, packFile } from './library.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
@@ -196,6 +196,26 @@ export function methodCall(
   const call = external(lowering, node, scope, mode);
   if (call) {
     if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
+    // A sum of squares is nonnegative or NaN. Use the total IEEE operation
+    // here so NaN propagates instead of assuming the pack's nonnegative result.
+    const [sum] = call.args;
+    const math = lowering.libs.get('Math');
+    const square = (e: Expr) =>
+      e.kind === 'binary' && e.op === '**' && e.right.kind === 'literal' && e.right.value === 2;
+    if (
+      call.spec.name === 'Math.sqrt' &&
+      call.spec.sort === 'float64' &&
+      call.args.length === 1 &&
+      math &&
+      packFile({ fileName: math.file }) &&
+      !objects.has(bound) &&
+      builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration) &&
+      sum?.kind === 'binary' &&
+      sum.op === '+' &&
+      square(sum.left) &&
+      square(sum.right)
+    )
+      return { sort: 'float64', expr: { kind: 'math', loc, method: 'sqrt', args: [sum] } };
     return { sort: call.spec.sort as Sort, expr: call };
   }
   const spec = objects.get(bound)?.methods.get(method);

@@ -127,6 +127,27 @@ export function head(xs) {
 
 `implies` means `!condition || consequence`, and the checker checks the array access only where the condition holds. Both arguments must be Boolean. In executable code, write the `||` form directly.
 
+## Name an entry value
+
+Use `@snapshot name = expression` to name a value that several clauses need. The expression has the value that it has when the function is called, and later snapshots and every `@ensures` can use the name.
+
+```ts
+/**
+ * @requires Number.isFinite(x) && Number.isFinite(y)
+ * @snapshot distance = Math.sqrt(x * x + y * y)
+ * @ensures result === (distance >= inner && distance <= outer)
+ */
+export function inRing(x: number, y: number, inner: number, outer: number): boolean {
+  const distance = Math.sqrt(x * x + y * y);
+  return distance >= inner && distance <= outer;
+}
+```
+
+- A local of the body can have the same name, as `distance` does here. The two are separate, so the check compares them. A `var` or a parameter needs another name.
+- The value is a number, bigint, boolean or string. It can use scalar parameters and earlier snapshots. In an [async function](supported/async.md) or a function that [changes an object parameter](vts/records.md#change-a-record), it can also read fields and array elements.
+- Unless the function changes an object parameter, `@requires`, `@decreases` and the comments in the body cannot use the name. Code never can.
+- For a class method, see [its rules for snapshots](classes/isolated.md#name-an-entry-value).
+
 ## Loop over an array
 
 A [counted `for` loop or `for...of`](vts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress, so many simple loops need no annotation. Save this as `count.js` and run `vsc check count.js`.
@@ -247,7 +268,8 @@ Each tag means the same as a call of the imported [`invariant(...)`, `decreases(
 - Before a branch or a loop body without braces, `@assert` holds on entry to that branch or iteration. Before the `if` of an `else if` on its own line, it holds only in the `else` branch.
 - In a loop such as `while (++i < n)`, an invariant holds [each time after the update](vts/loops.md#update-the-counter-in-the-condition).
 - With `--isolated` and in class methods, a plain `number` is binary64 unless you use `--safe-integer`. Give a counter that a measure uses an integer type such as `int`.
-- Labeled loops and `do` loops are unsupported.
+- Before a [`do` loop](vts/loops.md#run-the-body-first-with-do-and-while), `@invariant` is about the start of each pass, also the first one.
+- Labeled loops are unsupported.
 
 ## Avoid test theater
 

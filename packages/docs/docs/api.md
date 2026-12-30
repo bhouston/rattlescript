@@ -137,7 +137,7 @@ Every solver attempt has two limits. Reaching either one can make a check inconc
 | `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units              | No                     |
 | `queryTimeoutMs`     | 60,000                                    | Milliseconds of processor time | Only on its speed      |
 
-Use `queryResourceLimit` to give a hard query more work, or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+Use `queryResourceLimit`, or `--query-resource-limit` on `check` and `build`, to give a hard query more work, or to fail faster. Z3 counts a resource unit for each internal step, so the same function with the same options stops at the same point on every machine. `onQuery` and `vsc check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
 
 **Details**
 

@@ -33,19 +33,20 @@ export class Cart {
 
 With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`. If a subclass overrides the getter, only [its contract](inheritance.md#override-a-method) says what a read gives.
 
-A getter may also calculate one local constant from plain fields and return it. Give it a postcondition as in this replacement for `Cart.total`:
+A getter may also calculate local constants from plain fields before its `return`. Give it a postcondition as in this getter for a cart with a field `discount`:
 
 ```js
 /** @returns {number}
- * @ensures Object.is(result, this.quantity * this.price)
+ * @ensures Object.is(result, this.quantity * this.price - this.discount)
  */
 get total() {
   const cost = this.quantity * this.price;
-  return cost;
+  const reduced = cost - this.discount;
+  return reduced;
 }
 ```
 
-In executable code outside callbacks, a read then uses only the checked postcondition, with the fields as they are at the read. If you save the result and then change the quantity, the saved total still describes the old quantity. Write the field expression directly in contracts. The initializer can use direct field reads, numeric literals, parentheses, arithmetic and negation. It cannot call a function, read another getter or write a field.
+In executable code outside callbacks, a read then uses only the checked postcondition, with the fields as they are at the read. If you save the result and then change the quantity, the saved total still describes the old quantity. Write the field expression directly in contracts. Each initializer and the returned expression can use direct field reads, earlier constants of the getter, numeric literals, parentheses, arithmetic and negation. They cannot call a function, read another getter or write a field.
 
 **Limits.** VerifyScript rejects a file when a name may not mean what its declaration says:
 

@@ -458,7 +458,7 @@ describe('unsupported declarations', () => {
     [
       'a callback',
       '/** @ensures true */ export declare function half(x: () => void): bigint;',
-      'Expected bigint, number',
+      'it takes a function, and nothing shows what a call of that function changes',
     ],
     [
       'a proof callback',

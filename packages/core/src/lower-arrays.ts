@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
@@ -13,8 +14,9 @@ import {
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
-import { instantiateSort } from './generics.js';
+import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  instantiateSort,
   arrayOf,
   elementSort,
   isArray,
@@ -24,14 +26,14 @@ import {
   nullable,
   sortParts,
   statements,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { unsupportedMethod } from './array-reads.js';
-import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { resolveSymbol } from './module-scope.js';
+import { resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
+  nothing,
   executable,
   generated,
   marker,
@@ -378,6 +380,11 @@ export function iterate(
   if (/^find(?:Last)?$/.test(method) && !lowering.nullable)
     fail(node, `Array ${method} is unsupported in a method. Use ${method}Index and an indexed read`);
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
+  if (method === 'shift' && mutable.has(name))
+    fail(
+      node,
+      'Call shift as a statement, or where the statement always evaluates it first, as in const first = parts.shift()',
+    );
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
@@ -1028,7 +1035,16 @@ export function arrayValue(
     result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
-  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
+  // Array.isArray(xs) gives the elements of a readonly T[] the type any. For the checker they still have the type T, which
+  // fits no other result.
+  const same =
+    returning &&
+    result.sort === target &&
+    (isGeneric(sortParts(elementSort(target)).base) ||
+      (result.expr.kind === 'array' && lowering.allocated.has(result.expr.name))) &&
+    (result.expr.kind === 'slice' || result.expr.kind === 'array');
+  if (lowering.nullable && !same)
+    for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
   if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
@@ -1076,7 +1092,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
 
 /** Refuse to return an array that is not new, if the result type lets a caller change it. */
 export function refuseSharedArray({ fn }: Lowering, node: ts.Expression) {
-  if (fn.newArray)
+  if (fn.newArray ?? fn.sharesInput)
     fail(
       node,
       `A caller can change a result of this type, but ${fn.name} may not have made this array. Return a copy, as in ${fn.recordResult ? 'xs.slice()' : '[...xs]'}, or declare the result as a readonly array`,
@@ -1093,6 +1109,49 @@ export function noteArrays(lowering: Lowering, made: Stmt[]) {
 export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
   const { checker, fn, policy, mutable } = lowering;
   const init = d.initializer!;
+  const fill = fillLoop(init, checker);
+  if (fill) {
+    const sort = arraySort(d.type ?? ts.getJSDocType(d), checker, policy, 'local') ?? fn.arrayResult;
+    if (!sort) return fail(d, 'Declare the array element type, as in const out: number[] = Array(n)');
+    const symbol = checker.getSymbolAtLocation(d.name);
+    // Array length, iteration and aliases could expose the holes. Reads through
+    // an index use the usual bound on the initialized prefix.
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isIdentifier(node) &&
+        valueSymbol(node, checker) === symbol &&
+        !(ts.isElementAccessExpression(node.parent) && node.parent.expression === node)
+      )
+        fail(node, 'Use only indexed reads and writes until the array is filled');
+      ts.forEachChild(node, visit);
+    };
+    visit(fill.loop);
+    const loc = location(init);
+    const capacity = lowering.freshCallbackBinding();
+    const value = lowering.expected(fill.capacity, scope, executable, 'number');
+    const size: Expr = { kind: 'var', name: capacity, loc };
+    const bound = (op: string, n: number): Expr => ({
+      kind: 'binary',
+      op,
+      left: size,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    scope.set(name, sort);
+    mutable.add(name);
+    lowering.allocated.add(name);
+    lowering.filling.set(fill.loop, { name, capacity });
+    return [
+      { kind: 'const', name: capacity, expr: value, loc },
+      {
+        kind: 'assert',
+        expr: { kind: 'binary', op: '&&', left: bound('>=', 0), right: bound('<=', 4294967295), loc },
+        refinement: 'uint32',
+        loc,
+      },
+      { kind: 'const', name, expr: { kind: 'fresh', loc, sort, values: [] }, loc },
+    ];
+  }
   const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
   if (made?.arrayResult)
     fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);
@@ -1138,8 +1197,13 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
   if (objects.has(name)) return;
   if (callee.name.text !== 'push') {
+    const change = shift(lowering, call, scope);
+    if (change) return change.rest;
     if (isArray(scope.get(name)))
-      fail(call, 'Unsupported array method ' + callee.name.text + '. Only push can change a local array');
+      fail(
+        call,
+        `Unsupported array method ${callee.name.text}. Only push, or shift on the array of a split, can change a local array`,
+      );
     return;
   }
   if (!mutable.has(name) || call.questionDotToken || callee.questionDotToken) return fail(call, aliasing('push'));
@@ -1150,4 +1214,48 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   });
   const loc = location(call);
   return [{ loc, kind: 'assign', name, expr: { kind: 'push', loc, name, values } }];
+}
+
+/**
+ * `parts.shift()` on the array of a split that `splitLocal` keeps in a let: a const for the first element, or for
+ * undefined if there is none, and the statements that take it off. Undefined for any other call.
+ */
+export function shift(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+): { value: Typed; first: Stmt; rest: Stmt[] } | undefined {
+  const { checker, mutable, mutated, shifted } = lowering;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'shift' || !ts.isIdentifier(callee.expression))
+    return;
+  const symbol = checker.getSymbolAtLocation(callee.expression);
+  const name = lowering.irName(callee.expression);
+  // Another array that changes keeps its elements in a form that only push and an index assignment know.
+  if (!symbol || !shifted.has(symbol) || mutated.has(symbol) || !mutable.has(name)) return;
+  if (call.arguments.length || ts.isOptionalChain(call)) return;
+  const loc = location(call);
+  const literal = (value: number): Expr => ({ kind: 'literal', value, loc });
+  const element = elementSort(scope.get(name) as ArraySort);
+  const sort = nullable(element, { null: false, undefined: true });
+  const first: Typed = { sort: element, expr: { kind: 'index', name, index: literal(0), loc } };
+  const kept = '#shifted' + call.pos;
+  const rest = '#rest' + call.pos;
+  scope.set(kept, sort);
+  const expr: Expr = {
+    kind: 'conditional',
+    test: { kind: 'binary', op: '<', left: literal(0), right: { kind: 'length', name, loc }, loc },
+    yes: convert(first, sort, call),
+    else: convert(nothing(undefined, loc), sort, call),
+    loc,
+  };
+  return {
+    value: { sort, expr: { kind: 'var', name: kept, loc } },
+    // None of these can throw, so a handler sees the new array.
+    first: { kind: 'const', name: kept, expr, loc, calls: false },
+    rest: [
+      { kind: 'const', name: rest, expr: { kind: 'slice', name, from: literal(1), loc }, loc, calls: false },
+      { kind: 'assign', name, expr: { kind: 'array', name: rest, loc }, loc, calls: false },
+    ],
+  };
 }

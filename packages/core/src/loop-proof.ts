@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { singleExpression, tagExpression } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
-import type { Diagnostic, Location, Report } from './ir.js';
+import type { Diagnostic, Location, Report } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import { location } from './unsupported.js';
 import type { Options } from './verify.js';
@@ -60,7 +60,7 @@ async function targets(file: string) {
     const name = fn.name.text;
     function visit(node: ts.Node) {
       if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-      if (ts.isForStatement(node) || ts.isWhileStatement(node))
+      if (ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node))
         loops.push(
           loopFingerprint(node).then((hash) => ({
             ...location(node),
@@ -80,7 +80,7 @@ async function targets(file: string) {
 export async function createLoopProof(path: string, proof: string): Promise<LoopProof> {
   const file = resolve(path);
   const { loops } = await targets(file);
-  if (!loops.length) throw new Error(file + ': no while or for loops in named top-level functions');
+  if (!loops.length) throw new Error(file + ': no while, do or for loops in named top-level functions');
   return {
     version: 1,
     source: relative(dirname(resolve(proof)), file).replaceAll(sep, '/'),

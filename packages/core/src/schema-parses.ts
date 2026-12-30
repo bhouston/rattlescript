@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { arrayName, isArray, presenceOf } from './ir.js';
-import type { ArraySort, Expr, ExternalCall, Nullable, Shape, Sort, Stmt } from './ir.js';
+import type { ArraySort, Expr, ExternalCall, Nullable, Shape, Sort, Stmt } from '@verifyscript/ir';
+import { arrayName, isArray, presenceOf } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';

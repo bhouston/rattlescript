@@ -1,6 +1,8 @@
 import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
-import type { Param } from './ir.js';
+import { unwrapped } from './field-types.js';
+import type { Fn } from '@verifyscript/ir';
+import { platformGlobal } from './library.js';
 import type { CheckedFunction } from './module-scope.js';
 import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
@@ -62,13 +64,64 @@ export function written(node: ts.Expression): boolean {
   );
 }
 
+/** Whether a node is a call of the built-in Array.isArray. */
+export function isArrayTest(node: ts.Node, checker: ts.TypeChecker): node is ts.CallExpression {
+  if (!ts.isCallExpression(node) || node.questionDotToken) return false;
+  let target = node.expression;
+  if (ts.isIdentifier(target)) {
+    const d = checker.getSymbolAtLocation(target)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isSourceFile(d.parent.parent.parent) ||
+      !d.initializer ||
+      !ts.isPropertyAccessExpression(d.initializer)
+    )
+      return false;
+    target = d.initializer;
+  }
+  return (
+    ts.isPropertyAccessExpression(target) &&
+    target.name.text === 'isArray' &&
+    platformGlobal(target.expression, checker) &&
+    target.expression.text === 'Array' &&
+    !target.questionDotToken
+  );
+}
+
+/** Whether an expression is what a function returns, perhaps as an arm of a conditional. */
+function isReturned(node: ts.Expression, root: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || (ts.isConditionalExpression(parent) && parent.condition !== node))
+    return isReturned(parent, root);
+  return ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) === root : parent === root;
+}
+
+/** Whether an expression names a parameter of a function with the type `T[]`. */
+export function namesInput(node: ts.Expression, declaration: ts.Node, checker: ts.TypeChecker): boolean {
+  const name = unwrapped(node);
+  const parameter = ts.isIdentifier(name) && checker.getSymbolAtLocation(name)?.valueDeclaration;
+  return (
+    !!parameter && ts.isParameter(parameter) && parameter.parent === declaration && !!plainElement(parameter, checker)
+  );
+}
+
+/** Whether a function can return one of its own parameters with the type `T[]`, by its name. */
+export function returnsInput(declaration: CheckedFunction, checker: ts.TypeChecker): boolean {
+  const visit = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && isReturned(node, declaration) && namesInput(node, declaration, checker)) ||
+    !!ts.forEachChild(node, visit);
+  return !!declaration.body && visit(declaration.body);
+}
+
 /** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
 function tested(node: ts.Expression): boolean {
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return tested(parent);
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
   if (ts.isConditionalExpression(parent) || ts.isForStatement(parent)) return parent.condition === node;
-  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return true;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return true;
   if (!ts.isBinaryExpression(parent)) return false;
   const operator = parent.operatorToken.getText();
   // An array is true, so it is never the value of `xs && y`.
@@ -80,12 +133,14 @@ function tested(node: ts.Expression): boolean {
 // unchanging sequence. TypeScript does not enforce that for a mutable type, so
 // accept only uses listed here. Lowering still checks each of them, including
 // that a callee is a checked function. Its own array parameters are either
-// readonly or limited to the same uses.
+// readonly or limited to the same uses. A function can return such a parameter,
+// because its callers do not take the result for a new array and cannot write to
+// it. See `sharesInput`.
 export function checkArrayReads(
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
   checker: ts.TypeChecker,
   functions: ReadonlyMap<ts.Node, string>,
-  params: readonly Param[],
+  { params, arrayResult, missing, promise, heap }: Fn,
 ) {
   for (const param of declaration.parameters) {
     const element = plainElement(param, checker);
@@ -119,7 +174,8 @@ export function checkArrayReads(
       }
       if (written(node)) changed(node);
       if (ts.isForOfStatement(use) && use.expression === node) return;
-      if (tested(node)) return;
+      if (arrayResult && !missing && !promise && !heap && isReturned(node, declaration)) return;
+      if (tested(node) || isArrayTest(use, checker)) return;
       if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
       if (
         ts.isCallExpression(use) &&

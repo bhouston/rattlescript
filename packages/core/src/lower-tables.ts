@@ -1,11 +1,14 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
 import { tableOf, unwrap, type Table } from './constant-tables.js';
-import { nullable, sortParts, type Expr, type Sort } from './ir.js';
+import { bindDefault, namedFields } from './generic-fields.js';
+import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './lower-arrays.js';
-import { convert, once, type Lowering, type Mode } from './lowering.js';
+import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
+import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
 import { constantTable, importedArray, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
+import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -31,33 +34,45 @@ function misuse(node: ts.Expression, { kind }: Table): never {
   return fail(node, `${node.getText()} is a lookup table. The supported reads are ${reads}`);
 }
 
+/** The table that an expression names, with a way to lower its values. */
+function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
+  const { checker, constants } = lowering;
+  const at = unwrap(given);
+  const table = constantTable(at, checker, constants);
+  const d = table ? undefined : resolveSymbol(at, checker)?.valueDeclaration;
+  // A method has no earlier check of the names that it uses.
+  if (d && ts.isVariableDeclaration(d) && isModuleValue(d) && !constants.has(d) && tableOf(d))
+    fail(at, moduleValue(at.getText(), d, false, checker, constants));
+  // The operands belong to the file of the constant, so they mean what they mean there.
+  if (!table) return;
+  const value = (e: ts.Expression) => {
+    if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
+      fail(
+        given,
+        `The value of field ${e.parent.name.getText()} is unknown because ${e.getText()} is an imported array. Pass it as a parameter instead`,
+      );
+    return lowering.expression(e, new Map(), mode);
+  };
+  return { ...table, at, value };
+}
+type Found = NonNullable<ReturnType<typeof tableIn>>;
+
+/** The value of the field `name` of a table, which is undefined if it has none. */
+function namedValue({ entries, value, at }: Found, name: string, node: ts.Node): Typed {
+  // The last entry with a key is the one that counts.
+  const own = entries.findLast((entry) => entry.name === name);
+  if (own) return value(own.value);
+  if (inherited.includes(name)) fail(node, `${at.getText()} has no field ${name}, so this reads Object.prototype`);
+  return { sort: 'undefined', expr: { kind: 'literal', loc: location(node), value: undefined } };
+}
+
 /** The value of a read of a constant table. It can be undefined if the key may be missing. */
 export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  const { checker, constants } = lowering;
+  const { checker } = lowering;
   const loc = location(node);
   const literal = (value: string | number | boolean | null | undefined): Expr => ({ kind: 'literal', loc, value });
   // A type assertion changes no value, and nothing here relies on the type.
   const argumentOf = (at: ts.Expression) => lowering.expression(unwrap(at), scope, mode);
-  const tableIn = (given: ts.Expression) => {
-    const at = unwrap(given);
-    const table = constantTable(at, checker, constants);
-    const d = table ? undefined : resolveSymbol(at, checker)?.valueDeclaration;
-    // A method has no earlier check of the names that it uses.
-    if (d && ts.isVariableDeclaration(d) && isModuleValue(d) && !constants.has(d) && tableOf(d))
-      fail(at, moduleValue(at.getText(), d, false, checker, constants));
-    // The operands belong to the file of the constant, so they mean what they mean there.
-    if (!table) return;
-    const value = (e: ts.Expression) => {
-      if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
-        fail(
-          given,
-          `The value of field ${e.parent.name.getText()} is unknown because ${e.getText()} is an imported array. Pass it as a parameter instead`,
-        );
-      return lowering.expression(e, new Map(), mode);
-    };
-    return { ...table, at, value };
-  };
-  type Found = NonNullable<ReturnType<typeof tableIn>>;
 
   /** The last entry with a key is the one that counts. */
   const lookup = ({ entries, value }: Found, missing: Typed, matches: (entry: Table['entries'][number]) => Expr) => {
@@ -111,7 +126,7 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
   const missing: Typed = { sort: 'undefined', expr: literal(undefined) };
 
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
-    const table = tableIn(node.right);
+    const table = tableIn(lowering, node.right, mode);
     return table && hasName(table, node.left, true);
   }
   if (ts.isCallExpression(node)) {
@@ -120,13 +135,13 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     const method = callee.name.text;
     const [argument] = node.arguments;
     const plain = !node.questionDotToken && !callee.questionDotToken && !node.arguments.some(ts.isSpreadElement);
-    const hasOwn = callee.expression.getText() === 'Object' && argument && tableIn(argument);
+    const hasOwn = callee.expression.getText() === 'Object' && argument && tableIn(lowering, argument, mode);
     if (hasOwn) {
       const object = checker.getSymbolAtLocation(callee.expression)?.valueDeclaration;
       if (method !== 'hasOwn' || !plain || node.arguments.length !== 2 || !builtIn(object)) misuse(hasOwn.at, hasOwn);
       return hasName(hasOwn, node.arguments[1]!, false);
     }
-    const table = tableIn(callee.expression);
+    const table = tableIn(lowering, callee.expression, mode);
     if (!table) return;
     const { kind, entries, value, at } = table;
     const wanted = { Set: ['has'], Map: ['has', 'get'], array: ['includes'], object: [] }[kind] as string[];
@@ -140,9 +155,9 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     });
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-  const table = tableIn(node.expression);
+  const table = tableIn(lowering, node.expression, mode);
   if (!table) return;
-  const { kind, entries, value, at } = table;
+  const { kind, entries, at } = table;
   if (node.questionDotToken || kind === 'Set' || kind === 'Map') misuse(at, table);
   const named = ts.isPropertyAccessExpression(node);
   const index = named ? node.name : node.argumentExpression;
@@ -155,13 +170,8 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
   const fields = kind === 'object' ? entries : entries.map((entry, i) => ({ ...entry, name: String(i) }));
   const { expr } = key;
   // The fields can have different types if the name is written out.
-  if (expr.kind === 'literal' && (typeof expr.value === 'string' || typeof expr.value === 'number')) {
-    const name = String(expr.value);
-    const own = fields.findLast((entry) => entry.name === name);
-    if (own) return value(own.value);
-    if (inherited.includes(name)) fail(node, `${at.getText()} has no field ${name}, so this reads Object.prototype`);
-    return missing;
-  }
+  if (expr.kind === 'literal' && (typeof expr.value === 'string' || typeof expr.value === 'number'))
+    return namedValue({ ...table, entries: fields }, String(expr.value), node);
   return once(lowering, key, (used) => {
     const absent = lookup({ ...table, entries: fields }, missing, ({ name }) => isName(name!, [index, used]));
     // No member of a prototype has a number as its name.
@@ -180,5 +190,54 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     const message = `${index.getText()} may be the name of a member of Object.prototype, such as toString. Test Object.hasOwn(${at.getText()}, ${index.getText()}) first`;
     const sort = absent.sort as 'undefined';
     return { sort, expr: { kind: 'convert', target: sort, operand, message, loc } };
+  });
+}
+
+/**
+ * `const { a = 1 } = options ?? DEFAULTS` where DEFAULTS is a constant table with scalars. Each name gets the field of
+ * the object that is there, and then its default if that is undefined. None of the reads runs code.
+ */
+export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const choice = d.initializer && plainName(d.initializer);
+  if (
+    !choice ||
+    !ts.isObjectBindingPattern(d.name) ||
+    !ts.isBinaryExpression(choice) ||
+    choice.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken
+  )
+    return;
+  const table = tableIn(lowering, choice.right, executable);
+  if (table?.kind !== 'object') return;
+  const path = ts.isIdentifier(choice.left) ? recordPath(lowering, choice.left, scope, executable) : undefined;
+  if (!path || path.array || typeof path.sort === 'string' || isPair(path.sort))
+    return fail(choice.left, 'Expected the name of an object with fields to the left of ??');
+  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+    fail(d, 'Names for the fields of an object must be const');
+  const note = d.type ?? ts.getJSDocType(d);
+  if (note) fail(note, 'Omit the type of this pattern. The objects have the types of the fields');
+  const test = hasObject(lowering, choice.left, scope, executable);
+  return d.name.elements.map((element): Stmt => {
+    if (
+      element.dotDotDotToken ||
+      !ts.isIdentifier(element.name) ||
+      !ts.isIdentifier(element.propertyName ?? element.name)
+    )
+      return fail(element, namedFields);
+    const part = fieldOf(path, boundField(path, path.sort as Shape, element, lowering.checker));
+    if (typeof part.sort !== 'string' || part.array)
+      return fail(element, 'Only a number, bigint, boolean or string can be read from one of two objects');
+    const loc = location(element);
+    const other = namedValue(table, fieldKey(element), element);
+    const sort = common(part.sort, other.sort, element, fail);
+    const own: Typed = { sort: part.sort, expr: readField(lowering, part, loc) };
+    const yes = convert(own, sort, element);
+    const value: Typed = {
+      sort,
+      expr: { kind: 'conditional', test, yes, else: convert(other, sort, element), loc },
+    };
+    if (element.initializer) return bindDefault(lowering, element, value, scope);
+    const name = lowering.introduce(element.name, scope);
+    scope.set(name, sort);
+    return { kind: 'const', name, expr: value.expr, loc };
   });
 }

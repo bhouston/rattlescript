@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/index.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-constants-'));
@@ -255,7 +255,7 @@ test.each([
   expect(report.messages.join('\n')).toContain(`${text} is unsupported. A power works only`);
 });
 
-test.each(['x ** 2', '2 ** -1', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
+test.each(['x ** 3', '2 ** -1', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
   const main = `import { imported } from './b.js';\nexport function f(x: number): number { return ${text}; }`;
   const report = await check({ 'a.ts': main, 'b.ts': 'export const imported = 3;' });
   expect(report.verified).toEqual([]);
@@ -270,4 +270,102 @@ const lib = 1;
 /** @ensures result === 8 */
 export function g(Math: { readonly pow: number }): number { return Math.pow; }`;
   expect((await check({ 'a.ts': main })).verified).toEqual([]);
+});
+
+describe('a frozen regular expression', () => {
+  const frozen = 'export const pattern = Object.freeze(/^ok$/);\n';
+  const user = (name = '{ pattern }', use = 'pattern.test(s)', claim = "s !== 'ok' || result", from = './b.ts') =>
+    `import ${name} from '${from}';\n/** @ensures ${claim} */\nexport function check(s: string): boolean { return ${use}; }`;
+  /** Checks a.ts. No import leads to other.ts, which the project runs too. */
+  const run = async (files: Files, other = '') => {
+    const folder = mkdtempSync(join(root, 'frozen-'));
+    const all: Files = { 'a.ts': user(), 'b.ts': frozen, 'other.ts': other + '\nexport {};', ...files };
+    for (const [name, text] of Object.entries(all)) writeFileSync(join(folder, name), text);
+    const { verified, diagnostics } = await verify([join(folder, 'a.ts')], {
+      otherFiles: [join(folder, 'other.ts')],
+      compilerOptions: { target: 9, module: 99, moduleResolution: 100, allowImportingTsExtensions: true, noEmit: true },
+    });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+
+  test.each<[string, Files]>([
+    ['its own name', {}],
+    ['a renamed import', { 'a.ts': user('{ pattern as p }', 'p.test(s)') }],
+    ['a namespace', { 'a.ts': user('* as m', 'm.pattern.test(s)') }],
+    [
+      'a renamed re-export',
+      {
+        'a.ts': user('{ q }', 'q.test(s)', undefined, './c.ts'),
+        'c.ts': "export { pattern as q } from './b.ts';",
+      },
+    ],
+    ['new RegExp', { 'b.ts': "export const pattern = Object.freeze(new RegExp('^ok$'));" }],
+    ['a string method', { 'a.ts': user(undefined, 's.search(pattern) === 0') }],
+  ])('is known in another file through %s', async (_, files) => {
+    expect(await run(files)).toEqual({ verified: ['check'], messages: [] });
+    const wrong = Object.fromEntries(
+      Object.entries({ 'a.ts': user(), ...files }).map(([name, text]) => [
+        name,
+        text.replace("s !== 'ok'", "s !== 'no'"),
+      ]),
+    );
+    expect(await run(wrong)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  });
+
+  const named = "import { pattern } from './b.ts';\n";
+  test.each([
+    ['compile', named + "pattern.compile('no');"],
+    ['compile as an element', named + "pattern['compile']('no');"],
+    ['compile under a calculated key', named + "const k = 'com' + 'pile';\n(pattern as any)[k]('no');"],
+    ['compile of a renamed import', "import { pattern as p } from './b.ts';\np.compile('no');"],
+    ['an alias', named + "const p: any = pattern;\np.compile('no');"],
+    ['an argument', named + "((p: any) => p.compile('no'))(pattern);"],
+    ['a property', named + "const o: any = { pattern };\no.pattern.compile('no');"],
+    ['Reflect', named + "Reflect.apply(RegExp.prototype.compile, pattern, ['no']);"],
+    ['a namespace', "import * as m from './b.ts';\nm.pattern.compile('no');"],
+    [
+      'a namespace that is passed on',
+      "import * as m from './b.ts';\nObject.values(m).forEach((p) => p.compile('no'));",
+    ],
+    ['a namespace that is taken apart', "import * as m from './b.ts';\nconst { pattern: p } = m;\np.compile('no');"],
+    [
+      'a string type that hides an object',
+      "const s: string = { search: (r: any) => r.compile('no') } as any;\n" + named + 's.search(pattern);',
+    ],
+    ['a dynamic import', "import('./b.ts').then((m) => m.pattern.compile('no'));"],
+    [
+      'a dynamic import of type any',
+      "const path: string = './b.ts';\nconst { pattern } = await import(path);\npattern.compile('no');",
+    ],
+    ['eval', named + "pattern.test('');\neval(\"pattern.compile('no')\");"],
+  ])('is unknown if a file that no import leads to has %s', async (_, other) => {
+    expect(await run({}, other)).toEqual({
+      verified: [],
+      messages: [
+        expect.stringMatching(/^pattern is a regular expression that other code could change\. See .* of other\.ts/),
+      ],
+    });
+  });
+
+  test('allows reads and unrelated code in other files', async () => {
+    const other = `${named}
+const engine: any = { compile: (s: string) => s };
+export const compiled = engine.compile('x');
+export const found = pattern.test('x') ? pattern.source : typeof pattern;
+export function local(pattern: RegExp) { return pattern.exec('x'); }`;
+    expect(await run({}, other)).toEqual({ verified: ['check'], messages: [] });
+  });
+
+  test.each([
+    ['no freeze', 'export const pattern = /^ok$/;', 'other code could change'],
+    ['let', 'export let pattern = Object.freeze(/^ok$/);', 'other code could change'],
+    ['the g flag', 'export const pattern = Object.freeze(/^ok$/g);', 'throws a TypeError'],
+    ['the y flag', "export const pattern = Object.freeze(new RegExp('ok', 'iy'));", 'throws a TypeError'],
+    ['another Object', "import { Object } from './c.ts';\n" + frozen, 'unknown here'],
+  ])('is unknown with %s', async (_, text, message) => {
+    const c = 'export const Object = { freeze: (_: RegExp) => /^no$/ };';
+    const { verified, messages } = await run({ 'b.ts': text, 'c.ts': c });
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain(message);
+  });
 });

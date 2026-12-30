@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { init } from 'z3-solver';
-import { certifyUnsat, checkWitness } from '../packages/core/src/certificates.js';
+import { certifyUnsat, checkWitness } from '../packages/ir/src/certificates.js';
 import { verify, compile } from '../packages/core/src/verify.js';
 
 const options = { requireCertificates: true };

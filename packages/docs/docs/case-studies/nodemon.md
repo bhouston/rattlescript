@@ -60,8 +60,6 @@ The [configuration checks](https://github.com/bhouston/nodemon/blob/verifyscript
 
 We scanned the production tree and probed 49 unannotated declarations in isolation. The checks apply to extracted logic. For example, checking the whole `parseDelay` function encounters a potentially replaced `match` method. Filesystem lookups, child processes and asynchronous watcher state remain unchecked. The 57 CLI and matcher tests passed in a checkout outside a hidden directory.
 
-A [backslash in an ordinary comment](https://github.com/bhouston/verifyscript/issues/1492) prevented the isolated check of `completeGlob`. The study removes it from the comment.
-
 ## Run it yourself
 
 From the root of the [nodemon study branch](https://github.com/bhouston/nodemon/tree/verifyscript-contracts), run the VerifyScript CLI.

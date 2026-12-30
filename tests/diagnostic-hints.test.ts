@@ -17,7 +17,7 @@ const fn = (param: string, ret: string, ensures: string, body: string) =>
 
 test.each([
   [
-    fn('number[]', 'number', 'result >= 0', 'x.push(1); return 0;'),
+    fn('number[]', 'number', 'result >= 0', 'x.pop(); return 0;'),
     'Array parameter x is changed here, but a checked function can only read it. Build a new array with map or push instead',
   ],
   [
@@ -42,8 +42,8 @@ test.each([
     'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
   [
-    fn('number', 'number', 'result === old(x)', 'return x;'),
-    'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter',
+    fn('readonly number[]', 'number', 'result === old(x.length)', 'return x.length;'),
+    'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
     fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
@@ -52,7 +52,10 @@ test.each([
     ),
     'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
   ],
-  [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
+  [
+    fn('number', 'number', 'result === x', 'do { return x; } while (true);'),
+    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
+  ],
 ])('explains unsupported input %#', async (code, message) => {
   const report = await verify([fixture(code)], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
@@ -148,7 +151,7 @@ test('reviews a reduce whose alternatives differ only in the abstract accumulato
 
 test('points at an object result in JSDoc and says TypeScript supports it', async () => {
   const message =
-    'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
+    'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';
   const inline = fixture(
     fn('number', '{ start: number, end: number }', 'result.start <= result.end', 'return { start: 1, end: 2 };'),
   );
@@ -159,7 +162,9 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect(await messages(fixture(typed, '.ts'))).toEqual([]);
   // A function result is not a record.
   const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
-  expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
+  expect((await messages(callable))[0]).toMatch(
+    /^A function inside a function .* cannot be stored in another way or returned/,
+  );
 });
 
 test('suggests the time value for a new Date in another value', async () => {

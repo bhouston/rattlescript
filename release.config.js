@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// Publish core first so the workspace:* range of the others resolves to the same release.
-const packages = ['packages/core', 'packages/cli', 'packages/typescript-plugin'];
+// Publish each package after those it depends on, so its workspace:* range resolves to the same release.
+const packages = ['packages/ir', 'packages/core', 'packages/cli', 'packages/typescript-plugin'];
 
 export default {
   branches: ['main'],
@@ -26,7 +26,7 @@ export default {
     ...packages.map((path) => ['@anolilab/semantic-release-pnpm', { pkgRoot: path }]),
     {
       prepare: () => {
-        // Pack after both version updates so pnpm resolves workspace:* to the released core version.
+        // Pack after both version updates so pnpm resolves workspace:* to the released versions.
         const tarballDir = resolve('release-artifacts');
         for (const path of packages) {
           execFileSync('pnpm', ['--dir', path, 'pack', '--pack-destination', tarballDir], {

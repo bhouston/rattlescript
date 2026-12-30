@@ -1,10 +1,9 @@
 import ts from 'typescript';
 import { assignmentUnsupported, commaUnsupported } from './unsupported-styles.js';
-import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
+import type { Expr, Kind, Location, Scalar, Sort } from '@verifyscript/ir';
+import { isGeneric, isNullable, nullable, sortParts, declareInt, wholeType, testFirst } from '@verifyscript/ir';
 import type { ClassRef } from './methods.js';
 import type { MapType } from './lower-maps.js';
-import { declareInt, wholeType } from './number-types.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -112,7 +111,6 @@ export function convert(
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
 const compareFirst = 'Compare it with null or undefined first';
-export const testFirst = "Test its type first, as in typeof x === 'number'";
 /** Some operators run code of an object, and the others depend on the type. */
 export const untested = (operation: string) =>
   `${operation} is unsupported on a value of type unknown or any, or of a union such as string | number. ${testFirst}`;
@@ -267,9 +265,22 @@ const wordOperands =
 // The result has a numeral of this many bits. A variable count would need 2 ** n, which the solver cannot relate to n.
 const maxShift = 1024n;
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
-function word(expr: Expr, floating: boolean): Typed {
+export function word(expr: Expr, floating: boolean): Typed {
   if (!floating) return { sort: 'number', expr };
   return { sort: 'float64', expr: { loc: expr.loc, kind: 'convert', target: 'float64', operand: expr } };
+}
+
+/** Whether a dividend rounds to an integer, or the preconditions say that it or a term of its sum is one. */
+function dividesWhole(e: Expr, requires?: Expr[]): boolean {
+  if (e.kind === 'math') return ['round', 'trunc', 'floor', 'ceil'].includes(e.method);
+  if (!requires) return false;
+  const whole = (term: Expr): boolean =>
+    (term.kind === 'var' && !!wholeType(term.name, requires)) ||
+    (term.kind === 'math' && dividesWhole(term)) ||
+    // An integer that is widened for the sum, such as another remainder.
+    (term.kind === 'convert' && !term.message && term.operand.kind !== 'literal') ||
+    (term.kind === 'binary' && (term.op === '+' || term.op === '-') && (whole(term.left) || whole(term.right)));
+  return e.kind !== 'convert' && whole(e);
 }
 
 const compoundOperators = {
@@ -321,9 +332,6 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   return { loc, kind: 'string', method: 'String', args: [operand] };
 }
 
-export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
-export const numberOnly =
-  'Conversion to number requires a number, boolean, null or undefined in a contract or a callback';
 /** The text of a value that has one of these kinds. */
 function anyText(operand: Expr, kinds: Kind[]): Expr {
   const { loc } = operand;
@@ -510,10 +518,7 @@ export function binary(
   if (
     op === '%' &&
     a.sort === 'float64' &&
-    ((a.expr.kind === 'math' && ['round', 'trunc', 'floor', 'ceil'].includes(a.expr.method)) ||
-      (requires &&
-        ((a.expr.kind === 'var' && wholeType(a.expr.name, requires)) ||
-          (a.expr.kind === 'binary' && (a.expr.op === '+' || a.expr.op === '-'))))) &&
+    dividesWhole(a.expr, requires) &&
     b.expr.kind === 'literal' &&
     typeof b.expr.value === 'number' &&
     Number.isSafeInteger(b.expr.value) &&
@@ -526,14 +531,14 @@ export function binary(
       expr: { kind: 'convert', target: 'float64', operand: { kind: 'binary', op, left, right, loc }, loc },
     };
   }
-  const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
-  if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
+  const divisor = b.expr.kind === 'literal' ? Number(b.expr.value) : NaN;
+  if (op === '%' && numeric(sort) && sort !== 'number' && !(divisor > 0 && divisor < Infinity)) {
     const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
     const floats = [[a, leftNode] as const, [b, rightNode] as const].filter(([value]) => value.sort === type);
     const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
     fail(
       node,
-      `Unsupported ${type} remainder. Use x % 1 for a fraction or a positive integer literal after rounding to a safe integer` +
+      `Unsupported ${type} remainder. Use a positive finite literal as the divisor` +
         (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
     );
   }

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Fn } from '../packages/core/src/ir.js';
+import type { Fn } from '../packages/ir/src/ir.js';
 import { knownNumericType } from '../packages/core/src/jsdoc-numeric.js';
 import { compile, verify, type CompileOptions } from '../packages/core/src/verify.js';
 
@@ -159,8 +159,6 @@ const unproved: Record<string, RegExp | string[]> = {
     'Cannot check scalarStep because twiceWith has no checked signature',
     'Cannot check recordStep because twiceWith has no checked signature',
   ],
-  // Functions in JavaScript cannot return a record.
-  halves: /^JSDoc functions cannot return a new object|^Unverified callee halves/,
   inventory: /^TS2322/,
 };
 

@@ -5,8 +5,16 @@
 // that is `expanded`. Every other function keeps its record parameters, which are values that nothing changes.
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
-import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from './ir.js';
-import { declaredName, elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
+import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isCollection,
+  isNullable,
+  sortParts,
+  numericRefinement,
+} from '@verifyscript/ir';
 import {
   convert,
   declaredFunction,
@@ -17,12 +25,12 @@ import {
   type ObjectForms,
   type Signature,
 } from './lowering.js';
-import { arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { arraySort, arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
 import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
+import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
 import { reading, recordShape, refuseKey } from './records.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
@@ -37,7 +45,8 @@ import {
 import { builtIn } from './extensions.js';
 import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
-import { isEntryCall } from './entry-value.js';
+import { isScalar } from './local-functions.js';
+import { isEntryCall, scalarSnapshot } from './entry-value.js';
 import { handedOver } from './read-keys.js';
 import { isLemma, proofOnly } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
@@ -52,7 +61,77 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; dense?: Sort };
+type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort };
+
+const dictionaryItem = '#dictionary element';
+const writtenKey = '#dictionary written';
+
+/** A plain string dictionary has no fixed fields. Do not infer a value type from an
+ * arbitrary index signature or assume that an uninitialized key exists. */
+function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): Sort | undefined {
+  const type = parameterType(param, checker);
+  if (
+    !type ||
+    !ts.isTypeReferenceNode(type) ||
+    type.typeName.getText() !== 'Record' ||
+    type.typeArguments?.length !== 2 ||
+    type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword
+  )
+    return;
+  const declarations = checker.getSymbolAtLocation(type.typeName)?.declarations;
+  if (!declarations?.length || !declarations.every((d) => platformFile(d.getSourceFile()))) return;
+  const actual = checker.getTypeAtLocation(param);
+  if (!actual.getStringIndexType() || actual.getProperties().length) return;
+  switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.NumberKeyword:
+      return 'float64';
+    case ts.SyntaxKind.StringKeyword:
+      return 'string';
+    case ts.SyntaxKind.BooleanKeyword:
+      return 'boolean';
+    case ts.SyntaxKind.BigIntKeyword:
+      return 'bigint';
+    default:
+      return;
+  }
+}
+
+function dictionaryRead(lowering: Lowering, access: Access, scope: Scope, mode: Mode, object: Expr, sort: Sort): Typed {
+  if (!ts.isElementAccessExpression(access)) return fail(access, 'Use a string key to read a dictionary');
+  const loc = location(access);
+  const name = lowering.freshCallbackBinding();
+  const index: Expr = { kind: 'var', name, loc };
+  const value = lowering.expected(access.argumentExpression, scope, mode, 'string');
+  const field = (key: string): Expr => ({ kind: 'field', object, field: key, index, loc, entry: mode.entry });
+  const check = { expr: field(writtenKey), message: 'A dictionary key must be written before it can be read' };
+  return { sort, expr: { kind: 'binding', name, value, loc, check, body: field(dictionaryItem) } };
+}
+
+function dictionaryWrite(
+  lowering: Lowering,
+  scope: Scope,
+  object: Expr,
+  sort: Sort,
+  key: ts.Expression,
+  right: ts.Expression,
+): Stmt[] {
+  const loc = location(key);
+  const name = lowering.freshCallbackBinding();
+  const index: Expr = { kind: 'var', name, loc };
+  const expr: Expr = {
+    kind: 'binary',
+    op: '!==',
+    left: index,
+    right: { kind: 'literal', value: '__proto__', loc },
+    loc,
+  };
+  return [
+    { kind: 'const', name, expr: lowering.expected(key, scope, {}, 'string'), loc },
+    { kind: 'assert', expr, refinement: 'dictionary key other than __proto__', loc },
+    { kind: 'write', object, field: dictionaryItem, index, value: lowering.expected(right, scope, {}, sort), loc },
+    { kind: 'write', object, field: writtenKey, index, value: { kind: 'literal', value: true, loc }, loc },
+  ];
+}
 
 function callable(node: ts.Node): Callable | undefined {
   if (ts.isFunctionDeclaration(node) && node.name && node.body && ts.isSourceFile(node.parent) && !trustedBody(node))
@@ -140,29 +219,38 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   return !!element && !(element.flags & ts.TypeFlags.Object);
 }
 
-// Direct indexed stores on dense arrays use the same heap as arrays
+// Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
 function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker) {
-  if (
-    !ts.isBinaryExpression(node) ||
-    node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isExpressionStatement(node.parent)
-  )
-    return false;
+  if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
-  if (!target || !ts.isElementAccessExpression(target) || !ts.isIdentifier(target.expression)) return false;
-  const param = checker.getSymbolAtLocation(target.expression)?.valueDeclaration;
+  const receiver =
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    target &&
+    ts.isElementAccessExpression(target)
+      ? target.expression
+      : ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'push'
+        ? node.expression.expression
+        : undefined;
+  if (!receiver || !ts.isIdentifier(receiver)) return false;
+  const param = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
   if (
     !param ||
     !ts.isParameter(param) ||
     param.parent !== fn ||
     param.dotDotDotToken ||
-    !param.type ||
+    !parameterType(param, checker) ||
     isLemma(fn) ||
     proofOnly(fn)
   )
     return false;
+  if (target && dictionary(param, checker)) return true;
   const type = checker.getTypeAtLocation(param);
+  const annotation = arrayType(parameterType(param, checker), checker);
+  if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   return (
     checker.isArrayType(type) &&
@@ -339,6 +427,20 @@ export class ObjectWrites {
         continue;
       }
       const type = checker.getTypeAtLocation(param);
+      const item = dictionary(param, checker);
+      if (item) {
+        if (async) fail(param, 'A dictionary write requires a synchronous function');
+        const previous = this.heap.find((f) => f.name === dictionaryItem);
+        if (previous && previous.sort !== item) fail(param, 'Use the same value type for dictionaries that may alias');
+        if (!previous)
+          this.heap.push(
+            { name: dictionaryItem, sort: item, keys: 'string' },
+            { name: writtenKey, sort: 'boolean', keys: 'string' },
+          );
+        known.set(id, { shape: [], path: id, dictionary: item } as Reference);
+        params.push({ name: id, sort: 'object' });
+        continue;
+      }
       if (isObject(type, checker)) {
         const annotation = param.type ?? ts.getJSDocType(param);
         if (schemaPart(annotation, checker, policy))
@@ -367,6 +469,11 @@ export class ObjectWrites {
       if (isArray(sort)) arrayParams.set(id, param);
       params.push({ name: id, sort });
     }
+    if (
+      [...known.values()].some((x) => (x as Reference).dictionary) &&
+      (arrayParams.size || [...known.values()].some((x) => !(x as Reference).dictionary))
+    )
+      fail(node, 'A mutable dictionary could alias another object. Pass only dictionaries and scalar arguments');
     // An ordinary parameter can alias an array in a mutable object, even a
     // readonly parameter. Model both with the same heap in that case.
     if (sharedArrays)
@@ -393,7 +500,20 @@ export class ObjectWrites {
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
     let sort: Sort = 'boolean';
-    if (!returnsVoid) {
+    const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    let reference: Reference | undefined;
+    if (output) {
+      const dense = elementSort(output);
+      const element = arrayType(annotation, checker)!.element;
+      if (
+        ![...known.values()].some((input) => (input as Reference).dense === dense) ||
+        numericAnnotationName(element, checker) ||
+        literalValues(checker.getTypeFromTypeNode(element))
+      )
+        fail(node, 'Return an array parameter with the same unrefined element type');
+      reference = { shape: [], dense };
+      sort = 'object';
+    } else if (!returnsVoid) {
       try {
         sort = scalarSort(result, node, annotation, checker, policy, false);
       } catch {
@@ -433,7 +553,7 @@ export class ObjectWrites {
       returnsVoid,
       preconditions: 0,
       objects: new Map(),
-      methods: this.forms(known),
+      methods: { ...this.forms(known), result: reference },
       fn,
     };
   }
@@ -595,6 +715,8 @@ export class ObjectWrites {
           'A field of an object that can change is unsupported in a quantifier or a callback. Read it into a const first',
         );
       const { value, shape } = object(lowering, node.expression, scope, mode);
+      const item = (value.object as Reference).dictionary;
+      if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
       const dense = (value.object as Reference).dense;
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       const key = keyOf(node);
@@ -695,7 +817,11 @@ export class ObjectWrites {
             );
           const supplied = object(lowering, arg, scope, mode);
           const wanted = target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined;
-          if (!wanted || wanted.dense !== (supplied.value.object as Reference).dense)
+          if (
+            !wanted ||
+            wanted.dictionary !== (supplied.value.object as Reference).dictionary ||
+            wanted.dense !== (supplied.value.object as Reference).dense
+          )
             fail(arg, 'Expected an object parameter with declared fields');
           checkFields(arg, supplied.shape, wanted.shape);
           return supplied.value.expr;
@@ -710,7 +836,11 @@ export class ObjectWrites {
         }
         return lowering.expected(arg, scope, mode, sort as Sort);
       });
-      return { sort: target.fn.sort, expr: { kind: 'call', loc: location(node), name: target.fn.name, args } };
+      return {
+        sort: target.fn.sort,
+        object: target.methods?.result,
+        expr: { kind: 'call', loc: location(node), name: target.fn.name, args },
+      };
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
@@ -728,6 +858,18 @@ export class ObjectWrites {
       if (!refers(lowering, target.expression, scope)) return;
       const loc = location(update);
       const { value: owner, shape } = object(lowering, target.expression, scope, {});
+      const item = (owner.object as Reference).dictionary;
+      if (item) {
+        if (
+          !ts.isElementAccessExpression(target) ||
+          !ts.isBinaryExpression(update) ||
+          update.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          returning ||
+          target.questionDotToken
+        )
+          return fail(target, 'Use a separate dictionary write, as in obj[key] = value');
+        return dictionaryWrite(lowering, scope, owner.expr, item, target.argumentExpression, update.right);
+      }
       const dense = (owner.object as Reference).dense;
       if (dense) {
         if (
@@ -738,7 +880,14 @@ export class ObjectWrites {
           target.questionDotToken
         )
           fail(target, 'Write one element in a statement, as in xs[i] = value');
-        return writeArray(lowering, scope, owner.expr, dense, update.right, target.argumentExpression);
+        const index = target.argumentExpression;
+        const append =
+          ts.isIdentifier(target.expression) &&
+          ts.isPropertyAccessExpression(index) &&
+          index.name.text === 'length' &&
+          ts.isIdentifier(index.expression) &&
+          checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
+        return writeArray(lowering, scope, owner.expr, dense, update.right, index, append);
       }
       const key = keyOf(target);
       const field = this.field(shape, key, target);
@@ -850,6 +999,12 @@ export class ObjectWrites {
           if (!mode.post) fail(node, 'old() is available only in @ensures');
           return lowering.expression(entry, scope, { ...mode, entry: true });
         }
+        if (ts.isCallExpression(node) && marker(checker, node) === 'snapshot') {
+          // It stands before the body, so the fields still have their values at entry.
+          const value = lowering.expression(node.arguments[0]!, scope, mode);
+          if (!isScalar(value.sort)) fail(node.arguments[0]!, scalarSnapshot);
+          return value;
+        }
         if (ts.isCallExpression(node)) return call(lowering, node, scope, mode);
         const target = written(node);
         if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)))
@@ -878,6 +1033,11 @@ export class ObjectWrites {
               fail(initializer, 'A name for an object that can change must be const');
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
+          if (lowering.fn.sort === 'object') {
+            const { value } = object(lowering, assignment, scope, {});
+            if (!(value.object as Reference).dense) fail(assignment, 'Return a dense array parameter');
+            return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+          }
           if (
             ts.isBinaryExpression(assignment) &&
             (assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken ||

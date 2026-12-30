@@ -1,26 +1,16 @@
-import type { ClauseGoal } from './clause-coverage.js';
-import type { Fn } from './ir.js';
-import { resourceLimits } from './solver-limits.js';
+import { resourceLimits, type EngineSettings } from '@verifyscript/ir';
 import type { Options } from './verify.js';
 
 /** What one run of the checker does. {@link checkSettings} derives it from the public options. */
-export interface Settings extends Omit<Options, 'isolated' | 'numericMode'> {
+export interface Settings extends Omit<Options, 'isolated' | 'numericMode'>, EngineSettings {
   /** Read a projection of each file, which holds only its declarations with contracts, in place of the whole file. */
   projected: boolean;
-  /** Keep short structured witnesses for explicit trusted replay only. */
-  captureReplay?: boolean;
-  /** Latest attempt per function. Never merge goals from retries or discarded inference rounds. */
-  clauseGoals?: Map<Fn, ClauseGoal[]>;
   /** Leave top-level functions out of the projection, because the ordinary run checks them. */
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */
   float64: boolean;
   /** Use binary64 with integer indices and lengths in every function, or only in those with an array in their signature. With `results`, a result that is an object with an array counts too. */
   mixed: boolean | 'arrays' | 'results';
-  /** A `$` in a function name joins a class and its method. Reports show a dot. */
-  methodNames: boolean;
-  /** Simplify each goal before the solver reads it. */
-  simplifyGoals: boolean;
   queryResourceLimit: number;
 }
 

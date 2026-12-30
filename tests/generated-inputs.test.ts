@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import { findCounterexample, verify, verifyWithReplay } from '../packages/core/src/index.js';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
-import { sharedContext } from './shared-context.js';
-import { recordSample } from '../packages/core/src/record-samples.js';
+import type { Expr, Fn } from '../packages/ir/src/ir.js';
+import { sharedContext } from '../packages/ir/tests/shared-context.js';
+import { recordSample } from '../packages/ir/src/record-samples.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'generated-inputs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

@@ -31,7 +31,7 @@ export function sourceOptions(parser: Argv, describe: string) {
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode (the isolated default without array parameters)',
+      describe: 'Use float64 mode (the isolated default without array or string parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {
@@ -61,6 +61,12 @@ export function sourceOptions(parser: Argv, describe: string) {
     'inline-calls': {
       type: 'boolean',
       describe: 'Expand direct calls to verified functions without a decreases clause',
+    },
+    'query-resource-limit': {
+      type: 'number',
+      requiresArg: true,
+      describe:
+        'Limit the solver steps of the main attempt at each query (8000000 by default, 12000000 with --isolated)',
     },
     'fail-fast': {
       type: 'boolean',
@@ -106,6 +112,7 @@ export function verificationOptions(args: SourceArguments) {
           : packs(args.approvedContracts),
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
+    queryResourceLimit: args.queryResourceLimit,
     failFast: args.failFast,
   };
   return { options, summaries };

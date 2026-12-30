@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { expect, test } from 'vitest';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
+import type { Expr, Fn } from '../packages/ir/src/ir.js';
 import { literal, regressionCase } from '../packages/core/src/regression.js';
 
 test('model literals accept canonical primitives and reject executable or ambiguous text', () => {

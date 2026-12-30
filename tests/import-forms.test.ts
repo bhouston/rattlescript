@@ -308,7 +308,7 @@ const react = {
   'node_modules/react/package.json': '{"name":"react","types":"./index.d.ts"}',
   'node_modules/react/index.d.ts': `export = React; export as namespace React;
 declare namespace React {
-  type ReactNode = string | readonly string[] | null;
+  type ReactNode = string | readonly object[] | null;
   type Key = number;
   interface Box { readonly size: bigint }
   function useState<T>(value: T): [T, (value: T) => void];

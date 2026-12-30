@@ -208,6 +208,92 @@ test('optional fields can be guarded in code and contracts', async () => {
   expect(run(optionalReader('other'))({})).toBe('other');
 });
 
+const patternReader = (pattern: string, ensures = "result === (x.id ?? '')") =>
+  fn(ensures, `f<T extends { readonly id?: string }>(x: T): string { const ${pattern} = x; return id; }`);
+
+test('a pattern reads a field and takes its default only for undefined', async () => {
+  const inputs = [{}, { id: undefined }, { id: '' }, { id: 'x' }];
+  const right = patternReader("{ id = '' }");
+  expect(await check(right)).toMatchObject({ verified: ['f'], messages: '' });
+  for (const x of inputs) expect(run(right)(x)).toBe(x.id ?? '');
+  const wrong = await check(patternReader("{ id = 'missing' }"));
+  expect(wrong).toMatchObject({ verified: [], messages: 'Postcondition failed' });
+  expect(wrong.diagnostics[0]).toMatchObject({ line: 3, counterexample: expect.anything() });
+  expect(run(patternReader("{ id = 'missing' }"))({})).toBe('missing');
+  // An empty string is there, so the default does not replace it.
+  const falsy = patternReader("{ id = 'missing' }", "result === (x.id || 'missing')");
+  expect(await check(falsy)).toMatchObject({ verified: [], messages: 'Postcondition failed' });
+  expect(run(falsy)({ id: '' })).toBe('');
+});
+
+test.each([
+  [
+    'a renamed field',
+    "result === (x.id ?? 'd')",
+    "f<T extends Id>(x: T): string { const { id: key = 'd' } = x; return key; }",
+  ],
+  ['no default', 'result === x.id', 'f<T extends Id>(x: T): string | undefined { const { id } = x; return id; }'],
+  [
+    'NaN and -0',
+    'Object.is(result, x.n ?? 1)',
+    'f<T extends { readonly n?: number }>(x: T): number { const { n = 1 } = x; return n; }',
+  ],
+  [
+    'the field at that point',
+    "result === (x.id ?? '')",
+    "f<T extends Id>(x: T, y: T): string { let z = x; const { id = '' } = z; z = y; return id; }",
+  ],
+  [
+    'a chosen value',
+    "result === ((c ? x : y).id ?? '')",
+    "f<T extends Id>(x: T, y: T, c: boolean): string { const { id = '' } = c ? x : y; return id; }",
+  ],
+  [
+    'two fields with exchanged names',
+    "result === (x.a ?? 'p') + (x.b ?? 'q')",
+    "f<T extends { readonly a?: string; readonly b?: string }>(x: T): string { const { a: b = 'p', b: a = 'q' } = x; return b + a; }",
+  ],
+])('a pattern reads %s', async (_, ensures, code) => {
+  const result = await check(`interface Id { readonly id?: string }\n${fn(ensures, code)}`);
+  expect(result).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+test('a pattern needs a value', async () => {
+  const code = (requires: string) =>
+    fn('true', 'f<T extends { readonly id?: string }>(x: T | null): number { const {} = x!; return 1; }', requires);
+  expect(await check(code('true'))).toMatchObject({ verified: [], messages: 'x can be null' });
+  expect(() => run(code('true'))(null)).toThrow(TypeError);
+  expect(await check(code('x !== null'))).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+const plainNames = 'Name each field in this pattern, without rest elements, nested patterns or computed keys';
+test.each([
+  ['a rest element', 'const { ...rest } = x;', plainNames],
+  ['a computed key', "const { ['id']: id } = x;", plainNames],
+  ['a nested pattern', 'const { next: { id } } = x;', plainNames],
+  ['a let', "let { id = '' } = x;", 'Names for the fields of an object must be const'],
+  [
+    'a default that is no literal',
+    'const { id = String(1) } = x;',
+    'Use a literal or a constant as the default of a scalar field',
+  ],
+  [
+    'a declared type',
+    'const { id }: { id?: string } = x;',
+    'Omit the type of this pattern. The constraint of the type parameter has the types of the fields',
+  ],
+  ['an inherited name', "const { toString: s = '' } = x;", 'an absent field can read a member of Object.prototype'],
+  ['an accessor', 'const { got } = x;', 'its constraint declares it as a method, an accessor'],
+  ['a field that can be null', 'const { nil } = x;', 'a value of the type string|null|undefined is unsupported there'],
+])('rejects a pattern with %s', async (_, statement, message) => {
+  const { verified, messages } = await check(
+    `interface Node { readonly id?: string; readonly nil?: string | null; readonly next: Node; readonly toString?: string; get got(): string }
+     ${fn('true', `f<T extends Node>(x: T): number { ${statement} return 1; }`)}`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
 test('an optional number can be read after a test', async () => {
   const code = fn(
     'Object.is(result, x.id ?? 0)',

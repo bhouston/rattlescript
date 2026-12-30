@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createVerificationSession, type ContractSummary, type Options, type Project } from '@verifyscript/core';
 import { leftOut, nullChecks, printReport } from './cli-shared.js';
+import { printError } from './crash-report.js';
 
 const missing = 'missing';
 const extensions = ['.ts', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts', '.js', '.mjs', '.cjs', '.tsx', '.jsx'];
@@ -100,7 +101,7 @@ export async function watch(
     } catch (e) {
       // Rejected options fail the same way on every run, so report them once and exit.
       if (first) throw e;
-      console.error(e instanceof Error ? e.message : e);
+      await printError(e);
       process.exitCode = 2;
     }
     console.log('Watching for changes. Press Ctrl-C to stop.');

@@ -1,3 +1,4 @@
+import { validLoopCount, validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
@@ -23,6 +24,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
+import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
   nullable as nullableSort,
@@ -34,8 +36,12 @@ import {
   isHidden,
   isNullable,
   sortParts,
-} from './ir.js';
-import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from './ir.js';
+  whenThere,
+  fieldArrays,
+  leaves,
+  numericRefinement,
+  numericSort,
+} from '@verifyscript/ir';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -91,18 +97,16 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { whenThere, fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
+import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
-import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { validLoopCount, validMatrixIndex } from './verified-es.js';
 
 type Declared = ObjectType & {
   sort: Sort;
@@ -1129,27 +1133,14 @@ function lowerWith(
     return [declaration, checker] as const;
   }
 
-  /** A checked getter may compute a local before returning. Keep direct expansion for single expressions.
+  /** A checked getter may compute local constants before returning. Keep direct expansion for single expressions.
    * The separate proof of the getter checks the field types and postcondition. Only allow plain field
-   * reads here, so that obtaining the local cannot run another getter or change the receiver. */
+   * reads and earlier locals here, so that no step can run another getter or change the receiver. */
   function localGetter(getter: ts.GetAccessorDeclaration, type: ClassRef): boolean {
     const lines = getter.body?.statements;
-    if (!lines || lines.length !== 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
+    if (!lines || lines.length < 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
       return false;
-    const [first, last] = lines;
-    if (!first || !ts.isVariableStatement(first) || !(first.declarationList.flags & ts.NodeFlags.Const)) return false;
-    const [local] = first.declarationList.declarations;
-    if (
-      first.declarationList.declarations.length !== 1 ||
-      !local?.initializer ||
-      !ts.isIdentifier(local.name) ||
-      !last ||
-      !ts.isReturnStatement(last) ||
-      !last.expression ||
-      !ts.isIdentifier(last.expression) ||
-      last.expression.text !== local.name.text
-    )
-      return false;
+    const locals = new Set<string>();
     const pure = (expr: ts.Expression): boolean => {
       if (ts.isParenthesizedExpression(expr)) return pure(expr.expression);
       if (ts.isBinaryExpression(expr))
@@ -1161,9 +1152,20 @@ function lowerWith(
         );
       if (ts.isPropertyAccessExpression(expr) && expr.expression.kind === ts.SyntaxKind.ThisKeyword)
         return !expr.questionDotToken && !methods.accessor(type, expr.name.text);
+      if (ts.isIdentifier(expr)) return locals.has(expr.text);
       return ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr);
     };
-    return pure(local.initializer) && some(local.initializer, (node) => node.kind === ts.SyntaxKind.ThisKeyword);
+    return (
+      lines.every((line, i) => {
+        if (i === lines.length - 1) return ts.isReturnStatement(line) && !!line.expression && pure(line.expression);
+        if (!ts.isVariableStatement(line) || !(line.declarationList.flags & ts.NodeFlags.Const)) return false;
+        return line.declarationList.declarations.every(({ name, initializer }) => {
+          if (!ts.isIdentifier(name) || !initializer || !pure(initializer)) return false;
+          locals.add(name.text);
+          return true;
+        });
+      }) && some(getter.body!, (node) => node.kind === ts.SyntaxKind.ThisKeyword)
+    );
   }
 
   function lowerCallable(

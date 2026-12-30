@@ -2,7 +2,7 @@
 // Length is a field of the array, so aliases share it. The elements form a map
 // keyed by array identity and integer index. Only in-bounds keys can be read.
 import ts from 'typescript';
-import type { Expr, HeapField, Shape, Sort, Stmt } from './ir.js';
+import type { Expr, HeapField, Shape, Sort, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
@@ -94,6 +94,7 @@ export function writeArray(
   sort: Sort,
   right: ts.Expression,
   at?: ts.Expression,
+  append = false,
 ): Stmt[] {
   const loc = location(right);
   const before: Stmt[] = [];
@@ -107,9 +108,13 @@ export function writeArray(
   const value = save(lowering.expected(right, scope, {}, sort));
   const length = save(size(array));
   const next = op('+', length, number(1, length));
-  const test = key ? inside(key, length) : op('<=', next, number(0xffffffff, length));
-  before.push({ kind: 'assert', expr: test, refinement: key ? 'array index in bounds' : 'uint32', loc });
+  // In xs[xs.length] = rhs the key is computed before rhs, unlike push.
+  if (append && key)
+    before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
+  const overwrite = !append && key;
+  const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
+  before.push({ kind: 'assert', expr: test, refinement: overwrite ? 'array index in bounds' : 'uint32', loc });
   before.push({ kind: 'write', object: array, field: item, index: key ?? length, value, loc });
-  if (!key) before.push({ kind: 'write', object: array, field: 'length', value: next, loc });
+  if (!overwrite) before.push({ kind: 'write', object: array, field: 'length', value: next, loc });
   return before;
 }

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { init } from 'z3-solver';
-import { floating } from '../packages/core/src/float64.js';
-import { equalsSource, fromBits, selectWord, toFloat, toWord } from '../packages/core/src/int32.js';
+import { floating } from '../packages/ir/src/float64.js';
+import { equalsSource, fromBits, selectWord, toFloat, toWord } from '../packages/ir/src/int32.js';
 import {
   generateLinearProof,
   verify,
@@ -95,7 +95,7 @@ const randomFloat = () => (random() - 0.5) * 2 ** Math.floor(random() * 100 - 5)
 function rows(type: 'int' | 'float64', pairs: [number, number][]) {
   return pairs.map(([a, b], i) => {
     const results = Object.entries(operators).map(([op, run]) => `Object.is(a ${op} b, ${show(run(a, b))})`);
-    results.push(`Object.is(~a, ${show(~a)})`);
+    results.push(`Object.is(~a, ${show(~a)})`, `Object.is(Math.imul(a, b), ${show(Math.imul(a, b))})`);
     return fn(
       'f' + i,
       { a: type, b: type },
@@ -299,6 +299,63 @@ test('rejects BigInt, string and boolean operands', async () => {
         /^(?:Bitwise operators require number operands|TS)/,
       );
 });
+
+test('checks Math.imul of any numbers', async () => {
+  const low = fn(
+    'low',
+    { binding: 'number', id: 'number' },
+    '@ensures Number.isInteger(result) && result >= -2147483648 && result <= 2147483647',
+    `let h = Math.imul(id + 0x9E3779B9, 0x85EBCA6B) ^ Math.imul(binding + 1, 0xC2B2AE35);
+     h ^= h >>> 16; h = Math.imul(h, 0x7FEB352D); h ^= h >>> 15; h = Math.imul(h, 0x846CA68B);
+     return h ^ (h >>> 16);`,
+  );
+  const high = fn(
+    'high',
+    { binding: 'number', id: 'number' },
+    '@ensures Number.isInteger(result) && result >= -2147483648 && result <= 2147483647',
+    `let h = Math.imul(id + 0x7F4A7C15, 0x27D4EB2F) ^ Math.imul(binding + 0x165667B1, 0x9E3779B1);
+     h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); h ^= h >>> 12; h = Math.imul(h, 0x297A2D39);
+     return h ^ (h >>> 15);`,
+  );
+  const queries: QueryTiming[] = [];
+  const report = await check(low + high, { onQuery: (q) => queries.push(q) });
+  expect(report).toEqual({ verified: ['low', 'high'], diagnostics: [] });
+  expect(queries.reduce((total, q) => total + q.resources, 0)).toBeLessThan(200_000);
+  const cases: [string, number][] = [
+    ['-1.9, 3', -3],
+    ['NaN, 7', 0],
+    ['0x80000000, 1', -2147483648],
+    ['0xffffffff, 0xffffffff', 1],
+    ['0x7fffffff, 2', -2],
+    // The sum rounds to 2 ** 53 + 2 before the conversion.
+    ['9007199254740991 + 2.5, 1', 2],
+  ];
+  const known = cases.map(([args, value], i) =>
+    fn('f' + i, {}, `@ensures result === ${value}`, `return Math.imul(${args});`),
+  );
+  expect(await messages(known.join(''))).toEqual([]);
+  expect(cases.map(([, value]) => value)).toEqual([
+    Math.imul(-1.9, 3),
+    Math.imul(NaN, 7),
+    Math.imul(0x80000000, 1),
+    Math.imul(0xffffffff, 0xffffffff),
+    Math.imul(0x7fffffff, 2),
+    Math.imul(9007199254740991 + 2.5, 1),
+  ]);
+  expect(await messages(fn('f', {}, '@ensures result === 4294967294', 'return Math.imul(0x7fffffff, 2);'))).toEqual([
+    'Postcondition failed',
+  ]);
+  // The product of the numbers themselves loses low bits.
+  const rounded = await check(
+    fn('f', { x: 'number' }, '@ensures result === ((x * 0x7fffffff) | 0)', 'return Math.imul(x, 0x7fffffff);'),
+  );
+  expect(rounded.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  const x = Number(rounded.diagnostics[0]!.counterexample!.x);
+  expect(Math.imul(x, 0x7fffffff)).not.toBe((x * 0x7fffffff) | 0);
+  expect((await messages(fn('f', { x: 'bigint' }, '@ensures true', 'return Math.imul(x, 1.5);')))[0]).toMatch(
+    /^TS|number/,
+  );
+}, 60_000);
 
 test('evidence covers the operators, and linear certificates do not', async () => {
   const source = fn('set', { x: 'int', m: 'int' }, '@ensures (result & m) === (m | 0)', 'return x | m;');

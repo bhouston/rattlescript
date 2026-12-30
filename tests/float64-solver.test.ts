@@ -3,9 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
-import { getContext } from '../packages/core/src/engine.js';
-import { booleanContradiction, classify, floating, withinError, zeroTest } from '../packages/core/src/float64.js';
-import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import {
+  booleanContradiction,
+  classify,
+  floating,
+  promote,
+  promoted,
+  withinError,
+  zeroTest,
+} from '../packages/ir/src/float64.js';
+import { resourceCount, resourceLimits } from '../packages/ir/src/solver-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
 test('propositional relaxation preserves shared atoms across both conditional branches', async () => {
@@ -27,6 +35,22 @@ test('propositional relaxation keeps comparisons of an integer with a literal', 
   expect(await booleanContradiction(n.ge(0).and(n.le(1)))).toBe(false);
   // Other integer predicates are independent atoms.
   expect(await booleanContradiction(n.mul(n).lt(0))).toBe(false);
+});
+
+test('propositional relaxation keeps the equality of two integers and the test of each arm', async () => {
+  const ctx = await getContext();
+  const [m, n] = [ctx.Int.const('m'), ctx.Int.const('n')];
+  expect(await booleanContradiction(m.eq(n).and(m.eq(0)).and(n.gt(0)))).toBe(true);
+  expect(await booleanContradiction(m.eq(n).and(m.ge(0)).and(n.gt(0)))).toBe(false);
+  // Both arms are 1 where the test holds, which excludes the other test.
+  const x = ctx.Float.const('x', ctx.Float.sort64());
+  const one = ctx.Float.val(1, ctx.Float.sort64());
+  const rounding = ctx.FloatRM.RNE();
+  const root = (value: FP) => value.sqrt(rounding);
+  const value = root(ctx.If(m.eq(0), x, ctx.If(m.eq(n), one, x)));
+  const differs = ctx.Distinct(value, root(one)) as Bool;
+  expect(await booleanContradiction(m.eq(n).and(n.gt(0)).and(differs))).toBe(true);
+  expect(await booleanContradiction(m.eq(n).and(n.ge(0)).and(differs))).toBe(false);
 });
 
 test('compares equal branches arm by arm', async () => {
@@ -180,3 +204,14 @@ test('the solver confirms the test of a sum and a difference for zero for all op
     solver.release();
   }
 }, 120_000);
+
+test('only the value of a converted integer gives that integer back', async () => {
+  const ctx = await getContext();
+  const n = ctx.Int.const('n');
+  const x = ctx.Float.const('x', ctx.Float.sort64());
+  expect(promoted(promote(n))?.eqIdentity(n)).toBe(true);
+  expect(promoted(promote(n.add(1)))?.eqIdentity(n.add(1))).toBe(true);
+  expect([x, x.neg(), promote(n).neg(), ctx.Float.val(1, ctx.Float.sort64())].map(promoted)).toEqual(
+    Array(4).fill(undefined),
+  );
+});

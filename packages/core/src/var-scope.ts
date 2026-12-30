@@ -70,6 +70,15 @@ const captured = (use: ts.Node, within: ts.Node, checker: ts.TypeChecker) =>
       ),
   );
 
+/** Whether a function inside the one that declares a variable uses it. A variable of the module counts as used. */
+export function isCaptured(use: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const [d] = declarationsOf(use, checker);
+  const owner = d && ts.findAncestor(d.parent, ts.isFunctionLike);
+  const name = d && ts.getNameOfDeclaration(d);
+  if (!owner || !name || !ts.isIdentifier(name)) return true;
+  return uses(owner, name, checker).some((at) => captured(at, owner, checker));
+}
+
 /**
  * Reject a local `var` that could differ from `let`. Its declaration runs before every use that follows it in its own
  * block, and one with an initializer runs again in each iteration of a loop around that block.
@@ -107,6 +116,19 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
     if (use.pos < d.end)
       fail(use, `The var ${name} is used before its declaration, when it can be undefined. Declare it first`);
   }
+}
+
+/** A stable array binding can use the same IR as a const. Element writes have separate checks. */
+export function checkArrayBinding(d: ts.VariableDeclaration) {
+  if (d.parent.flags & ts.NodeFlags.Const) return;
+  const name = d.name;
+  if (
+    !ts.isIdentifier(name) ||
+    namesOf(d.getSourceFile())
+      .get(name.text)
+      ?.some((use) => assigned(use) && bindingsOf(use).includes(name))
+  )
+    fail(d, 'Array locals must be const or never assigned again');
 }
 
 /** Check each `var` of a function, so that lowering can treat it like `let`. */
@@ -183,6 +205,28 @@ export function letProblem(d: ts.VariableDeclaration & { name: ts.Identifier }, 
   if (write)
     return `The top-level let ${text} is assigned again at ${basename(file.fileName)}:${location(write).line}, so it can be another function. Remove the assignment and declare it with const`;
   return names.has('eval') ? `eval could assign to the top-level let ${text}. ${constant}` : undefined;
+}
+
+/** A projection has no type checker to resolve imports or hoisting.
+ * Accept a unique module var before any code could have run, with no
+ * dependencies that could call into the module before initialization. */
+export function stableModuleVar(d: ts.VariableDeclaration) {
+  const source = d.getSourceFile();
+  const list = d.parent;
+  return (
+    ts.isVariableDeclarationList(list) &&
+    !(list.flags & ts.NodeFlags.BlockScoped) &&
+    list.declarations.length === 1 &&
+    ts.isIdentifier(d.name) &&
+    bindingsOf(d.name).length === 1 &&
+    !letProblem(d as typeof d & { name: ts.Identifier }) &&
+    !source.statements.some(
+      (s) =>
+        ts.isImportDeclaration(s) ||
+        ts.isExportDeclaration(s) ||
+        (s.pos < list.parent.pos && !ts.isFunctionDeclaration(s)),
+    )
+  );
 }
 
 /** The files that a file imports or re-exports from. Undefined for one whose code is not read. */

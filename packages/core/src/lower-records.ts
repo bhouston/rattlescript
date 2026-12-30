@@ -22,8 +22,16 @@ import {
   type Sort,
   type Stmt,
   type When,
-} from './ir.js';
-import { isObject } from './generic-fields.js';
+  arraysOf,
+  fieldArrays,
+  inputsOf,
+  isPair,
+  leaves,
+  objectLeaves,
+  whenThere,
+  numericRefinement,
+} from '@verifyscript/ir';
+import { bindDefault, isObject, scalarDefault } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
 import {
   contract,
@@ -36,26 +44,10 @@ import {
   type Mode,
   type RecordPath,
   once,
-  unprovedArray,
 } from './lowering.js';
-import {
-  arraysOf,
-  fieldArrays,
-  inputsOf,
-  isPair,
-  leaves,
-  missingField,
-  mixedElement,
-  objectLeaves,
-  maybeOf,
-  padding,
-  propertyKey,
-  refuseKey,
-  whenThere,
-} from './records.js';
-import { canBe, checked, present, shown, tagValues } from './tagged-unions.js';
+import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
+import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
 import { arrayKeys, literalKey } from './read-keys.js';
@@ -255,13 +247,12 @@ export function optionalPath(
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
-  if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
-    return fail(node, 'Read record fields by name, as in p.x');
+  if (key === undefined || typeof parent.sort === 'string') return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
-    if (field.when ?? whenOf(parent)) return fail(node, unprovedArray(node));
+    lowering.guard(fieldOf(parent, field), node);
     lowering.reads(name + '.' + key);
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
@@ -332,7 +323,7 @@ export function visitedPath(records: RecordPath, index: Expr, name: ts.BindingNa
 const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
   nil ? whenThere(state, nil) : when;
 
-function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
+export function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
   const { name, index, optional, claimable } = object;
   const when = field.when ? { ...field.when, tag: name + '.' + field.when.tag } : whenOf(object);
   return {
@@ -349,11 +340,6 @@ function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
 
 export const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
-
-const onlyIf = (name: string, when: When) =>
-  isNullable(when.sort)
-    ? canBe(when.tag, when.sort)
-    : `${shown(name)} can be read only if ${shown(when.tag)} is ${tagValues(when)}`;
 
 /**
  * An expression that proves that the object which a path leads to is there. Without one, a read of a field would throw.
@@ -510,7 +496,7 @@ const tagOf = (when: When, index: Expr | undefined, loc: Location) =>
   read(when.tag, when.tag.includes('[]') ? index : undefined, loc);
 
 /** A read of a scalar field. The tag has to say that the object has it. */
-function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
+export function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
   const { name, when } = path;
   if (!when) return read(name, path.index, loc);
   const guarded = (index?: Expr) =>
@@ -698,6 +684,7 @@ export function bindPath(
 ): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
+    lowering.guard(path, name);
     // Each read of an entry gives a new array, so a name for one could be compared with another.
     if (typeof path.sort !== 'string' && lowering.isMap(path)) fail(name, mapEntries);
     const values = path.array && typeof path.sort === 'string';
@@ -725,66 +712,32 @@ export function bindPath(
       (element.propertyName && !ts.isIdentifier(element.propertyName))
     )
       fail(element, 'Name each field in this pattern, without rest elements, defaults or computed keys');
-    const field = path.sort.find((f) => f.name === propertyKey(element));
-    // The pattern reads the field, whether the function uses the name or not.
-    if (!field) refuseKey(element, path.sort, propertyKey(element));
-    if (!field) {
-      const symbol = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
-      const type = symbol && checker.getTypeOfSymbol(symbol);
-      if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
-      const unread = type && resultArray(path, propertyKey(element), type, checker);
-      if (unread) return fail(element, unread);
-      return missing(element, symbol, checker);
-    }
+    const field = boundField(path, path.sort, element, checker);
     if (field.nil && !ts.isIdentifier(element.name))
       fail(element, `${field.name} can be null or undefined. Give it a name and test it first`);
     const part = fieldOf(path, field);
-    const fallback = element.initializer;
-    if (!fallback || !defaults) {
+    if (!element.initializer || !defaults) {
       bindPath(lowering, element.name, part, scope, defaults);
       continue;
     }
-    if (
-      !ts.isIdentifier(element.name) ||
-      typeof part.sort !== 'string' ||
-      part.array ||
-      !(
-        ts.isNumericLiteral(fallback) ||
-        ts.isBigIntLiteral(fallback) ||
-        ts.isStringLiteral(fallback) ||
-        fallback.kind === ts.SyntaxKind.TrueKeyword ||
-        fallback.kind === ts.SyntaxKind.FalseKeyword
-      )
-    )
-      return fail(element, 'Use a literal default for a scalar field');
-    const { base, null: admitsNull, undefined: optional } = sortParts(part.sort);
-    if (!base || !['boolean', 'number', 'float64', 'bigint', 'string', 'unknown'].includes(base))
-      return fail(element, 'Use a literal default for a scalar field');
-    const loc = location(element);
-    const sort = nullable(base, { null: admitsNull, undefined: false });
-    const yes = lowering.expected(fallback, scope, executable, sort);
-    const expr = readField(lowering, part, loc);
-    const local = lowering.introduce(element.name, scope);
-    scope.set(local, sort);
-    // The default replaces only undefined. A present null remains null.
-    const test: Expr =
-      base === 'unknown'
-        ? { kind: 'test', test: 'typeof', of: 'undefined', operand: expr, loc }
-        : {
-            kind: 'binary',
-            op: '===',
-            left: expr,
-            right: { kind: 'literal', value: undefined, loc },
-            loc,
-          };
-    const given = narrowTo({ sort: part.sort, expr }, sort);
-    defaults.push({
-      kind: 'const',
-      name: local,
-      loc,
-      expr: optional || base === 'unknown' ? { kind: 'conditional', test, yes, else: given.expr, loc } : expr,
-    });
+    if (typeof part.sort !== 'string' || part.array) return fail(element, scalarDefault);
+    const value = { sort: part.sort, expr: readField(lowering, part, location(element)) };
+    defaults.push(bindDefault(lowering, element, value, scope));
   }
+}
+
+/** The field of a record that an element of a pattern reads, whether the function uses the name or not. */
+export function boundField(path: RecordPath, shape: Shape, element: ts.BindingElement, checker: ts.TypeChecker) {
+  const key = propertyKey(element);
+  const field = shape.find((f) => f.name === key);
+  if (field) return field;
+  refuseKey(element, shape, key);
+  const symbol = checker.getTypeAtLocation(element.parent).getProperty(key);
+  const type = symbol && checker.getTypeOfSymbol(symbol);
+  if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
+  const unread = type && resultArray(path, key, type, checker);
+  if (unread) return fail(element, unread);
+  return missing(element, symbol, checker);
 }
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
@@ -1209,6 +1162,11 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
+  if (isArray(sort) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys')
+    fail(
+      node,
+      'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
+    );
   // Every value but null and undefined has an array of keys.
   if (
     ts.isPropertyAccessExpression(node.expression) &&

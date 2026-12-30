@@ -589,8 +589,10 @@ test('rejects callbacks outside the pure inline subset', async () => {
     ),
   ).toEqual(['Array elements must be strings, bigint or numeric']);
   expect(
-    await messages(`export function f(xs: readonly number[]): number { let ys = xs.map(x => x); return ys.length; }`),
-  ).toEqual(['Array locals must be const']);
+    await messages(
+      `export function f(xs: readonly number[]): number { let ys = xs.map(x => x); ys = []; return ys.length; }`,
+    ),
+  ).toEqual(['Array locals must be const or never assigned again']);
 }, 60_000);
 
 test('supports JSDoc contracts, TypeScript helpers and checked exports', async () => {

@@ -1471,7 +1471,7 @@ test('a function cannot return a function', async () => {
     'export function f(n: bigint): (k: bigint) => bigint { return (k) => k + n; }',
   );
   expect(verified).toEqual([]);
-  expect(messages).toContain('found a function');
+  expect(messages).toContain('It cannot be stored in another way or returned');
 });
 
 test('an argument that reads an array has an element for every argument', async () => {

@@ -3,6 +3,7 @@ import { handleOpenCliRequest } from '@clidoc/core';
 import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
+import { printError } from './crash-report.js';
 
 const name = 'vsc';
 const { version, description } = createRequire(import.meta.url)('../package.json');
@@ -34,7 +35,7 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
         .parseAsync();
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    await printError(error);
     process.exitCode = 2;
   }
 }

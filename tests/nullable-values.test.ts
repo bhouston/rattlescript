@@ -972,3 +972,48 @@ export function later(xs: readonly string[]): int { const x = xs[0]; const y = x
     messages: ['Postcondition failed', bounds, bounds, bounds, bounds, bounds, bounds, 'x can be undefined'],
   });
 });
+
+const timeUnit = (body: string) => `
+/** The helper of date-fns.
+ * @ensures !Number.isNaN(result)
+ * @ensures implies(value === '', Object.is(result, 0)) */
+export function subject(value: string): number { return ${body}; }`;
+const parsed = "(value && parseFloat(value.replace(',', '.')))";
+
+test('a second fallback drops the empty string that the first operand leaves', async () => {
+  await verifies(timeUnit(`${parsed} || 0`));
+  await verifies(`
+/** @ensures Object.is(result, s === '' || n === 0 || Number.isNaN(n) ? 0 : n) */
+export function text(s: string, n: number): number { return (s && n) || 0; }
+/** @ensures Object.is(result, b && n !== 0 && !Number.isNaN(n) ? n : 0) */
+export function flag(b: boolean, n: number): number { return (b && n) || 0; }
+/** @ensures result === (n !== 0 && !Number.isNaN(n) && s !== '' ? s : 'none') */
+export function name(n: number, s: string): string { return (n && s) || 'none'; }
+/** @ensures ((s && n) || 0) === result */
+export function clause(s: string, n: int): number { return s === '' ? 0 : n; }
+`);
+  // oxlint-disable-next-line no-new-func
+  const run = new Function('value', `return ${parsed} || 0`) as (value: string) => number;
+  expect(['', 'bad', '-0', '1,5', 'Infinity'].map(run)).toEqual([0, 0, 0, 1.5, Infinity]);
+  // The results of Node, and one wrong claim for each fallback.
+  const { verified, messages } = await check(`
+/** @ensures result !== 0 */
+export function dropped(s: string, n: number): number { return (s && n) || 0; }
+/** @ensures !Number.isNaN(result) */
+export function kept(s: string, n: number): number { return (s && n) || NaN; }`);
+  expect({ verified, messages }).toEqual({ verified: [], messages: Array(2).fill('Postcondition failed') });
+});
+
+test('the empty string escapes without the second fallback', async () => {
+  const { verified, messages } = await check(timeUnit(parsed));
+  expect(verified).toEqual([]);
+  expect(messages[0]).toMatch(/not assignable to type 'number'/);
+  // TypeScript accepts any for a number.
+  const any = await check(`
+/** @ensures true */
+export function f(value: any, n: number): number { return value && n; }`);
+  expect(any).toMatchObject({
+    verified: [],
+    messages: [expect.stringContaining('a value that can have another type')],
+  });
+});

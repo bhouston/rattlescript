@@ -1,16 +1,22 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
-import { errorChecks } from './error-budget.js';
-import { canRunFirst } from './evaluation-order.js';
-import { parameterCall } from './function-parameters.js';
-import { builtIn } from './extensions.js';
-import { harmless } from './harmless.js';
-import { isFunctionValue } from './inner-functions.js';
-import { functionArgument } from './local-functions.js';
-import { collectionFields, holdsArray, inputsOf, parameterKey } from './records.js';
-import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
+import { hasIdentityMap, declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
 import {
+  type ArraySort,
+  type Expr,
+  type Fn,
+  type Nullable,
+  type Param,
+  type Scalar,
+  type Shape,
+  type Sort,
+  errorChecks,
+  holdsArray,
+  inputsOf,
+  instantiateSort,
+  NullableElements,
+  recordFields,
+  type TypeArguments,
   arrayOf,
   byPlace,
   children,
@@ -25,11 +31,18 @@ import {
   nullable,
   arrayName,
   presenceOf,
+  arrayIn,
   sortParts,
-} from './ir.js';
-import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
+} from '@verifyscript/ir';
+import { canRunFirst } from './evaluation-order.js';
+import { parameterCall } from './function-parameters.js';
+import { builtIn } from './extensions.js';
+import { harmless } from './harmless.js';
+import { isFunctionValue } from './inner-functions.js';
+import { functionArgument, isScalar } from './local-functions.js';
+import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { entryOnly, isEntryCall } from './entry-value.js';
+import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
@@ -49,13 +62,14 @@ import {
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
-import type { CheckedFunction } from './module-scope.js';
+import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import {
   convert,
   hasCall,
   isUndefined,
   marker,
   narrowTo,
+  nothing,
   once,
   parameterName,
   type Lowering,
@@ -493,6 +507,29 @@ function repeatableArgument(expr: Expr): boolean {
   }
 }
 
+/** Whether a declaration is the constant of a `@snapshot` tag. */
+export const isSnapshot = (d: ts.Node, checker: ts.TypeChecker): d is ts.VariableDeclaration =>
+  ts.isVariableDeclaration(d) &&
+  !!d.initializer &&
+  ts.isCallExpression(d.initializer) &&
+  marker(checker, d.initializer) === 'snapshot';
+
+/**
+ * The first name in `old(e)` or a snapshot that is no scalar parameter of the function and no snapshot. A postcondition
+ * reads such a parameter as it is at entry, also if the body assigns it. An object or a collection is read as it is at
+ * the return.
+ */
+export function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts.Node | undefined {
+  const { checker, declaration } = lowering;
+  if (ts.isIdentifier(node)) {
+    const own = valueSymbol(node, checker)?.valueDeclaration;
+    if (!own || !ts.findAncestor(own, (at) => at === declaration)) return;
+    const entry = isSnapshot(own, checker) || (ts.isParameter(own) && own.parent === declaration);
+    return entry && isScalar(scope.get(lowering.irName(node))) ? undefined : node;
+  }
+  return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -517,10 +554,12 @@ export function functionCall(
   if (applied) return applied;
   const target = lowering.signatureOf(node.expression);
   // A postcondition reads the parameters as they are at entry, so the value is that of the argument.
-  if (isEntryCall(node, checker))
-    return givesPromise(declaration) && mode.inContract
-      ? lowering.expression(node.arguments[0]!, scope, mode, use)
-      : fail(node, entryOnly);
+  if (isEntryCall(node, checker)) {
+    if (!mode.inContract) fail(node, entryOnly);
+    const value = node.arguments[0]!;
+    const other = givesPromise(declaration) ? undefined : unlikeEntry(lowering, value, scope);
+    return other ? fail(other, entryScalars) : lowering.expression(value, scope, mode, use);
+  }
   if (!target) {
     const alias = aliasCall(lowering, node, scope, mode);
     if (alias) return alias;
@@ -551,6 +590,7 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
   if (target.fn.records && collectionFields(target.fn.records))
     fail(
       node,
@@ -886,6 +926,22 @@ export function functionCall(
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
+    const union = target.fn.params.find((p) => p.name === arrayIn(input));
+    if (union) {
+      const none: Expr = { kind: 'elements', values: [], sort: union.sort as ArraySort, loc };
+      if (!arg) return [convert(nothing(undefined, loc), 'unknown', node), none];
+      const own = ts.isIdentifier(arg) ? lowering.nameOf(arg) : '';
+      if (scope.get(arrayIn(own)) === union.sort)
+        return [own, arrayIn(own)].map((name) => ({ kind: 'var', name, loc: location(arg) }));
+      const value = knownSort(checker.getTypeAtLocation(arg)) && lowering.expression(arg, scope, mode);
+      // Of any other value, the elements would be unknown here.
+      if (!value || value.sort === 'unknown')
+        return fail(
+          arg,
+          `${input} of ${declaredName(target.fn.name)} can be a scalar or an array. A checked function can pass only a value of one scalar type, or a parameter of its own with the same array type`,
+        );
+      return [convert(value, 'unknown', arg), none];
+    }
     const missing = target.fn.params.find((p) => p.name === presenceOf(input));
     if (missing) {
       const own = target.fn.params.filter((p) => arrayName(p.name) === input);

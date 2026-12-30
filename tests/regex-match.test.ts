@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
-import { firstMatch, lastPart } from '../packages/core/src/string-functions.js';
-import { coversSet, exactMatch, parseMatch } from '../packages/core/src/regex.js';
+import { firstMatch, lastPart } from '../packages/ir/src/string-functions.js';
+import { coversSet, exactMatch, parseMatch } from '../packages/ir/src/regex.js';
 
 // The facts about the first match are about functions that Z3 knows nothing else about. So they must hold for what
 // Node.js finds, and for no other text. Here each term is a function of the string and of the parts it is cut into.

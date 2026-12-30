@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { always } from './evaluation-order.js';
+import { shift } from './lower-arrays.js';
 import { assign } from './lower-locals.js';
 import { executable, type Lowering } from './lowering.js';
 import { marker } from './contract-expression.js';
@@ -7,8 +8,9 @@ import { unnamed } from './record-results.js';
 import { compoundOperator } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
-import { isArray, isCollection, type Stmt } from './ir.js';
-import { location } from './unsupported.js';
+import { isArray, isCollection, type Expr, type Stmt } from '@verifyscript/ir';
+import { fail, location } from './unsupported.js';
+import { isCaptured } from './var-scope.js';
 
 type Update = (ts.PrefixUnaryExpression | ts.PostfixUnaryExpression) & { operand: ts.Identifier };
 
@@ -19,9 +21,9 @@ const isUpdate = (node: ts.Node): node is Update =>
 
 /**
  * The `++` and `--` in the indexes of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so
- * that nothing else in the statement can tell when the update runs.
+ * that nothing else in the statement can tell when the update runs. A function that reads it could be called there.
  */
-function indexUpdates(node: ts.Statement): Update[] {
+function indexUpdates(node: ts.Statement, checker: ts.TypeChecker): Update[] {
   const assignment = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression);
   if (!assignment && !ts.isVariableStatement(node) && !ts.isReturnStatement(node)) return [];
   const found: Update[] = [];
@@ -35,12 +37,14 @@ function indexUpdates(node: ts.Statement): Update[] {
   visit(node);
   // After an exception, a handler could read the variable.
   if (!found.length || proofOnly(node) || ts.findAncestor(node, ts.isTryStatement)) return [];
-  return found.filter((update) => names.get(update.operand.text) === 1 && always(update, node));
+  return found.filter(
+    (update) => names.get(update.operand.text) === 1 && always(update, node) && !isCaptured(update.operand, checker),
+  );
 }
 
 /** Lower a statement with the updates in its indexes: `++i` runs before the statement, and `i++` after it. */
 export function withUpdates(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
-  const updates = indexUpdates(node);
+  const updates = indexUpdates(node, lowering.checker);
   if (!updates.length) return lower();
   const step = (update: Update) => assign(lowering, update, update, scope)!;
   const before = updates.filter(ts.isPrefixUnaryExpression).flatMap(step);
@@ -110,10 +114,69 @@ function evaluatedBefore(node: ts.Expression, statement: ts.Statement, checker: 
   return found;
 }
 
+/** Leading updates in arithmetic returns. Only descend through the first operand.
+ * Save a conditional's test before either arm can change the value it read. */
+function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope): Stmt[] {
+  const { updates } = lowering;
+  const plain = (e: ts.Expression): boolean =>
+    ts.isIdentifier(e) ||
+    ts.isNumericLiteral(e) ||
+    (ts.isParenthesizedExpression(e) && plain(e.expression)) ||
+    (ts.isBinaryExpression(e) &&
+      /^[+*/%<>-]=?$/.test(e.operatorToken.getText()) &&
+      !compoundOperator(e.operatorToken.kind) &&
+      plain(e.left) &&
+      plain(e.right));
+  const first = (e: ts.Expression): ts.Expression => {
+    if (ts.isParenthesizedExpression(e)) return first(e.expression);
+    if (ts.isBinaryExpression(e) && /^(?:[+*/%-]|[<>]=?|===|!==)$/.test(e.operatorToken.getText()) && plain(e.right))
+      return first(e.left);
+    return e;
+  };
+  const step = (e: ts.Expression): Stmt[] => {
+    const left =
+      ts.isPrefixUnaryExpression(e) && isUpdate(e)
+        ? e.operand
+        : ts.isBinaryExpression(e) &&
+            compoundOperator(e.operatorToken.kind) &&
+            ts.isIdentifier(e.left) &&
+            plain(e.right)
+          ? e.left
+          : undefined;
+    if (!left) return [];
+    const name = lowering.irName(left);
+    const sort = scope.get(name);
+    if (sort !== 'float64' && sort !== 'number') return [];
+    updates.delete(e);
+    const result = assign(lowering, e, e, scope)!;
+    updates.set(e, { sort, expr: { kind: 'var', name, loc: location(e) } });
+    return result;
+  };
+  const head = first(root);
+  if (!ts.isConditionalExpression(head)) return step(head);
+  const before = step(first(head.condition));
+  const yes = step(first(head.whenTrue));
+  const no = step(first(head.whenFalse));
+  if (!yes.length && !no.length) return before;
+  let condition = head.condition;
+  while (ts.isParenthesizedExpression(condition)) condition = condition.expression;
+  const loc = location(condition);
+  const name = lowering.freshCallbackBinding();
+  const test: Expr = { kind: 'var', name, loc };
+  // Only simple comparisons can be replaced by a saved boolean (no short circuit).
+  if (!ts.isBinaryExpression(condition) || !/^(?:[<>]=?|===|!==)$/.test(condition.operatorToken.getText()))
+    return fail(condition, 'Use a comparison before a conditional update');
+  updates.delete(condition);
+  const expr = lowering.condition(condition, scope, executable);
+  updates.set(condition, { sort: 'boolean', expr: test });
+  return [...before, { kind: 'const', name, expr, loc }, { kind: 'if', test, yes, else: no, loc }];
+}
+
 /**
- * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`. Each one runs
- * before the statement, in the order of JavaScript, and its value is the variable. So what JavaScript evaluates before
- * it has to be names and constants, and cannot read the variable. `expression` refuses every other assignment.
+ * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`, or with calls of
+ * `parts.shift()`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
+ * value is the variable. So what JavaScript evaluates before it has to be names and constants, and cannot read the
+ * variable. `expression` refuses every other one.
  */
 export function withAssignments(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
   const { checker, fn, updates } = lowering;
@@ -145,6 +208,16 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     if (ts.isFunctionLike(part)) return;
     // The assignments inside the value run first.
     ts.forEachChild(part, visit);
+    if (ts.isCallExpression(part) && part.parent !== node) {
+      const change = shift(lowering, part, scope);
+      if (!change) return;
+      updates.delete(part);
+      const { text } = (part.expression as ts.PropertyAccessExpression).expression as ts.Identifier;
+      if (!evaluatedBefore(part, node, checker)?.every((other) => settled(other, text))) return;
+      made.push(change.first, ...change.rest);
+      updates.set(part, change.value);
+      return;
+    }
     if (!isAssignment(part) || part.parent === node || waits(part)) return;
     // An unrolled loop lowers its body more than once.
     updates.delete(part);
@@ -162,5 +235,7 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     updates.set(part, { sort, expr: { kind: 'var', name, loc: location(part) } });
   };
   visit(root);
+  if (!made.length && ts.isReturnStatement(node) && node.expression)
+    made.push(...arithmeticUpdates(lowering, node.expression, scope));
   return [...made, ...lower()];
 }

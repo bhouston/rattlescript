@@ -1,20 +1,6 @@
 [
   {
-    "key": "core/src/verified-arithmetic.js",
-    "name": "matchesEncodingRange",
-    "clauses": ["origin", "signed", "unsigned", "width"],
-    "requires": ["half === 128 || half === 32768 || half === 2147483648"],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": true,
-    "checks": {
-      "linear": 14,
-      "replayedSat": 1,
-      "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-certificates.js",
+    "key": "ir/src/verified-certificates.js",
     "name": "validWitnessTerm",
     "clauses": ["cancellation", "complete", "contradiction"],
     "requires": [],
@@ -28,7 +14,7 @@
     }
   },
   {
-    "key": "core/src/verified-certificates.js",
+    "key": "ir/src/verified-certificates.js",
     "name": "fitsCoefficient",
     "clauses": ["complete", "magnitude"],
     "requires": ["limit > 0n"],
@@ -42,7 +28,7 @@
     }
   },
   {
-    "key": "core/src/verified-certificates.js",
+    "key": "ir/src/verified-certificates.js",
     "name": "strictOffset",
     "clauses": ["boundary", "excluded"],
     "requires": [],
@@ -56,7 +42,7 @@
     }
   },
   {
-    "key": "core/src/verified-certificates.js",
+    "key": "ir/src/verified-certificates.js",
     "name": "fitsConjunction",
     "clauses": ["capacity", "overflow"],
     "requires": ["left >= 0 && left <= 4294967295 && right >= 0 && right <= 4294967295"],
@@ -70,7 +56,7 @@
     }
   },
   {
-    "key": "core/src/verified-certificates.js",
+    "key": "ir/src/verified-certificates.js",
     "name": "pivotMagnitude",
     "clauses": ["lower", "positive", "upper"],
     "requires": ["pivot !== 0n"],
@@ -84,7 +70,7 @@
     }
   },
   {
-    "key": "core/src/verified-clock.js",
+    "key": "ir/src/verified-clock.js",
     "name": "sampleClock",
     "clauses": ["finite", "nonnegative"],
     "requires": [],
@@ -98,7 +84,7 @@
     }
   },
   {
-    "key": "core/src/verified-clock.js",
+    "key": "ir/src/verified-clock.js",
     "name": "supportDeadline",
     "clauses": ["budget", "finite"],
     "requires": [],
@@ -112,7 +98,7 @@
     }
   },
   {
-    "key": "core/src/verified-clock.js",
+    "key": "ir/src/verified-clock.js",
     "name": "queryDuration",
     "clauses": ["finite", "origin"],
     "requires": ["Number.isFinite(start) && start >= 0"],
@@ -123,6 +109,76 @@
       "linear": 0,
       "replayedSat": 0,
       "solverOnly": 4
+    }
+  },
+  {
+    "key": "ir/src/verified-math.js",
+    "name": "trigArity",
+    "clauses": ["arity", "binary", "unary"],
+    "requires": [],
+    "mode": "float64",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 4
+    }
+  },
+  {
+    "key": "ir/src/verified-resources.js",
+    "name": "resourceDelta",
+    "clauses": ["forward", "range", "wrapped"],
+    "requires": ["before >= 0 && before <= 4294967295 && after >= 0 && after <= 4294967295"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 9
+    }
+  },
+  {
+    "key": "ir/src/verified-sampling.js",
+    "name": "validSeed",
+    "clauses": ["complete", "word"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 3
+    }
+  },
+  {
+    "key": "ir/src/verified-sampling.js",
+    "name": "nextState",
+    "clauses": ["congruent", "first", "word"],
+    "requires": [],
+    "mode": "mixed",
+    "trusted": ["Math.imul"],
+    "certified": false,
+    "checks": {
+      "linear": 0,
+      "replayedSat": 0,
+      "solverOnly": 11
+    }
+  },
+  {
+    "key": "core/src/verified-arithmetic.js",
+    "name": "matchesEncodingRange",
+    "clauses": ["origin", "signed", "unsigned", "width"],
+    "requires": ["half === 128 || half === 32768 || half === 2147483648"],
+    "mode": "safe-integer",
+    "trusted": [],
+    "certified": true,
+    "checks": {
+      "linear": 14,
+      "replayedSat": 1,
+      "solverOnly": 0
     }
   },
   {
@@ -309,20 +365,6 @@
   },
   {
     "key": "core/src/verified-es.js",
-    "name": "trigArity",
-    "clauses": ["arity", "binary", "unary"],
-    "requires": [],
-    "mode": "float64",
-    "trusted": [],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 4
-    }
-  },
-  {
-    "key": "core/src/verified-es.js",
     "name": "normalizeClause",
     "clauses": ["content", "empty", "length"],
     "requires": [],
@@ -389,20 +431,6 @@
       "linear": 3,
       "replayedSat": 1,
       "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-resources.js",
-    "name": "resourceDelta",
-    "clauses": ["forward", "range", "wrapped"],
-    "requires": ["before >= 0 && before <= 4294967295 && after >= 0 && after <= 4294967295"],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 9
     }
   },
   {
@@ -529,34 +557,6 @@
       "linear": 0,
       "replayedSat": 0,
       "solverOnly": 2
-    }
-  },
-  {
-    "key": "core/src/verified-sampling.js",
-    "name": "validSeed",
-    "clauses": ["complete", "word"],
-    "requires": [],
-    "mode": "mixed",
-    "trusted": ["NumberConstructor.isInteger", "NumberConstructor.isSafeInteger"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 3
-    }
-  },
-  {
-    "key": "core/src/verified-sampling.js",
-    "name": "nextState",
-    "clauses": ["congruent", "first", "word"],
-    "requires": [],
-    "mode": "mixed",
-    "trusted": ["Math.imul"],
-    "certified": false,
-    "checks": {
-      "linear": 0,
-      "replayedSat": 0,
-      "solverOnly": 11
     }
   },
   {

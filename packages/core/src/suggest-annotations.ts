@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { declarationFile, implementationFile } from './extensions.js';
-import { byPlace, type Diagnostic, type Location } from './ir.js';
+import { byPlace, type Diagnostic, type Location } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import { inspectProperties, type PropertySuggester, type PropertySuggestion } from './properties.js';
 import type { Options } from './verify.js';
@@ -142,7 +142,8 @@ export async function suggestAnnotations(
     const source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
     const nodes = new Map<number, ts.IterationStatement>();
     function visit(node: ts.Node) {
-      if (ts.isWhileStatement(node) || ts.isForStatement(node)) nodes.set(node.getStart(), node);
+      if (ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForStatement(node))
+        nodes.set(node.getStart(), node);
       ts.forEachChild(node, visit);
     }
     visit(source);

@@ -61,7 +61,7 @@ The hostname check assumes nonempty input. It preserves a prefix and keeps both 
 
 We scanned the production tree and tried isolated checks on 200 unannotated declarations and class methods. These probes test syntax and dependencies with placeholder types. They contribute no proofs to the count. Five checked functions existed in the original code. We extracted thirteen helpers from their callers. For example, checking `now` in `lib/logger-factory.js` in isolation leaves the CommonJS binding for `performance` unresolved. The server's plugin lifecycle and socket callbacks remain unchecked. All 239 tests in nine selected Fastify test files passed.
 
-The [optional record access example](https://github.com/bhouston/verifyscript/issues/1491) shows why the fork checks for a missing error before passing the record to `chooseErrorStatus`.
+The caller checks for a missing error before passing it to `chooseErrorStatus`. On a required record, `err?.statusCode` reads the same field as `err.statusCode`. A missing error still needs a separate case.
 
 ## Run it yourself
 

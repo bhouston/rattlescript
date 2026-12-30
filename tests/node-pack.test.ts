@@ -13,7 +13,7 @@ import { getHeapSpaceStatistics, getHeapStatistics } from 'node:v8';
 import { constants as zlib } from 'node:zlib';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import type { Expr } from '../packages/core/src/ir.js';
+import type { Expr } from '../packages/ir/src/ir.js';
 import { contractFiles, loadLibraries } from '../packages/core/src/library.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { node, platform } from './platforms.js';

@@ -48,7 +48,7 @@ export function clamp(x, low, high) {
 
 ## The intermediate language
 
-The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/ir.ts). It has no text syntax and is never written to disk. Without source positions, `clamp` is this value:
+The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). It has no text syntax and is never written to disk. It is part of the package [`@verifyscript/ir`](source-map.md#packages), together with the engine that checks it. That package knows nothing of TypeScript syntax, JSDoc or `.vts`. Without source positions, `clamp` is this value:
 
 ```js
 {
@@ -83,7 +83,7 @@ The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https:
 | Part        | What it holds                                                                                                                                                                |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Functions   | Parameters, preconditions, postconditions, an optional `decreases` measure, and a body                                                                                       |
-| Statements  | Declarations, assignments, `if`, `while`, `switch`, `try`, `throw`, `return`, jumps, assertions, field writes, and the points where an `await` lets other code run           |
+| Statements  | Declarations, assignments, `if`, `while`, `switch`, `try`, `throw`, `return`, jumps, assertions, field writes, the points where an `await` lets other code run, and `yield`  |
 | Expressions | Arithmetic, comparisons, calls, quantifiers, and operations on strings, arrays, maps, dates and fields                                                                       |
 | Sorts       | The kind of each value: `bigint`, `number` for a safe integer, `float64`, `float32`, `boolean`, `string`, `object`, `unknown`, type parameters, and forms that can be `null` |
 
@@ -93,7 +93,9 @@ Three properties matter more than the list:
 - **JavaScript stays visible.** Rounding, `NaN`, signed zeros, UTF-16 strings, `null` and `undefined` are part of the language, because a proof about ideal numbers would say little about a program with floats.
 - **What does not fit is an error.** Lowering accepts a fixed set of syntax. Anything else gets a diagnostic at its source position and no proof.
 
-Many forms disappear during lowering. A counted `for` and a `for...of` both become a `while`, so only one kind of loop needs a proof rule.
+The engine also checks its input. A validator reads each function first, and one that is malformed gets no proof. See [step 4 of the pipeline](pipeline.md#4-execute-symbolically).
+
+Many forms disappear during lowering. A counted `for`, a `for...of` and a `do` loop all become a `while`, so only one kind of loop needs a proof rule.
 
 ## From a function to questions
 

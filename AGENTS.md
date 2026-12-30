@@ -2,11 +2,17 @@
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project setup and the contribution workflow.
 
+## Merging batches of pull requests
+
+- Merge independent PRs into `main` as soon as their checks pass and `main` is available. While it is busy, combine related PRs in small groups and run GitHub Actions on each group.
+- For a large queue, keep at least two groups independently mergeable. Stop each group at about half the queue or eight original PRs, whichever is smaller. Count the PRs inside nested merges, too. Split earlier when the changes are large or unrelated.
+- Keep each group on its own branch from `main`. Once a group enters CI, limit further changes to fixes for that group. If one group fails, keep merging the others as they pass.
+
 ## Keeping the architecture docs current
 
 - The architecture is documented on the site, in [packages/docs/docs/internals](packages/docs/docs/internals/index.md). Update it in the same pull request as a change to the pipeline, the intermediate language, the engine, proof replay, certificates, what is trusted or the role of a module.
 - Edit the page that covers the change: the [overview](packages/docs/docs/internals/index.md) for the design and its reasons, [the pipeline in code](packages/docs/docs/internals/pipeline.md) for the steps and their functions, the [source map](packages/docs/docs/internals/source-map.md) for modules, and [change the verifier](packages/docs/docs/internals/changing-the-verifier.md) for contributor steps.
-- List each new, renamed or removed file in `packages/core/src` in the source map. `tests/source-map.test.ts` checks this. No test checks the descriptions, so read the affected ones again.
+- List each new, renamed or removed file in `packages/core/src` and `packages/ir/src` in the source map. `tests/source-map.test.ts` checks this. No test checks the descriptions, so read the affected ones again.
 
 ## Maintaining the case studies
 

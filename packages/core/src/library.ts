@@ -1,26 +1,22 @@
 import { validIntegerBounds } from './verified-es.js';
+import {
+  type Sort,
+  type Range,
+  type ReadMethod,
+  integerDomain,
+  numericSort,
+  type ExternalMethod,
+} from '@verifyscript/ir';
 import { withinDomain, validReadWidth, validEncodingWidth } from './verified-ranges.js';
 import { knownNumericType, packType } from './jsdoc-numeric.js';
-import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
 import { builtIn, declarationFile, implementationFile } from './extensions.js';
-import { externalMethod, type ExternalMethod } from './external.js';
-import type { Sort } from './ir.js';
+import { externalMethod } from './external.js';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-export interface Range {
-  min: number;
-  max: number;
-}
-export interface ReadMethod extends Range {
-  width: number;
-  encoding?: 'le' | 'be' | 'view';
-  lengthField?: 'byteLength';
-  littleEndian?: boolean;
-}
 export interface Library {
   /** The pack that declares the type. */
   file: string;
@@ -73,7 +69,7 @@ export const platformFile = (source: ts.SourceFile) =>
 
 const packs = resolve(dirname(contractPath('es')), '..') + sep;
 /** Whether a file is one of the packs of this package. */
-export const packFile = (source: ts.SourceFile) => resolve(source.fileName).startsWith(packs);
+export const packFile = (source: Pick<ts.SourceFile, 'fileName'>) => resolve(source.fileName).startsWith(packs);
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
@@ -110,6 +106,12 @@ function tagged(text: string, onInterface: boolean) {
 /** `declare module 'acme' { ... }`, which describes a package from any script file. */
 export const ambientModule = (node: ts.Node): node is ts.ModuleDeclaration & { body: ts.ModuleBlock } =>
   ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
+
+/**
+ * The module of a pack with the contracts for a module of @types/node, which declares it as `fs` or as `node:fs`. The
+ * name is another one, so that a pack never changes the types of a program.
+ */
+export const platformModule = (name: string) => 'verifyscript:' + name.replace(/^node:/, '');
 
 /**
  * A block with contracts that neither `ambientContracts` nor an import can read: `declare global`, a module
@@ -307,6 +309,11 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
         unbound.add(scanner.getTokenStart() + match.index);
     }
     for (const node of source.statements) {
+      // An import reads the functions of a module. See `platformModule`.
+      if (ambientModule(node)) {
+        for (const at of unbound) if (node.pos <= at && at < node.end) unbound.delete(at);
+        continue;
+      }
       if (
         !ts.isInterfaceDeclaration(node) ||
         node.typeParameters ||

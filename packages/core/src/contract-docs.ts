@@ -2,7 +2,7 @@ import { clauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
 import { tagExpression } from './contract-expression.js';
 import { nilOf, type Policy } from './declared-sorts.js';
-import type { Location } from './ir.js';
+import type { Location } from '@verifyscript/ir';
 import { resolveSymbol } from './module-scope.js';
 import { conversions } from './scalar.js';
 import { isNative, proofOnly, refinement, type Parsed } from './syntax.js';

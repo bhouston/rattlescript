@@ -1209,7 +1209,7 @@ test.each([
   [
     'the promise of Promise.all',
     wrap('const q = Promise.all([p]); return 1;'),
-    'A local promise needs a direct async call in a const and one await in the next statement',
+    'A local promise needs a direct async call in a const and one await in the same block',
   ],
   ...['allSettled', 'race', 'any'].map(
     (name) =>
@@ -1317,7 +1317,7 @@ test.each([
   [
     'a promise in a local used twice',
     one + wrap('const q = one(); await q; return await q;', 'x: number'),
-    'A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const q = await ...',
+    'A local promise needs a direct async call in a const and one await in the same block. Only constants computed from numbers, bigints, booleans and strings can be between them, and then the arguments have to be such values too. Read the value with await, as in const q = await ...',
   ],
   ['a promise as a value', wrap('return p === p ? 1 : 1;'), 'p is a promise. Read its value with await p'],
   [
@@ -2160,6 +2160,107 @@ export async function wait(x: bigint): Promise<bigint> {
     expect((await check(example.replace('return await p;', code))).messages[0]).toContain('A local promise needs');
 });
 
+const gap = `
+let shared = 0n;
+/** @requires x >= 0n
+ * @ensures result === x */
+export async function step(x: bigint): Promise<bigint> { return x; }
+/** @requires x >= 0n
+ * @ensures result */
+export async function wait(x: bigint, o: { x: bigint }): Promise<boolean> {
+  let i = x;
+  const p = step(x);
+  const before = x;
+  const value = await p;
+  return value === before;
+}`;
+
+test('constants of scalars can be between a call and its await', async () => {
+  const verified = ['step', 'wait'];
+  expect(await check(gap)).toMatchObject({ verified, messages: [] });
+  for (const between of [
+    'const before = i;',
+    'const twice = x * 2n, before = twice - x;',
+    'const big = x > 5n && !(x === 7n); const before = big ? x : i;',
+  ])
+    expect(await check(gap.replace('const before = x;', between))).toMatchObject({ verified, messages: [] });
+  const swapped = gap.replace('const p = step(x);\n  const before = x;', 'const before = x;\n  const p = step(x);');
+  expect(await check(swapped)).toMatchObject({ verified, messages: [] });
+  expect((await check(gap.replace('step(x);', 'step(-1n);'))).messages).toEqual(['Precondition failed calling step']);
+  const wrong = gap.replace('step(x);', 'step(x + 1n);');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+  expect(await run(wrong, 'wait').wait(1n, { x: 1n })).toBe(false);
+});
+
+test.each([
+  ['a write to the argument', 'step(i)', 'i++; const before = i;', false],
+  ['a write in an initializer', 'step(i)', 'const before = ++i;', false],
+  ['a field', 'step(x)', 'const before = o.x;', false],
+  ['a variable of the module', 'step(x)', 'const before = shared;', false],
+  ['a call', 'step(x)', 'const before = BigInt(1);', true],
+  ['a division that can throw', 'step(x)', 'const before = x / x;', true],
+  ['a second suspension', 'step(x)', 'const before = x; await null;', true],
+  ['an alias of the promise', 'step(x)', 'const before = x; const q = p;', true],
+  ['a closure with the promise', 'step(x)', 'const before = x; const q = () => p;', true],
+  ['a return without the await', 'step(x)', 'const before = x; if (x > 5n) return true;', true],
+  ['an argument from a field', 'step(o.x)', 'const before = x;', false],
+  ['an argument with an effect', 'step(i++)', 'const before = i;', false],
+  ['an argument declared later', 'step(y)', 'const y = x; const before = x;', undefined],
+])('%s is unsupported between a call and its await', async (_, call, between, value) => {
+  const source = gap.replace('step(x);', `${call};`).replace('const before = x;', between);
+  const report = await check(source);
+  expect(report.verified).not.toContain('wait');
+  expect(report.messages.join()).toContain(
+    value === undefined ? 'used before its declaration' : 'A local promise needs',
+  );
+  const result = run(source, 'wait').wait(1n, { x: 2n });
+  if (value === undefined) await expect(result).rejects.toThrow(ReferenceError);
+  else expect(await result).toBe(value);
+});
+
+test('a call does not get the value of a constant declared after it in a JavaScript file', async () => {
+  const source = `
+/** @param {bigint} x
+ * @returns {Promise<bigint>}
+ * @ensures result === x */
+export async function step(x) { return x; }
+/** @param {bigint} x
+ * @returns {Promise<bigint>}
+ * @ensures result === x */
+export async function wait(x) {
+  const p = step(y);
+  const y = x;
+  return await p;
+}`;
+  const report = await check(source, 'js');
+  expect(report.verified).not.toContain('wait');
+  await expect(run(source, 'wait').wait(1n)).rejects.toThrow(ReferenceError);
+  expect(report.messages.join()).toMatch(/A local promise needs|used before its declaration/);
+});
+
+test('a rejection after other constants reaches the catch around the await', async () => {
+  const example = `
+/** @ensures result === x */
+export async function step(x: bigint): Promise<bigint> {
+  if (x < 0n) throw new Error('negative');
+  return x;
+}
+/** @ensures result */
+export async function wait(o: { x: bigint }): Promise<boolean> {
+  const before = o.x;
+  try {
+    const p = step(before);
+    const same = before;
+    const value = await p;
+    return value === same;
+  } catch { return true; }
+}`;
+  expect((await check(example)).messages).toEqual([]);
+  expect((await check(example.replace('return true;', 'return false;'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(example.replace('=== same', '=== o.x'))).messages).toEqual(['Postcondition failed']);
+  expect(await run(example, 'wait').wait({ x: -1n })).toBe(true);
+});
+
 test('an immediately awaited rejection reaches catch and a fulfilled call forgets shared fields', async () => {
   const example = `
 /** @ensures result === x */
@@ -2267,4 +2368,213 @@ export async function same(events: AsyncIterable<bigint>, o: { id: bigint }): Pr
     yield 1n;
   }
   expect(await run(stale, 'same').same(events(), o)).toBe(false);
+});
+
+const produced = `
+/** @requires first > 0n
+ * @ensures result >= first */
+export async function* steps(first: bigint): AsyncGenerator<bigint> {
+  yield first;
+  yield first + 1n;
+}
+/** @ensures result >= 0n */
+export async function collect(): Promise<bigint> {
+  let total = 0n;
+  let left = 3n;
+  /** @invariant total >= 0n && left >= 0n
+   * @decreases left */
+  for await (const event of steps(1n)) {
+    left--;
+    total += event;
+    if (left <= 0n) break;
+  }
+  return total;
+}`;
+
+test('the contract of an async generator describes each value that it yields', async () => {
+  expect(await check(produced)).toMatchObject({ verified: ['steps', 'collect'], messages: [] });
+  expect(await run(produced, 'steps', 'collect').collect()).toBe(3n);
+  const bad = await check(produced.replace('yield first + 1n', 'yield -1n'));
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', line: 3 });
+  expect(await run(produced.replace('yield first + 1n', 'yield -1n'), 'steps', 'collect').collect()).toBe(0n);
+  // Without the contract, nothing says that the values are positive.
+  const silent = await check(produced.replace('\n * @ensures result >= first', ''));
+  expect(silent).toMatchObject({ verified: ['steps'], messages: ['Loop invariant not preserved'] });
+  expect((await check(produced.replace('steps(1n)', 'steps(0n)'))).messages).toEqual([
+    'Precondition failed calling steps',
+  ]);
+  expect((await check(produced.replace('left--;', ''))).messages).toEqual(['Loop measure did not strictly decrease']);
+});
+
+test('an async generator in JavaScript yields strings', async () => {
+  const source = `
+/** @param {string} s
+ * @returns {AsyncGenerator<string>}
+ * @ensures result.length > 0 */
+export async function* names(s) { yield 'a' + s; if (s !== '') yield s; }`;
+  expect(await check(source, 'js')).toMatchObject({ verified: ['names'], messages: [] });
+  const wrong = await check(source.replace("if (s !== '') ", ''), 'js');
+  expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+/** A consumer whose result is true unless the loop body finds a value that it excludes. */
+const consumer = (body: string, params = '', source = 'steps(1n)') => `${produced}
+/** @ensures result */
+export async function f(${params}): Promise<boolean> {
+  let i = 1n;
+  let last = 0n;
+  let left = 3n;
+  /** @invariant left >= 0n
+   * @decreases left */
+  for await (const event of ${source}) {
+    left--;
+    ${body}
+    if (left <= 0n) break;
+  }
+  return true;
+}`;
+
+test('a consumer knows only what the contract says about each value', async () => {
+  expect((await check(consumer('if (event < 1n) return false;'))).verified).toContain('f');
+  // The arguments have the values of the call, also after a write in the loop.
+  expect((await check(consumer('i = -5n; if (event < 1n) return false;', '', 'steps(i)'))).verified).toContain('f');
+  for (const [body, source] of [
+    ['if (event !== 1n) return false;', 'steps(1n)'],
+    ['if (last !== 0n && last !== event) return false; last = event;', 'steps(1n)'],
+    ['i = 9n; if (event < i) return false;', 'steps(i)'],
+  ]) {
+    const wrong = consumer(body!, '', source);
+    const report = await check(wrong);
+    expect(report.verified).not.toContain('f');
+    expect(report.messages).toEqual(['Postcondition failed']);
+    expect(await run(wrong, 'steps', 'collect', 'f').f()).toBe(false);
+  }
+});
+
+test('each step and the close of a generator forget shared fields', async () => {
+  const stale = consumer('if (o.x !== i) return false;', 'o: { x: bigint }').replace('let i = 1n', 'const i = o.x');
+  expect((await check(stale)).messages).toEqual(['Postcondition failed']);
+  const closed = `${produced}
+/** @ensures result */
+export async function f(o: { x: bigint }): Promise<boolean> {
+  let seen = o.x;
+  /** @invariant true
+   * @decreases 1n */
+  for await (const event of steps(1n)) { seen = o.x; break; }
+  return seen === o.x;
+}`;
+  expect((await check(closed)).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['a rejection after the first value', 'yield 1n; throw new Error("x");', ''],
+  ['a finally that rejects after break', 'try { yield 1n; } finally { throw new Error("x"); }', 'break;'],
+])('%s reaches the catch of the consumer', async (_, body, leave) => {
+  const source = `
+/** @ensures result > 0n */
+export async function* steps(): AsyncGenerator<bigint> { ${body} }
+/** @ensures result >= 0n */
+export async function f(): Promise<bigint> {
+  let left = 3n;
+  try {
+    /** @invariant left >= 0n
+     * @decreases left */
+    for await (const event of steps()) { left--; if (left <= 0n) break; ${leave} }
+    return 1n;
+  } catch { return 0n; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['steps', 'f'], messages: [] });
+  const wrong = source.replace('return 0n;', 'return -1n;');
+  expect((await check(wrong)).messages).toEqual(['Postcondition failed']);
+  expect(await run(wrong, 'steps', 'f').f()).toBe(-1n);
+});
+
+test.each([
+  ['a finally that ends the generator', 'try { yield -1n; } finally { return; }', 'next'],
+  ['a finally that yields', 'try { yield 1n; } finally { yield -1n; }', 'next'],
+  [
+    'a finally that yields if the consumer stops',
+    'let done = false; try { yield 1n; done = true; } finally { if (!done) yield -1n; }',
+    'return',
+  ],
+  ['a catch that yields if the consumer throws', 'try { yield 1n; } catch { yield -1n; }', 'throw'],
+  ['a parameter that changes', 'n = -1n; yield n;', 'next'],
+] as const)('a yield is checked with %s', async (_, body, resume) => {
+  const source = `
+/** @ensures result > 0n */
+export async function* steps(n: bigint): AsyncGenerator<bigint> { ${body} }`;
+  expect(await check(source)).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const steps = run(source, 'steps').steps(1n) as AsyncGenerator<bigint>;
+  const values = [(await steps.next()).value];
+  const second =
+    resume === 'throw' ? steps.throw(new Error('x')) : resume === 'return' ? steps.return(0) : steps.next();
+  values.push((await second).value);
+  expect(values).toContain(-1n);
+});
+
+test('an async generator can read a smaller one of its own', async () => {
+  const source = `
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures result > 0n */
+export async function* steps(n: bigint): AsyncGenerator<bigint> {
+  if (n > 0n) {
+    let left = 3n;
+    /** @invariant left >= 0n
+     * @decreases left */
+    for await (const step of steps(n - 1n)) { left--; yield step; if (left <= 0n) break; }
+  }
+  yield 1n;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['steps'], messages: [] });
+  expect((await check(source.replace('steps(n - 1n)', 'steps(n)'))).messages).toEqual([
+    'Recursive call did not strictly decrease',
+  ]);
+  expect((await check(source.replace('yield 1n', 'yield 0n'))).messages).toEqual(['Postcondition failed']);
+});
+
+const generator = (body: string, type = 'AsyncGenerator<bigint>', params = '') =>
+  `export async function* f(${params}): ${type} { ${body} }`;
+
+test.each([
+  ['a sync generator', 'export function* f(): Generator<bigint> { yield 1n; }', 'a generator function'],
+  ['a returned value', generator('yield 1n; return 2n;', 'AsyncGenerator<bigint, bigint>'), 'Write return;'],
+  ['a delegated yield', `${produced}\n${generator('yield* steps(1n);')}`, 'Yield one value, as in yield x;'],
+  ['the value of yield', generator('const x: unknown = yield 1n; yield 2n;'), 'Unsupported expression'],
+  ['no yield', generator(''), 'This async generator never yields'],
+  ['no result type', 'export async function* f() { yield 1n; }', 'Write the result type as AsyncGenerator<T>'],
+  ['a yielded object', generator('yield { x: 1n };', 'AsyncGenerator<{ x: bigint }>'), 'must yield number, bigint'],
+  ['an object parameter', generator('yield o.x;', undefined, 'o: { x: bigint }'), 'A parameter of an async generator'],
+  ['any parameter', generator('yield n;', undefined, 'n: any'), 'A parameter of an async generator'],
+  [
+    'another AsyncGenerator',
+    `interface AsyncGenerator<T> { [Symbol.asyncIterator](): AsyncIterator<T> }\n${generator('yield 1n;')}`,
+    'Expected the AsyncGenerator of the standard library',
+  ],
+  ['a trusted generator', `/** @trusted\n * @ensures result > 0n */\n${generator('yield 1n;')}`, 'cannot be trusted'],
+  [
+    'an endless loop',
+    generator('\n/** @invariant true\n * @decreases 1n */\nwhile (true) { yield 1n; }'),
+    'Loop measure',
+  ],
+  [
+    'a generator as a value',
+    `${produced}\nexport async function f(): Promise<boolean> { const it: any = steps(1n); return true; }`,
+    'steps is an async generator. Read its values with for await (const item of steps(...))',
+  ],
+  [
+    'a generator in a local',
+    consumer('', '', 'it').replace('let i = 1n;', 'const it = steps(1n);'),
+    'for await is unsupported here',
+  ],
+  [
+    'for await over an async function',
+    `${load}\n${consumer('', '', '(load(1n) as any)')}`,
+    'for await is unsupported here',
+  ],
+])('%s is unsupported around async generators', async (_, source, message) => {
+  const report = await check(source);
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join('\n')).toContain(message);
 });

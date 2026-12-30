@@ -7,27 +7,30 @@ sidebar_label: Values and types
 
 This page lists the types that a checked function can use and shows how to handle `null`, `undefined`, literal types, unions, `unknown` and `any`.
 
-| Feature                      | Status      | Notes                                                                                                                                                |
-| ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                     | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
-| `int` (safe integers)        | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
-| `bigint`                     | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
-| `boolean`                    | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
-| `string`                     | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
-| Regular expressions          | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
-| `null` and `undefined`       | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
-| Optional parameters          | Partial     | Scalars, [defaults](functions.md#parameter-defaults) and [records](../vts/records.md#pass-a-record-that-can-be-missing)                              |
-| Records                      | Partial     | [Object parameters](../vts/records.md#pass-a-record) and [instances of a class](../classes/instances-in-functions.md#read-an-instance-in-a-function) |
-| Changing an object parameter | Partial     | [Assign to fields](../vts/records.md#change-a-record) in a top-level function                                                                        |
-| Unions of object types       | Partial     | [Parameters, elements and fields with a tag](../vts/records.md#pass-a-tagged-union) such as `kind`                                                   |
-| Literal unions               | Partial     | [Literal types](#literal-types)                                                                                                                      |
-| `string \| number`           | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
-| Generic functions            | Partial     | [Type parameters](generics.md)                                                                                                                       |
-| `unknown` and `any`          | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
-| Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
-| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
-| `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`, which the checker must prove. On a literal, `as const`.                                  |
-| Enums                        | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
+| Feature                       | Status      | Notes                                                                                                                                                |
+| ----------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `number`                      | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
+| `int` (safe integers)         | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
+| `bigint`                      | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
+| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
+| `string`                      | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
+| Regular expressions           | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
+| `null` and `undefined`        | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
+| Optional parameters           | Partial     | Scalars, [defaults](functions.md#parameter-defaults) and [records](../vts/records.md#pass-a-record-that-can-be-missing)                              |
+| Records                       | Partial     | [Object parameters](../vts/records.md#pass-a-record) and [instances of a class](../classes/instances-in-functions.md#read-an-instance-in-a-function) |
+| Changing an object parameter  | Partial     | [Assign to fields](../vts/records.md#change-a-record) in a top-level function                                                                        |
+| Unions of object types        | Partial     | [Parameters, elements and fields with a tag](../vts/records.md#pass-a-tagged-union) such as `kind`                                                   |
+| Literal unions                | Partial     | [Literal types](#literal-types)                                                                                                                      |
+| `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
+| `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter or result                                                                               |
+| Functions as values           | Partial     | [Beside `undefined`, `null` or scalars](#a-function-as-a-value)                                                                                      |
+| Properties of `window`        | Partial     | [Properties that the project declares](#properties-of-a-global-object)                                                                               |
+| Generic functions             | Partial     | [Type parameters](generics.md)                                                                                                                       |
+| `unknown` and `any`           | Partial     | [Test the value first](#values-of-any-type), as in `typeof x === 'number'`.                                                                          |
+| Zod schemas                   | Partial     | [`parse`, `safeParse` and `z.infer`](../contracts.md#zod-schemas)                                                                                    |
+| Effect 3 schemas              | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](../contracts.md#effect-schemas)                                                                     |
+| `as` casts                    | Partial     | On a value of type `unknown` or `any`, as in `x as number`, which the checker must prove. On a literal, `as const`.                                  |
+| Enums                         | Unsupported | [On purpose](../unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                |
 
 ## Values that can be `null` or `undefined`
 
@@ -59,7 +62,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A type predicate such as `x is number` is checked in the same way.
-- A predicate that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
+- A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
 
@@ -156,12 +159,14 @@ export function step(d: Dir): number {
 - The same holds for an alias, a JSDoc type, `keyof typeof table`, the constraint of a type parameter, a field of a record parameter and the elements of an array parameter. `null` and `undefined` can join the union.
 - A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
 - For a package function, a call proves the types of the parameters and assumes the type of the result.
+- A type predicate of a top-level function can list strings, as in `(value: string | undefined): value is 'start' | 'end'`. The check proves that the result is `true` for exactly these arguments, also without an `@ensures`. Callers can rely on it in both branches.
 - With [`--checked-exports`](../jsdoc.md#check-calls-at-run-time), an exported function tests the values.
 
 **Limits.**
 
 - `-0` has the type `0`, and `NaN` has no literal type.
 - The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
+- A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
 
 ## Unions of scalar types
@@ -193,7 +198,7 @@ export function css(value: string | bigint): string {
 
 - **Precondition.** The type is a precondition, like a [literal type](#literal-types). A result, a declared local, each assignment to one and an argument for a record field are proved too.
 - **Uses.** `typeof`, `===`, `??`, conditions and text need no test, as for a value [of any type](#values-of-any-type). For arithmetic, `<`, properties and methods, test the type first. A test can also leave some of the types, as in ``if (typeof x === 'number') return 'n'; return `${x}`;`` with `x: string | number | null`. `x!` proves that `x` is neither `null` nor `undefined`.
-- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union.
+- **Mixed operands.** `c ? 'auto' : 1`, `s || n`, `x ?? 'none'` and `m.get(k) ?? 'none'` can have operands of different types. The result is such a union. If TypeScript finds one type for the result of `||`, as in `(s && parseFloat(s)) || 0`, where only `''` could be a string, the check proves that type.
 - **Same value.** `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Loops.** For a local such as `let v: string | number = 0`, the verifier tries to prove that the type stays the same on every iteration. If it needs help, write an invariant such as `@invariant typeof v === 'number'`.
 - **Keys.** `PropertyKey` means `string | number | symbol`. Test `typeof key === 'symbol'` before converting the other keys to text. A symbol compares by identity. A union such as `string | symbol` works too.
@@ -204,9 +209,98 @@ export function css(value: string | bigint): string {
 
 - A default value works only if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
-- Unsupported members are objects other than `Date`, a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
+- Unsupported members are objects other than `Date` and [an array in a parameter or result](#a-scalar-or-an-array), a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
 - A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
+
+### A scalar or an array
+
+A parameter of a function can be a scalar or an array of scalars. Literals, `null` and `undefined` can be part of the union:
+
+```ts
+/**
+ * @ensures typeof command === 'string' ? result === command : true
+ * @ensures Array.isArray(command) && command.length > 0 ? result === command[0] : true
+ */
+export function first(command: string | readonly string[] | undefined): string {
+  if (!command) return '';
+  const cmd = Array.isArray(command) ? command[0] : command;
+  return typeof cmd === 'string' ? cmd : '';
+}
+```
+
+- **Tests.** Use `Array.isArray(x)`, `typeof x` or a comparison. Where TypeScript then finds an array, the parameter works like [any other array that a function only reads](arrays.md). The check proves that the value is the array, and reports `x can be a value that is not an array` otherwise.
+- **Empty arrays.** An empty array is true as a condition, so its first read needs a [test for a missing element](arrays.md#element-reads) of its own.
+- **Calls.** A checked function can pass a value of one scalar type, or a parameter of its own with the same array type.
+
+**Limits.**
+
+- **Results.** A synchronous function can return a string or an array of scalars, as in `return split ? text.split(',') : text`. The contract can check `Array.isArray(result) === split` and `split || result === text`. The elements of an array returned through this union are opaque.
+
+- The union can have one array type. Its elements are strings, numbers, bigints or booleans, which `null` or `undefined` can join. Literal types and names such as `int` are unsupported as elements.
+- After `Array.isArray`, TypeScript gives the elements of a `readonly` array the type `any`. Test an element, or test the parameter with `typeof x === 'string'` instead.
+- The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object or an array parameter.
+- A checked function cannot pass an array literal or another array for such a parameter. Locals, fields and parameters of methods cannot have such a type.
+
+### A function as a value
+
+A parameter, result or local can be a function beside `undefined`, `null` or scalars. The function can test it with `typeof` or a comparison, pass it on and return it:
+
+```ts
+type Listener = (name: string) => void;
+
+/** @ensures result === (own ?? fallback) */
+export function pick(own: Listener | undefined, fallback: Listener | undefined): Listener | undefined {
+  return own ?? fallback;
+}
+```
+
+The proof knows that the value is a function, and whether two values are the same one. It knows nothing about a call. A result can also have the function type alone, as in `(): Listener`. A cast such as `x as Listener` proves nothing, so test a value of type `unknown` or `any` first.
+
+**Limits.**
+
+- The function cannot call such a value. A parameter that it calls needs a function type alone and [`@pure`](functions.md#function-parameters).
+- A type with properties of its own, such as `{ (): void; count: number }`, and classes are unsupported.
+
+## Properties of a global object
+
+A top-level function can read and assign the properties of `window` that the project declares, and those of a variable that it only declares, as in `declare const page: { tag?: () => void }`. The proof covers a run without the global, so test `typeof window` first. In a contract, a property reads as it is when the function returns, and `old(window.tag)` is its value when the function was called:
+
+```ts
+export {};
+declare global {
+  interface Window {
+    queue?: unknown[];
+    tag?: () => void;
+  }
+}
+
+function tag(): void {}
+
+/**
+ * @ensures typeof window === 'undefined' ? result === undefined : typeof result === 'function'
+ * @ensures typeof window === 'undefined' || old(window.tag) === undefined || result === old(window.tag)
+ */
+export function getTag(): Window['tag'] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  window.queue = window.queue || [];
+  window.tag ??= tag;
+  return window.tag;
+}
+```
+
+- **Declared types.** The proof assumes that a property has its declared type when the function starts, or is `undefined`, also where the type leaves that out. Each assignment has to prove the type. A property of type `any` or `unknown` can have every value.
+- **Assignments.** Write `window.x = v`, `||=`, `&&=` or `??=` as a statement of its own. The value can also be the name of a function of the file, or `[]`.
+
+**Limits.**
+
+- A property can hold a function, an array, a `string`, `number`, `bigint` or `boolean`, or a union of these with `null` and `undefined`. The elements of an array are unknown, and `push` on one is unsupported.
+- A property cannot have the name of another global, such as a function of a script.
+- The function can use one global, only under its own name. `self.x`, `globalThis.x`, `window?.x`, `window['x']` and `const w = window` are unsupported.
+- Other code could change the properties, so the function cannot call other functions, convert an object to a string or number, or be `async`. Checked functions cannot call it.
+- Its parameters and result are scalars, functions or values of any type. An object parameter could be the global itself.
+- The proof assumes that each property is an ordinary one, without a getter or setter, and that the global is not frozen.
+- `--checked-exports` rejects these functions.
 
 ## Values of any type
 
@@ -232,6 +326,7 @@ export function toCount(value: any): number {
 
 - **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
+- **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Comparisons.** Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - **Conditions.** `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
 - **Conversions.** `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#conversions-of-a-value-of-any-type) the value.
@@ -245,7 +340,7 @@ export function toCount(value: any): number {
 - Fields of an object with an unknown type, and objects other than a [`Date`](dates.md) as a result, are unsupported. So are `unknown` and `any` in records, `Map`, `Set` and class members, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - `instanceof` with a class of your own and `x?.length` are unsupported.
 - A local that keeps `typeof x` cannot have a type, be assigned again, be used in any other way or be declared in an array callback.
-- VerifyScript does not accept a value of type `any` for another type, such as the parameter `x: 0 | 1` of a package function, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
+- VerifyScript does not accept a value of type `any` for a type such as `0 | 1` where the solver does not prove that type, as in the field of an object for a package function, also where it knows that the value is a number. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript give a value the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 - The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes. It leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.

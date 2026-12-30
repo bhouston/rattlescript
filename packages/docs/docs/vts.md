@@ -25,7 +25,7 @@ Callers must prove that the interval is valid. The implementation must establish
 
 **Limits.**
 
-- `ensures` reads parameters at entry, even when the body reassigns them.
+- `ensures` reads parameters at entry, even when the body reassigns them. `old(x)` says the same for a scalar parameter.
 - Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. A default can also [read the parameters before it](supported/functions.md#parameter-defaults).
 
 ## Check and build it

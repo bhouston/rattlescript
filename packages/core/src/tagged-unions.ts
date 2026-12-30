@@ -14,8 +14,9 @@ import {
   type Sort,
   type Param,
   type When,
-} from './ir.js';
-import { listed, predicate } from './numeric-refinement.js';
+  listed,
+  predicate,
+} from '@verifyscript/ir';
 import {
   elementFields,
   elementShape,
@@ -28,7 +29,6 @@ import {
   type Reading,
 } from './records.js';
 import { numeric } from './scalar.js';
-import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
@@ -257,20 +257,12 @@ export function wherePresent(when: When | undefined, condition: Expr, inputs: re
 }
 
 /** The values of a tag, for a message. */
-export const tagValues = ({ values }: When) =>
-  listed(values)!
-    .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
-    .join(' or ');
-
-/** Whether the tag has one of the values, given the tag as a counterexample shows it. */
-export const shows = ({ sort, values }: When, tag: string) =>
-  isNullable(sort)
-    ? tag !== 'null' && tag !== 'undefined'
-    : listed(values)!.some(
-        (value) =>
-          (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
-      ) ||
-      (tag === '-0' && listed(values)!.includes(0));
+export const tagValues = ({ sort, values }: When) =>
+  sort === 'unknown'
+    ? 'an array'
+    : listed(values)!
+        .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
+        .join(' or ');
 
 /** The text for the name of a field, without that of an array which has none in the source. */
 export const shown = (name: string) => withIndexes(sourceNames(name).replace(/^#[^.]*\./, ''));
@@ -280,8 +272,14 @@ export const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);
   const text = shown(name);
   // The checker gives a name to a value without one.
-  return `${text.startsWith('#') ? 'This value' : text} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+  return `${text.startsWith('#') ? 'This value' : text} can be ${sort === 'unknown' ? 'a value that is not an array' : [nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
 };
+
+/** What to report for a read of a field that its object may not have. */
+export const onlyIf = (name: string, when: When) =>
+  isNullable(when.sort)
+    ? canBe(when.tag, when.sort)
+    : `${shown(name)} can be read only if ${shown(when.tag)} is ${tagValues(when)}`;
 
 /** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {

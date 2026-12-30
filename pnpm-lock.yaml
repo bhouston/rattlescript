@@ -255,6 +255,9 @@ importers:
       '@verifyscript/core':
         specifier: workspace:*
         version: link:../core
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
       yargs:
         specifier: ^18.0.0
         version: 18.2.1
@@ -268,18 +271,12 @@ importers:
 
   packages/core:
     dependencies:
-      '@eslint-community/regexpp':
-        specifier: ^4.12.4
-        version: 4.12.4
-      refa:
-        specifier: ^0.12.1
-        version: 0.12.1
+      '@verifyscript/ir':
+        specifier: workspace:*
+        version: link:../ir
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
-      z3-solver:
-        specifier: ^5.5.0
-        version: 5.5.0
 
   packages/docs:
     dependencies:
@@ -317,6 +314,18 @@ importers:
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
+      z3-solver:
+        specifier: ^5.5.0
+        version: 5.5.0
+
+  packages/ir:
+    dependencies:
+      '@eslint-community/regexpp':
+        specifier: ^4.12.4
+        version: 4.12.4
+      refa:
+        specifier: ^0.12.1
+        version: 0.12.1
       z3-solver:
         specifier: ^5.5.0
         version: 5.5.0

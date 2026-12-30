@@ -8,7 +8,7 @@ import {
   type Expr,
   type FunctionType,
   type Shape,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { pureParameters } from './module-writes.js';

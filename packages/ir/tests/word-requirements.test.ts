@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import { wordRequirements } from '../packages/core/src/engine.js';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { wordRequirements } from '../src/engine.js';
+import type { Expr, Fn } from '../src/ir.js';
 
 const loc = { file: 'words.ts', line: 1, column: 1 };
 const literal: Expr = { kind: 'literal', value: 1, loc };

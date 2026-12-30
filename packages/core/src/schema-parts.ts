@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Expr, Location, Scalar } from './ir.js';
+import type { Expr, Location, Scalar } from '@verifyscript/ir';
 import { fail, Unsupported } from './unsupported.js';
 
 // What schema readers share: the schema that they give, its facts, and the installed package.

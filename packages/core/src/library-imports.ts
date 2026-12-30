@@ -1,13 +1,13 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { arrayType, changedCollection } from './declared-sorts.js';
-import type { TrustedDeclaration } from './assumptions.js';
+import type { TrustedDeclaration } from '@verifyscript/ir';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate, contractImports } from './jsdoc.js';
 import { declaredNames } from './entry-value.js';
-import { ambientModule as ambient, platformFile } from './library.js';
+import { ambientModule as ambient, packFile, platformFile, platformModule } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -299,6 +299,11 @@ const noContract = (module: string) =>
   'it has no contract. Its types do not say whether it can run forever or change something. ' +
   `Add @requires or @ensures to its declaration, or describe it in a .d.ts file with declare module '${module}'`;
 
+// `net.createConnection(port, host)` returns before the socket connects, and tells the rest to its listeners.
+const events =
+  'its result reports what happens later through events, which no contract can describe. ' +
+  'Call it in an async function that returns the outcome, and mark that function with @trusted';
+
 // Whether the author of a declaration tried to state a contract.
 const documented = (node: ts.Node) => !!library.get(node)?.contract || !!library.get(node)?.problem;
 
@@ -322,6 +327,13 @@ export function libraryImports(
   const owners = files.map((file) => owner(file.replace(/\.vts\.ts$/, '.vts')));
   const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
 
+  /** Why a function without a contract cannot be used, and what to do about it. */
+  const missing = (node: ts.FunctionDeclaration, module: string) => {
+    const checker = program.getTypeChecker();
+    const result = checker.getSignatureFromDeclaration(node)?.getReturnType();
+    return result && checker.getPropertyOfType(result, 'once') ? events : noContract(module);
+  };
+
   /** The one declaration behind an import, if it lies outside the checked code. Throws otherwise. */
   function declaration(use: LibraryUse): ts.Declaration {
     const literal = use.module;
@@ -338,8 +350,12 @@ export function libraryImports(
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
       reject('it resolves to source code, not to a declaration file' + relativePath, found);
-    if (others.length && [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d)))
-      reject(noContract(module), found);
+    if (
+      others.length &&
+      ts.isFunctionDeclaration(found) &&
+      [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d))
+    )
+      reject(missing(found, module), found);
     if (others.length)
       reject(
         'it has several declarations. Overloads, merged declarations and module augmentations are unsupported',
@@ -366,9 +382,22 @@ export function libraryImports(
     return found;
   }
 
+  /** The contract that a pack has for a function of @types/node. */
+  function packed(node: ts.Declaration): ts.Declaration | undefined {
+    const module = ts.findAncestor(node, ambient);
+    if (!module || !ts.isFunctionDeclaration(node) || !node.name || !platformFile(node.getSourceFile())) return;
+    const name = `"${platformModule(module.name.text)}"`;
+    const found = program
+      .getTypeChecker()
+      .getAmbientModules()
+      .find((other) => other.name === name);
+    return found?.exports?.get(node.name.escapedText)?.declarations?.find((d) => packFile(d.getSourceFile()));
+  }
+
   /** A function with a readable contract. */
   function contract(use: LibraryUse): LibraryImport {
-    const node = declaration(use);
+    const found = declaration(use);
+    const node = packed(found) ?? found;
     const reject = (reason: string): never => {
       throw new Error(importProblem(use, reason, node));
     };
@@ -391,7 +420,7 @@ export function libraryImports(
       reject(`the contracts of ${from} are not approved`);
     const { original, contract: known, problem } = library.get(node) ?? { original: node, contract: false };
     if (problem) reject(problem);
-    if (!known) reject(noContract(module));
+    if (!known) reject(missing(node, module));
     for (const p of node.parameters) {
       if (arrayType(p.type, program.getTypeChecker())?.readonly === false)
         reject(`it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -311,6 +311,123 @@ export function f(): number { return randomInt(10); }
       expect(verified).toEqual([]);
       expect(messages[0]).toContain('it has several declarations');
     }
+  });
+
+  const node = { 'tsconfig.json': config({ types: ['node'], module: 'nodenext', moduleResolution: 'nodenext' }) };
+  const exists = (body: string, claim = 'result >= 0') => `import fs, { existsSync, statSync } from 'node:fs';
+import * as all from 'fs';
+/** @ensures ${claim} */
+export function f(path: string): number { ${body} }
+`;
+  test.each([
+    ['a default import', 'if (!fs.existsSync(path)) return 0; return 1;'],
+    ['a named import', 'return existsSync(path) ? 1 : 0;'],
+    ['the name fs of the module', 'return all.existsSync(path) ? 1 : 0;'],
+    ['a try block', 'try { return existsSync(path) ? 1 : 0; } catch { return 0; }'],
+  ])('existsSync has a contract through %s', async (_, body) => {
+    expect(await check({ ...node, 'main.ts': exists(body) }, {}, types)).toEqual(accepted);
+  });
+  test('existsSync promises nothing about the file', async () => {
+    for (const [body, claim] of [
+      ['return existsSync(path) ? 1 : 0;', 'result === 1'],
+      ['return existsSync(path) ? 1 : 0;', 'result === 0'],
+      ['return existsSync(path) === existsSync(path) ? 1 : 0;', 'result === 1'],
+    ] as const)
+      expect(await check({ ...node, 'main.ts': exists(body, claim) }, {}, types)).toEqual({
+        verified: [],
+        messages: [expect.stringMatching(/^Postcondition failed/)],
+      });
+    const path = join(root, 'here');
+    const before = existsSync(path);
+    mkdirSync(path);
+    expect([before, existsSync(path)]).toEqual([false, true]);
+    // A file that existed a moment ago can be gone, so the next call still needs a contract of its own.
+    const stat = exists('return existsSync(path) ? statSync(path).size : 0;');
+    await rejected({ ...node, 'main.ts': stat }, "Cannot use statSync from 'node:fs': ", {}, types);
+  });
+  test('the contract of existsSync leaves its type alone', async () => {
+    const url = `import { existsSync } from 'node:fs';
+export const here = existsSync(new URL('file:///'));
+/** @ensures true */
+export function f(path: URL): boolean { return existsSync(path); }
+`;
+    const { verified, messages } = await check({ ...node, 'main.ts': url }, {}, types);
+    expect(verified).toEqual([]);
+    expect(messages.join()).not.toMatch(/TS\d/);
+    // The contract of the project comes first.
+    const mine =
+      "declare module 'node:fs' {\n/** @ensures result */\nexport function existsSync(path: string): boolean;\n}";
+    const main = exists('return existsSync(path) ? 1 : 0;', 'result === 1').replace(', statSync', '');
+    expect(await check({ ...node, 'main.ts': main, 'own.d.ts': mine }, {}, types)).toEqual(accepted);
+    // Without the pack nothing vouches for it.
+    const approvedContracts = ['es'];
+    await rejected(
+      { ...node, 'main.ts': main },
+      'the contracts of node:fs are not approved',
+      { approvedContracts },
+      types,
+    );
+  });
+  test('existsSync has a contract if @types/node declares it in node:fs', async () => {
+    const declared = `declare module 'node:fs' { function existsSync(path: string | URL): boolean; }
+declare module 'fs' { export * from 'node:fs'; }
+interface URL { href: string; }
+`;
+    const files = {
+      'node_modules/@types/node/package.json': '{"name":"@types/node","types":"index.d.ts"}',
+      'node_modules/@types/node/index.d.ts': declared,
+      'tsconfig.json': config({ types: ['node'] }),
+    };
+    for (const from of ['node:fs', 'fs']) {
+      const main = `import { existsSync } from '${from}';\n/** @ensures result >= 0 */\nexport function f(path: string): number { return existsSync(path) ? 1 : 0; }\n`;
+      expect(await check({ ...files, 'main.ts': main })).toEqual(accepted);
+    }
+  });
+
+  // The shape of `waitForPort` in node-prewarm.
+  const probe = (tag: string, claim = 'timeoutMs !== 0 || !result') => `import net from 'node:net';
+/** ${tag} */
+function connect(port: number, host: string, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection(port, host);
+    const timer = setTimeout(() => finish(false), ms);
+    function finish(ready: boolean): void {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ready);
+    }
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+/**
+ * @requires 0 <= timeoutMs && timeoutMs <= 2147483647
+ * @ensures ${claim}
+ */
+export async function f(port: number, host: string, timeoutMs: number): Promise<boolean> {
+  if (timeoutMs === 0) return false;
+  try {
+    return await connect(port, host, timeoutMs);
+  } catch {
+    return false;
+  }
+}
+`;
+  test('a socket needs a trusted function that gives the outcome', async () => {
+    const direct = `import net from 'node:net';
+/** @ensures result >= 0 */
+export function f(port: number): number { return net.createConnection(port, 'localhost').bytesRead; }
+`;
+    const message =
+      "Cannot use createConnection from 'node:net': its result reports what happens later through events, which no contract can describe. Call it in an async function that returns the outcome, and mark that function with @trusted";
+    await rejected({ ...node, 'main.ts': direct }, message, {}, types);
+    const trusted = probe('@trusted\n * @ensures true');
+    expect(await check({ ...node, 'main.ts': trusted }, {}, types)).toEqual(accepted);
+    for (const claim of ['timeoutMs === 0 || result', '!result'])
+      expect(await check({ ...node, 'main.ts': probe('@trusted\n * @ensures true', claim) }, {}, types)).toEqual({
+        verified: [],
+        messages: [expect.stringMatching(/^Postcondition failed/)],
+      });
   });
 });
 

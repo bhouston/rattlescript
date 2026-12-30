@@ -1,8 +1,10 @@
+import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
+import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
   arrayOf,
@@ -14,10 +16,14 @@ import {
   newObject,
   nullable,
   presenceOf,
+  resultField,
   sortParts,
   statements,
-} from './ir.js';
-import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from './ir.js';
+  fieldArrays,
+  inputsOf,
+  leaves,
+  objectLeaves,
+} from '@verifyscript/ir';
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -73,12 +79,8 @@ import {
 } from './lowering.js';
 import {
   elementFields,
-  fieldArrays,
-  inputsOf,
   isObject,
-  leaves,
   maybeOf,
-  objectLeaves,
   objectShape,
   padding,
   pairShape,
@@ -188,7 +190,7 @@ export function objectResult(
 /** Why a JSDoc function cannot return a new object. */
 export const literalProblem = (node: ts.SignatureDeclaration, checker: ts.TypeChecker, policy: Policy) =>
   objectResult(node, checker, { ...policy, mixed: true }, true)
-    ? literalResult.replace(' yet', ' yet, unless the contract reads an array in it, such as result.rows.length')
+    ? 'This object result is unsupported unless the contract reads an array in it, such as result.rows.length'
     : literalResult;
 
 /** The scalars of such a result, by the paths to them. */
@@ -1187,8 +1189,8 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     }
   }
   if (!value) return;
-  if (!fixed)
-    fail(d, value.path.array ? 'Array locals must be const' : 'Names for the fields of an object must be const');
+  if (value.path.array) checkArrayBinding(d);
+  else if (!fixed) fail(d, 'Names for the fields of an object must be const');
   if (changes) {
     const { elements } = init as ts.ArrayLiteralExpression;
     for (const e of elements)
@@ -1282,7 +1284,7 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
       ts.findAncestor(node, (n) => ts.isIterationStatement(n, false))
     )
       fail(node, 'Only direct assignments outside loops can replace an optional array');
-    const nil = lowering.optionalArrays.get(name)!;
+    const nil = lowering.optionalArrays.get(name) as Nullable;
     const temp = hidden(lowering, 'array');
     const loc = location(node);
     // Evaluate both parts before replacing either, even for x = x?.slice(1).
@@ -1448,6 +1450,44 @@ function returnedParse(lowering: Lowering, node: ts.Expression, scope: Scope, { 
   ];
 }
 
+/**
+ * Return the result of a function whose result type is written in place, as in `{ readonly x: number }`. Every return of
+ * that function makes a new object, so no other name leads to it, and a result type without readonly is safe.
+ */
+function returnedFields(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  { sort }: RecordResult,
+): Stmt[] | undefined {
+  const { checker, declaration } = lowering;
+  if (!ts.isCallExpression(node)) return;
+  const { fn } = lowering.signatureOf(node.expression) ?? {};
+  if (!fn?.fields || fn.object || fn.missing || fn.trusted || fn.promise || fn.fields.some((f) => f.payload)) return;
+  const loc = location(node);
+  const wanted = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+  checkFields(checker, node, checker.getNonNullableType(wanted));
+  const name = hidden(lowering, 'fields');
+  const { expr } = lowering.expression(node, scope, executable, { bind: name });
+  const fields = fieldArrays('', sort).map((field): Expr => {
+    const own = fn.fields!.find((f) => '[].' + f.name === field.name);
+    if (!own && field.name !== identities(''))
+      fail(node, `The returned object needs a field ${field.name.slice(3)}. Declare it in both result types`);
+    const value: Expr = own
+      ? convert(
+          { sort: own.sort, expr: { kind: 'var', name: resultField(name, own.name), loc } },
+          elementSort(field.sort),
+          node,
+        )
+      : { kind: 'apply', name: newObject, sort: 'bigint', args: [], fresh: true, loc };
+    return { kind: 'elements', values: [value], sort: field.sort, loc };
+  });
+  return [
+    { kind: 'const', name, expr, loc },
+    { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields },
+  ];
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(
   lowering: Lowering,
@@ -1482,6 +1522,8 @@ export function returnedRecords(
     if (ts.isObjectLiteralExpression(node) || (own && !own.index && !own.array))
       return returnedParse(lowering, node, scope, result);
   }
+  const fresh = !result.array && returnedFields(lowering, node, scope, result);
+  if (fresh) return fresh;
   const name = `#returned${node.pos}`;
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
   const element = result.array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
@@ -1557,6 +1599,55 @@ export function returnedRecords(
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: firstField(path).name, loc }, fields }];
 }
 
+/** Whether a name in a postcondition is the one that stands for the result. */
+function isResult(node: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const value = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  return (
+    !!value &&
+    ts.isParameter(value) &&
+    ts.isArrowFunction(value.parent) &&
+    ts.isCallExpression(value.parent.parent) &&
+    marker(checker, value.parent.parent) === 'ensures'
+  );
+}
+
+/** For `result === xs` or `result !== xs` in a postcondition: whether the function returns this parameter itself. */
+export function returnsArray(
+  lowering: Lowering,
+  node: ts.BinaryExpression,
+  scope: Scope,
+  mode: Mode,
+): Typed | undefined {
+  const { checker, declaration, fn } = lowering;
+  const [left, right] = [strip(node.left), strip(node.right)];
+  if (
+    !mode.inContract ||
+    node.operatorToken.getText().length < 3 ||
+    !fn.arrayResult ||
+    fn.missing ||
+    fn.trusted ||
+    fn.promise
+  )
+    return;
+  if (!ts.isIdentifier(left) || !ts.isIdentifier(right)) return;
+  const input = isResult(left, checker) ? right : isResult(right, checker) ? left : undefined;
+  const parameter = input && checker.getSymbolAtLocation(input)?.valueDeclaration;
+  if (
+    !parameter ||
+    !ts.isParameter(parameter) ||
+    parameter.parent !== declaration ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    changedParameter(parameter) ||
+    lowering.missing(input) ||
+    ![left, right].every((side) => !lowering.isSet(side) && isArray(scope.get(lowering.nameOf(side))))
+  )
+    return;
+  const loc = location(node);
+  const [a, b] = [left, right].map((side): Expr => ({ kind: 'array', name: lowering.irName(side), loc }));
+  return { sort: 'boolean', expr: { kind: 'binary', op: '===', left: a!, right: b!, loc } };
+}
+
 /**
  * When every nonmissing return is the same unchanged, required parameter,
  * result === p is exactly the presence test for the result. Compare symbols
@@ -1581,18 +1672,7 @@ function returnsParameter(
     !ts.isIdentifier(input)
   )
     return;
-  const output = checker.getSymbolAtLocation(result);
-  const value = output?.valueDeclaration;
-  if (
-    !output ||
-    !recordParams.has(output) ||
-    !value ||
-    !ts.isParameter(value) ||
-    !ts.isArrowFunction(value.parent) ||
-    !ts.isCallExpression(value.parent.parent) ||
-    marker(checker, value.parent.parent) !== 'ensures'
-  )
-    return;
+  if (!recordParams.has(checker.getSymbolAtLocation(result)!) || !isResult(result, checker)) return;
   const symbol = checker.getSymbolAtLocation(input);
   const parameter = symbol?.valueDeclaration;
   const path = symbol && recordParams.get(symbol);

@@ -1,6 +1,4 @@
-import type { ExternalMethod } from './external.js';
 import type { TypeArguments } from './generics.js';
-import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
 // 'object' is a reference or null. Only method-lowering.ts produces it.
@@ -20,6 +18,8 @@ export function isGeneric(sort: string | undefined): sort is Generic {
 export function excluded(sort: Generic): string[] {
   return / without (.*)>$/.exec(sort)?.[1]!.split(', ') ?? [];
 }
+/** The sort of the input that says whether there is an array. Of any value, `Array.isArray` says so. */
+export type Presence = Nullable | 'unknown';
 type Nil = 'null' | 'undefined' | 'null|undefined';
 /** A scalar that can also be null or undefined, such as `number|null`. An expression without a scalar, such as `null`, has no base. */
 export type Nullable = Nil | `${Scalar | Generic}|${Nil}`;
@@ -40,8 +40,10 @@ export function nullable(base: Sort | undefined, nil: { null: boolean; undefined
   if (base === 'unknown') return base;
   return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
 }
+export const numberFormats = ['toFixed', 'toExponential', 'toPrecision'] as const;
 export type StringMethod =
-  | 'toFixed'
+  // args[0] is the number, and args[1] the digits. Only toFixed always has it.
+  | (typeof numberFormats)[number]
   | 'length'
   | 'index'
   | 'charAt'
@@ -54,6 +56,8 @@ export type StringMethod =
   | 'substring'
   | 'replace'
   | 'replaceAll'
+  // A global replacement callback surrounding a single capture with args[1] and args[2].
+  | 'replaceCapture'
   // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
   // The number of parts.
@@ -74,8 +78,11 @@ export type StringMethod =
   // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
   | 'match'
   | 'afterMatch'
-  // String(x) of a safe integer or bigint; args[0] is the number.
+  // String(x) of a number or bigint; args[0] is the number.
   | 'String'
+  | 'radixText'
+  | 'fromCharCode'
+  | 'decodeURIComponent'
   | 'encodeURIComponent';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
@@ -159,7 +166,8 @@ export interface ProofDiagnostic extends Diagnostic {
 }
 /**
  * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
- * a field of an object that can be null or undefined. The tag is then the input that says whether there is one.
+ * a field of an object that can be null or undefined. The tag is then the input that says whether there is one. Of an
+ * array in a union with scalars, the tag is the parameter itself, and the values are `Array`.
  */
 export interface When {
   tag: string;
@@ -193,6 +201,39 @@ export interface Param {
   class?: string;
   /** The null object stands for this value of a parameter of a method. */
   nullable?: 'null' | 'undefined';
+}
+/** A declaration the verifier relied on without checking its implementation. */
+export interface TrustedDeclaration extends Location {
+  /** The package that a library function comes from, with its version if known. Absent for a contract pack and for `@trusted`. */
+  package?: string;
+  /** Qualified name of the declaration in its pack or module. */
+  name: string;
+  /** Declaration text captured from the pack, the package or the file. */
+  declaration: string;
+}
+export interface Range {
+  min: number;
+  max: number;
+}
+export interface ReadMethod extends Range {
+  width: number;
+  encoding?: 'le' | 'be' | 'view';
+  lengthField?: 'byteLength';
+  littleEndian?: boolean;
+}
+export interface ExternalMethod {
+  name: string;
+  params: { name: string; sort: Sort; optional?: boolean }[];
+  fields: Set<string>;
+  float64: boolean;
+  /** Only a value that no pack declares is an array. Its length is then the one argument. */
+  sort: Sort | ArraySort | 'void';
+  requires: Expr[];
+  ensures: Expr[];
+  /** Whether the call can throw for a permitted input, as `safeParse` does if the function of a `.refine` throws. */
+  throws?: true;
+  /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
+  declaration?: TrustedDeclaration;
 }
 export interface ExternalCall {
   kind: 'external';
@@ -534,7 +575,8 @@ export type Stmt = {
       /** The candidates about an array that the loop fills, which get fewer solver steps. */
       filled?: Set<Expr>;
     }
-  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
+  // `loops` marks the test at the end of a `do` loop.
+  | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[]; loops?: true }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
   | { kind: 'throw'; values: Expr[] }
   // The caught value is unknown. A rethrow is a `throw` without values.
@@ -547,6 +589,9 @@ export type Stmt = {
   | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
+  // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
+  // before the consumer has it. The statements after it say what the consumer can do.
+  | { kind: 'yield'; expr: Expr }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -580,6 +625,8 @@ export function expressions(s: Stmt): Expr[] {
       return s.facts;
     case 'external':
       return [s];
+    case 'yield':
+      return [s.expr];
     case 'return':
     case 'assert':
       return [s.expr, ...(s.fields ?? [])];
@@ -656,6 +703,11 @@ export const declaredName = (name: string) => name.split(' ')[0]!;
 export const needsProof = (name: string) =>
   `Nothing proves what a call of ${name} needs in a function that this call passes. There, call only functions that did verify, without @requires and with parameters of type unknown, any, number, bigint, boolean or string. A parameter that is not unknown or any takes only a constant such as 1 or 'a', or a number, bigint, boolean or string of the code around that function`;
 
+export const testFirst = "Test its type first, as in typeof x === 'number'";
+export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+export const numberOnly =
+  'Conversion to number requires a number, boolean, null or undefined in a contract or a callback';
+
 /** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
 export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
   if (!methodNames) return name;
@@ -663,8 +715,13 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
+/** The input for the array that a parameter such as `x: string | readonly string[]` can be. `x` itself has any value. */
+export const arrayIn = (parameter: string) => parameter + '#00';
+/** The parameter that can be this array, for a name from `arrayIn`. */
+export const unionOf = (array: string) => (array.endsWith('#00') ? array.slice(0, -3) : undefined);
+
 /** The input that says whether the array parameter with this name is there. */
-export const presenceOf = (array: string) => array + '#0';
+export const presenceOf = (array: string) => unionOf(array) ?? array + '#0';
 
 /** The name of a field of a result, or of the value that says whether there is an array. See `Fn.missing`. */
 export const resultField = (result: string, field: string) => result + (field.startsWith('#') ? '' : '.') + field;
@@ -726,8 +783,18 @@ export interface Fn {
   collectionResult?: 'Map' | 'Set';
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
+  /**
+   * The same type, but a return gives a parameter itself, so the caller can have this array already. Callers never take
+   * it for a new one. See `returnsInput`.
+   */
+  sharesInput?: true;
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
+  /**
+   * An async generator. It has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
+   * consumer has a call where it gets one, and a return of the generator only ends its body.
+   */
+  generator?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.
@@ -744,6 +811,8 @@ export interface Fn {
   lemma?: boolean;
   // The fields of the objects that a method uses, shared with its callees.
   heap?: HeapField[];
+  /** The global whose properties the function uses, which is its first parameter. See `page-globals.ts`. */
+  page?: string;
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
   // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
@@ -839,3 +908,6 @@ export interface Report {
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];
 }
+
+/** The methods of a `math` expression that compare a value with an error budget. */
+export const errorChecks = ['withinAbsolute', 'withinRelative', 'withinUlps', 'withinMidpoint'];

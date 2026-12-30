@@ -162,6 +162,20 @@ TypeScript decides which members there are and which types they have. A field th
 
 An interface that shares its name with a class is rejected as a whole. Class methods read only an interface without `extends` and type arguments.
 
+## Write a dictionary entry
+
+Use a string key and rule out the inherited `__proto__` setter. The proof assumes an extensible plain dictionary with ordinary writable data properties and no custom setters.
+
+```ts
+/** @requires key !== '__proto__'
+ * @ensures obj[key] === 1 */
+export function set(obj: Record<string, number>, key: string): void {
+  obj[key] = 1;
+}
+```
+
+The key must have been written on every path that reaches a read. You can use `number`, `string`, `boolean` or `bigint` values. Pass dictionaries of one value type and scalar parameters to a synchronous function. Two parameters may name the same dictionary.
+
 ## Change a record
 
 A top-level function can assign to the fields of an object parameter. In a contract, a field reads as it is when the function returns, and `old(a.value)` is its value when the function was called:
@@ -240,7 +254,8 @@ Every read is proved to happen only where there is an object. `view!.width` with
 - In JavaScript, write `{?View}`, `{View | null}` or `[view]` in a `@param` tag.
 - To use the object as a condition, as in `if (view)` or `view && view.width`, its type needs a required field that strings and numbers do not have. Compare an object of a type such as `{ length: number }` or `{ width?: bigint }` with `null` instead.
 - A `const` can give the object another name, as in `const margin = view?.margin`. Test the new name before a read.
-- Comparing the object with another object, `typeof view`, `view ?? other` outside an argument and storing it in a `let` are rejected.
+- `const { width = 0n } = view ?? DEFAULTS` reads the fields of a [constant object](../supported/arrays.md#lookup-tables) where the record is missing.
+- Comparing the object with another object, `typeof view`, any other `view ?? other` outside an argument and storing it in a `let` are rejected.
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`.
 - The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
 - An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. To the left of `??` it needs the name of an object or an element of an array.
@@ -430,7 +445,7 @@ A missing key gives `undefined`, although TypeScript says `T`, so `return link.a
 
 **Limits.**
 
-- `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected. For a table that never changes, use a [lookup table](../supported/arrays.md#lookup-tables).
+- `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected for read-only records. For a write followed by a read, see [dictionary entries](#write-a-dictionary-entry). For a table that never changes, use a [lookup table](../supported/arrays.md#lookup-tables).
 - The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one. Fields that the type declares beside the index signature are read as in any record.
 - Reading a member that every object has, such as `toString` or `constructor`, is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](../supported/values.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](../supported/values.md#values-of-any-type). If `T` is a record or array type, a key can be [a missing record](#pass-a-record-that-can-be-missing) or [a missing array](#read-an-array-in-a-field), as in `r.a?.x` and `r.a?.length`.

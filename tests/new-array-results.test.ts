@@ -68,7 +68,10 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
   });
 
   test.each([
-    ['(xs: number[]): number[] { return xs; }', 'copy it, as in [...xs], or declare it as readonly number[]'],
+    ['(xs: number[]): number[] { return give(xs); }', 'f may not have made this array. Return a copy'],
+    ['(xs: number[]): { a: number[] } { return { a: give(xs) }; }', 'A caller can change the array in a'],
+    ['(xs: number[]): (number | null)[] { return xs; }', 'f may not have made this array. Return a copy'],
+    ['(xs: number[]): number[] | undefined { return xs; }', 'Array parameter xs can only be read here'],
     ['(xs: readonly number[]): number[] { return xs; }', 'TS4104'],
     ['(xs: readonly number[]): number[] { return same(xs); }', 'TS4104'],
     ['(xs: readonly number[]): number[] { return xs as number[]; }', 'Expected an array binding'],
@@ -77,7 +80,9 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
     ['({ a }: { a: number[] }): number[] { return a; }', 'f may not have made this array. Return a copy'],
     ['(): number[] { return cache; }', 'cache is a module constant whose contents are unknown here'],
   ])('that something else can hold: %s', async (rest, message) => {
-    const { verified, messages } = await check(`${same}const cache = [1];\nexport function f${rest}`);
+    const { verified, messages } = await check(
+      `${same}export function give(xs: number[]): number[] { return xs; }\nconst cache = [1];\nexport function f${rest}`,
+    );
     expect(verified).not.toContain('f');
     expect(messages).toEqual([expect.stringContaining(message)]);
   });
@@ -88,15 +93,76 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
     ['const a = b ? xs : xs.slice(); return /** @type {number[]} */ (a);', false],
     ['return b ? xs.slice() : /** @type {number[]} */ (xs);', false],
     ['{ const a = xs.slice(1); if (b) return a; } const a = xs; return /** @type {number[]} */ (a);', false],
+    ['if (b) return ys; return /** @type {number[]} */ (xs);', false],
     ['const a = xs.slice(); return /** @type {number[]} */ (a);', true],
   ])('in isolated mode: %s', async (body, made) => {
     const { verified, messages } = await check(
-      `/** @param {readonly number[]} xs\n * @param {boolean} b\n * @returns {number[]}\n * @ensures true */\nexport function f(xs, b) { ${body} }\n`,
+      `/** @param {readonly number[]} xs\n * @param {boolean} b\n * @param {number[]} ys\n * @returns {number[]}\n * @ensures true */\nexport function f(xs, b, ys) { ${body} }\n`,
       'js',
       true,
     );
     expect(verified).toEqual(made ? ['f'] : []);
     expect(messages).toEqual(made ? [] : [expect.stringContaining('f may not have made this array')]);
+  });
+});
+
+describe('a function that can return its own parameter', () => {
+  // Recharts normalizeDashPattern
+  const norm = (ensures: string) => `/**
+ * @ensures result.length >= lines.length
+ * @ensures ${ensures}
+ */
+export function norm(lines: number[]): number[] { return lines.length % 2 !== 0 ? [...lines, ...lines] : lines; }\n`;
+
+  test.each([
+    ['lines.length % 2 === 0', 'result === lines', 'result !== lines'],
+    ['lines.length % 2 !== 0', 'result.length === 2 * lines.length', 'result.length === lines.length'],
+    ['lines.length % 2 !== 0', 'result !== lines', 'lines === result'],
+  ])('if %s, then %s', async (when, right, wrong) => {
+    expect(await check(norm(`implies(${when}, ${right})`))).toMatchObject({ verified: ['norm'], messages: [] });
+    expect(await check(norm(`implies(${when}, ${wrong})`))).toMatchObject({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+  });
+
+  test('gives that array in Node', async () => {
+    const { path } = await check(
+      norm('implies(lines.length % 2 === 0, result === lines)').replace(/: number\[\]/g, ''),
+      'mjs',
+    );
+    const run = ((await import(path)) as { norm: (lines: number[]) => number[] }).norm;
+    for (const lines of [[], [1, 2]]) expect(run(lines)).toBe(lines);
+    expect(run([3])).toEqual([3, 3]);
+  });
+
+  test('two parameters can be one array', async () => {
+    const f = (ensures: string) =>
+      `/** @ensures ${ensures} */\nexport function f(xs: number[], ys: number[]): number[] { return xs; }`;
+    for (const wrong of ['result === ys', 'result !== ys'])
+      expect(await check(f(wrong))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  });
+
+  // After such a write, xs is no longer what it was if the function returned it.
+  test.each([
+    ['const xs = [1, 2]; const r = norm(xs); r[0] = 5; return xs[0]!;', 'can only read the array that norm returns'],
+    ['const xs = [1, 2]; const r = norm(xs); r.push(5); return xs[0]!;', 'can only read the array that norm returns'],
+    ['const xs = [1, 2]; norm(xs).push(5); return xs[0]!;', 'push is supported only on a local array'],
+    ['const xs = [1, 2]; const r = norm(xs); xs[0] = 5; return r[0]!;', 'Expected the name of'],
+    ['const xs = [1]; xs.push(2); const r = norm(xs); xs.push(3); return r.length;', 'Expected the name of'],
+  ])('a caller cannot write to either: %s', async (body, message) => {
+    const caller = `/** @ensures result === 1 */\nexport function f(): number { ${body} }`;
+    const { verified, messages } = await check(norm('true') + caller);
+    expect(verified).toEqual(['norm']);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+
+  test('a caller can read both', async () => {
+    const caller = (then: string) => `/** @ensures result === ${then} */
+export function f(xs: number[]): number { const r = norm(xs); return r.length - xs.length; }`;
+    const contract = 'implies(lines.length % 2 === 0, result.length === lines.length)';
+    expect((await check(norm(contract) + caller('0 || xs.length % 2 !== 0'))).verified).toEqual(['norm', 'f']);
+    expect((await check(norm(contract) + caller('0'))).verified).toEqual(['norm']);
   });
 });
 

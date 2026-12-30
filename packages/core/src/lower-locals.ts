@@ -1,9 +1,17 @@
 import ts from 'typescript';
 import { innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
-import { numericRefinement } from './numeric-refinement.js';
+import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
+import {
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+  numericRefinement,
+} from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
@@ -12,7 +20,7 @@ import {
   fulfilled,
   givesPromise,
   immutable,
-  immediateAwait,
+  localAwait,
   isAsync,
   promiseAll,
   reachesTrusted,
@@ -23,9 +31,10 @@ import {
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
-import { heldRecord } from './generic-fields.js';
+import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
   createdLocal,
@@ -41,7 +50,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
-import { localDeclaration } from './var-scope.js';
+import { checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
@@ -99,6 +108,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    const fields = !ghost && (genericPattern(lowering, d, scope) ?? defaultsPattern(lowering, d, scope));
+    if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
     if (all && !ts.isIdentifier(d.name)) return startedTogether(lowering, all, scope, d);
     // This names the problem with an `await` that is unsupported.
@@ -167,7 +178,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
-      if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+      checkArrayBinding(d);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
       return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
@@ -228,7 +239,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   };
   return list.declarations.flatMap((d) => {
     if (!ghost && isAsync(lowering.declaration) && fulfilled(checker.getTypeAtLocation(d), checker)) {
-      const pair = immediateAwait(d, checker);
+      const pair = localAwait(d, checker);
       if (pair) {
         const target = lowering.signatureOf(pair.call.expression);
         if (!target || !givesPromise(target.declaration) || !immutable(checker.getTypeAtLocation(pair.value)))
@@ -348,7 +359,21 @@ export function assign(
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
-    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
+    return [
+      {
+        loc,
+        kind: 'assign',
+        name,
+        expr: {
+          kind: 'store',
+          loc,
+          name,
+          index,
+          value,
+          append: appends(left) || [...lowering.filling.values()].some((fill) => fill.name === name),
+        },
+      },
+    ];
   }
   if (!ts.isIdentifier(left))
     fail(

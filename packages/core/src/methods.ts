@@ -1,4 +1,5 @@
 import { integerInRange } from './verified-es.js';
+import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
@@ -31,7 +32,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
-import { hasContractTag, trustedBody } from './contract-expression.js';
+import { bodyClause, bodyTags, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -65,7 +66,6 @@ import {
 } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
-import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -567,7 +567,7 @@ const declares = (s: ts.Statement, name: string) =>
 
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && foreignWrites(node.getSourceFile()).bindings.has(node.name.text))
+  if (node.name && foreignWrites(node.getSourceFile()).moduleBindings.has(node.name.text))
     throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
@@ -1194,6 +1194,38 @@ export class Methods {
       const parent = ts.isIdentifier(base)
         ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
         : undefined;
+      // These constructors always return the receiver. Keep inherited state out of the
+      // model and exclude collisions anywhere in the chain, including parameter fields.
+      if (
+        !parent &&
+        ts.isIdentifier(base) &&
+        (base.text === 'Error' || base.text === 'EventTarget') &&
+        globalName({ file: cls.getSourceFile(), name: base.text }) &&
+        !hides(base, base.text)
+      ) {
+        const reserved = new Set(
+          base.text === 'Error'
+            ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
+            : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
+        );
+        for (const child of seen)
+          for (const member of child.members) {
+            if (isStaticMember(member)) continue;
+            const fields = ts.isConstructorDeclaration(member)
+              ? member.parameters.filter((p) => ts.isParameterPropertyDeclaration(p, member))
+              : [member];
+            for (const field of fields) {
+              const key = field.name;
+              if (
+                key &&
+                (!(ts.isIdentifier(key) || ts.isPrivateIdentifier(key) || ts.isStringLiteral(key)) ||
+                  reserved.has(key.text))
+              )
+                throw new Error('Cannot override a member of ' + base.text + ': ' + key.getText());
+            }
+          }
+        return;
+      }
       if (!parent || seen.has(parent))
         throw new Error(
           'Cannot resolve ' + base.getText() + ', the base class of ' + name + ', which may redefine its members',
@@ -1406,7 +1438,12 @@ export class Methods {
   // What replaces the member `key` of a class, which is given with its base classes.
   private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
     for (const { file, ...writes } of this.writers(chain)) {
-      if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
+      if (
+        writes[kind].has(key) &&
+        (chain.some((c) => c.getSourceFile() === file) ||
+          (this.checked?.mayWrite?.(file, chain[0]!, key, kind === 'properties' ? 'foreign' : kind) ?? true))
+      )
+        return `${shortName(file)} writes a property ${key}`;
       const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
       if (changed?.key) return `${shortName(file)} writes a property ${key}`;
       if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
@@ -2899,6 +2936,42 @@ export function reserved(code: ts.Node): boolean {
     ts.forEachChild(node, visit);
   };
   visit(code);
+  // A pattern anchor inside a contract is not a generated name. Parse
+  // each clause with its original offsets, keeping identifier checks.
+  if (chars.includes('$'))
+    for (const tag of bodyTags(code)) {
+      const clause = bodyClause(tag);
+      if (!clause.includes('$')) continue;
+      const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.ES2022, true);
+      const base = tag.tagName.end - start - 1;
+      function anchors(node: ts.Node) {
+        if (ts.isRegularExpressionLiteral(node)) {
+          for (let i = base + node.getStart(); i < base + node.end; i++) if (chars[i] === '$') chars[i] = '';
+        }
+        ts.forEachChild(node, anchors);
+      }
+      anchors(parsed);
+    }
+  // Ask the parser about trivia. A slash pair inside a string, regex or
+  // block comment must never hide an escaped identifier later on the line.
+  if (chars.includes('\\')) {
+    const text = code.getSourceFile().text;
+    const skip = (pos: number, end: number, kind: ts.CommentKind) => {
+      if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
+        for (let i = pos - start; i < end - start; i++) if (chars[i] === '\\') chars[i] = '';
+    };
+    function comments(node: ts.Node) {
+      if (ts.isJSDoc(node)) return;
+      // Visit punctuation too, for example the opening brace in `{ // path`.
+      if (!ts.isToken(node)) {
+        for (const child of node.getChildren()) comments(child);
+        return;
+      }
+      ts.forEachLeadingCommentRange(text, node.pos, skip);
+      ts.forEachTrailingCommentRange(text, node.end, skip);
+    }
+    comments(code);
+  }
   return /[$\\]/.test(chars.join(''));
 }
 

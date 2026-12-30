@@ -20,7 +20,7 @@ import {
   type Location,
   type Param,
   type Stmt,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';
@@ -38,11 +38,23 @@ import { isParse, parsesDate, unnamedParse } from './schemas.js';
 // is a statement, and after it the fields and elements of these parameters have any values of their types. Such an
 // object has no second name in a local that is in use at an `await`. An array, a Map or a Set that the function makes
 // has no name outside it, so nothing changes it. A parameter can also be a promise of a number, a bigint, a boolean or a
-// string. A call may also have a name if the very next statement awaits it once.
+// string. A constant can also hold the promise of a call that the same block awaits once, see `localAwait`.
 
 /** Whether a function is declared with `async`. */
 export const isAsync = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) && !!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
+
+/** Whether a function is declared with `async function*`. */
+export const isGenerator = (node: ts.Node): boolean =>
+  isAsync(node) && ts.isFunctionDeclaration(node) && !!node.asteriskToken;
+
+/** `T` in the annotation `AsyncGenerator<T>`. */
+export const yielded = (node: ts.TypeNode) =>
+  ts.isTypeReferenceNode(node) &&
+  ts.isIdentifier(node.typeName) &&
+  ['AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
+    ? node.typeArguments?.[0]
+    : undefined;
 
 /** The type that a promise of the standard library is fulfilled with. A thenable or a class of the project is none. */
 export function fulfilled(type: ts.Type, checker: ts.TypeChecker): ts.Type | undefined {
@@ -73,9 +85,14 @@ const values =
 export const immutable = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.every(immutable) : !!(type.flags & values);
 
-/** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
+/**
+ * The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. For an
+ * async generator, it is the one of the values that it yields.
+ */
 export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
   const written = resultType(node, checker);
+  if (isGenerator(node))
+    return (written && yielded(written)) ?? fail(written ?? node, 'Write the result type as AsyncGenerator<T>');
   if (!written || !givesPromise(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
 }
@@ -87,7 +104,7 @@ const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
  * function with `@trusted` or of a package, so there the declared type says it.
  */
 export function givesPromise(node: ts.SignatureDeclaration): boolean {
-  if (isAsync(node)) return true;
+  if (isAsync(node)) return !isGenerator(node);
   const written = node.type ?? ts.getJSDocReturnType(node);
   return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
 }
@@ -148,14 +165,7 @@ export function asyncIterableType(
   if (!element) return;
   if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
     fail(param, 'Write a required parameter such as events: AsyncIterable<bigint>');
-  if (
-    ![
-      ts.SyntaxKind.NumberKeyword,
-      ts.SyntaxKind.BigIntKeyword,
-      ts.SyntaxKind.BooleanKeyword,
-      ts.SyntaxKind.StringKeyword,
-    ].includes(element.kind)
-  )
+  if (!scalarKeywords.includes(element.kind))
     fail(element, 'An async iterator must yield number, bigint, boolean or string');
   const sort = scalarSort(checker.getTypeFromTypeNode(element), param, element, checker, policy);
   return { params: [], sort, asyncIterable: true };
@@ -192,7 +202,8 @@ const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
     );
   });
 
-const suspension = (node: ts.Node) => ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
+const suspension = (node: ts.Node) =>
+  ts.isAwaitExpression(node) || ts.isYieldExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier);
 
 /** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
 const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = suspension): ts.Node | undefined =>
@@ -207,11 +218,59 @@ const startsOrWaits = (node: ts.Node) =>
   suspension(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
+/** The operators that cannot throw for values of one scalar type. A bigint division by zero throws. */
+const total = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+]);
+
 /**
- * With no evaluation between starting a call and awaiting it, both statements have the same semantics as
- * `await f(args)`. Check the whole block, including uses in closures or shorthand properties.
+ * Whether an expression reads only literals and scalar locals and constants that have their value already, and cannot
+ * throw. A function that has started cannot change what it reads, and it changes nothing itself.
  */
-export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+function isStill(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  const e = unwrap(node);
+  const still = (part: ts.Expression) => isStill(part, checker);
+  if (ts.isIdentifier(e)) {
+    const d = valueSymbol(e, checker)?.valueDeclaration;
+    const root = d && (ts.isBindingElement(d) ? ts.walkUpBindingElementsAndPatterns(d) : d);
+    return (
+      !!root &&
+      root.end <= e.pos &&
+      (ts.isParameter(root) ||
+        (ts.isVariableDeclaration(root) &&
+          (isConst(root.parent) || !!ts.findAncestor(root, (n) => ts.isFunctionLike(n))))) &&
+      immutable(checker.getTypeAtLocation(e))
+    );
+  }
+  if (ts.isPrefixUnaryExpression(e))
+    return [ts.SyntaxKind.MinusToken, ts.SyntaxKind.ExclamationToken].includes(e.operator) && still(e.operand);
+  if (ts.isBinaryExpression(e)) return total.has(e.operatorToken.kind) && still(e.left) && still(e.right);
+  if (ts.isConditionalExpression(e)) return [e.condition, e.whenTrue, e.whenFalse].every(still);
+  return (
+    ts.isLiteralExpression(e) ||
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind)
+  );
+}
+
+const isConst = (list: ts.Node) => (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+
+/**
+ * The call that a constant starts and the one `await` of it in the same block. Lowering the call at the `await` gives
+ * it the same arguments and the same preconditions, and nothing between them can tell the difference: either the
+ * `await` is the next statement, or the arguments and the constants between them only read scalars that nothing writes
+ * there. Check the whole block, including uses in closures or shorthand properties.
+ */
+export function localAwait(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
   const list = d.parent;
   const call = d.initializer;
   if (
@@ -228,8 +287,16 @@ export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecke
   )
     return;
   const block = list.parent.parent;
-  const next = block.statements.at(block.statements.indexOf(list.parent) + 1);
+  const start = block.statements.indexOf(list.parent) + 1;
+  const between = (s: ts.Statement) =>
+    ts.isVariableStatement(s) &&
+    isConst(s.declarationList) &&
+    s.declarationList.declarations.every(
+      ({ name, initializer }) => ts.isIdentifier(name) && !!initializer && isStill(initializer, checker),
+    );
+  const next = block.statements.slice(start).find((s) => !between(s));
   if (!next) return;
+  if (next !== block.statements[start] && !call.arguments.every((arg) => isStill(arg, checker))) return;
   const value =
     ts.isReturnStatement(next) || ts.isExpressionStatement(next)
       ? next.expression
@@ -250,17 +317,8 @@ export function immediateAwait(d: ts.VariableDeclaration, checker: ts.TypeChecke
   if (!otherUse(block)) return { call, value };
 }
 
-/** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
-export function checkAsync(
-  node: ts.SignatureDeclaration,
-  checker: ts.TypeChecker,
-  trusted: boolean,
-  /** The function is lowered with objects of classes: a method, or a function that one calls. */
-  method?: (param: ts.ParameterDeclaration) => boolean,
-) {
-  if (ts.getEffectiveTypeParameterDeclarations(node).length)
-    fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
-  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+/** Reject the result of an async function that other code could change. */
+function checkResult(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
   const declared = returnType(node, checker);
   const result = checker.getAwaitedType(declared);
   // Only the function that makes an array and the one that gets it know a new array. Other code can have a trusted one.
@@ -284,6 +342,47 @@ export function checkAsync(
       node.type ?? node,
       'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
     );
+}
+
+const scalarKeywords = [
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.StringKeyword,
+];
+
+/**
+ * Reject an async generator that takes or gives an object. Its consumer and other code run between two values, and a
+ * scalar is all that it then still knows.
+ */
+function checkGenerator(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
+  if (trusted) fail(node, 'An async generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
+  const symbol = returnType(node, checker).getSymbol();
+  const item = resultAnnotation(node, checker)!;
+  if (!symbol?.declarations?.length || !symbol.declarations.every(builtIn))
+    fail(node, 'Expected the AsyncGenerator of the standard library');
+  if (!scalarKeywords.includes(item.kind))
+    fail(item, 'An async generator must yield number, bigint, boolean or string');
+  for (const param of node.parameters)
+    if (!ts.isIdentifier(param.name) || !immutable(checker.getTypeAtLocation(param)))
+      fail(param, 'A parameter of an async generator can only be a number, a bigint, a boolean or a string');
+  if (!waits(node.getChildren().at(-1)!, 0, ts.isYieldExpression)) fail(node, 'This async generator never yields');
+}
+
+/** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
+export function checkAsync(
+  node: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  trusted: boolean,
+  /** The function is lowered with objects of classes: a method, or a function that one calls. */
+  method?: (param: ts.ParameterDeclaration) => boolean,
+) {
+  if (ts.getEffectiveTypeParameterDeclarations(node).length)
+    fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
+  if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
+  if (isGenerator(node)) checkGenerator(node, checker, trusted);
+  else checkResult(node, checker, trusted);
+  if (trusted) return;
   if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
@@ -314,20 +413,24 @@ export function checkAsync(
     }
   const held = method ? ['the fields of any object'] : shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
-    if (ts.isForOfStatement(n) && n.awaitModifier) {
+    // `forAwait` checks which function a call runs.
+    if (ts.isForOfStatement(n) && n.awaitModifier && !ts.isCallExpression(n.expression)) {
       const source = ts.isIdentifier(n.expression) && checker.getSymbolAtLocation(n.expression)?.valueDeclaration;
       if (!source || !ts.isParameter(source) || source.parent !== node || !asyncElement(source, checker))
-        fail(n, 'for await is unsupported here. Iterate over an AsyncIterable<T> parameter');
+        fail(
+          n,
+          'for await is unsupported here. Iterate over an AsyncIterable<T> parameter or a call of a checked async generator',
+        );
     }
     if (n !== node && isAsync(n))
       fail(
         n,
         `An async function inside a checked function is unsupported. Declare it at the top level${ts.isCallExpression(n.parent) ? ', and pass a call of it, as in xs.map((x) => f(x))' : ''}`,
       );
-    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !immediateAwait(n, checker))
+    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker) && !localAwait(n, checker))
       fail(
         n,
-        `A local promise needs a direct async call in a const and one await in the next statement. Read the value with await, as in const ${n.name.getText()} = await ...`,
+        `A local promise needs a direct async call in a const and one await in the same block. Only constants computed from numbers, bigints, booleans and strings can be between them, and then the arguments have to be such values too. Read the value with await, as in const ${n.name.getText()} = await ...`,
       );
     if (held.length && ts.isAwaitExpression(n) && !standsAlone(n))
       fail(

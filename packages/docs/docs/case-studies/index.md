@@ -60,3 +60,7 @@ These 13 projects check their contracts in CI. We found **34 bugs in 11 of them*
 | [VerifyScript](verifyscript.md)               |    1 | Moving one function raised coverage from 50% to 100%.                                    |
 | [clidoc](clidoc.md)                           |    0 | No bugs found.                                                                           |
 | [vitest-gpu](vitest-gpu.md)                   |    0 | No bugs found.                                                                           |
+
+## How much the contracts rule out
+
+A proof says that a function meets its contract, not that the contract would catch every wrong result. [This table](contract-strength.md) shows how many contracts allow only one result for each input.

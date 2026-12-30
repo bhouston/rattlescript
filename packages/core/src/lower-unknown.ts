@@ -1,12 +1,13 @@
 import ts from 'typescript';
-import { allKinds, knownSort, plain } from './declared-sorts.js';
-import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
+import { isArrayTest } from './array-reads.js';
+import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
+import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { regexOf } from './module-scope.js';
+import { assignments } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
-import { tags } from './terms.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 
@@ -23,10 +24,57 @@ export function known(lowering: Lowering, node: ts.Expression, value: Typed): Ty
   // typeof has an answer for every value, so nothing has to be proved for it.
   if (ts.isTypeOfExpression(outer(node).parent)) return value;
   const type = lowering.checker.getTypeAtLocation(node);
-  const sort = knownSort(type);
+  const sort = knownSort(type) ?? equalSort(lowering, node);
   if (!sort) return value;
   const { loc } = value.expr;
   return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
+}
+
+/**
+ * The sort of a variable of type any where a test around it has found it equal to a value of one scalar type, as in
+ * `x === 0 ? x : 1`. TypeScript keeps the type any there. This only selects the sort that the engine has to prove.
+ */
+function equalSort(lowering: Lowering, node: ts.Expression) {
+  const { checker } = lowering;
+  const symbol = ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+  // A place that wants more than the sort, such as a parameter of type 0 | 1, has to see that the value can be anything.
+  if (!symbol || !isAny(checker.getTypeAtLocation(node)) || reliedOn(node, checker, (at) => lowering.provesValue(at)))
+    return;
+  const names = (side: ts.Expression) => ts.isIdentifier(side) && checker.getSymbolAtLocation(side) === symbol;
+  const sortOf = (test: ts.Expression): ReturnType<typeof knownSort> => {
+    const at = inner(test);
+    if (!ts.isBinaryExpression(at)) return;
+    const [left, right] = [inner(at.left), inner(at.right)];
+    const op = at.operatorToken.getText();
+    if (op === '&&') return sortOf(left) ?? sortOf(right);
+    if (op === '||') {
+      const sort = sortOf(left);
+      return sort === sortOf(right) ? sort : undefined;
+    }
+    const other = op === '===' && (names(left) ? right : names(right) && left);
+    const sort = other ? knownSort(checker.getTypeAtLocation(other)) : undefined;
+    return sort && !isNullable(sort) ? sort : undefined;
+  };
+  let changed = false;
+  const change = (name: ts.Identifier) => (changed ||= names(name));
+  for (let at: ts.Node = node; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
+    const { parent } = at;
+    const test =
+      ts.isIfStatement(parent) && parent.thenStatement === at
+        ? parent.expression
+        : ts.isConditionalExpression(parent) && parent.whenTrue === at
+          ? parent.condition
+          : ts.isBinaryExpression(parent) &&
+              parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+              parent.right === at
+            ? parent.left
+            : undefined;
+    const sort = test && sortOf(test);
+    if (!sort) continue;
+    // The variable can have another value by then.
+    for (const part of [test, at]) assignments(part, change);
+    return changed ? undefined : sort;
+  }
 }
 
 /** `x.length` where x can be any value. */
@@ -35,6 +83,7 @@ export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Sc
   let object = inner(node.expression);
   while (ts.isAsExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
+  if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
   if (!plain(lowering.checker.getTypeAtLocation(node), true))
@@ -147,6 +196,31 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     if (!asks(question)) return;
     if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
+    if (
+      ts.isTypeOfExpression(question) &&
+      ts.isIdentifier(value) &&
+      Object.hasOwn(lowering.fn.functions ?? {}, value.text)
+    ) {
+      // Promises and streams also use function entries to model fresh
+      // values on each read. That says nothing about their typeof.
+      const entry = lowering.fn.functions![value.text]!;
+      const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
+      if (
+        !entry.promise &&
+        !entry.asyncIterable &&
+        param &&
+        ts.isParameter(param) &&
+        param.parent === lowering.declaration
+      )
+        return {
+          sort: 'boolean',
+          expr: {
+            kind: 'literal',
+            loc,
+            value: (answer.text === 'function') === (node.operatorToken.getText()[0] === '='),
+          },
+        };
+    }
     if (ts.isTypeOfExpression(question) && regexOf(value, checker, lowering.constants))
       return {
         sort: 'boolean',
@@ -180,18 +254,20 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       );
     return test('instanceof', node.right.text, tested(lowering, 'instanceof', node.left, scope, mode));
   }
-  if (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === 'isArray' &&
-    platformGlobal(node.expression.expression, checker) &&
-    node.expression.expression.text === 'Array' &&
-    !node.questionDotToken &&
-    !node.expression.questionDotToken
-  ) {
+  if (isArrayTest(node, checker)) {
     const [value] = node.arguments;
     if (!value || node.arguments.length !== 1 || ts.isSpreadElement(value))
       return fail(node, 'Expected one argument to Array.isArray');
+    // The name of an array says that it is one, unless its type admits null or undefined. Then the test asks the same as
+    // `if (xs)`. A Set is modeled as an array too, but it has another type.
+    const name = inner(value);
+    if (
+      ts.isIdentifier(name) &&
+      checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(name))) &&
+      (isArray(scope.get(lowering.nameOf(name))) ||
+        lowering.recordParams.get(checker.getSymbolAtLocation(name)!)?.array)
+    )
+      return { sort: 'boolean', expr: lowering.condition(name, scope, mode) };
     return test('isArray', 'Array', tested(lowering, 'isArray', value, scope, mode));
   }
   // A cast in a comment, which checkClaims has seen.

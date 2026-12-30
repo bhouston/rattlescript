@@ -1,7 +1,5 @@
-import { errorChecks } from './error-budget.js';
-import { basename } from 'node:path';
-import ts from 'typescript';
 import {
+  errorChecks,
   arrayName,
   children,
   declaredName,
@@ -17,6 +15,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  unionOf,
   type Diagnostic,
   type Expr,
   type Fn,
@@ -25,11 +24,14 @@ import {
   type Param,
   type Shape,
   type When,
-} from './ir.js';
-import { collectionFields, isPair, maybeOf } from './records.js';
+  isPair,
+} from '@verifyscript/ir';
+import { basename } from 'node:path';
+import ts from 'typescript';
+import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
-import { isDate, nilOf } from './declared-sorts.js';
+import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
@@ -83,6 +85,8 @@ function predicate(e: Expr): string | undefined {
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
       return written(e.name);
+    case 'array':
+      return e.of || e.name.includes('[]') ? undefined : written(e.name);
     case 'length':
       return written(arrayName(e.name)) + '.length';
     case 'count': {
@@ -150,9 +154,11 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2) return;
+      if (args.length > 2 || e.method === 'replaceCapture') return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
-      if (['encodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
+      if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
+      if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
+      if (e.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
@@ -474,6 +480,10 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot check Map or Set results'));
       continue;
     }
+    if (hasIdentityMap(fn)) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check object map parameters'));
+      continue;
+    }
     if (fn.constrained) {
       diagnostics.push(
         error(
@@ -489,7 +499,14 @@ export function guardExports(
     }
     // A guard would have to check each object that the function reaches, and keep the values of `old`.
     if (fn.heap) {
-      diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
+      diagnostics.push(
+        error(
+          fn.loc,
+          fn.page
+            ? `Checked exports cannot use properties of ${fn.page}`
+            : 'Checked exports cannot change an object parameter. Return the new values',
+        ),
+      );
       continue;
     }
     if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
@@ -569,6 +586,10 @@ export function guardExports(
           : checked;
         const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
         return nil ? unlessMissing(p.name, nil, found) : found;
+      }),
+      ...fn.params.flatMap((p) => {
+        const name = unionOf(p.name);
+        return name ? [`if (globalThis.Array.isArray(${name})) {`, ...sortChecks(name, p.sort, argument), '}'] : [];
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
       // The checks of a default are those of the type of its parameter, which are above.

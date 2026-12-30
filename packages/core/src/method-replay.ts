@@ -1,6 +1,6 @@
-import { replayArrays } from './replay-arrays.js';
+import type { Diagnostic } from '@verifyscript/ir';
+import { replayArrays } from '@verifyscript/ir';
 import ts from 'typescript';
-import type { Diagnostic } from './ir.js';
 import { isAsync } from './lower-await.js';
 import { literal } from './regression.js';
 

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
-import type { Stmt } from './ir.js';
+import type { Stmt } from '@verifyscript/ir';
 import { convert, executable, type Lowering } from './lowering.js';
 import { fail, jsxUnsupported, location } from './unsupported.js';
 
@@ -82,14 +82,41 @@ export function checkJsxResult(body: ts.Expression, param: ts.ParameterDeclarati
   visit(body);
 }
 
+function checkPropName(prop: ts.Node, name: string | undefined) {
+  if (name === undefined || ['key', 'ref', '__proto__'].includes(name))
+    fail(prop, 'Namespaced JSX attributes, key, ref and __proto__ are unsupported');
+}
+
+/**
+ * The values of `{...{ a, b: x }}`. JavaScript evaluates all of them, in this order, even those that a later prop with
+ * the same name replaces. A getter, a method, a computed name and another spread can run code or give any name.
+ */
+function spreadInputs({ expression }: ts.JsxSpreadAttribute): ts.Expression[] {
+  const literal = ungroup(expression);
+  if (!ts.isObjectLiteralExpression(literal))
+    return fail(expression, 'JSX spreads of anything but an object literal are unsupported. List the props instead');
+  return literal.properties.map((p) => {
+    if (
+      !(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) ||
+      !(ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+    )
+      return fail(p, 'JSX spreads of an object literal support only plain properties, such as cx or cx: value');
+    checkPropName(p, p.name.text);
+    return ts.isPropertyAssignment(p) ? p.initializer : p.name;
+  });
+}
+
 function jsxInputs(node: ts.JsxElement | ts.JsxSelfClosingElement) {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   if (!ts.isIdentifier(opening.tagName) || !/^[a-z]/.test(opening.tagName.text))
     fail(opening, 'Use an intrinsic JSX element, such as <path />');
   const inputs: ts.Expression[] = [];
   for (const prop of opening.attributes.properties) {
-    if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name) || ['key', 'ref', '__proto__'].includes(prop.name.text))
-      fail(prop, 'JSX spreads, namespaced attributes, key, ref and __proto__ are unsupported');
+    if (ts.isJsxSpreadAttribute(prop)) {
+      inputs.push(...spreadInputs(prop));
+      continue;
+    }
+    checkPropName(prop, ts.isIdentifier(prop.name) ? prop.name.text : undefined);
     const init = prop.initializer;
     if (!init || ts.isStringLiteral(init)) continue;
     if (!ts.isJsxExpression(init) || !init.expression) fail(init, 'Expected a scalar JSX prop');

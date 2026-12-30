@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Expr } from './ir.js';
+import type { Expr } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { elementPath, firstField, isElement, optionalPath, recordPath, withIndex } from './lower-records.js';
 import type { Lowering, Mode } from './lowering.js';

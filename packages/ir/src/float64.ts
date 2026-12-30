@@ -2,10 +2,10 @@ import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { resourceDelta } from './verified-resources.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
 import { maxTime } from './dates.js';
-import { corners, hull, operations, type Binary64Range } from './bounds.js';
+import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import type { Word } from './int32.js';
 
-export { trigArity } from './verified-es.js';
+export { trigArity } from './verified-math.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
@@ -26,6 +26,8 @@ export interface FloatTerm {
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
+  /** The value is a quotient of integers, also in a conditional. */
+  ratio?: boolean;
   /** Whether the value is 0 or -0. */
   zeroCondition?: Bool;
   integer?: IntegerTerm;
@@ -37,6 +39,8 @@ export interface FloatTerm {
   sum?: Sum;
   /** Exact integer sum or difference when both the operand and result are safe integers. */
   guardedSum?: { guard: Bool; z: Arith };
+  /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
+  partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
@@ -53,6 +57,10 @@ export interface FloatTerm {
   whole?: Whole;
   /** The floor of a whole number divided by a positive safe integer. */
   floor?: Whole;
+  /** The value is `dividend % divisor`. `rest` is the size of the remainder where the dividend is not smaller. */
+  remainder?: { dividend: FP; divisor: number; rest: FP };
+  /** The value is `Number(s)` of a string, so its text can be any number. */
+  parsed?: boolean;
   /** The value is this one % 1. */
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
@@ -201,6 +209,21 @@ export function constant(x: FP): number | undefined {
   return value === undefined ? undefined : -value;
 }
 
+/** The symbol in `x`, `x + n`, `n + x` or `x - n` for a small integer n. */
+export function shifted(x: FP): { input: FP; by: number } | undefined {
+  const { ctx } = x;
+  if (!ctx.isApp(x)) return;
+  const symbol = (z: FP) => ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_UNINTERPRETED && !z.numArgs();
+  if (symbol(x)) return { input: x, by: 0 };
+  const kind = x.decl().kind();
+  if (kind !== Op.Z3_OP_FPA_ADD && kind !== Op.Z3_OP_FPA_SUB) return;
+  const [left, right] = [x.arg(1) as FP, x.arg(2) as FP];
+  const swapped = kind === Op.Z3_OP_FPA_ADD && symbol(right);
+  const [input, n] = swapped ? [right, constant(left)] : [left, constant(right)];
+  if (symbol(input) && n !== undefined && Number.isInteger(n) && Math.abs(n) < 2 ** 32)
+    return { input, by: kind === Op.Z3_OP_FPA_ADD ? n : -n };
+}
+
 /** When a value is 0 or -0, and when it is -0. */
 interface Zero {
   zero: Bool;
@@ -238,6 +261,11 @@ export function zeroTest(value: FP, inputs: FP[]): Omit<Zero, 'calculated'> | un
   function calculated(z: FP): Omit<Zero, 'calculated'> | undefined {
     if (!ctx.isApp(z)) return;
     const op = z.decl().kind();
+    if (op === Op.Z3_OP_ITE && ctx.isApp(z.arg(0)) && z.arg(0).decl().kind() === Op.Z3_OP_FPA_IS_ZERO) {
+      const base = z.arg(0).arg(0) as FP;
+      if (!square(floating(base)).z.eqIdentity(z)) return;
+      return { zero: find(base).zero.or(ctx.Bool.const('#underflow' + z.id())), minus: no, nonnegative: true };
+    }
     if (op === Op.Z3_OP_FPA_ABS) return { zero: find(z.arg(0) as FP).zero, minus: no, nonnegative: true };
     if (z.numArgs() < 2 || !z.arg(0).eqIdentity(ctx.FloatRM.RNE())) return;
     const x = z.arg(1) as FP;
@@ -335,10 +363,10 @@ export function stepImplies(op: string, sum: FP, bound: FP): Bool | undefined {
 // the rounded operations at the corners of the input range. The largest double
 // below 1 is 1 - 2^-53, and -0 satisfies 0 <= unit.
 export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatTerm['scaledUnit'] {
-  const apply = operations.get(op)!;
+  const apply = operations.get(op);
   const a = constant(left.z);
   const b = constant(right.z);
-  if ((a === undefined) === (b === undefined)) return;
+  if (!apply || (a === undefined) === (b === undefined)) return;
   const term = a === undefined ? left : right;
   const input =
     term.scaledUnit ??
@@ -536,7 +564,9 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
           .or(a.isInf().and(b.isInf())),
       };
     case '%': {
-      if (!b.eqIdentity(one)) return;
+      const divisor = constant(b);
+      if (divisor === undefined || !(divisor > 0 && divisor < Infinity)) return;
+      if (divisor !== 1) return remainder(left, divisor);
       // Subtracting the integral part is exact, and an infinity minus itself is NaN. A zero has the sign of a.
       const whole = classify('isInteger', left);
       const finite = classify('isFinite', left);
@@ -556,15 +586,107 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   }
 }
 
+/** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
+export const isExactDivisor = (divisor: number) =>
+  divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+
+/**
+ * The remainder of a division by a finite positive number other than 1. JavaScript truncates the quotient, where
+ * fp.rem rounds it to nearest. The exact remainder is always a binary64 value. This is exact for a power of two from 2
+ * to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same unknown number
+ * in the right range, so a model proves nothing.
+ */
+function remainder(left: FloatTerm, divisor: number): FloatTerm {
+  const x = left.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const rounding = ctx.FloatRM.RNE();
+  const val = (n: number) => ctx.Float.val(n, sort);
+  const size = x.abs();
+  const finite = classify('isFinite', left);
+  let rest: FP;
+  let zeroCondition: Bool | undefined;
+  if (isExactDivisor(divisor)) {
+    zeroCondition = integer(x, Math.log2(divisor));
+    // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
+    const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / divisor))])!;
+    rest = size.sub(rounding, quotient.mul(rounding, val(divisor)));
+  } else {
+    const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, val(divisor)) as FP;
+    const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
+    // For divisor <= size <= 2 * divisor the difference is exact, by Sterbenz's lemma.
+    rest = ctx.If(size.lt(2 * divisor), size.sub(rounding, val(divisor)), known) as FP;
+  }
+  // A zero has the sign of the dividend.
+  const signed = ctx.If(x.isNegative(), rest.neg(), rest);
+  return {
+    ...floating(ctx.If(size.lt(divisor), x, ctx.If(finite, signed, val(NaN))) as FP),
+    nanCondition: finite.not(),
+    finiteCondition: finite,
+    ...(zeroCondition && { zeroCondition }),
+    remainder: { dividend: x, divisor, rest },
+  };
+}
+
+/** Bounds of a remainder, which spare the solver the subtraction. */
+export function remainderFacts({ dividend, divisor, rest }: NonNullable<FloatTerm['remainder']>): Bool {
+  const applies = dividend.abs().ge(divisor).and(dividend.isInf().not());
+  return applies.implies(rest.ge(0).and(rest.lt(divisor)));
+}
+
+/** Bounds of a remainder plus or minus a finite number, from its rounded endpoints. Rounding is monotone. */
+export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP): Bool[] | undefined {
+  const apply = op === '+' || op === '-' ? operations.get(op)! : undefined;
+  const [term, other] = a.remainder ? [a, b] : [b, a];
+  const step = constant(other.z);
+  if (!apply || !term.remainder || step === undefined || !Number.isFinite(step)) return;
+  // The largest remainder is the number just below the divisor.
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, term.remainder.divisor);
+  view.setBigUint64(0, view.getBigUint64(0) - 1n);
+  const largest = view.getFloat64(0);
+  const bounds = (from: number, to: number) => {
+    const { min, max } = hull([from, to].map((x) => (term === a ? apply(x, step) : apply(step, x))));
+    return z.ge(min).and(z.le(max));
+  };
+  return [
+    z.isNaN().eq(term.z.isNaN()),
+    term.z.ge(0).implies(bounds(0, largest)),
+    term.z.le(0).implies(bounds(-largest, 0)),
+  ];
+}
+
+/**
+ * `x ** 2`. JavaScript lets an engine approximate a power, so this is not x * x. Only the cases that the specification
+ * fixes are exact: NaN, the infinities and both zeros. Any other square is an unknown number from 0 to Infinity.
+ */
+export function square(base: FloatTerm): FloatTerm {
+  const x = base.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const zero = ctx.Float.zero(sort);
+  const any = ctx.Function.declare('#square', sort, sort).call(x) as FP;
+  const finite = ctx.If(any.gt(0), any, zero);
+  const known = ctx.If(x.isInf(), ctx.Float.val(Infinity, sort), ctx.If(x.isNaN(), x, finite));
+  return {
+    ...floating(ctx.If(x.isZero(), zero, known) as FP),
+    nonnegativeOrNaN: true,
+    nanCondition: classify('isNaN', base),
+  };
+}
+
 // For unbiased exponent e in [0,51] the low 52-e fraction bits
 // must be zero. Both zeros are integers, nonzero subnormals never are.
-function integer(x: FP): Bool {
+// For a multiple of 2^power, the exponents are higher by the power.
+function integer(x: FP, power = 0): Bool {
   const bits = x.toIEEEBV();
   const exponent = bits.extract(62, 52);
   const fraction = bits.extract(51, 0);
   const whole = exponent
-    .uge(1023)
-    .and(exponent.uge(1075).or(fraction.shl(exponent.sub(1023).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))));
+    .uge(1023 + power)
+    .and(
+      exponent.uge(1075 + power).or(fraction.shl(exponent.sub(1023 + power).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))),
+    );
   return x.isZero().or(x.isNormal().and(whole));
 }
 
@@ -697,6 +819,15 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
     ? ctx.Float.val(Number(x.value()), sort)
     : (ctx.substitute(conversions(ctx).promote, [ctx.Int.const('value'), x]) as FP);
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
+}
+
+/** The integer that `promote` made this value from. The two are equal if the integer is safe. */
+export function promoted(x: FP): Arith | undefined {
+  const { ctx } = x;
+  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_TO_FP) return;
+  const bits = x.children().at(-1)!;
+  const z = ctx.isApp(bits) && bits.decl().kind() === Op.Z3_OP_INT2BV ? (bits.arg(0) as Arith) : undefined;
+  return z && promote(z).eqIdentity(x) ? z : undefined;
 }
 
 /** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */
@@ -848,6 +979,7 @@ export async function booleanContradiction(
   timeoutMs?: number,
   splits = 16,
   start?: number,
+  equalities = true,
 ): Promise<boolean> {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
@@ -888,8 +1020,12 @@ export async function booleanContradiction(
         break;
       default:
         // The comparison of an integer constant with a literal costs nothing and decides the paths of an unrolled loop.
+        // The equality of two of them costs a little more, so only `equalities` keeps it.
         result =
-          (op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))
+          ((op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))) ||
+          (equalities &&
+            op === Op.Z3_OP_EQ &&
+            t.children().every((x) => ctx.isIntVal(x) || (ctx.isInt(x) && ctx.isConst(x))))
             ? (t as Bool)
             : op === Op.Z3_OP_EQ && name(t.arg(0)) === name(t.arg(1))
               ? ctx.Bool.val(true)
@@ -913,8 +1049,9 @@ export async function booleanContradiction(
     const choice = splits && innerTest(simple);
     if (!choice) return false;
     for (const value of [true, false]) {
-      const arm = ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool;
-      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from))) return false;
+      // Keep the test itself, which can exclude another one, as x === 0 and x === y do for a positive y.
+      const arm = ctx.And(value ? choice : choice.not(), ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool);
+      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from, equalities))) return false;
     }
     return true;
   } finally {

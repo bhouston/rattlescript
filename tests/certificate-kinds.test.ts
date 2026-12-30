@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import type { Bool } from 'z3-solver';
-import { getContext } from '../packages/core/src/engine.js';
-import { certifyUnsat, checkDerivation, ProofTape, type DerivationStep } from '../packages/core/src/certificates.js';
+import { getContext } from '../packages/ir/src/engine.js';
+import { certifyUnsat, checkDerivation, ProofTape, type DerivationStep } from '../packages/ir/src/certificates.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-kinds-'));

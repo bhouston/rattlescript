@@ -6,23 +6,31 @@ sidebar_label: Arrays and collections
 # Arrays and collections
 
 This page lists which array methods, `Map` and `Set` operations and lookup tables a checked function can use.
-In a top-level TypeScript function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Refined element types and JSDoc declarations do not enable this mode.
 
-| Feature                                                                            | Status      | Notes                                                                                                                                                                 |
-| ---------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                           |
-| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions). |
-| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                            |
-| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                         |
-| `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                |
-| Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                      |
-| Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                 |
-| Arrays with a fixed length                                                         | Partial     | [Parameters and results](#arrays-with-a-fixed-length) of functions, such as `readonly [number, number]`, with scalar elements.                                        |
-| Changing an array parameter                                                        | Partial     | Synchronous TypeScript functions can assign scalar elements at proven in-bounds indices.                                                                              |
-| `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                 |
-| Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                |
-| `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                      |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                |
+A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
+
+Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
+
+In a top-level TypeScript or JSDoc function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Use unrefined element types. Returning an array parameter preserves its identity and its updates in the caller.
+
+To append with `target.push(value)` or `target[target.length] = value`, prove `target.length < 4294967295` first. At the maximum length, `push` throws and assigning at that index creates an ordinary property. The checker assumes extensible dense arrays with writable lengths, ordinary data properties and the standard `push` method.
+
+| Feature                                                                            | Status      | Notes                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                             |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions).   |
+| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
+| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
+| `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                  |
+| Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
+| Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
+| Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
+| Arrays with a fixed length                                                         | Partial     | [Parameters and results](#arrays-with-a-fixed-length) of functions, such as `readonly [number, number]`, with scalar elements.                                          |
+| Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
+| `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
+| Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
+| `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
+| Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
 
 ## Spread into Math.max
 
@@ -58,7 +66,7 @@ The input bound leaves room for the initial zero. The verifier tracks the first 
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element, and a `const` can hold the read until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
 
 ```ts
 /** @ensures result === (n === 1 ? 'st' : 'th') */
@@ -197,6 +205,23 @@ export function escapeChar(char: string): string {
 - `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
 - Object keys may be computed from a safe integer literal or a `const` initialized to one, including a constant imported from the project, as in `{ [ZIP]: 16 }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
+
+An object with defaults can stand in for an options parameter that is missing:
+
+```ts
+const DEFAULTS = { separator: ', ', digits: 3 };
+
+/** @ensures result === (options?.separator ?? ', ') */
+export function separatorOf(options?: { separator?: string; digits?: number }): string {
+  const { separator = DEFAULTS.separator } = options ?? DEFAULTS;
+  return separator;
+}
+```
+
+- Each name gets the field of the object that is there. Its default replaces only `undefined`, so an empty string or a `null` stays.
+- The value to the left of `??` is the name of a parameter or a `const` with one object. The pattern belongs to a `const` without a type, and names each field without rest elements, nested patterns or computed keys.
+- A default is a [constant expression](files.md#imports-and-exports) or a field of a table, as in `DEFAULTS.separator`. Only scalar fields can be read this way.
+- The pattern copies the fields, so it does not count as passing the table on. `const chosen = options ?? DEFAULTS` does.
 
 **Limits.**
 

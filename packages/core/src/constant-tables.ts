@@ -28,21 +28,22 @@ const ofObject = (callee: ts.Expression) =>
   (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
   globalName(callee.expression) === 'Object';
 
+/** The value that an initializer writes out, also inside a call of the built-in `Object.freeze`. */
+export function frozenValue(initializer: ts.Expression) {
+  const node = unwrap(initializer);
+  if (reflected(node) !== 'freeze') return { node, frozen: false };
+  const { expression, arguments: args } = node as ts.CallExpression;
+  return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
 export function tableOf(
   { initializer }: ts.VariableDeclaration,
   numericKey?: (key: ts.Expression) => string | undefined,
 ): Table | string | undefined {
-  let node = initializer && unwrap(initializer);
-  let frozen = false;
-  if (node && reflected(node) === 'freeze') {
-    const { expression, arguments: args } = node as ts.CallExpression;
-    const [value] = args;
-    if (!ofObject(expression) || args.length !== 1) return;
-    frozen = true;
-    node = unwrap(value!);
-  }
-  if (!node) return;
+  const value = initializer && frozenValue(initializer);
+  if (!value) return;
+  const { node, frozen } = value;
   const elements = (list: ts.ArrayLiteralExpression) =>
     list.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e)) ? undefined : list.elements;
   const found = (kind: Table['kind'], entries: Table['entries'] | undefined): Table | string => {
@@ -109,10 +110,28 @@ const outside = (given: ts.Node) => {
   return node;
 };
 
+/** Whether a pattern only copies fields with written names, which gives other code no more of a table than `T.a` does. */
+const copiesFields = (name: ts.BindingName) =>
+  ts.isObjectBindingPattern(name) &&
+  name.elements.every(({ dotDotDotToken, propertyName, name: local }) => {
+    const key = propertyName ?? local;
+    return (
+      !dotDotDotToken &&
+      ts.isIdentifier(local) &&
+      ts.isIdentifier(key) &&
+      !['__proto__', 'constructor'].includes(key.text)
+    );
+  });
+
 /** Whether a use of a table can neither change it nor give it to other code. */
 function onlyReads(id: ts.Identifier): boolean {
   if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
-  const node = outside(id);
+  let node = outside(id);
+  // The pattern of `const { a } = options ?? T` is all that gets the table.
+  while (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    node = outside(node.parent);
+  if (ts.isVariableDeclaration(node.parent)) return node.parent.initializer === node && copiesFields(node.parent.name);
+  node = outside(id);
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
     if (parent.expression !== node) return false;

@@ -3,7 +3,7 @@
 // through every other one.
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import type { Expr, HeapField, Sort, Stmt } from './ir.js';
+import type { Expr, HeapField, Sort, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { ObjectType, Typed } from './scalar.js';

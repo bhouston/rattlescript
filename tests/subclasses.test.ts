@@ -115,7 +115,11 @@ export class Square extends Shape {
   });
 
   test.each([
-    ['a built-in class', 'class Failure extends Error {', /Cannot resolve Error, the base class of Failure/],
+    [
+      'an unsupported built-in class',
+      'class Failure extends Array<number> {',
+      /Cannot resolve Array, the base class of Failure/,
+    ],
     [
       'a class that an expression gives',
       'const mix = (b: typeof Object) => b;\nclass Failure extends mix(Object) {',
@@ -519,4 +523,30 @@ test('implicit constructors forward arguments and defaults through a chain of su
   expect(new (run(wrong, 'Derived').Derived)().make().x).toBe(4);
   const bad = await check(source.replace('new Derived(3)', 'new Derived(0)'));
   expect(bad.messages.join()).toContain('Precondition failed calling Base.constructor');
+});
+
+test.each(['Error', 'EventTarget'])('own state on %s', async (base) => {
+  const source = (claim: string, extra = '') => `/// <reference lib="dom" />
+export class HttpError extends ${base} {
+  readonly status: number;
+  constructor(status: number) { super(); this.status = status; }
+  ${extra}
+  /** @ensures ${claim} */
+  get failed(): boolean { return this.status >= 500; }
+}`;
+  expect(await check(source('result === (this.status >= 500)'))).toEqual({
+    verified: ['HttpError.get.failed'],
+    messages: [],
+  });
+  expect((await check(source('result'))).messages.join()).toMatch(/Postcondition/);
+  if (base === 'Error') {
+    expect((await check(source('result', 'message = "m";'))).messages.join()).toMatch(/override/);
+    expect((await check(source('result').replace('this.status >= 500', 'this.message.length >= 0'))).verified).toEqual(
+      [],
+    );
+    expect(
+      (await check('const Error = class { get status(){return 1;} };\n' + source('result === (this.status >= 500)')))
+        .verified,
+    ).toEqual([]);
+  }
 });

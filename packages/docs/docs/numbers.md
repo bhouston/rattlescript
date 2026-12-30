@@ -183,9 +183,10 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 For two safe integers, `a % b` follows JavaScript's truncated remainder: the result has the sign of `a`, including `-0` for a negative dividend with zero remainder. The checker requires proof that `b !== 0`, including in mixed mode. It does not model the NaN produced by a zero divisor.
 
-- For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other. The divisor must be the literal `1` or a constant equal to it.
+- For a floating-point `x`, `x % 1` is the exact fraction of `x` with its sign, so `-1.5 % 1` is `-0.5` and `-2 % 1` is `-0`. NaN and the infinities give NaN. `x % 1 === 0` is therefore the same test as `Number.isInteger(x)`, and either can prove the other.
+- Another floating-point remainder needs a positive finite literal, or a constant equal to one, as the divisor. The result has the sign of `x`, also if it is zero, and its size is below the divisor. So `((x % 180) + 180) % 180` lies in [0, 180) for every finite `x`. The result is exact for a power of two from 1 to 2⁶⁴, as in `x % 2`, and for any other divisor where `|x|` is less than twice the divisor. Beyond that the checker knows only the sign and the range, so it does not prove that `x % 3` is whole for a whole `x`, and a counterexample can be abstract.
 - For an expression such as `Math.round(seconds) % 60`, the checker first proves that the rounded value is a safe integer, and then uses integer remainder. This works with a positive safe integer literal divisor and a direct call to `Math.round`, `Math.trunc`, `Math.floor` or `Math.ceil`. For example, `Math.round(-61.4) % 60` is `-1` and `Math.round(-120) % 60` is `-0`.
-- A parameter can stay typed as `number`. In [normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts), `Number.isSafeInteger(angle)` and bounds of −360 through 360 prove that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. Fractional angles are outside that proof.
+- A parameter can stay typed as `number`. In [normalizing an angle](https://github.com/bhouston/verifyscript/blob/main/examples/normalize-angle.ts), `Number.isSafeInteger(angle)` and bounds of −360 through 360 prove that `((angle % 180) + 180) % 180` lies in [0, 180) and differs from the input by a multiple of 180. With those bounds the checker treats the angle as an integer. The bounds on the result hold for a fractional angle too, but the last property does not, because the sum can round to 180.
 
 ### Exact division
 
@@ -212,6 +213,7 @@ export function clear(flags, mask) {
 - Each operand is truncated toward zero and wraps modulo 2³². NaN, the infinities and both zeros count as 0.
 - A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
 - The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
+- `Math.imul(a, b)` converts its operands in the same way, also in a hash such as `Math.imul(id + 0x9E3779B9, 0x85EBCA6B)` of any number `id`. The result is the low 32 bits of the product as a signed integer, so `Math.imul(0x7fffffff, 2)` is `-2`.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
 On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
@@ -265,24 +267,25 @@ export function clampUnit(x: number): number
 
 JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-types-number-type) uses IEEE 754 binary64. For code without numeric annotations, select a default with the CLI, or with the API as in `{ numericMode: 'float64' }` passed to `verify` or `compile`. Explicit numeric annotations take precedence.
 
-| Mode                                                                                                   | Input domain                                                              | Arithmetic                                                         |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `--safe-integer`                                                                                       | Safe integers                                                             | Checks that intermediate results stay in range                     |
-| Default for isolated checks (`--float64`), except functions with readonly arrays, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
-| Default for modules (`--mixed`)                                                                        | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
+| Mode                                                                                                                        | Input domain                                                              | Arithmetic                                                         |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `--safe-integer`                                                                                                            | Safe integers                                                             | Checks that intermediate results stay in range                     |
+| Default for isolated checks (`--float64`), except functions with readonly arrays or string parameters, which use mixed mode | All binary64 values, including NaN, infinities, subnormals and both zeros | Rounds each supported operation to nearest, with ties to even      |
+| Default for modules (`--mixed`)                                                                                             | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
 
 The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript.
 
 ### Supported operations
 
 - `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.
-- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0` except for a direct sum of squares `Math.sqrt(a ** 2 + b ** 2)`. In that form either square can be NaN, which propagates to the result. Contracts can also use square root on negative inputs, which yields NaN.
 - `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.
+- `x ** 2`. JavaScript lets an engine approximate a power, so the result is not known to equal `x * x`. It is NaN for NaN, `0` for either zero, `Infinity` for either infinity, and otherwise an unknown number from `0` to `Infinity`. The same base gives the same square. Write `x * x` if the exact value matters.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2`, as deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack, which is always loaded, for domain checks and range guarantees.
 
-A test for zero follows the operands of `+`, `-`, `*`, `Math.abs` and `Math.sqrt`. So a contract can say that the distance of a point to itself is zero. It has to require finite coordinates, because `Infinity - Infinity` is NaN:
+A test for zero follows the operands of `+`, `-`, `*`, `x ** 2`, `Math.abs` and `Math.sqrt`. So a contract can say that the distance of a point to itself is zero. It has to require finite coordinates, because `Infinity - Infinity` is NaN:
 
 ```js
 /**

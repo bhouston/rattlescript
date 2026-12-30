@@ -80,6 +80,18 @@ test.each([
   ]);
 });
 
+test('a closure that runs after an assignment reads the new value', async () => {
+  const code = (body: string, ensures: string) => f(`const g = () => x; ${body}`, ensures);
+  const after = 'return (x = 5) + g();';
+  const { f: run } = await import(`data:text/javascript,${encodeURIComponent(code(after, 'true'))}`);
+  expect(run(1, 2)).toBe(10);
+  expect(await check(code(after, 'result === 10'), false)).toMatchObject({ verified: ['f'], messages: '' });
+  expect((await check(code(after, 'Object.is(result, 5 + x)'), false)).messages).toContain('Postcondition failed');
+  const before = await check(code('return g() + (x = 5);', 'true'), false);
+  expect(before.verified).toEqual([]);
+  expect(before.messages).toContain('Unsupported binary operator =');
+});
+
 test('gives the input of a wrong claim', async () => {
   const { diagnostics } = await check(f('return Number.isFinite(x = 1) ? x : 0;', 'result === 0'));
   expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', line: 4, counterexample: { $result: '1' } }]);

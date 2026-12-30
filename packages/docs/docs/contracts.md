@@ -64,7 +64,7 @@ declare module 'acme' {
 - The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `vsc check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it.
 - As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package.
 - [What is supported](#what-is-supported) lists what such a declaration can contain.
-- Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
+- With `node` in `types`, `existsSync` from `node:fs` has [a contract](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import). The other functions of Node.js modules have none, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
 
 ### Limit what is trusted
 
@@ -433,7 +433,7 @@ export function order(total: number): Order {
 **Details**
 
 - The result of `parse` can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too. A local such as `const order = Order.parse(input) satisfies Order` keeps the rules. Parentheses, a non-null assertion or a compatible type assertion add no facts.
-- A use of `data` after `safeParse` needs the check of `success`. `safeParse` may throw because a function in the schema or an accessor of the input can.
+- A use of `data` after `safeParse` needs the check of `success`, also for an array, as in `parsed.success && parsed.data.items.length > 0`. `safeParse` may throw because a function in the schema or an accessor of the input can.
 - The parameter type also works through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. TypeScript accepts `quantity({ total: 1, quantity: 0 })`, and VerifyScript reports `Precondition failed calling quantity`.
 - With `parseAsync`, the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function.
 - Optional fields need Zod 3, or Zod 4.0.6 or later. Earlier Zod 4 versions, including `zod/v4` in Zod 3.25, can accept an invalid value if a getter deletes the field while Zod reads it, or if other code removes it during the `await` of `parseAsync`.
@@ -515,7 +515,6 @@ The schema method .transform() is unsupported. It can change the value or its ty
 - **A schema type in a field of another type,** as in `{ order: Order }`. Put that object in a schema too.
 - **A pattern as a parameter of the type of a schema.**
 - **A result that is an object of a schema with an array, a nullable object or an unread field.** For an array of scalars, declare the result as `readonly number[]`.
-- **An array in the data of `safeParse`, before the data has a name.** Write `const order = parsed.data`, then `order.items`.
 - **An element of an array from a parse that is in use at an `await`,** as in `const item = order.items[0]`, like [any other object that a local names](supported/async.md). The result of the parse and an object in it can be.
 - **A number of a schema in [safe-integer mode](numbers.md).** It is a `float64`.
 - **Schemas in class methods and `--isolated` checks,** which do not read them.

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import * as markers from '../packages/core/src/annotations.js';
-import { contexts, getContext } from '../packages/core/src/engine.js';
+import { contexts, getContext } from '../packages/ir/src/engine.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
-import { sharedContext } from './shared-context.js';
+import { sharedContext } from '../packages/ir/tests/shared-context.js';
 
 // Compare the meaning of every built-in operation with Node. Each case pins the
 // inputs, evaluates the body in Node, then asks for two proofs: that the result
@@ -504,8 +504,8 @@ test('operations outside the model never verify', async () => {
     ['a: readonly number[], i: number', 'a.length === 2 && i === 0.5', 'a[i]'],
     ['x: int', 'x === 9007199254740991', 'x + 1'],
     ['x: int', 'x === 4503599627370497', 'x * 2'],
-    ['x: number', 'x === 0.5', 'String(x)'],
-    ['x: number', 'x === 9007199254740992', 'String(x)'],
+    ['x: number', 'x === 0.5', 'x.toString()'],
+    ['x: number', 'x === 9007199254740992', 'x.toString()'],
     ['x: string, i: number', 'x === "ab" && i === 0.5', 'x.charAt(i)'],
     ['x: int, y: int', 'x === 1 && y === 0', 'x % y'],
     ['x: int, y: int', 'x === 1 && y === 0', 'Math.floor(x / y)'],

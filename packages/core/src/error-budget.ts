@@ -70,8 +70,6 @@ export function predicate(contract: BoundContract) {
     Number.isFinite(x) && abs(units(x) - units(reference)) * unit <= units(tolerance) * abs(units(reference));
 }
 
-export const errorChecks = ['withinAbsolute', 'withinRelative', 'withinUlps', 'withinMidpoint'];
-
 /** Compare the output against the exact midpoint of two binary64 coordinates. */
 export function withinMidpoint(actual: number, lo: number, hi: number, tolerance: number) {
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('Expected a finite nonnegative tolerance');

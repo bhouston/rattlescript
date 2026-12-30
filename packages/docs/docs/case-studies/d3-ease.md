@@ -41,7 +41,7 @@ Six helpers handle [back easing](https://github.com/bhouston/d3-ease/blob/verify
 
 ## Coverage and limits
 
-We inspected 44 original functions, including 24 nested functions and callbacks. The study branch moves the calculations from six configurable closures into named helpers. Their factories and wrappers remain outside the proofs ([#491](https://github.com/bhouston/verifyscript/issues/491)). The six wrapper calls have unchecked preconditions. The branch also splits updates such as `--t` and `t *= 2` into separate statements ([#1488](https://github.com/bhouston/verifyscript/issues/1488)) and reuses the checked square in `cubicIn`.
+We inspected 44 original functions, including 24 nested functions and callbacks. The study branch moves the calculations from six configurable closures into named helpers. Their factories and wrappers remain outside the proofs ([#491](https://github.com/bhouston/verifyscript/issues/491)). The six wrapper calls have unchecked preconditions. The branch also splits updates such as `--t` and `t *= 2` into separate statements and reuses the checked square in `cubicIn`.
 
 A separate attempt to bound `quadOut` over the whole interval reached the solver's resource limit. So did the range proof for `sinInOut` and finiteness checks for the elastic family's sine arguments. The checked contracts assume normalized numeric inputs and leave monotonicity open. The [comparison script](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 207,858 results against the original source, including customized curves, boundary values and randomized times.
 

@@ -1,8 +1,8 @@
 import { integerInRange } from './verified-es.js';
+import { integerDomain } from '@verifyscript/ir';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { integerDomain } from './numeric-refinement.js';
 
 /** Editor types that declare the numeric names globally. */
 export const globalTypes = fileURLToPath(new URL('../jsdoc.d.ts', import.meta.url));

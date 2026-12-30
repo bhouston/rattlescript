@@ -1,7 +1,7 @@
 import { relative } from 'node:path';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, trustedBody, unreadCode } from './contract-expression.js';
 import { location } from './unsupported.js';

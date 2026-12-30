@@ -153,17 +153,18 @@ const comparison = [
 ];
 
 // One remaining limitation for each partial VerifyScript rating.
-const openIssues = {
-  'Proofs checked without the solver': [503, 'Rounded arithmetic'],
-  'Infers loop invariants': [997, 'Exact array sums'],
-  'Reads Zod and Effect 3 schemas': [1404, 'Direct safeParse array reads'],
-  'Handwritten lemmas': [993, 'Lemmas in methods'],
-  'null and undefined': [1408, 'Partial null filtering'],
-  'Arrays of objects': [598, 'Nested array reads'],
-  'Generic functions': [1409, 'Destructured fields'],
-  'Closures and function parameters': [491, 'Writes to captured variables'],
-  Classes: [1424, 'Unrelated methods with the same name'],
-  await: [1407, 'Delayed awaits'],
+const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
+const limitations = {
+  'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
+  'Infers loop invariants': issue(997, 'Exact array sums'),
+  'Reads Zod and Effect 3 schemas': ['Zod transforms', '/docs/contracts#what-is-rejected'],
+  'Handwritten lemmas': issue(993, 'Lemmas in methods'),
+  'null and undefined': issue(1413, 'Optional browser callbacks'),
+  'Arrays of objects': issue(598, 'Nested array reads'),
+  'Generic functions': ['Methods on type parameters', '/docs/supported/generics#values-of-a-type-parameter'],
+  'Closures and function parameters': issue(491, 'Writes to captured variables'),
+  Classes: issue(1424, 'Unrelated methods with the same name'),
+  await: issue(1406, 'Nested async generators'),
 };
 
 const verifiedExamples = {
@@ -184,8 +185,8 @@ const verifiedExamples = {
   'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
   'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
   'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
-  'Writes to object parameters': ['Async writes', '/docs/supported/async'],
-  Classes: ['Getter contracts', '/docs/classes/accessors'],
+  'Writes to object parameters': ['Array outputs', '/docs/supported/arrays'],
+  Classes: ['Error subclasses', '/docs/classes/inheritance#subclasses'],
   await: ['Local promises', '/docs/supported/async#promises-and-await'],
 };
 
@@ -380,12 +381,9 @@ export default function Home() {
                             </Link>
                           )}
                           {i === 0 && cell === 'Partial' && (
-                            <a
-                              className={styles.exampleLink}
-                              href={`https://github.com/bhouston/verifyscript/issues/${openIssues[capability][0]}`}
-                            >
-                              {openIssues[capability][1]} #{openIssues[capability][0]}
-                            </a>
+                            <Link className={styles.exampleLink} to={limitations[capability][1]}>
+                              {limitations[capability][0]}
+                            </Link>
                           )}
                         </td>
                       ))}
@@ -398,8 +396,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no, — unassessed. “No” means rejected, or not found in the project’s
-            documentation and source. Each partial VerifyScript rating links to an open issue with an example of what is
-            missing.
+            documentation and source. Each partial VerifyScript rating links to a remaining limitation.
           </p>
           <p>
             VerifyScript can check{' '}

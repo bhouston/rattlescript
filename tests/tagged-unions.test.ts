@@ -929,5 +929,5 @@ export function wrong(s: { z?: bigint }, n: bigint): bigint {
   const { z = 1n / n } = s;
   return z;
 }`),
-  ).toEqual({ verified: [], messages: ['Use a literal default for a scalar field'] });
+  ).toEqual({ verified: [], messages: ['Use a literal or a constant as the default of a scalar field'] });
 });

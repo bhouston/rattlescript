@@ -1,12 +1,11 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
+import type { Fn, ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
+import { arrayOf, isNullable, nullable, sortParts, numericRefinement, numericSort } from '@verifyscript/ir';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { memberKey, returnsOnly } from './module-writes.js';
 import { packFile, platformFile } from './library.js';
-import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { parameterType, resultType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
@@ -202,20 +201,38 @@ export const hasDate = (type: ts.Type) => (type.isUnion() ? type.types : [type])
 
 const arrayNames = new Set(['Array', 'ReadonlyArray', 'Readonly']);
 
+/**
+ * Whether a type is that of functions without properties of their own, so that typeof gives 'function' for each value.
+ * That says nothing about a call of one. The callback types of a proof are for calls, not for values.
+ */
+const isFunction = (type: ts.Type) =>
+  !['IncreasingBigInt', 'GrowingStep'].includes(type.aliasSymbol?.name ?? '') &&
+  !!(type.flags & ts.TypeFlags.Object) &&
+  type.getCallSignatures().length > 0 &&
+  !type.getProperties().length;
+
 const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
- * `dates` are allowed, `Date` is a kind, also alone.
+ * `dates` are allowed, `Date` and `Function` are kinds, also alone. With `arrays`, the type needs an array beside a
+ * scalar, which has the kind `Array`.
  */
-export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): string | undefined {
+export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arrays = false): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
   const found = new Set<string>();
   const kinds = new Set<number>();
   const dated = dates && hasDate(type);
+  const isArray = (t: ts.Type) => {
+    const { name = '', declarations } = t.getSymbol() ?? {};
+    return /^(?:Readonly)?Array$/.test(name) && !!declarations?.every(builtIn);
+  };
+  const array = arrays && type.isUnion() && type.types.some(isArray);
+  const called = dates && (type.isUnion() ? type.types : [type]).some(isFunction);
   for (const t of type.isUnion() ? type.types : [type]) {
-    if (t.flags & (Null | Undefined | Void) || (dated && isDate(t))) continue;
+    if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
+    if (called && isFunction(t)) continue;
     // Only a whole symbol type admits every symbol. A unique symbol names one identity.
     const kind = [NumberLike, StringLike, BigIntLike, BooleanLike, ESSymbol].find((flags) => t.flags & flags);
     const whole = [Number, String, BigInt, ESSymbol].findIndex((flag) => t.flags & flag);
@@ -224,7 +241,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
     kinds.add(kind);
     found.add(text);
   }
-  if (kinds.size < 2 && !dated) return;
+  if (arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called) return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
   if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
@@ -232,6 +249,8 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false): st
   return [
     ...scalarKinds.filter((kind) => found.has(kind)),
     ...(dated ? ['Date'] : []),
+    ...(array ? ['Array'] : []),
+    ...(called ? ['Function'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
     ...(nil.undefined ? ['undefined'] : []),
@@ -390,7 +409,8 @@ export function reliedOn(node: ts.Expression, checker: ts.TypeChecker, proved: (
   }
   // `typeof x` has an answer for every value.
   if (ts.isTypeOfExpression(parent)) return false;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return false;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isIfStatement(parent)) return false;
+  if (ts.isWhileStatement(parent) || ts.isDoStatement(parent)) return false;
   const stored = ts.isVariableDeclaration(parent) || ts.isBinaryExpression(parent);
   const context = checker.getContextualType(at as ts.Expression);
   // After an assignment, TypeScript narrows a boolean variable to true or false.
@@ -465,10 +485,25 @@ export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
 /**
+ * The parameter and the values of a type predicate that lists strings, such as `value is 'start' | 'end'`. An argument
+ * can be undefined where the parameter has its default, so there is none for such a parameter.
+ */
+export function literalPredicate(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const signature = checker.getSignatureFromDeclaration(node);
+  const { kind, type, parameterIndex = -1 } = (signature && checker.getTypePredicateOfSignature(signature)) ?? {};
+  const parameter = node.parameters[parameterIndex];
+  if (kind !== ts.TypePredicateKind.Identifier || !type || !parameter || !ts.isIdentifier(parameter.name)) return;
+  if (parameter.initializer || !(type.isUnion() ? type.types : [type]).every((t) => t.isStringLiteral())) return;
+  const values = literalValues(type);
+  return values === undefined ? undefined : { name: parameter.name.text, values };
+}
+
+/**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
+ * `proves` says whether it also proves the `literalPredicate` of this function.
  */
-export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker, proves = false) {
   const { Null, Undefined } = ts.TypeFlags;
   const unproved = 'The checker cannot prove that the value has this type';
   // `x is T` claims no more than that x is not null or undefined if x has the type T beside them. Each place that needs
@@ -496,7 +531,8 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
         predicate?.type &&
         !(predicate.type.flags & ts.TypeFlags.Never) &&
         !plain(predicate.type, given && anything(given)) &&
-        !same(predicate.type, given)
+        !same(predicate.type, given) &&
+        !(proves && child === node && literalPredicate(node, checker))
       )
         fail(result!, unproved + '. Return a boolean instead');
     }
@@ -992,7 +1028,7 @@ export function arraySort(
 }
 
 // `Map<K, V>`, `Set<K>` and their readonly forms with scalar type arguments.
-// Keys compare by SameValueZero, so object keys (compared by identity) are rejected.
+// Scalar collections compare keys by SameValueZero. See identityMaps for object references.
 export function collectionSort(
   name: ts.Node,
   args: readonly ts.TypeNode[] | undefined,
@@ -1095,6 +1131,64 @@ export function changedCollection(param: ts.ParameterDeclaration, checker: ts.Ty
   return (['Map', 'Set'] as const).find(
     (name) => collectionTypes(type, checker, name) && !type!.getText().startsWith('Readonly'),
   );
+}
+
+/** Object identities share one opaque domain. Its name cannot occur as a TypeScript type parameter. */
+export const identitySort = '<#identity without null, undefined, number>';
+
+export function hasIdentityMap(fn: Fn) {
+  return fn.params.some((p) => p.sort === arrayOf(identitySort));
+}
+
+/** Object-to-object maps in a first-order function. Use the same domain for
+ * entries, other parameters and the result, independent of record shape. */
+export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
+  const maps = new Set<ts.ParameterDeclaration>();
+  const identities = new Set<ts.Type>();
+  for (const param of node.parameters) {
+    const type = parameterType(param, checker);
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      !['Map', 'ReadonlyMap', 'WeakMap'].includes(type.typeName.getText()) ||
+      !builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ||
+      type.typeArguments?.length !== 2
+    )
+      continue;
+    const parts = type.typeArguments.map((t) => checker.getTypeFromTypeNode(t));
+    if (
+      !parts.every(
+        (t) =>
+          t.flags & ts.TypeFlags.NonPrimitive ||
+          (t.flags & ts.TypeFlags.Object &&
+            !admitsNumber(t, checker) &&
+            !checker.isArrayType(t) &&
+            t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature))),
+      )
+    )
+      continue;
+    if (param.initializer || checker.isOptionalParameter(param) || node.typeParameters || !node.body)
+      fail(param, 'An object map needs a required parameter in a non-generic function');
+    const binding = checker.getSymbolAtLocation(param.name);
+    function check(use: ts.Node) {
+      if (ts.isIdentifier(use) && checker.getSymbolAtLocation(use) === binding) {
+        const member = use.parent;
+        if (
+          !ts.isPropertyAccessExpression(member) ||
+          member.expression !== use ||
+          !['has', 'get'].includes(member.name.text) ||
+          !ts.isCallExpression(member.parent) ||
+          member.parent.expression !== member
+        )
+          fail(use, 'Use only has and get on an object map parameter');
+      }
+      ts.forEachChild(use, check);
+    }
+    check(node.body);
+    maps.add(param);
+    for (const part of parts) identities.add(part);
+  }
+  return maps.size ? { maps, identities } : undefined;
 }
 
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */

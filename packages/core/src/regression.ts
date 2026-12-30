@@ -1,8 +1,8 @@
-import { replayArrays, replayWitnesses, type ReplayInput } from './replay-arrays.js';
-import { dirname, relative, sep, isAbsolute } from 'node:path';
-import ts from 'typescript';
-import { mayThrow } from './engine.js';
 import {
+  replayArrays,
+  replayWitnesses,
+  type ReplayInput,
+  mayThrow,
   declaredName,
   elementSort,
   isArray,
@@ -17,7 +17,9 @@ import {
   type Fn,
   type Param,
   type Sort,
-} from './ir.js';
+} from '@verifyscript/ir';
+import { dirname, relative, sep, isAbsolute } from 'node:path';
+import ts from 'typescript';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>, depth?: number): string | undefined {
@@ -82,9 +84,11 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       if (!receiver || args.includes(undefined)) return;
       if (expr.method === 'test') return `${expr.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2) return;
+      if (args.length > 2 || expr.method === 'replaceCapture') return;
       if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
-      if (['encodeURIComponent', 'match', 'afterMatch'].includes(expr.method)) return;
+      if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(expr.method)) return;
+      if (expr.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
+      if (expr.method === 'fromCharCode') return `globalThis.String.fromCharCode(${receiver})`;
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;

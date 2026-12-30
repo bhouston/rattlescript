@@ -10,7 +10,7 @@ The engine executes functions symbolically, with branches, loops and calls, but 
 
 ## Additions to the IR
 
-These are in [ir.ts](../../packages/core/src/ir.ts). Only `method-lowering.ts` produces them.
+These are in [ir.ts](../../packages/ir/src/ir.ts). Only `method-lowering.ts` produces them.
 
 ```ts
 type Sort = … | 'object'; // a reference or null

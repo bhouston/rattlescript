@@ -136,7 +136,7 @@ test('a function that only passes a parameter on to a trusted function does not 
     ['+same(d, options)', []],
     ['+toDate(d, (x) => new Date(x))', [expect.stringMatching(/^16 toDate can call this .* more in new Date\(x\)$/)]],
     ['options?.in ? +toDate(d) : 1', [field]],
-    ['context ? +toDate(d) : 1', ['15 Expected bigint, number, boolean or string beside undefined, found Context']],
+    ['context ? +toDate(d) : 1', []],
   ];
   const pass = `/** @ensures true */ function pass<R extends Date>(d: Date, context?: Context<R>): R | Date { return toDate(d, context); }
 `;
@@ -471,8 +471,9 @@ test('a parameter that many functions pass on is judged once', async () => {
 export function f${i}(x: number, c?: () => void): number { return ${i + 1 < levels ? `x > 0 ? ${next} : ${next}` : last}; }`;
     }).join('\n');
   expect(await check(chain('1'))).toMatchObject({ verified: { length: levels }, problems: [] });
-  // One function that reads it makes it a function that has to be known in each.
-  expect((await check(chain('c ? 1 : 1'))).verified).toEqual([]);
+  // One function that reads it makes it a value in each.
+  expect(await check(chain('c ? 1 : 1'))).toMatchObject({ verified: { length: levels }, problems: [] });
+  expect((await check(chain('c ? 2 : 1'))).verified).toEqual([]);
 });
 
 test('a caller proves the requirements', async () => {

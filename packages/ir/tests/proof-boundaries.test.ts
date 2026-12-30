@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
-import { getContext } from '../packages/core/src/engine.js';
-import { certifyUnsat, ProofTape } from '../packages/core/src/certificates.js';
-import { support, type Premise } from '../packages/core/src/premises.js';
+import { getContext } from '../src/engine.js';
+import { certifyUnsat, ProofTape } from '../src/certificates.js';
+import { support, type Premise } from '../src/premises.js';
 import { sharedContext } from './shared-context.js';
 
 const source: Premise = { kind: 'callee', name: 'size' };

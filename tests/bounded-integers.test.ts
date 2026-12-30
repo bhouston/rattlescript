@@ -129,7 +129,7 @@ test.each([
   ['result >= n', 'result >= n; return true', 'one expression on one line'],
   ['result >= n', 'result >=', 'one expression on one line'],
   ['result >= n', 'result + n', "not assignable to type 'boolean'"],
-  ['n % CHUNK', 'n % 1.5', 'Unsupported float64 remainder'],
+  ['n % CHUNK', 'n % (n + 0.5)', 'Unsupported float64 remainder'],
   ['return n +', 'return 1 / 2 + n +', 'Conversion to int requires a safe integer'],
   ['return n +', 'return uintRange(n, 100) ? 1 : n +', 'uintRange is proof-only'],
 ])('diagnoses invalid integer code %s → %s', async (from, to, message) => {

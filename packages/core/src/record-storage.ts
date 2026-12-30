@@ -14,7 +14,10 @@ import {
   type Nullable,
   type Shape,
   type Stmt,
-} from './ir.js';
+  numericRefinement,
+  fieldArrays,
+  leaves,
+} from '@verifyscript/ir';
 import { callbackArgument, strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, checkRecordType, iterate, receiver, type Naming } from './lower-arrays.js';
@@ -33,17 +36,7 @@ import {
   there,
 } from './lower-records.js';
 import { executable, isUndefined, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
-import { numericRefinement } from './numeric-refinement.js';
-import {
-  elementFields,
-  fieldArrays,
-  isObject,
-  leaves,
-  maybeElement,
-  maybeOf,
-  objectShape,
-  presentType,
-} from './records.js';
+import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentType } from './records.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 

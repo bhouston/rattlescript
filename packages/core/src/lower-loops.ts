@@ -1,7 +1,7 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
-import { arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
-import type { Expr, Scalar, Sort, Stmt } from './ir.js';
+import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
+import { arrayName, arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from '@verifyscript/ir';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';
@@ -48,9 +48,8 @@ function leadingUpdate(test: ts.Expression) {
     return first;
 }
 
-// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
-// The update runs before each evaluation of the test, also the last one, and `break` skips it.
-export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
+/** The update that a test starts with, and the test after it. */
+function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatement, scope: Scope) {
   const update = leadingUpdate(node.expression);
   const step = update ? assign(lowering, update, update, scope)! : [];
   // The calls of the test run after the update.
@@ -71,10 +70,30 @@ export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Sc
       lowering.updates.set(update, { sort, expr: { kind: 'binary', op, left: value, right: one, loc } });
     }
   }
-  return [
-    ...step,
-    ...loop(lowering, node, scope, lowering.condition(node.expression, scope, loopTest), undefined, step),
-  ];
+  return { step, test: lowering.condition(node.expression, scope, loopTest) };
+}
+
+// `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
+// The update runs before each evaluation of the test, also the last one, and `break` skips it.
+export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
+  const { step, test } = steppedTest(lowering, node, scope);
+  return [...step, ...loop(lowering, node, scope, test, undefined, step)];
+}
+
+// `do body while (test)` is `while (true) { body; if (!test) break; }`, and a `continue` goes to the test. So the body
+// exists once, and only a path that starts another pass owes the invariants and progress.
+export function doLoop(lowering: Lowering, node: ts.DoStatement, scope: Scope): Stmt[] {
+  const { step, test } = steppedTest(lowering, node, scope);
+  const loc = location(node.expression);
+  const leave: Stmt = { kind: 'if', test, yes: [], else: [{ kind: 'break', loc }], loops: true, loc };
+  return loop(
+    lowering,
+    node,
+    scope,
+    test,
+    undefined,
+    lowering.withCalls(node, () => [...step, leave]),
+  );
 }
 
 // Every loop form lowers to the same checked while. `head` runs after the
@@ -134,11 +153,14 @@ function loop(
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
   const before: Stmt[] = [];
+  const after = ts.isDoStatement(node);
   const update = ts.isWhileStatement(node) ? leadingUpdate(node.expression) : undefined;
   const up = update?.operator === ts.SyntaxKind.PlusPlusToken;
   const zero = update ? (up ? '-1' : '1') : '0';
   if (!invariants.length || !decreases || counter) {
-    const candidate = inferLoop(test, scope, body, start, (index) => counter || startsAt(lowering, node, index, zero));
+    // The test at the end of a `do` loop is no step of a counter.
+    const steps = after ? body.slice(0, -1) : body;
+    const candidate = inferLoop(test, scope, steps, start, (index) => counter || startsAt(lowering, node, index, zero));
     if (!candidate)
       fail(
         node,
@@ -168,6 +190,11 @@ function loop(
       decreases = candidate.decreases;
       inferred.decreases = candidate.distance;
     }
+  }
+  if (after) {
+    const again = firstOrAgain(test, scope, body, start);
+    before.push(...again.before);
+    candidates.unshift(...again.candidates);
   }
   // A local that starts without a value often has one before the loop, and then keeps one.
   for (const name of new Set([...allStatements(body)].map((s) => (s.kind === 'assign' ? s.name : ''))))
@@ -200,7 +227,7 @@ function loop(
     {
       kind: 'while',
       loc: location(node),
-      test,
+      test: after ? { kind: 'literal', value: true, loc: location(node) } : test,
       invariants,
       decreases,
       inferred,
@@ -209,6 +236,35 @@ function loop(
       ...((candidates.length || filled.length) && { candidates: [...candidates, ...filled], filled: new Set(filled) }),
     },
   ];
+}
+
+/**
+ * A pass of a `do` loop is the first one, which finds the locals as they were before the loop, or the test held before
+ * it. The engine checks this like any other guess. It leaves out a value that it cannot compare.
+ */
+function firstOrAgain(test: Expr, scope: Scope, body: Stmt[], start: string) {
+  const { loc } = test;
+  const before: Stmt[] = [];
+  const same: Expr[] = [];
+  const seen = new Set<string>();
+  for (const s of allStatements(body)) {
+    const sort = s.kind === 'assign' ? scope.get(s.name) : undefined;
+    if (s.kind !== 'assign' || !sort) continue;
+    const array = isArray(sort);
+    const key = array ? arrayName(s.name) : s.name;
+    if (seen.has(key) || !(array || ['number', 'float64', 'bigint', 'boolean', 'string'].includes(sort as string)))
+      continue;
+    seen.add(key);
+    const now: Expr = { kind: array ? 'length' : 'var', name: s.name, loc };
+    const name = `${start}:${key}`;
+    before.push({ kind: 'const', name, expr: now, loc });
+    same.push({ kind: 'binary', op: '===', left: now, right: { kind: 'var', name, loc }, loc });
+  }
+  const first = same.reduce<Expr | undefined>(
+    (left, right) => (left ? { kind: 'binary', op: '&&', left, right, loc } : right),
+    undefined,
+  );
+  return { before, candidates: first ? [{ kind: 'binary', op: '||', left: first, right: test, loc } as const] : [] };
 }
 
 /** Whether the last mention of a local before a loop declares it with this literal. The engine still checks the bounds. */
@@ -254,12 +310,18 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
 
 /**
  * Read the first result before testing the loop. Every back edge, including continue, waits for another.
- * The consumer proves its own bound. The iterator can finish, reject or yield an arbitrary value at every step.
+ * The consumer proves its own bound. The iterator can finish, reject or yield a value at every step.
  */
 function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): Stmt[] {
   const list = node.initializer;
   const source = node.expression;
-  const type = ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
+  // The call makes the generator, whose body starts at the first step. It finds the arguments of the call.
+  const call = ts.isCallExpression(source) && !source.questionDotToken ? source : undefined;
+  if (call) lowering.started.set(call, {});
+  const producer = call && lowering.signatureOf(call.expression)?.fn;
+  const type = producer?.generator
+    ? { sort: producer.sort, asyncIterable: true }
+    : ts.isIdentifier(source) && lowering.fn.functions?.[source.text];
   const binding = ts.isVariableDeclarationList(list) && list.declarations.at(0)?.name;
   if (
     !type ||
@@ -270,8 +332,19 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
     !binding ||
     !ts.isIdentifier(binding)
   )
-    return fail(node, 'Write for await (const item of events) with an AsyncIterable<T> parameter');
+    return fail(
+      node,
+      'Write for await (const item of events) with an AsyncIterable<T> parameter or a call of a checked async generator',
+    );
   const loc = location(node);
+  const saved = (call?.arguments ?? []).map((arg): Stmt => {
+    if (ts.isSpreadElement(arg)) fail(arg, 'Pass each argument of an async generator separately');
+    const { sort, expr } = lowering.expression(arg, scope, executable);
+    const name = '#argument' + arg.pos;
+    scope.set(name, sort);
+    lowering.updates.set(arg, { sort, expr: { kind: 'var', name, loc: location(arg) } });
+    return { kind: 'const', name, expr, loc: location(arg) };
+  });
   const more = '#more' + node.pos;
   const test: Expr = { kind: 'var', name: more, loc };
   const fresh = (sort: Sort): Expr => ({
@@ -289,12 +362,15 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   const next = (kind: 'let' | 'assign'): Stmt[] => [...wait(), { kind, name: more, expr: fresh('boolean'), loc }];
   const head = (inner: Scope): Stmt[] => {
     const name = lowering.introduce(binding, inner);
-    inner.set(name, type.sort);
-    return [{ kind: 'const', name, expr: fresh(type.sort), loc: location(binding) }];
+    inner.set(name, type.sort as Sort);
+    // Each value of a checked generator is one that its contract admits for the arguments.
+    const expr = call ? lowering.expression(call, inner, executable).expr : fresh(type.sort as Sort);
+    return [{ kind: 'const', name, expr, loc: location(binding) }];
   };
   const body = loop(lowering, node, scope, test, head, next('assign'));
   // Early exit awaits iterator.return() if present, which can itself reject. A done result needs no close.
   return [
+    ...saved,
     ...next('let'),
     {
       kind: 'try',
@@ -485,5 +561,19 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
           fail(incrementor, 'Expected an update such as i++, i--, i += c or i -= c'),
       )
     : [];
-  return [...start, ...loop(lowering, node, inner, test, undefined, update)];
+  const result = [...start, ...loop(lowering, node, inner, test, undefined, update)];
+  const fill = lowering.filling.get(node);
+  if (fill) {
+    lowering.filling.delete(node);
+    const loc = location(node);
+    const left: Expr = { kind: 'length', name: fill.name, loc };
+    const right: Expr = { kind: 'var', name: fill.capacity, loc };
+    result.push({
+      kind: 'assert',
+      expr: { kind: 'binary', op: '===', left, right, loc },
+      refinement: 'all array positions initialized',
+      loc,
+    });
+  }
+  return result;
 }

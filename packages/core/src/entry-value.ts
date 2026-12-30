@@ -3,14 +3,22 @@
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 
-export const entryOnly =
-  'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter';
+export const entryOnly = 'old() is available only in @ensures';
 
-/** The declaration of `old`, as the last statement of a file. */
-export const entryDeclaration = (file: string) =>
+export const scalarSnapshot = 'A snapshot of a function must be a number, bigint, boolean or string';
+
+/** For `old(e)` in a function without a state at entry, where `e` reads more than scalar parameters. */
+export const entryScalars =
+  'old() can read only scalar parameters here. It can read an object or array only in @ensures of class methods, of async functions and of functions that change an object parameter';
+
+/** The function in `const name = snapshot(e)`, which `annotate` writes for `@snapshot name = e`. No code can use this name. */
+export const snapshotCall = '__verifyscript_js_snapshot';
+
+/** The declaration of `old`, as the last statement of a file, or of {@link snapshotCall}. */
+export const entryDeclaration = (file: string, name = 'old') =>
   javascriptFile.test(file)
-    ? '/** @type {<T>(value: T) => T} */ var old;\n'
-    : 'declare function old<T>(value: T): T;\n';
+    ? `/** @type {<T>(value: T) => T} */ var ${name};\n`
+    : `declare function ${name}<T>(value: T): T;\n`;
 
 /** Names that a statement declares or imports. */
 export function declaredNames(node: ts.Statement): Set<string> {
@@ -25,13 +33,16 @@ export function declaredNames(node: ts.Statement): Set<string> {
   return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
 }
 
-/** Whether a statement is the declaration of `old` that `annotate` adds. */
+/** Whether a statement is the declaration of `old` or of {@link snapshotCall} that `annotate` adds. */
 export function isEntryDeclaration(statement: ts.Node | undefined): boolean {
   if (!statement) return false;
+  if (ts.isStatement(statement) && declaredNames(statement).has(snapshotCall)) return true;
   const source = statement.getSourceFile();
   if (statement !== source.statements.at(-1)) return false;
-  const text = entryDeclaration(source.fileName);
-  return source.text.endsWith(text) && statement.getStart(source, true) === source.text.length - text.length;
+  // Only the comments with the numeric types of a JavaScript file can follow it.
+  return (
+    source.text.slice(statement.getStart(source, true), statement.end) + '\n' === entryDeclaration(source.fileName)
+  );
 }
 
 /** Whether a call is `old(e)` with the `old` that `annotate` declares. */

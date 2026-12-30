@@ -20,10 +20,11 @@ import { Methods, reserved, stable, isStaticMember, type Overridable } from './m
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
-import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { bindingOf, bindingsFrom, bindingsOf } from './scopes.js';
+import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
+import { stableModuleVar } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -145,6 +146,8 @@ const minus = ts.SyntaxKind.MinusToken;
 function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclaration>): boolean {
   const accepts = (value: ts.Expression): boolean => constantExpression(value, earlier);
   if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return true;
+  if (ts.isPropertyAccessExpression(node) && node.getText() === 'Array.isArray' && ts.isIdentifier(node.expression))
+    return !bindingsOf(node.expression).length && !moduleWrites(node.getSourceFile()).properties.has('isArray');
   if (ts.isIdentifier(node)) {
     const ids = bindingsOf(node);
     const id = ids[0];
@@ -169,6 +172,35 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
   return ts.isCallExpression(node)
     ? ['max', 'min'].includes(fn.name.text) && node.arguments.every(accepts)
     : fn.name.text === 'PI';
+}
+
+// The projection drops unannotated code. Inspect every reference here,
+// including those outside checked functions, before sharing a pattern.
+function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
+  if (
+    !ts.isIdentifier(d.name) ||
+    !d.initializer ||
+    !ts.isRegularExpressionLiteral(d.initializer) ||
+    /[gy][a-z]*$/.test(d.initializer.text) ||
+    stmt.modifiers?.length ||
+    /[$\\]/.test(d.name.getText())
+  )
+    return false;
+  const names = namesOf(stmt.getSourceFile());
+  return (
+    !names.has('eval') &&
+    names.get(d.name.text)!.every((id) => {
+      if (id === d.name) return true;
+      const member = id.parent;
+      return (
+        ts.isPropertyAccessExpression(member) &&
+        member.expression === id &&
+        member.name.text === 'test' &&
+        ts.isCallExpression(member.parent) &&
+        member.parent.expression === member
+      );
+    })
+  );
 }
 
 // Copy numeric initializers, including the numbers of imported consts. The copies stand
@@ -209,8 +241,17 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   const parts: Piece[] = [];
   const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
-    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+    if (!ts.isVariableStatement(stmt)) continue;
     for (const d of stmt.declarationList.declarations) {
+      if (
+        !(stmt.declarationList.flags & ts.NodeFlags.Const) &&
+        !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
+      )
+        continue;
+      if (names.has(d.name.getText()) && privateTest(d, stmt)) {
+        parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
+        continue;
+      }
       const problem = names.has(d.name.getText()) && tableUnknown(d);
       if (problem)
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
@@ -541,8 +582,6 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
-      throw new Error('Snapshots require an instance method');
     if (reserved(statement)) throw new Error(reservedNames);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);

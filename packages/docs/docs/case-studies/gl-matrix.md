@@ -59,7 +59,7 @@ For vectors of length two, three and four, the proofs check that swapping the op
 
 Eight `exactEquals` functions compare every coordinate using strict equality. These cover the three vector sizes, four matrix layouts and dual quaternions. Aliases add no functions to the count.
 
-The coordinate bounds differ by operation. The 2D length and squared distance checks and the 3D and 4D distance checks use integers from −1,000 to 1,000. They prove nonnegativity and zero at the origin or on equal vectors. For 3D and 4D length and squared distance, the contracts cover coordinates of zero or one. The wider binary64 self-distance property reached the solver limit ([#1503](https://github.com/bhouston/verifyscript/issues/1503)).
+The coordinate bounds differ by operation. The 2D length and squared distance checks and the 3D and 4D distance checks use integers from −1,000 to 1,000. They prove nonnegativity and zero at the origin or on equal vectors. For 3D and 4D length and squared distance, the contracts cover coordinates of zero or one. The study contracts do not cover arbitrary finite binary64 coordinates.
 
 The determinant checks cover the zero and identity cases. For 3×3 and 4×4 matrices the inputs are diagonal, with integer entries between −5 and 5. The nine string formatters preserve their layout label and closing parenthesis for safe integer entries. The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/common.js) check conversion of zero, the sign of positive angles and acceptance of equal operands by the tolerance test.
 
@@ -67,9 +67,9 @@ We examined the exports across all ten implementation modules. The isolated chec
 
 ## Supplementary checks of 135 output routines
 
-Most of the production functions write to an output parameter and return it. VerifyScript rejects the writes in JavaScript and the array return in mutable TypeScript functions ([#1484](https://github.com/bhouston/verifyscript/issues/1484)). The [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) reads all nine vector, quaternion and matrix modules. It copies the statements before the final `return out` into typed functions that return nothing. These 135 checks are **excluded from the verified function count**.
+Most of the production functions write to an output parameter and return it. For [ordinary dense arrays](../supported/arrays.md), a JSDoc or TypeScript contract can check in-bounds writes and the identity of the returned array. The [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) reads all nine vector, quaternion and matrix modules. It copies the statements before the final `return out` into typed functions that return nothing. These 135 checks are **excluded from the verified function count**.
 
-The checks cover dense ordinary arrays with explicit lengths. For example, the matrix multiplication contract derives each output slot from the row and column of the original inputs. The transpose contracts compare each destination with the corresponding input value before any writes. For some transformations, only the constant entries and copied coordinates have postconditions. These checks leave the returned reference, shared backing buffers and Float32 rounding outside the model. The interpolation checks cover the actual binary64 expression, which can miss its mathematical endpoint.
+The checks cover dense ordinary arrays with explicit lengths. For example, the matrix multiplication contract derives each output slot from the row and column of the original inputs. The transpose contracts compare each destination with the corresponding input value before any writes. For some transformations, only the constant entries and copied coordinates have postconditions. The script omits the return statement, so these checks leave the returned reference unverified. They also exclude shared backing buffers and Float32 rounding. The interpolation checks cover the actual binary64 expression, which can miss its mathematical endpoint.
 
 ## Run it yourself
 

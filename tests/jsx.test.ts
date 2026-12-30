@@ -383,6 +383,27 @@ export const DotImpl = (visible: boolean, cx: number) => {
 };
 `;
 
+test('an index can update a counter in a child, which always runs once', async () => {
+  const code = (child: string, length = 2) => `/** @requires xs.length === ${length}
+ * @ensures (result !== null) === visible */
+export function List(visible: boolean, xs: readonly string[]) {
+  let i = 0;
+  if (visible) return <p>{${child}}</p>;
+  return null;
+}
+`;
+  expect(await check({ 'a.tsx': code('xs[i++]') })).toMatchObject({ verified: ['List'], problems: [] });
+  expect(await check({ 'a.tsx': code('xs[++i]') })).toMatchObject({ verified: ['List'], problems: [] });
+  expect(await check({ 'a.tsx': code('xs[++i]', 1) })).toMatchObject({
+    verified: [],
+    problems: [expect.stringContaining('Array index out of bounds')],
+  });
+  expect(await check({ 'a.tsx': code("visible ? xs[i++] : ''") })).toMatchObject({
+    verified: [],
+    problems: [expect.stringContaining('Unsupported ++ as a value')],
+  });
+});
+
 test('a classic JSX factory must be the imported React.createElement', async () => {
   const classic = {
     'node_modules/react/package.json': '{"name":"react","type":"module","main":"index.js"}',
@@ -410,8 +431,60 @@ function value(n: number): number { return n; }
   );
 });
 
+const spreadHelpers = `/** @ensures n > 0 && result === n */
+function known(n: number): number { if (!(n > 0)) throw new Error('not positive'); return n; }
+/** @requires n > 0
+ * @ensures result === n */
+function value(n: number): number { return n; }
+`;
+
+test('a spread of an object literal is a list of props', async () => {
+  for (const props of ['{...{cx}}', "{...({ 'aria-label': 'a', cx: 1 })} {...{}}", '{...{ children: cx }}']) {
+    const code = dot.replace('cx={cx}', props);
+    expect(await check({ 'a.tsx': code }), props).toMatchObject({ verified: ['DotImpl'], problems: [] });
+    const wrong = await check({ 'a.tsx': code.replace('=== visible', '!== visible') });
+    expect(wrong, props).toMatchObject({ verified: [], problems: ['a.tsx:1:14 Postcondition failed'] });
+  }
+});
+
 test.each([
-  [dot.replace('cx={cx}', '{...{cx}}'), 'JSX spreads'],
+  // A later prop replaces the value, but the call still runs.
+  ['{...{ cx: value(cx) }} cx={1}', '{...{ cx: known(cx) }} cx={1}'],
+  ['{...{ cx: value(cx) }} {...{ cx: 1 }}', '{...{ cx: known(cx) }} {...{ cx: 1 }}'],
+  // What `known` ensures holds only for what runs after it.
+  ['{...{ b: value(cx), a: known(cx) }}', '{...{ a: known(cx), b: value(cx) }}'],
+  ['b={value(cx)} {...{ a: known(cx) }}', 'a={known(cx)} {...{ b: value(cx) }}'],
+  ['{...{ b: value(cx) }} a={known(cx)}', '{...{ a: known(cx) }} b={value(cx)}'],
+])('evaluates each value of a spread once, in order: %s', async (wrong, right) => {
+  const run = (props: string) => check({ 'a.tsx': spreadHelpers + dot.replace('cx={cx}', props) });
+  expect((await run(right)).problems).toEqual([]);
+  const report = await run(wrong);
+  expect(report.verified).not.toContain('DotImpl');
+  expect(report.problems).toEqual([expect.stringContaining('Precondition failed calling value')]);
+});
+
+test.each([
+  ['{...{ key: 1 }}', 'key, ref and __proto__'],
+  ["{...{ 'key': 1 }}", 'key, ref and __proto__'],
+  ['{...{ ref: cx }}', 'key, ref and __proto__'],
+  ['{...{ __proto__: null }}', 'key, ref and __proto__'],
+  ['key={cx}', 'key, ref and __proto__'],
+  ['{...{ get cx() { return 1; } }}', 'only plain properties'],
+  ['{...{ onClick() {} }}', 'only plain properties'],
+  ["{...{ ['key']: 1 }}", 'only plain properties'],
+  ['{...{ ...{ cx } }}', 'only plain properties'],
+  ['{...(visible ? { cx } : {})}', 'anything but an object literal'],
+  ['{...({ cx } as any)}', 'anything but an object literal'],
+  ['{...{ cx: [cx] }}', 'a.tsx'],
+  // TypeScript reports an attribute that a spread after it always replaces.
+  ['cx={cx} {...{ cx: 1 }}', 'TS2783'],
+])('refuses a spread that can hide a name or an effect: %s', async (props, message) => {
+  const report = await check({ 'a.tsx': dot.replace('cx={cx}', props) });
+  expect(report.verified).toEqual([]);
+  expect(report.problems.join()).toContain(message);
+});
+
+test.each([
   [
     dot.replace('if (visible)', 'try { if (visible)').replace('return null;', '} catch {} return null;'),
     'Catching a JSX',

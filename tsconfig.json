@@ -9,6 +9,8 @@
     "scripts/**/*.ts",
     "tests",
     "vitest.config.ts",
+    "packages/ir/src",
+    "packages/ir/tests",
     "packages/core/src",
     "packages/cli/src",
     "packages/typescript-plugin/src"

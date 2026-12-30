@@ -1,4 +1,4 @@
-import type { ReplayInput, ReplayRecord, ReplayScalar } from './replay-arrays.js';
+import type { ReplayInput, ReplayRecord, ReplayScalar } from '@verifyscript/ir';
 import type { ReplayObservation } from './replay.js';
 
 type Items = (ReplayRecord | ReplayScalar)[];

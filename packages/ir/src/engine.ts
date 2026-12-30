@@ -10,14 +10,11 @@ import {
   type Query,
   type Simpler,
 } from './answer.js';
-import type { ClauseGoal } from './clause-coverage.js';
-import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
 import { LoopLimits } from './loop-limits.js';
-import { contractStrength, reviewFunction, type Review } from './review.js';
-import type { ContractSummary } from './verify.js';
+import { contractStrength, reviewFunction, type ContractSummary, type Review } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
@@ -83,10 +80,10 @@ import {
   valueAt,
   type Coll,
 } from './collections.js';
-import { resultArrays } from './records.js';
+import { resultArrays } from './shapes.js';
+import { validate } from './validate.js';
 import { conversions, converts } from './conversions.js';
-import { numberOnly, testFirst, textOnly } from './scalar.js';
-import type { Settings } from './settings.js';
+import type { ClauseGoal, EngineSettings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
@@ -97,6 +94,9 @@ import {
   collectionParts,
   declaredName,
   needsProof,
+  numberOnly,
+  testFirst,
+  textOnly,
   displayName,
   elementSort,
   expressions,
@@ -110,11 +110,13 @@ import {
   isMixed,
   isNullable,
   nullable,
+  numberFormats,
   sortParts,
   sourceNames,
   withIndexes,
   statements,
   resultField,
+  errorChecks,
 } from './ir.js';
 import type {
   ArraySort,
@@ -148,7 +150,16 @@ import {
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
-import { exactReplacement, joinedText, matchLengths, splitParts, stringOperation, type StringTerm } from './strings.js';
+import {
+  constant as constantText,
+  decimal,
+  exactReplacement,
+  joinedText,
+  matchLengths,
+  splitParts,
+  stringOperation,
+  type StringTerm,
+} from './strings.js';
 import {
   dayOf,
   madeFrom,
@@ -483,6 +494,19 @@ function compareIntegers(op: string, a: Arith, b: Arith) {
   }
 }
 
+/** The value of a formula that only its constants decide. */
+function settled(test: Bool): boolean | undefined {
+  const { ctx } = test;
+  if (ctx.isTrue(test) || ctx.isFalse(test)) return ctx.isTrue(test);
+  const kind = ctx.isApp(test) && test.decl().kind();
+  if (kind !== Op.Z3_OP_AND && kind !== Op.Z3_OP_OR && kind !== Op.Z3_OP_NOT) return;
+  const parts = (test.children() as Bool[]).map(settled);
+  if (kind === Op.Z3_OP_NOT) return parts[0] === undefined ? undefined : !parts[0];
+  const decides = kind === Op.Z3_OP_OR;
+  if (parts.includes(decides)) return decides;
+  return parts.includes(undefined) ? undefined : !decides;
+}
+
 function predicate(term: AnyTerm, loc: Location): Bool {
   if (term.sort !== 'boolean') throw new Unsupported(loc, 'Expected a boolean');
   return term.z;
@@ -616,6 +640,12 @@ function select(
     return {
       ...fp.floating(ctx.If(test, a.z, b.z)),
       ...fp.unitBounds(ctx, 'select', [a, b]),
+      // Where only one value has a condition, the test of the value itself keeps the connection with the calculation.
+      ...((a.ratio || b.ratio) && { ratio: true }),
+      ...((a.ratio || b.ratio || (a.nanCondition && b.nanCondition)) && {
+        nanCondition: ctx.If(test, fp.classify('isNaN', a), fp.classify('isNaN', b)),
+      }),
+      ...((a.partly || b.partly) && { partly: true }),
       bits: m && n && Math.max(m, n),
       ...(integer
         ? { integer }
@@ -643,6 +673,15 @@ interface Live {
   nullable?: boolean;
   /** When it can come to exist, if it was not there at entry. */
   since?: Pick<Moment, 'holds'>[];
+}
+
+type Numeric = fp.FloatTerm | IntegerTerm;
+/** A call of a numeric format. `text` is what an uninterpreted function gives for `args`: the number and the digits. */
+interface Formatted {
+  format: (typeof numberFormats)[number];
+  args: Numeric[];
+  text: Seq;
+  assumption: Assumption;
 }
 
 /** An assumption that a formula with a quantifier cannot have. */
@@ -692,12 +731,20 @@ class Execution {
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
+  /** The numbers that the code and the contracts compare for equality. */
+  private readonly compared: [Numeric, Numeric][] = [];
+  /** The formatted numbers with unspecified text. {@link formatFacts} fills in the assumption of each. */
+  private readonly formatted: Formatted[] = [];
   /** Sums with a constant in the body and products that follow them. */
   private readonly shifted = new Set<number>();
   private readonly shiftedProducts = new Map<number, FP>();
+  /** For each remainder by a constant, by the id of its term, whether it is zero. That does not depend on its sign. */
+  private readonly remainders = new Map<number, { z: Arith; zero: Bool }>();
   /** Facts that hold for the original terms before substituting free constants in a relaxation. */
   private readonly relaxFacts: Bool[] = [];
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly ratios: Problem['ratios'] = [];
+  private readonly rounded: Problem['rounded'] = [];
   private readonly zeroTests: Problem['zeroTests'] = { tests: [], inputs: [] };
   /** The float64 values that the test of a loop compares with an integer. */
   private readonly loopLimits: LoopLimits;
@@ -734,6 +781,8 @@ class Execution {
   private quantifierDepth = 0;
   /** Set for a call that `Promise.all` starts. In a callback, `made` has the results, of which the facts hold. */
   private starting?: { name?: string; made?: ArrayValue; facts: Bool[] };
+  /** The values that the generator being checked gives. No `finally` runs before its consumer has one. */
+  private readonly yielded: Exit[] = [];
   /** The variables of the quantifiers and callbacks around the expression. */
   private bounds: Arith[] = [];
   private quantifiers = 0;
@@ -784,7 +833,7 @@ class Execution {
   constructor(
     private ctx: Context,
     private functions: Fn[],
-    private options: Partial<Settings>,
+    private options: Partial<EngineSettings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
     /** Those that can throw without a conversion. */
@@ -1064,7 +1113,8 @@ class Execution {
   private object(e: Expr, env: Env, path: Bool): ObjectTerm {
     const value = this.expr(e, env, path);
     if (value.sort !== 'object' || !this.heap) throw new Unsupported(e.loc, 'Expected an object');
-    this.notNull(value, 'The object can be null', e.loc, path);
+    const page = e.kind === 'var' && this.functions.some((fn) => fn.page === e.name);
+    this.notNull(value, page ? e.name + ' can be undefined' : 'The object can be null', e.loc, path);
     return value;
   }
 
@@ -1286,11 +1336,14 @@ class Execution {
   private wholeTimes = false;
   private comparesDateCalls = false;
   private usesDates = false;
+  private readonly decimalLiterals = new Set<string>();
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
   private readonly comparisonBounds = new Set<number>([0]);
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
+  /** The function that the queries are about. */
+  private checking!: Fn;
   /** An integer that the assumption determines for the value of a term. */
   private readonly defined = {
     time: new Map<number, Arith>(),
@@ -1399,6 +1452,17 @@ class Execution {
     if (op === '!==') return valid.and(x.z.eq(y.z)).not();
     const comparison = compareIntegers(op, x.z, y.z);
     return comparison && valid.and(comparison);
+  }
+
+  /**
+   * Whether a remainder is zero, without its sign. The sign of a converted float64 takes many steps to find, and then
+   * the solver no longer sees that a multiple of 400 is a multiple of 4.
+   */
+  private compareRemainder(op: string, a: Arith, b: Arith): Bool | undefined {
+    if (op !== '===' && op !== '!==') return;
+    const isZero = (z: Arith) => this.ctx.isIntVal(z) && z.value() === 0n;
+    const zero = isZero(b) ? this.remainders.get(a.id())?.zero : isZero(a) && this.remainders.get(b.id())?.zero;
+    if (zero) return op === '===' ? zero : zero.not();
   }
 
   /** An argument of a setter as an integer, whether it is finite, and whether it is small enough to calculate with. */
@@ -1721,28 +1785,120 @@ class Execution {
     };
   }
 
+  /** A quotient of two integers without its rounding, which is only needed where they are not equal and neither is 0. */
+  private ratio(a: IntegerTerm, b: IntegerTerm, quotient: FP): FP {
+    const { Float } = this.ctx;
+    const sort = Float.sort64();
+    const zero = this.ctx.If(minusZero(a).xor(b.z.lt(0)), Float.zero(sort, true), Float.zero(sort));
+    const other = this.ctx.If(a.z.eq(b.z), Float.val(1, sort), Float.const('#ratio' + quotient.id(), sort));
+    return this.ctx.If(b.z.eq(0), quotient, this.ctx.If(a.z.eq(0), zero, other));
+  }
+
+  /** What the bits of a float64 say in place of a known integer. See `Problem.rounded`. */
+  private orFree<T extends Bool | Arith>(bits: T, free: T): T {
+    if (!this.quantifierDepth) this.rounded.push([bits, free]);
+    return bits;
+  }
+
   // Totalize the projection outside the guarded safe range. The conversion
   // obligation still rejects every reachable non-integer or out-of-range input.
-  private project(x: FP): Arith {
+  private project(x: FP, partial = false): Arith {
     return fp.each(x, (value) => {
       const known = fp.constant(value);
       if (Number.isSafeInteger(known)) return this.ctx.Int.val(known!);
       const n = this.ctx.ToInt(value.toReal());
-      return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+      const cut = this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+      if (!partial) return cut;
+      const whole = fp.promoted(value);
+      const rest = this.orFree(cut, this.ctx.Int.const('#cut' + value.id()));
+      return whole ? this.ctx.If(safe(whole), whole, rest) : rest;
     });
+  }
+
+  private readonly slicePositions = new Map<string, { x: FP; length: Arith; z: Arith }>();
+  /**
+   * The start or end of `slice` in an array of `length` elements. An input of type float64, or its sum with an integer,
+   * can be any number unless the code tests that it is an integer. JavaScript cuts off its fraction, takes 0 for NaN and
+   * then the nearest position (ECMA-262 §7.1.5 and §23.1.3.28).
+   */
+  private slicePosition(e: Expr, length: Arith, env: Env, path: Bool): Arith {
+    if (e.kind !== 'convert' || e.target !== 'number' || this.quantifierDepth)
+      return slicePosition(this.expr(e, env, path).z as Arith, length);
+    const { ctx } = this;
+    const given = this.anyExpr(e.operand, env, path);
+    const own = given.sort === 'float64' && !fp.wholeOf(given) && !given.time ? fp.shifted(given.z) : undefined;
+    if (!own || this.checked(own.input) || this.integerTests.has(own.input.id())) {
+      const scope = new Map(env).set('#position', given);
+      // Messages use the name of a variable.
+      const operand: Expr =
+        e.operand.kind === 'var' ? e.operand : { kind: 'var', name: '#position', loc: e.operand.loc };
+      return slicePosition(this.expr({ ...e, operand }, scope, path).z as Arith, length);
+    }
+    const { z: x } = given as fp.FloatTerm;
+    const key = `${x.id()} ${length.id()}`;
+    const known = this.slicePositions.get(key);
+    if (known) return known.z;
+    const z = ctx.Int.const('#position' + this.fresh++);
+    this.slicePositions.set(key, { x, length, z });
+    const size = fp.promote(length);
+    const whole = fp.math(ctx, 'trunc', [x])!;
+    // Few proofs need these conversions, and they are hard for the solver.
+    const same = (position: Arith) => {
+      const test = fp.compare('===', fp.promote(position), whole)!;
+      this.relaxed.push([test, ctx.Bool.const('#cutPosition' + this.relaxed.length)]);
+      return test;
+    };
+    const facts = ctx.And(
+      z.ge(0),
+      z.le(length),
+      // A sum with an integer rounds to a number on the same side of the length, because the length is a binary64 value.
+      own.input.ge(fp.promote(length.sub(own.by))).implies(z.eq(length)),
+      x.ge(size).eq(z.eq(length)).or(length.eq(0)),
+      x.le(size.neg()).implies(z.eq(0)),
+      x.ge(1).or(x.le(-1)).or(z.eq(0)),
+      // The first and last positions, without a conversion
+      ...[1, 2, 3].flatMap((n) => [
+        x
+          .ge(n)
+          .and(x.lt(n + 1))
+          .implies(z.eq(ctx.If(length.lt(n), length, ctx.Int.val(n)))),
+        x
+          .le(-n)
+          .and(x.gt(-n - 1))
+          .implies(z.eq(ctx.If(length.lt(n), ctx.Int.val(0), length.sub(n)))),
+      ]),
+      x.ge(1).and(x.lt(size)).implies(same(z)),
+      x
+        .le(-1)
+        .and(x.gt(size.neg()))
+        .implies(same(z.sub(length))),
+    );
+    this.queries.push({ assume: length.ge(0).and(length.le(maxLength)).implies(facts) });
+    return z;
   }
 
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
-    return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z)) : this.project(x.z);
+    return sum
+      ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z, x.partly))
+      : this.project(x.z, x.partly);
   }
 
-  private isSafe(x: fp.FloatTerm): Bool {
+  private isSafe(x: fp.FloatTerm, partial = x.partly): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
+    if (partial && x.guardedSum) {
+      const { guard, z } = x.guardedSum;
+      return this.ctx.If(guard, safe(z), this.isSafe(fp.floating(x.z), true));
+    }
     return fp.each(x.z, (z) => {
+      const known = fp.constant(z);
+      if (partial && known !== undefined) return this.ctx.Bool.val(Number.isSafeInteger(known));
       const test = fp.classify('isSafeInteger', fp.floating(z));
       this.loopLimits.whole('isSafeInteger', z, test);
-      return test;
+      if (!partial) return test;
+      const whole = fp.promoted(z);
+      const rest = this.orFree(test, this.ctx.Bool.const('#safe' + z.id()));
+      return whole ? safe(whole).or(rest) : rest;
     });
   }
 
@@ -1903,22 +2059,37 @@ class Execution {
    * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
    * an integer, or that `result === xs.length` gives. With only the equality, the solver has to go through the bits of the result to get that integer back.
    */
-  private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
+  private sameInteger(
+    e: Expr,
+    name: string,
+    result: fp.FloatTerm,
+    env: Env,
+    symbol: string,
+    holds?: Bool,
+  ): fp.FloatTerm | undefined {
     if (e.kind !== 'binary') return;
     const { op, left, right } = e;
     const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
     if (op === '&&') return within(left) ?? within(right);
-    const value = (part: Expr) => this.clause(part, new Map(env).set(name, result), this.ctx.Bool.val(false));
-    if (op === '||')
-      return left.kind === 'unary' && left.op === '!' && this.ctx.isTrue(predicate(value(left.operand), left.loc))
-        ? within(right)
-        : undefined;
+    const scope = new Map(env).set(name, result);
+    const value = (part: Expr) =>
+      this.executingIn(undefined, () => this.unexecuted(() => this.anyExpr(part, scope, this.ctx.Bool.val(false))));
+    if (op === '||') {
+      if (left.kind !== 'unary' || left.op !== '!') return;
+      const when = predicate(value(left.operand), left.loc);
+      const known = settled(when);
+      if (known) return within(right);
+      const same = holds && known === undefined && within(right);
+      return same ? { ...fp.floating(this.ctx.If(holds.and(when), same.z, result.z)), partly: true } : undefined;
+    }
     if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
     const whole = right.kind === 'convert' ? right.operand : right;
-    const read = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
-    if (!['var', 'length', 'size'].includes(read.kind)) return;
-    const same = value(right);
-    if (same.sort !== 'float64' || !same.integer) return;
+    const from = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
+    if (!['var', 'length', 'size'].includes(from.kind)) return;
+    const read = value(right);
+    // A value that equals the result is not null or undefined.
+    const same = read.sort === 'nullable' ? read.value : read;
+    if (same?.sort !== 'float64' || !same.integer) return;
     if (op === 'is') return same;
     const { z } = same.integer;
     // The two zeros are equal.
@@ -1946,9 +2117,32 @@ class Execution {
     return !!this.executing && e.kind === 'var' && !!this.converting.get(this.executing.name)?.has(e.name);
   }
 
+  /** The text of a number that is not finite, or `text` for any other. */
+  private special(x: FP, text: Seq): Seq {
+    const { ctx } = this;
+    const infinite = ctx.If(x.isNegative(), ctx.String.val('-Infinity'), ctx.String.val('Infinity'));
+    return ctx.If(x.isNaN(), ctx.String.val('NaN'), ctx.If(x.isInf(), infinite, text)) as Seq;
+  }
+
+  /** The text of `Number(s)`. A constant has the text that the host gives it, and any other finite number some text. */
+  private parsedText(x: FP): StringTerm {
+    const { ctx } = this;
+    const value = fp.constant(x);
+    if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
+    this.fresh++;
+    const any = ctx.Function.declare('#text', x.sort, ctx.String.sort()).call(x) as Seq;
+    const zero = ctx.String.val('0');
+    return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
+  }
+
   /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
   private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
-    const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
+    const operand = this.anyExpr(e.operand, env, path);
+    const text = e.text && operand.sort === 'string' ? constantText(operand.z) : undefined;
+    // An engine can round a number with more than 20 significant digits in two ways.
+    if (text !== undefined && text.replace(/\D/g, '').length <= 20)
+      return { ...fp.floating(this.ctx.Float.val(Number(text), this.ctx.Float.sort64())), parsed: true };
+    const value = this.untyped(operand, e.loc);
     const refuse = (message: string, ...names: string[]) =>
       this.queries.push({ loc: e.loc, message, formula: path.and(hasTag(value, ...names)) });
     const code = `${named(e.operand)} can be an object, whose own code runs in this conversion and can change what the check relies on. ${testFirst}`;
@@ -1963,7 +2157,7 @@ class Execution {
     else if (!this.runs(e.operand)) refuse(code, 'object', 'function');
     const result = this.symbol(e.to, 'converted' + this.fresh++);
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
-    return result;
+    return result.sort === 'float64' && e.text ? { ...result, parsed: true } : result;
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -2017,6 +2211,40 @@ class Execution {
   }
 
   // A readonly array binding or the current state of a local array.
+  /** What says which array a value is. See {@link identityOf}. */
+  private readonly identities = new Map<ArrayValue, Arith>();
+  /** The array that one of two paths gives. */
+  private readonly choices = new Map<ArrayValue, { test: Bool; yes: ArrayValue; no: ArrayValue }>();
+
+  /** The value of an array expression under a name of its own. Only a name and a call can give an array that is known. */
+  private named(e: Expr, given: ArrayValue): ArrayValue {
+    if (e.kind === 'array' || e.kind === 'call') return given;
+    const array = { ...given };
+    // Each of these gives an array that nothing has yet. Parameters have no negative number.
+    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+      this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
+    return array;
+  }
+
+  /**
+   * A number for an array. Equal numbers mean one array. Two parameters can be one array, and nothing is known of any
+   * other array that this function did not make, not even that it is another one.
+   */
+  private identityOf(array: ArrayValue): Arith {
+    const known = this.identities.get(array);
+    if (known) return known;
+    const { ctx } = this;
+    const choice = this.choices.get(array);
+    const own = ctx.Int.const('#array' + this.fresh++);
+    const id = choice
+      ? ctx.If(choice.test, this.identityOf(choice.yes), this.identityOf(choice.no))
+      : this.inputs.has(array)
+        ? ctx.If(own.ge(0), own, ctx.Int.val(0))
+        : own;
+    this.identities.set(array, id);
+    return id;
+  }
+
   private array(name: string, env: Env): ArrayValue | undefined {
     const local = env.get(name);
     if (local?.sort === 'shared') return local.array;
@@ -2433,7 +2661,7 @@ class Execution {
       case 'slice': {
         const array = this.array(e.name, env);
         if (!array) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
-        const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
+        const position = (x: Expr) => this.slicePosition(x, array.length, env, path);
         const from = e.from ? position(e.from) : this.ctx.Int.val(0);
         const to = e.to ? position(e.to) : array.length;
         const [first, last] = [e.from ? integerLiteral(e.from) : 0, e.to && integerLiteral(e.to)];
@@ -2956,6 +3184,19 @@ class Execution {
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
+        if (e.target === 'unknown' && this.isArrayExpr(e.operand)) {
+          // Evaluate the full expression (including all obligations). Only the
+          // tag and an unconstrained reference escape this conversion.
+          this.arrayValue(e.operand, env, path);
+          const value: UnknownTerm = {
+            sort: 'unknown',
+            tag: this.ctx.Int.val(tags.indexOf('object')),
+            views: {},
+            identity: this.ctx.Int.const('#array identity ' + this.fresh++),
+          };
+          this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
+          return value;
+        }
         const source = this.anyExpr(e.operand, env, path);
         if (source.sort === 'unknown' || source.sort === 'nullable' || source.sort === 'generic' || isMixed(e.target))
           return this.retype(e, source, env, path);
@@ -3039,7 +3280,9 @@ class Execution {
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             hint: e.hint,
-            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(this.isSafe(fp.floating(value)).not()),
+            formula: path
+              .and(guard ? guard.not() : this.ctx.Bool.val(true))
+              .and(this.isSafe(source.sort === 'float64' ? source : fp.floating(value)).not()),
           });
           return {
             sort: 'number',
@@ -3170,6 +3413,12 @@ class Execution {
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
       }
       case 'binary': {
+        if (e.left.kind === 'array' && e.right.kind === 'array') {
+          const [x, y] = [e.left, e.right].map((side) => this.arrayValue(side, env, path));
+          const same = this.identityOf(x!).eq(this.identityOf(y!));
+          if (!this.quantifierDepth) this.queries.push({ assume: same.implies(x!.length.eq(y!.length)) });
+          return bool(same);
+        }
         const a = this.anyExpr(e.left, env, path);
         if (a.sort === 'unknown' && ['??', '&&', '||'].includes(e.op)) {
           const holds = e.op === '??' ? hasTag(a, 'null', 'undefined').not() : this.truth(a, loc, env, path);
@@ -3226,6 +3475,8 @@ class Execution {
         if (a.sort === 'nullable' || b.sort === 'nullable') return this.compareNullable(e, a, b, env, path);
         if (['&', '|', '^', '<<', '>>', '>>>'].includes(e.op)) return this.bitwise(e, a, b, path);
         if (a.sort !== b.sort) throw new Unsupported(loc, 'Mismatched operand types');
+        if (/^(?:[!=]==|is)$/.test(e.op) && (a.sort === 'number' || a.sort === 'float64'))
+          this.compared.push([a, b as Numeric]);
         if (a.sort === 'generic' && b.sort === 'generic') {
           if (e.op === 'is') return bool(a.z.eq(b.z));
           if (e.op !== '===' && e.op !== '!==') throw new Unsupported(loc, 'Unsupported operator ' + e.op);
@@ -3262,6 +3513,11 @@ class Execution {
         }
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
+          if (e.op === '**') {
+            if (floatingLiteral(e.right) !== 2) throw new Unsupported(loc, 'Unsupported floating-point operation **');
+            this.fresh++;
+            return fp.square(a);
+          }
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
           const integerPart = (t: fp.FloatTerm, x: Expr): fp.Sum | undefined => {
@@ -3302,7 +3558,11 @@ class Execution {
               const shift = Math.min(left[1], right[1]);
               const lift = ([t, k]: [IntegerTerm, number]) => (k === shift ? t.z : t.z.mul(2n ** BigInt(k - shift)));
               const op = e.op === 'is' ? '===' : e.op;
-              const words = !left[1] && !right[1] ? compareWords(op, left[0], right[0], this.words) : undefined;
+              const words =
+                !left[1] && !right[1]
+                  ? (this.compareRemainder(op, left[0].z, right[0].z) ??
+                    compareWords(op, left[0], right[0], this.words))
+                  : undefined;
               const comparison = words ?? compareIntegers(op, lift(left), lift(right));
               if (comparison && e.op === 'is') return bool(comparison.and(minusZero(left[0]).eq(minusZero(right[0]))));
               if (comparison) return bool(comparison);
@@ -3351,10 +3611,12 @@ class Execution {
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
-              this.testing &&
+              (this.testing || (this.loops > 0 && !this.inClause && !this.quantifierDepth)) &&
               !leftPart !== !rightPart &&
               fp.constant(counter.z) === undefined &&
               !this.checked(limit.z);
+            // A return inside the loop can compare a counter with a floating bound too.
+            if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
               fp.unitImplies(e.op, a, b) ??
@@ -3374,11 +3636,13 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
+              const { partly } = x;
+              if (!partly && !this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
               const left = a.integer?.z ?? this.projected(a);
               const right = b.integer?.z ?? this.projected(b);
               const exact = compareIntegers(e.op, left, right);
-              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, test));
+              const rest = partly ? this.orFree(test, this.ctx.Bool.const('#compared' + test.id())) : test;
+              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, rest));
             }
             return bool(test);
           }
@@ -3386,6 +3650,18 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (e.op === '%' && !fp.isExactDivisor(fp.constant(b.z)!)) this.fresh++;
+          const facts =
+            result && !this.quantifierDepth
+              ? result.remainder
+                ? [fp.remainderFacts(result.remainder)]
+                : fp.shiftedRemainder(e.op, a, b, result.z)
+              : undefined;
+          if (facts) {
+            const z = result!.remainder?.rest ?? result!.z;
+            this.relaxed.push([z, this.ctx.Float.const('#remainder' + z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...facts);
+          }
           if (result && this.loopLimits.from(e.op, result.z, [a, b])) this.eager = true;
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
@@ -3452,6 +3728,8 @@ class Execution {
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+            result.ratio = true;
+            if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
           }
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };
@@ -3467,10 +3745,13 @@ class Execution {
             const operand = leftPart ? b : a;
             // Seeing an isSafeInteger test does not mean it held. Under the guard, the
             // exact integer sum agrees with the rounded result whenever that result is safe.
-            if (this.checked(operand.z)) {
-              const left = leftPart?.z ?? this.project(a.z);
-              const right = rightPart?.z ?? this.project(b.z);
-              result.guardedSum = { guard: this.isSafe(operand), z: e.op === '+' ? left.add(right) : left.sub(right) };
+            const { partly } = operand;
+            if (partly || this.checked(operand.z)) {
+              const left = leftPart?.z ?? this.project(a.z, partly);
+              const right = rightPart?.z ?? this.project(b.z, partly);
+              const z = e.op === '+' ? left.add(right) : left.sub(right);
+              result.guardedSum = { guard: this.isSafe(operand), z };
+              if (partly) result.partly = true;
             }
           }
           if (result)
@@ -3491,7 +3772,10 @@ class Execution {
           throw new Unsupported(loc, 'Expected integers');
         if (a.sort === 'object' || b.sort === 'object' || a.sort === 'generic' || b.sort === 'generic')
           throw new Unsupported(loc, 'Objects support only === and !==');
-        const comparison = compareWords(e.op, a, b, this.words) ?? compareIntegers(e.op, a.z, b.z);
+        const comparison =
+          this.compareRemainder(e.op, a.z, b.z) ??
+          compareWords(e.op, a, b, this.words) ??
+          compareIntegers(e.op, a.z, b.z);
         if (comparison) return bool(comparison);
         switch (e.op) {
           case '+':
@@ -3540,7 +3824,10 @@ class Execution {
               // float for its sign without expanding its projection to Int.
               const negative = a.original ? a.original.lt(0) : a.z.lt(0);
               const z = this.ctx.If(negative, a.z.neg().mod(divisor).neg(), a.z.mod(divisor));
-              return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a)) };
+              const zero = a.z.mod(divisor).eq(0);
+              // The entry keeps the term, so that no other one gets its id.
+              this.remainders.set(z.id(), { z, zero });
+              return { sort: 'number', z, negativeZero: zero.and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {
               this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
@@ -3694,6 +3981,13 @@ class Execution {
           return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
+        if (e.method === 'imul') {
+          const [a, b] = terms;
+          if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
+            throw new Unsupported(loc, 'Math.imul requires numbers');
+          if (this.words || a.sort === 'float64' || b.sort === 'float64')
+            return fromBits(toWord(a).mul(toWord(b)), 'int32');
+        }
         if (e.spread) {
           const array = this.arrayValue(e.spread, env, path);
           const remaining = 9 - terms.length;
@@ -3791,7 +4085,6 @@ class Execution {
             z = args.reduce((x, y) => choose(x.gt(y), x, y));
             break;
           case 'imul':
-            if (this.words) return fromBits(toWord(integers[0]!).mul(toWord(integers[1]!)), 'int32');
             // Shift before taking the modulus to produce a signed 32-bit result.
             z = a
               .mul(b)
@@ -3826,14 +4119,25 @@ class Execution {
         return { sort: 'number', z, negativeZero };
       }
       case 'string': {
-        if (e.method === 'toFixed') {
+        const format = numberFormats.find((method) => method === e.method);
+        if (format) {
           const x = evaluate(e.args[0]!);
-          const digits = evaluate(e.args[1]!);
-          if ((x.sort !== 'number' && x.sort !== 'float64') || (digits.sort !== 'number' && digits.sort !== 'float64'))
-            throw new Unsupported(loc, 'Expected numbers in toFixed');
-          // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
-          const invalid = digits.z.le(-1).or(digits.z.ge(101));
-          this.queries.push({ loc, message: 'toFixed precision out of range', formula: path.and(invalid) });
+          const digits = e.args[1] && evaluate(e.args[1]);
+          if (
+            (x.sort !== 'number' && x.sort !== 'float64') ||
+            (digits && digits.sort !== 'number' && digits.sort !== 'float64')
+          )
+            throw new Unsupported(loc, `Expected numbers in ${format}`);
+          if (digits) {
+            // ToIntegerOrInfinity truncates toward zero and maps NaN to zero.
+            const invalid =
+              format === 'toPrecision'
+                ? digits.z.ge(1).and(digits.z.lt(101)).not()
+                : digits.z.le(-1).or(digits.z.ge(101));
+            // Only toFixed looks at the digits before it returns the text of NaN or an infinity.
+            const reached = format === 'toFixed' || x.sort !== 'float64' ? path : path.and(fp.classify('isFinite', x));
+            this.queries.push({ loc, message: `${format} precision out of range`, formula: reached.and(invalid) });
+          }
           // Use the host's binary64 formatting, including ties, signed zero and nonfinite values.
           // Keep the range obligation above even when both arguments are constants.
           const literal = (expr: Expr): number | undefined => {
@@ -3850,24 +4154,57 @@ class Execution {
                 ? Number(term.z.value())
                 : undefined;
           const value = literal(e.args[0]!) ?? known(x);
-          const precision = literal(e.args[1]!) ?? known(digits);
-          if (
-            value !== undefined &&
-            precision !== undefined &&
-            (Number.isNaN(precision) || (precision > -1 && precision < 101))
-          )
-            return { sort: 'string', z: stringLiteral(this.ctx, value.toFixed(precision)) };
-          // Keep equal symbolic calls consistent, but leave the actual digits unspecified.
+          const precision = digits && (literal(e.args[1]!) ?? known(digits));
+          if (value !== undefined && (!digits || precision !== undefined))
+            try {
+              return { sort: 'string', z: stringLiteral(this.ctx, value[format](precision)) };
+            } catch {
+              // A RangeError. The query above fails too.
+            }
+          // Keep equal symbolic calls consistent, but leave the actual digits unspecified for values that are not known.
           const { ctx } = this;
-          const z = ctx.Function.declare('#toFixed', x.z.sort, digits.z.sort, ctx.String.sort()).call(
-            x.z,
-            digits.z,
+          const given = digits ? [x.z, digits.z] : [x.z];
+          const z = ctx.Function.declare('#' + format, ...given.map((arg) => arg.sort), ctx.String.sort()).call(
+            ...given,
           ) as Seq;
           this.fresh++;
-          return { sort: 'string', z: ctx.If(z.length().gt(0), z, ctx.String.val('0')) };
+          if (!this.quantifierDepth) {
+            const assumption = { assume: ctx.Bool.val(true) };
+            this.queries.push(assumption);
+            this.formatted.push({ format, args: digits ? [x, digits] : [x], text: z, assumption });
+          }
+          const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
+          return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
         }
-        // The frontend fixes each argument to a string or a safe integer.
-        const args = e.args.map((x) => evaluate(x) as StringTerm | { sort: 'number'; z: Arith });
+        const [number] = e.args;
+        if (e.method === 'String' && number?.kind === 'convert' && number.target === 'number') {
+          const { operand } = number;
+          const source =
+            operand.kind === 'var'
+              ? env.get(operand.name)
+              : operand.kind === 'coerce' && operand.text
+                ? this.coerce(operand, env, path)
+                : undefined;
+          if (source?.sort === 'float64' && source.parsed) return this.parsedText(source.z);
+        }
+        if (e.method === 'toUpperCase') {
+          const upper = upperDigits(e.args[0]!);
+          if (upper) return evaluate(upper);
+        }
+        const operands = e.args.map((x) => evaluate(x));
+        if (e.method === 'String') {
+          const x = operands[0]!;
+          if (x.sort === 'float64') {
+            const fallback = this.parsedText(x.z);
+            if (fp.constant(x.z) !== undefined) return fallback;
+            const exact = decimal(this.ctx, x.integer?.z ?? this.projected(x));
+            const z = this.ctx.If(this.isSafe(x), exact, fallback.z);
+            if (!this.quantifierDepth) this.queries.push({ assume: z.length().gt(0) });
+            return { sort: 'string', z };
+          }
+        }
+        // Remaining methods take only strings and integers.
+        const args = operands as (StringTerm | { sort: 'number'; z: Arith })[];
         if (e.method === 'test') {
           const test = this.ctx.InRe(args[0]!.z as Seq, regexTerm(this.ctx, parseRegex(e.regex!)));
           this.testCased(args[0]!.z as Seq, test, e.regex!);
@@ -3951,7 +4288,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        if (e.method === 'encodeURIComponent') this.fresh++;
+        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent' || e.method === 'replaceCapture')
+          this.fresh++;
         const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
@@ -4267,12 +4605,17 @@ class Execution {
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
-    this.queries.push({
-      loc: decreases.loc,
-      coverage: this.coverage('decreases', decreases.loc, running),
-      ...clause('decreases', 'Loop measure may be negative'),
-      formula: running.and(before.z.lt(0)),
-    });
+    const bounded = (z: Arith, guard: Bool, loc = decreases.loc) =>
+      this.queries.push({
+        loc,
+        coverage: this.coverage('decreases', decreases.loc, guard),
+        ...clause('decreases', 'Loop measure may be negative'),
+        formula: guard.and(z.lt(0)),
+      });
+    // Without a test at the start, each back edge begins another pass. The bound is owed there, and not before the
+    // first pass, which may be the only one.
+    const endless = test.kind === 'literal' && test.value === true;
+    if (!endless) bounded(before.z, running);
     const next = new Map(env);
     // Only back edges (fallthrough and continue) owe preservation and progress.
     // Returns carry their own guard to the function postconditions, even in nested loops.
@@ -4290,6 +4633,7 @@ class Execution {
       establish(state, guard, 'Loop invariant not preserved' + suffix, at);
       const after = this.clause(decreases, state, guard);
       if (after.sort !== before.sort) throw new Unsupported(decreases.loc, 'Inconsistent loop measure');
+      if (endless) bounded(after.z, guard, at);
       this.queries.push({
         loc: at ?? decreases.loc,
         coverage: this.coverage('decreases', decreases.loc, guard),
@@ -4305,9 +4649,13 @@ class Execution {
       for (const q of this.queries.slice(from)) if (!('assume' in q)) q.state = [...start, ...finish];
     };
     back(next, end);
-    // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
-    for (const { env: state, path: from, loc } of jumps.continue)
-      back(state, this.block(stmt.update, state, from, exits), loc);
+    // The update runs outside each `try` that the `continue` leaves, and after its `finally`. In a `do` loop it can break.
+    for (const { env: state, path: from, loc } of jumps.continue) {
+      this.jumps.push(jumps);
+      const again = this.block(stmt.update, state, from, exits);
+      this.jumps.pop();
+      back(state, again, loc);
+    }
     const step = body.find((s) => s.kind === 'assign' && s.name === inferred.counter);
     for (const q of this.queries.slice(first))
       if (
@@ -4443,7 +4791,10 @@ class Execution {
       }
       path = this.begin(stmt, env, path);
       if (stmt.kind === 'if') {
+        const { testing } = this;
+        this.testing ||= !!stmt.loops;
         const value = this.expr(stmt.test, env, path);
+        this.testing = testing;
         path = this.step.returned ?? path;
         const test = predicate(value, stmt.loc);
         const sides = apart(value);
@@ -4518,7 +4869,7 @@ class Execution {
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
-        const array = this.arrayValue(stmt.expr, env, path);
+        const array = this.named(stmt.expr, this.arrayValue(stmt.expr, env, path));
         path = this.step.returned ?? path;
         if (stmt.kind === 'const') {
           this.arrays.set(stmt.name, array);
@@ -4550,6 +4901,13 @@ class Execution {
       const value = erased ? this.unexecuted(evaluate) : evaluate();
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
+      if (stmt.kind === 'yield') {
+        // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
+        const given = this.ctx.Bool.const('yield' + this.fresh++);
+        this.yielded.push({ path: path.and(given), result: value, env: new Map(env), loc: stmt.loc });
+        path = path.and(given.not());
+        continue;
+      }
       if (stmt.kind === 'return') {
         const [arrays, fields] = [true, false].map((array) =>
           stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
@@ -4729,6 +5087,22 @@ class Execution {
         source: { kind: 'external', name: spec.name },
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
+    }
+    // ECMA-262 ParseInt allows approximation after 20 significant digits. Only use exact safe decimal literals.
+    if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
+      const text = env.get(spec.params[0]!.name);
+      const radix = env.get(spec.params[1]!.name);
+      if (text?.sort === 'string' && radix?.sort === 'float64')
+        for (const digits of this.decimalLiterals) {
+          const when = path
+            .and(radix.z.eq(this.ctx.Float.val(10, radix.z.sort)))
+            .and(text.z.eq(stringLiteral(this.ctx, digits)));
+          const value = this.ctx.Float.val(Number(digits), result.z.sort);
+          this.queries.push({
+            source: { kind: 'external', name: spec.name },
+            assume: when.implies(result.z.eq(value)),
+          });
+        }
     }
     if (invalid) {
       const same = fp.classify('isNaN', result as fp.FloatTerm).eq(invalid);
@@ -4924,6 +5298,7 @@ class Execution {
     const inline =
       call &&
       !fn.expanded &&
+      !fn.generator &&
       (fn.inline || refined || (this.options.inlineCalls && this.callDepth === 1)) &&
       !fn.decreases &&
       !fn.lemma &&
@@ -4931,7 +5306,10 @@ class Execution {
     // An expanded trusted method has the same field effects as a call through an override contract.
     const methodContract = fn.relies ?? (fn.expanded && fn.trusted);
     const summary =
-      call && (methodContract || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
+      call &&
+      (methodContract ||
+        fn.generator ||
+        (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -4996,6 +5374,12 @@ class Execution {
       } else result = given?.result ?? this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
         for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+      // Otherwise one that holds only under a condition, such as `implies(low <= x && x <= high, result === x)`.
+      if (result.sort === 'float64' && !this.inClause && !result.integer && narrowsNumbers(this.checking)) {
+        const free = result;
+        for (const post of fn.ensures)
+          if (result === free) result = this.sameInteger(post.expr, post.result, free, env, symbol, holds) ?? result;
+      }
       // Evidence keeps a variable so that support can name the callee.
       if (this.evidence && result.sort === 'float64' && result.integer) {
         const { z, negativeZero } = result.integer;
@@ -5067,6 +5451,8 @@ class Execution {
       ? undefined
       : new Map(fn.body.flatMap((s) => (s.early ? [[s, reached.get(s.early.after!) ?? entry]] : [])));
     const fallthrough = this.executingIn(fn, () => this.block(fn.body, inner, path, exits));
+    // The contract of a generator says nothing about its end. A call never runs its body.
+    if (fn.generator) exits.splice(0, exits.length, ...this.yielded.splice(0));
     this.early = early;
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
@@ -5103,7 +5489,9 @@ class Execution {
         const length = fn.object ? this.ctx.If(exit.path, yes.length, no.length) : z;
         if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
         const read: ArrayValue['read'] = (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc);
-        return { length, sort: yes.sort, read };
+        const array = { length, sort: yes.sort, read };
+        this.choices.set(array, { test: exit.path, yes, no });
+        return array;
       });
     }
     // A caller goes on with the fields that the taken return left.
@@ -5121,7 +5509,9 @@ class Execution {
     if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
-        message: 'Every permitted input throws, so the postconditions say nothing',
+        message: fn.generator
+          ? 'No permitted input yields a value, so the postconditions say nothing'
+          : 'Every permitted input throws, so the postconditions say nothing',
         formula: path,
         expectSat: true,
         optional: true,
@@ -5312,14 +5702,89 @@ class Execution {
     if (this.options.clauseGoals) return { goal: { ...loc, kind, expected, status: 'unchecked' }, path };
   }
 
+  /** The constants among the arms of a value and of what the function compares it with, followed through both. */
+  private constantsOf(value: Numeric): number[] {
+    const terms = (x: Numeric): (FP | Arith)[] => (x.sort === 'float64' && x.integer ? [x.z, x.integer.z] : [x.z]);
+    const pending = terms(value);
+    const seen = new Set<number>();
+    const found = new Set<number>();
+    for (const z of pending) {
+      // ponytail: 8 values for each argument. More leave the text unspecified, and a larger limit costs solver steps.
+      if (found.size === 8) break;
+      if (seen.has(z.id())) continue;
+      seen.add(z.id());
+      const known = this.ctx.isFP(z) ? fp.constant(z) : this.ctx.isIntVal(z) ? Number(z.value()) : undefined;
+      if (known !== undefined) {
+        found.add(known);
+        continue;
+      }
+      if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_ITE) {
+        const arms = z.children().slice(1) as FP[];
+        // Every converted integer has an arm for -0, which says nothing about the program.
+        const converted = this.ctx.isFP(z) && Object.is(fp.constant(arms[0]!), -0) && !!fp.promoted(arms[1]!);
+        pending.push(...(converted ? arms.slice(1) : arms));
+      }
+      for (const [a, b] of this.compared)
+        for (const [x, y] of [
+          [a, b],
+          [b, a],
+        ] as const)
+          if (terms(x).some((term) => term.id() === z.id())) pending.push(...terms(y));
+    }
+    return [...found];
+  }
+
+  /**
+   * Say what the host prints for the constants that a formatted number and its digits can be. Each fact holds for every
+   * input, because it is guarded by the value that it is about, so it does not matter where a constant comes from.
+   */
+  private formatFacts() {
+    const { ctx } = this;
+    // `===` does not tell the zeros apart, and neither do the formats.
+    const equals = (x: Numeric, value: number): Bool => {
+      const whole = x.sort === 'float64' ? x.integer : x;
+      if (whole) return Number.isSafeInteger(value) ? whole.z.eq(value) : ctx.Bool.val(false);
+      const { z } = x as fp.FloatTerm;
+      return value === 0 ? z.isZero() : z.eq(ctx.Float.val(value, ctx.Float.sort64()));
+    };
+    const unknown = new Set<Query | Assumption>();
+    for (const { format, args, text, assumption } of this.formatted) {
+      const [x, digits] = args as [Numeric, Numeric?];
+      const facts: Bool[] = [];
+      for (const value of this.constantsOf(x))
+        for (const precision of digits ? this.constantsOf(digits) : [undefined]) {
+          let known: string;
+          try {
+            known = value[format](precision);
+          } catch {
+            continue; // A RangeError. The query for the digits fails too.
+          }
+          const guard = digits ? equals(x, value).and(equals(digits, precision!)) : equals(x, value);
+          facts.push(guard.implies(text.eq(stringLiteral(ctx, known))));
+        }
+      if (facts.length) assumption.assume = ctx.And(...facts);
+      else unknown.add(assumption);
+    }
+    if (unknown.size) this.queries = this.queries.filter((q) => !unknown.has(q));
+  }
+
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean, words: boolean): Problem {
     this.evidence = evidence;
     this.words = words;
     this.imagined = !!(fn.lemma || fn.spec);
+    this.checking = fn;
     let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date') this.usesDates = true;
+      if (
+        e.kind === 'literal' &&
+        typeof e.value === 'string' &&
+        this.decimalLiterals.size < 8 &&
+        /^\d{1,20}$/.test(e.value) &&
+        Number.isSafeInteger(Number(e.value))
+      )
+        this.decimalLiterals.add(e.value);
       if (e.kind === 'literal' && typeof e.value === 'string' && this.utcLiterals.size < 4) {
         const time = utcLiteral(e.value);
         if (time !== undefined) this.utcLiterals.set(e.value, time);
@@ -5401,7 +5866,8 @@ class Execution {
         return coll;
       }
       // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
-      if (sort === 'float64' && (this.wholeTimes || remainder) && this.integers.allowed && isWhole(fn.requires, name)) {
+      const exact = this.wholeTimes || remainder || narrowsNumbers(fn);
+      if (sort === 'float64' && exact && this.integers.allowed && isWhole(fn.requires, name)) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         narrow(safe(integer.z));
@@ -5458,6 +5924,7 @@ class Execution {
     this.touched.clear();
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
+    this.formatFacts();
     if (rounding.length) this.omitRounding(rounding);
     const {
       heap,
@@ -5470,6 +5937,8 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
+      rounded,
       zeroTests,
       universals,
       free,
@@ -5490,6 +5959,8 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ratios,
+      rounded,
       zeroTests,
       relaxFacts: this.relaxFacts,
       limits,
@@ -5627,6 +6098,25 @@ export function wordRequirements(functions: Fn[]) {
   return { calls, usesWords, widen };
 }
 
+// ASCII uppercasing distributes over concatenation and choices. Use uppercase digits directly,
+// keeping a padded radix conversion out of the Unicode case model.
+function upperDigits(e: Expr): Expr | undefined {
+  if (e.kind === 'string' && e.method === 'radixText')
+    return { ...e, args: [...e.args, { kind: 'literal', value: 1, loc: e.loc }] };
+  if (e.kind === 'literal' && typeof e.value === 'string' && !/[\x80-\uffff]/.test(e.value))
+    return { ...e, value: e.value.toUpperCase() };
+  if (e.kind === 'conditional') {
+    const yes = upperDigits(e.yes),
+      other = upperDigits(e.else);
+    if (yes && other) return { ...e, yes, else: other };
+  }
+  if (e.kind === 'binary' && e.op === '+') {
+    const left = upperDigits(e.left),
+      right = upperDigits(e.right);
+    if (left && right) return { ...e, left, right };
+  }
+}
+
 const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], body });
 
 /** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
@@ -5647,12 +6137,12 @@ function escaping(body: Stmt[]): Stmt[] {
   });
 }
 
-// An unmatched surrogate causes URIError. A flatMap with many large chunks can
+// An unmatched surrogate or malformed escape can cause URIError. A flatMap with many large chunks can
 // reach the safe integer limit of FlattenIntoArray, even after array length stops growing.
 const intrinsicCanThrow = (e: Expr): boolean =>
   // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
   (e.kind === 'join' && !!e.spreadArgs) ||
-  (e.kind === 'string' && e.method === 'encodeURIComponent') ||
+  (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
 // Projecting a float into integer arithmetic helps an upcoming conversion but can make
@@ -5716,7 +6206,7 @@ export function solve(...args: Parameters<typeof solveAlone>): Promise<ProofRepo
 
 async function solveAlone(
   functions: Fn[],
-  options: Partial<Settings> = {},
+  options: Partial<EngineSettings> = {},
   {
     pass,
     review,
@@ -5737,6 +6227,13 @@ async function solveAlone(
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
+  const malformed = validate(functions);
+  if (malformed.size) {
+    report.diagnostics.push(...malformed.values());
+    // Their callers have no proof either.
+    unsupported = new Set([...(unsupported ?? []), ...[...malformed.keys()].map((fn) => fn.name)]);
+    functions = functions.filter((fn) => !malformed.has(fn));
+  }
   const { calls, usesWords, widen } = wordRequirements(functions);
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
@@ -5759,7 +6256,7 @@ async function solveAlone(
   let used = false;
   const execute = async (
     fn: Fn,
-    settings: Partial<Settings>,
+    settings: Partial<EngineSettings>,
     houdini?: boolean,
     items?: ProofGoal[],
     proof?: ProofTape,
@@ -5947,7 +6444,8 @@ async function solveAlone(
           if (pass) inputs.push(proofs.get(target)!);
         }
         for (const name of fn.relies ?? []) {
-          const target = functions.find((other) => other.name === name)!;
+          const target = functions.find((other) => other.name === name);
+          if (!target) throw new Unsupported(fn.loc, 'Unverified callee ' + shown(name));
           if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
           if (throws.has(name))
             throw new Unsupported(
@@ -5985,6 +6483,13 @@ async function solveAlone(
               wide.map(([, version]) => version),
             );
             widen(wide);
+            const [problem] = [
+              ...validate(
+                wide.map(([version]) => version),
+                functions,
+              ).values(),
+            ];
+            if (problem) return { ...problem, kind: 'other' };
             goals.clear();
             return each(widened);
           }

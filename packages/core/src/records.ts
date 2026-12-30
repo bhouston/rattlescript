@@ -18,10 +18,12 @@ import {
   declared,
   generic,
   hidesNumeric,
+  knownSort,
   literalValues,
   nilIn,
   nilOf,
   onlyNil,
+  plain,
   primitive,
   refuseObjects,
   refuseRestricted,
@@ -29,23 +31,25 @@ import {
   scalarUnion,
   type Policy,
 } from './declared-sorts.js';
+import type { ArraySort, Expr, Field, Location, Nullable, Shape, Sort } from '@verifyscript/ir';
 import {
-  arrayOf,
   elementSort,
-  identities,
   isArray,
   isGeneric,
   isNullable,
   nullable,
-  presenceOf,
   sortParts,
-} from './ir.js';
-import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
+  numericRefinement,
+  numericSort,
+  arrayInputs,
+  inputsOf,
+  leaves,
+  objectLeaves,
+} from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { valueSymbol } from './module-scope.js';
-import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
@@ -174,7 +178,7 @@ export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort): Field
       !ts.isIdentifier(prop.name) ||
       !prop.type ||
       prop.questionToken ||
-      prop.modifiers?.length ||
+      prop.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ReadonlyKeyword) ||
       prop.name.text === '__proto__' ||
       prop.name.text !== prop.name.getText() ||
       names.has(prop.name.text)
@@ -939,9 +943,6 @@ export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker
   });
 }
 
-/** Whether a shape is that of an array with a fixed length. */
-export const isPair = (sort: Sort | Shape): sort is Shape => typeof sort !== 'string' && sort[0]?.name === '0';
-
 const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
 
 /** The elements of an array in a field, which has the same inputs as an array parameter. See `arrayInputs`. */
@@ -1347,6 +1348,26 @@ export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeCheck
   return others.length ? undefined : object;
 }
 
+/**
+ * The array in a union with scalars, such as `string | readonly string[] | undefined`, and the kinds of all members for
+ * `predicate`. There is none for more than one array, or for elements of any other type than one plain scalar.
+ */
+export function arrayUnion(
+  type: ts.TypeNode | undefined,
+  given: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): { sort: ArraySort; kinds: string } | undefined {
+  const kinds = type && scalarUnion(given, nilOf(given), false, true);
+  if (!kinds) return;
+  const arrays = membersOf(type, checker).flatMap((member) => arrayType(member, checker) ?? []);
+  const element = arrays.length === 1 && checker.getTypeFromTypeNode(arrays[0]!.element);
+  if (!element || !knownSort(element) || !plain(element)) return;
+  refuseRestricted(type, checker, policy);
+  const sort = arraySort(arrays[0]!.type, checker, policy, 'parameter');
+  return sort && { sort, kinds };
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -1358,89 +1379,3 @@ export const maybeOf = (shape: Shape) =>
 export function collectionFields(shape: Shape): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
 }
-
-/** The inputs for the fields of an object. `outer` says when there is an object. */
-export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
-  const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
-  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
-    if (array)
-      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
-        (input) => (collection === 'Set' && isArray(input.sort) ? { ...input, set: true } : input),
-      );
-    const when = own ? at(own) : outer;
-    return typeof sort === 'string'
-      ? [
-          {
-            name: prefix + '.' + name,
-            sort,
-            ...(refinement && { refinement }),
-            ...(when && { when }),
-            ...(cases && { cases: cases.map((one) => ({ ...one, when: at(one.when) })) }),
-          },
-        ]
-      : objectLeaves(name ? prefix + '.' + name : prefix, { sort, ...(nil && { nil }) }, when);
-  });
-}
-
-/** The inputs of an object in which no field is an array. Each is a scalar. */
-export const leaves = inputsOf as (...of: Parameters<typeof inputsOf>) => (Param & { sort: Sort })[];
-
-/** The arrays that an array consists of: itself, or those of `fieldArrays` for an array of objects. */
-export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort: ArraySort; refinement?: string }[] =>
-  typeof sort === 'string'
-    ? [{ name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) }]
-    : fieldArrays(name, sort);
-
-/**
- * The inputs for an array with this name, where a numeric type is that of the elements. If it can be missing, the first
- * one says whether it is there.
- */
-export const arrayInputs = (
-  name: string,
-  { sort, refinement, nil }: Pick<Shape[number], 'sort' | 'refinement' | 'nil'>,
-): Param[] => [
-  ...(nil ? [{ name: presenceOf(name), sort: nil, object: true as const }] : []),
-  ...arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
-    ...(nil && { when: whenThere(presenceOf(name), nil) }),
-    ...array,
-    ...(own && { refinement: own + '[]' }),
-  })),
-];
-
-/** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
-export const objectLeaves = (
-  name: string,
-  { sort, nil }: { sort: Shape; nil?: Nullable },
-  outer?: When,
-): ReturnType<typeof leaves> =>
-  nil
-    ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
-    : leaves(name, sort, outer);
-
-/** The condition for the fields of an object that can be missing. */
-export const whenThere = (name: string, nil: Nullable): When => ({ tag: name, sort: nil, values: '' });
-
-/**
- * The arrays of an array of records: one for each leaf field, and one with a number for each object, which says where
- * two elements are the same object. Nothing is known about the numbers of the objects in a parameter.
- */
-export const fieldArrays = (name: string, shape: Shape): { name: string; sort: ArraySort; refinement?: string }[] => [
-  ...leaves(name + '[]', shape).map((field) => ({
-    ...field,
-    sort: arrayOf(field.sort as Exclude<Sort, 'object' | 'unknown'>),
-  })),
-  { name: identities(name), sort: 'bigint[]' },
-];
-
-/** The arrays that a result consists of, with what follows the name of the result in the name of each. */
-export const resultArrays = ({ arrayResult, recordResult, object }: Fn): { name: string; sort: ArraySort }[] =>
-  recordResult
-    ? fieldArrays('', recordResult.sort)
-    : arrayResult
-      ? [{ name: '', sort: arrayResult }]
-      : object
-        ? inputsOf('', object.sort).flatMap(({ name, sort }) => (isArray(sort) ? [{ name, sort }] : []))
-        : [];
-
-/** Whether the result is one object that holds an array. */
-export const holdsArray = (fn: Fn) => !!fn.object && resultArrays(fn).length > 0;

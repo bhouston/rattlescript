@@ -34,11 +34,11 @@ Freshness checks admit only GET and HEAD with a 2xx or 304 response. Other contr
 
 ## Scope and limits
 
-We moved one existing helper and extracted twelve decisions from the request and response objects. A project-wide probe with `vsc check --all src/*.ts` after installing dependencies also reaches the server's top-level setup, stream methods and generic record access. These remain outside the checked module. For `parseContentLength`, the proof rejects empty, negative and decimal examples and accepts `'0'`. The stronger claim that parsing `'0'` returns the exact number zero fails in the verifier's abstract model. Node returns zero.
+We moved one existing helper and extracted twelve decisions from the request and response objects. A project-wide probe with `vsc check --all src/*.ts` after installing dependencies also reaches the server's top-level setup, stream methods and generic record access. These remain outside the checked module. For `parseContentLength`, the proof rejects empty, negative and decimal examples and accepts `'0'`. When the input is known to be `'0'`, the [radix-ten parsing check](https://github.com/bhouston/verifyscript/blob/main/tests/query-strings.test.ts) also proves that `Number.parseInt` returns zero.
 
 The verifier cannot handle a limit argument to `split` in this code. The proof covers the rewritten implementation. We also ran Koa's 396 request and response unit tests on the fork, and all passed.
 
-The [exact integer parsing example](https://github.com/bhouston/verifyscript/issues/1490) includes the solver output. The private regex bindings also avoid the [exported pattern limitation](https://github.com/bhouston/verifyscript/issues/1415).
+Keeping the two regex bindings private avoids the [exported pattern limitation](https://github.com/bhouston/verifyscript/issues/1415).
 
 ## Run it yourself
 

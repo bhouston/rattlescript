@@ -21,6 +21,7 @@ module.exports = {
             'case-studies/axios-eventsource',
             'case-studies/clidoc',
             'case-studies/colorjs',
+            'case-studies/contract-strength',
             'case-studies/d3-array',
             'case-studies/d3-ease',
             'case-studies/date-fns',

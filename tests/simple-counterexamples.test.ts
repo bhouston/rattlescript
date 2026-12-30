@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, expect, test, vi } from 'vitest';
-import { resourceLimits } from '../packages/core/src/solver-limits.js';
+import { resourceLimits } from '../packages/ir/src/solver-limits.js';
 import { verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
-import { sharedContext } from './shared-context.js';
+import { sharedContext } from '../packages/ir/tests/shared-context.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-simple-'));
 const limits = { ...resourceLimits };

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { init, type Bool, type Expr, type FP } from 'z3-solver';
-import * as fp from '../packages/core/src/float64.js';
-import { LoopLimits } from '../packages/core/src/loop-limits.js';
+import * as fp from '../packages/ir/src/float64.js';
+import { LoopLimits } from '../packages/ir/src/loop-limits.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-loop-limits-'));
