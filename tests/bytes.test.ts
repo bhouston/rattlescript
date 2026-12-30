@@ -144,7 +144,8 @@ async function checkPlain(text: string) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
-const word = `/** @requires Number.isSafeInteger(at) && 0 <= at && at <= bytes.length - 2
+const word = `/** @numeric int
+ * @requires 0 <= at && at <= bytes.length - 2
  * @ensures result === bytes[at] * 256 + bytes[at + 1] */
 export function word(bytes: Uint8Array, at: number): number { return bytes[at]! * 256 + bytes[at + 1]!; }
 `;
@@ -159,7 +160,8 @@ test.each([
   [
     'a call that reads the bytes',
     word,
-    `/** @requires bytes.length >= 4
+    `/** @numeric int
+ * @requires bytes.length >= 4
  * @ensures 0 <= result && result <= 131070 */
 export function f(bytes: Uint8Array): number { return word(bytes, 0) + word(bytes, 2); }`,
     ['131070', '131069'],
