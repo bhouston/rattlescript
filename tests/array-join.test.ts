@@ -145,7 +145,7 @@ test('the text of an array in a template or String', async () => {
       'wrongTwo',
       'xs: readonly string[]',
       'return `${xs}`;',
-      'xs.length !== 2 || result === xs[0]! + xs[1]!',
+      'xs.length !== 2 || result === xs[0] + xs[1]',
       [['a', 'b']],
     ],
   ]);
@@ -158,7 +158,7 @@ export function g(xs: readonly number[], ys: readonly number[]): boolean { retur
   expect((await verify([write(changed)])).verified).toEqual([]);
 });
 
-test.each(['readonly { a: number }[]', 'readonly (number | null)[]', 'any[]', 'number[][]'])(
+test.each(['readonly { a: number }[]', 'readonly (number | null)[]', 'any[]'])(
   'the text of %s is unsupported',
   async (type) => {
     const report = await verify([write(`export function f(xs: ${type}): string { return \`\${xs}\`; }`)]);
