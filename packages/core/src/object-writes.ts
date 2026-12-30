@@ -25,7 +25,7 @@ import {
   type ObjectForms,
   type Signature,
 } from './lowering.js';
-import { arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { arraySort, arrayType, literalValues, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
 import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { parameterType } from './signature-types.js';
@@ -150,27 +150,35 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
 
 // Direct indexed stores on dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
-function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker) {
-  if (
-    !ts.isBinaryExpression(node) ||
-    node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isExpressionStatement(node.parent)
-  )
-    return false;
+function arrayStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
-  if (!target || !ts.isElementAccessExpression(target) || !ts.isIdentifier(target.expression)) return false;
-  const param = checker.getSymbolAtLocation(target.expression)?.valueDeclaration;
+  const receiver =
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    target &&
+    ts.isElementAccessExpression(target)
+      ? target.expression
+      : ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'push'
+        ? node.expression.expression
+        : undefined;
+  if (!receiver || !ts.isIdentifier(receiver)) return false;
+  const param = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
   if (
     !param ||
     !ts.isParameter(param) ||
     param.parent !== fn ||
     param.dotDotDotToken ||
-    !param.type ||
+    !parameterType(param, checker) ||
     isLemma(fn) ||
     proofOnly(fn)
   )
     return false;
   const type = checker.getTypeAtLocation(param);
+  const annotation = arrayType(parameterType(param, checker), checker);
+  if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   return (
     checker.isArrayType(type) &&
@@ -212,7 +220,7 @@ export function objectChangers(files: readonly ts.SourceFile[], checker: ts.Type
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
-        if (indexedStore(fn, node, checker)) return true;
+        if (arrayStore(fn, node, checker)) return true;
         const target = written(node);
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
           return some(
@@ -330,8 +338,7 @@ export class ObjectWrites {
       some(
         node.body,
         (part) =>
-          indexedStore(node, part, checker) ||
-          (ts.isCallExpression(part) && this.changing.has(calleeOf(part, checker)!)),
+          arrayStore(node, part, checker) || (ts.isCallExpression(part) && this.changing.has(calleeOf(part, checker)!)),
       );
     for (const param of node.parameters) {
       if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
@@ -401,7 +408,20 @@ export class ObjectWrites {
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? ts.getJSDocReturnType(node));
     let sort: Sort = 'boolean';
-    if (!returnsVoid) {
+    const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    let reference: Reference | undefined;
+    if (output) {
+      const dense = elementSort(output);
+      const element = arrayType(annotation, checker)!.element;
+      if (
+        ![...known.values()].some((input) => (input as Reference).dense === dense) ||
+        numericAnnotationName(element, checker) ||
+        literalValues(checker.getTypeFromTypeNode(element))
+      )
+        fail(node, 'Return an array parameter with the same unrefined element type');
+      reference = { shape: [], dense };
+      sort = 'object';
+    } else if (!returnsVoid) {
       try {
         sort = scalarSort(result, node, annotation, checker, policy, false);
       } catch {
@@ -441,7 +461,7 @@ export class ObjectWrites {
       returnsVoid,
       preconditions: 0,
       objects: new Map(),
-      methods: this.forms(known),
+      methods: { ...this.forms(known), result: reference },
       fn,
     };
   }
@@ -718,7 +738,11 @@ export class ObjectWrites {
         }
         return lowering.expected(arg, scope, mode, sort as Sort);
       });
-      return { sort: target.fn.sort, expr: { kind: 'call', loc: location(node), name: target.fn.name, args } };
+      return {
+        sort: target.fn.sort,
+        object: target.methods?.result,
+        expr: { kind: 'call', loc: location(node), name: target.fn.name, args },
+      };
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
@@ -746,7 +770,14 @@ export class ObjectWrites {
           target.questionDotToken
         )
           fail(target, 'Write one element in a statement, as in xs[i] = value');
-        return writeArray(lowering, scope, owner.expr, dense, update.right, target.argumentExpression);
+        const index = target.argumentExpression;
+        const append =
+          ts.isIdentifier(target.expression) &&
+          ts.isPropertyAccessExpression(index) &&
+          index.name.text === 'length' &&
+          ts.isIdentifier(index.expression) &&
+          checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
+        return writeArray(lowering, scope, owner.expr, dense, update.right, index, append);
       }
       const key = keyOf(target);
       const field = this.field(shape, key, target);
@@ -892,6 +923,11 @@ export class ObjectWrites {
               fail(initializer, 'A name for an object that can change must be const');
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
+          if (lowering.fn.sort === 'object') {
+            const { value } = object(lowering, assignment, scope, {});
+            if (!(value.object as Reference).dense) fail(assignment, 'Return a dense array parameter');
+            return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+          }
           if (
             ts.isBinaryExpression(assignment) &&
             (assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
