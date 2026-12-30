@@ -227,6 +227,8 @@ test('an array of class instances keeps the types of their fields (#1918)', asyn
   expect(await run(source('number|null'))).toEqual({
     verified: expect.not.arrayContaining(['same']),
     messages: expect.arrayContaining([expect.stringContaining('p.x is changed here, which can break the type')]),
+  });
+});
 
 test('a recursive function changes its parameter (#1877)', async () => {
   const reset = (ensures: string, next = 'n - 1') => `/**
