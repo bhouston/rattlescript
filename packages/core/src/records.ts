@@ -47,6 +47,7 @@ import {
   leaves,
   objectLeaves,
 } from '@verifyscript/ir';
+import { strip } from './inner-functions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -1259,6 +1260,12 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
     if (ts.isIdentifier(element.name)) return [[element.name, field] as [ts.Identifier, Shape[number]]];
     return bindings(element.name as ts.ObjectBindingPattern, field.sort as Shape);
   });
+}
+
+/** The object that a parameter with a name takes if the call gives none, as in `options = {}`. */
+export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclaration) {
+  const value = initializer && ts.isIdentifier(name) && strip(initializer);
+  return value && ts.isObjectLiteralExpression(value) ? value : undefined;
 }
 
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
