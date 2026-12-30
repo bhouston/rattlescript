@@ -13,7 +13,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { hiddenIn, typeErrors, unsetField, unsetNames } from './undone-checks.js';
+import { hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -235,6 +235,8 @@ export function wrongStores(
     }
     return !receivers.has(cls);
   };
+  /** The stores of a value that the code copies from a field with a wrong one, each with the reason. */
+  const copies = new Map<ts.Node, string>();
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type) => {
     const found: { node: ts.Node; object: ts.Expression; message: string }[] = [];
@@ -255,7 +257,8 @@ export function wrongStores(
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        if (hidden) found.push({ node: place.node, object, message: hidden.message });
+        const problem = hidden?.message ?? copies.get(place.node);
+        if (problem) found.push({ node: place.node, object, message: problem });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
     for (const call of reflections(source)) {
@@ -372,7 +375,7 @@ export function wrongStores(
         (word) => word !== 'float64' && knownNumericType(word),
       ),
     );
-  return (given, key, isStatic = false) => {
+  const judge: WrongStore = (given, key, isStatic = false) => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
@@ -455,9 +458,13 @@ export function wrongStores(
           override ??
           hidden ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
-        if (!misfit) continue;
+        const copy = copies.get(store.node);
+        if (!misfit && !copy) continue;
         const place = placeOf(source, store.node.getStart());
-        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
+        const where = `in line ${place.line} of ${basename(place.file)}`;
+        return misfit
+          ? `Field ${key} is given a value of another type ${where}: ${misfit.message}`
+          : `Field ${key} is given a value ${where} that can have another type. ${copy}`;
       }
     for (const { source } of target ? all : [])
       for (const { node, object, message } of reflectedStores(source, key, target!)) {
@@ -475,6 +482,41 @@ export function wrongStores(
       (outside.storeFrom(cls, owner, key, ignored) ?? elsewhere?.storeFrom(cls, owner, key, ignored));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
+  };
+  let followed = false;
+  /** Find the copies, and then the copies of those fields. */
+  const follow = () => {
+    followed = true;
+    const sources = [...files, ...apart];
+    const changed = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
+    const stores = changed.flatMap((store) => {
+      const value = placeValue(store);
+      return value ? { store, value } : [];
+    });
+    let before: number;
+    do {
+      before = copies.size;
+      const known = new Map<ts.Node, string | undefined>();
+      const wrong = ({ valueDeclaration: d, name }: ts.Symbol) => {
+        const cls = d && ts.findAncestor(d, ts.isClassLike);
+        if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
+        // A field, and not a method or a member of an object in it.
+        const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
+        if (!field) return;
+        if (!known.has(d)) known.set(d, judge(cls, name, !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static)));
+        return known.get(d);
+      };
+      const context = { checker, unset: () => undefined, wrong };
+      const names = unsetNames(sources, checker, context.unset, wrong);
+      for (const { store, value } of stores) {
+        const message = copies.has(store.node) ? undefined : wrongCopy(value, { ...context, passed: names });
+        if (message) copies.set(store.node, message);
+      }
+    } while (copies.size > before);
+  };
+  return (...field) => {
+    if (!followed) follow();
+    return judge(...field);
   };
 }
 
