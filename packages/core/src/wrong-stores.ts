@@ -200,6 +200,13 @@ function addedValues({ parent }: ts.Node) {
   return parent.parent.arguments.slice(text === 'splice' ? 2 : 0, text === 'fill' ? 1 : undefined);
 }
 
+const lazy = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken];
+/** Whether an operator such as `||` or a comma can give the value of this operand. */
+const gives = (node: ts.Node, operand: ts.Expression): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) &&
+  (lazy.includes(node.operatorToken.kind) ||
+    (node.operatorToken.kind === ts.SyntaxKind.CommaToken && node.right === operand));
+
 /** An expression with the parentheses and the casts around it. */
 function outermost(node: ts.Expression): ts.Expression {
   return wrapper(node.parent) ? outermost(node.parent) : node;
@@ -735,11 +742,23 @@ export function wrongStores(
       if (ts.isPropertyAssignment(parent) || ts.isArrayLiteralExpression(parent)) {
         inside = true;
         node = ts.isPropertyAssignment(parent) ? parent.parent : parent;
-      } else if (wrapper(parent) || ts.isConditionalExpression(parent)) {
+      } else if (inside && ts.isSpreadAssignment(parent)) {
+        // A spread copies the parts of the object as they are. It reads a getter of the object itself.
+        node = parent.parent;
+      } else if (inside && (isAccess(parent) || reflected(parent) === 'assign')) {
+        node = parent as ts.Expression;
+      } else if (wrapper(parent) || ts.isConditionalExpression(parent) || gives(parent, node)) {
         if (inside && ts.isAssertionExpression(parent) && !ts.isConstTypeReference(parent.type)) return true;
         node = parent;
       } else return false;
     }
+  };
+  /** The object literal that an expression or a constant in it gives. */
+  const literalOf = (given: ts.Expression, seen: ts.Node[] = []): ts.Expression | undefined => {
+    const node = unwrap(given);
+    const from = constantBinding(node, checker)?.declaration.initializer;
+    if (ts.isObjectLiteralExpression(node)) return node;
+    return from && !seen.includes(from) ? literalOf(from, [...seen, from]) : undefined;
   };
   let others: Map<ts.Node, (ts.Expression | undefined)[]> | undefined;
   /**
@@ -766,6 +785,9 @@ export function wrongStores(
         // With many arguments, the result of `Object.assign` has the type `any`.
         const extended = name === 'create' || (name === 'assign' && type.flags & ts.TypeFlags.Any);
         const given = node.arguments[name === 'setPrototypeOf' ? 1 : 0];
+        // A written type, as in `Object.assign<A, C>(lit, more)` or `const lit: A = { ... }`, does not name the literal.
+        const made = name === 'assign' && given && literalOf(given);
+        if (made) found.set(made, [...(found.get(made) ?? []), node]);
         if (given && (extended || name === 'setPrototypeOf')) add(checker.getTypeAtLocation(given));
       }
     };

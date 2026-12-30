@@ -4663,6 +4663,28 @@ class Sub extends Owner { z: number = 1; }`,
     "function make(): any { return { get a() { return 'x'; } }; }",
   ],
   ['a cast of a larger literal', "t: Tree = { v: 1, b: { get a() { return 'x'; } } } as unknown as Tree;"],
+  ...[
+    '{ v: 1, b: false || X }',
+    '{ v: 1, b: true && X }',
+    '{ v: 1, b: (0, X) }',
+    '{ ...{ v: 1, b: X } }',
+    'Object.assign({ v: 1 }, { b: X })',
+    '[{ v: 1, b: X }][0]',
+  ].map((literal): (typeof storedGetters)[number] => [
+    `a cast of ${literal}`,
+    `t: Tree = ${literal.replace('X', "{ get a() { return 'x'; } }")} as unknown as Tree;`,
+  ]),
+  [
+    'Object.assign with written types',
+    't: { b: { a: number; c: number } } = { b: Object.assign<{ a: number; unit: string }, { c: number }>(M, { c: 1 }) };',
+  ],
+  ...['{ readonly a: number; unit: string } = M', "Pick<typeof more, 'a'> = more", 'Readonly<typeof more> = more'].map(
+    (lit): (typeof storedGetters)[number] => [
+      `a constant of a written type that Object.assign extends: ${lit}`,
+      't: { b: { a: number; c: number } } = { b: Object.assign(lit, { c: 1 }) };',
+      `const more = M; const lit: ${lit};`,
+    ],
+  ),
   [
     'Object.defineProperty with a constant key',
     't: Tree = { v: 1, b: Object.defineProperty({ a: 1 }, key, { get: () => Math.random() }) };',
