@@ -255,19 +255,22 @@ test.each<Options>([{}, { isolated: true }])(
   },
 );
 
-test.each(['// a windows path C:\\dir', '\n // C:\\dir\\', '\n // C:\\dir\\\n  // and D:\\'])(
-  'backslashes remain ordinary in a line comment %s',
-  async (comment) => {
-    const code = `/** @param {string} s
+test.each([
+  '// a$',
+  '// C:\\dir\n const a$ = s;',
+  '// a windows path C:\\dir',
+  '\n // C:\\dir\\',
+  '\n // C:\\dir\\\n  // and D:\\',
+])('line comments allow dollar signs and backslashes %s', async (comment) => {
+  const code = `/** @param {string} s
  * @ensures result === s */
  export function f(s) {${comment}
  return s;
  }`;
-    expect(await check(code, { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
-  },
-);
+  expect(await check(code, { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
+});
 
-test.each(['const \\u0061 = s;', 'const a$ = s;', '/* // */ const \\u0061 = s;', '// a$\n'])(
+test.each(['const \\u0061 = s;', 'const post$$assert = s;', '/* // */ const \\u0061 = s;', '// C$constructor\n'])(
   'line comments do not hide reserved names in %s',
   async (body) => {
     const code = `/** @param {string} s

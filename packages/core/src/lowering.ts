@@ -301,6 +301,8 @@ export interface RecordPath {
 
 export { marker } from './contract-expression.js';
 
+/** The values of a Map have no name of their own if they are objects. */
+const objectValues = 'Write for (const [key, value] of map) to visit the values of a Map that are objects';
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
 /** The receiver and the method of `x.keys()`, `x.values()` and `x.entries()`, or the expression itself. */
@@ -785,8 +787,7 @@ export class Lowering {
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
   isMap({ name, map }: RecordPath) {
-    const root = name.split('[]')[0];
-    return !!map || !!this.fn.records?.some((r) => r.map && r.name === root);
+    return !!map || !!this.fn.records?.some((r) => r.map && (name === r.name || name === r.name + '[]'));
   }
 
   /** The entries that `map`, `map.entries()` or `[...map]` gives. */
@@ -801,6 +802,7 @@ export class Lowering {
     if (!part) return;
     if (this.isSet(of)) return part === 'entries' ? fail(node, pairsOfSet) : this.irName(of);
     const map = this.mapOf(of);
+    if (part === 'values' && map && typeof (map.sort as Shape)[1]!.sort !== 'string') fail(node, objectValues);
     return map && part !== 'entries' ? `${map.name}[].${part === 'keys' ? 'key' : 'value'}` : undefined;
   }
 
