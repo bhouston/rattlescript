@@ -108,7 +108,7 @@ describe('tests and reads', () => {
 
   test.each([
     ['xs?: bigint[]', 'number', 'if (!xs) xs = []; return xs.length;'],
-    ['xs: number[][] | null', 'number', 'return 0;'],
+    ['xs: unknown[][] | null', 'number', 'return 0;'],
   ])('rejects f(%s): %s { %s }', async (param, result, body) => {
     const { ok, messages } = await one(param, result, body);
     expect(ok).toBe(false);
@@ -465,13 +465,19 @@ export function unsafe(${xs}): bigint { return xs[0]!; }`);
 });
 
 test('isolated mode creates an object with a constructor that keeps an array (#2057)', async () => {
-  const run = async (body: string, post = 'Object.is(result.s, s)', store = 'this.d = d;', more = '') => {
+  const run = async (
+    body: string,
+    post = 'Object.is(result.s, s)',
+    store = 'this.d = d;',
+    more = '',
+    type = 'number[] | null',
+  ) => {
     const { verified, diagnostics } = await verify(
       [
         save(
           `class Dec {
   /** @param {number} s
-   * @param {number[] | null} d
+   * @param {${type}} d
    * @param {readonly string[]} [t] */
   constructor(s, d, t) { this.s = s; ${store} this.t = t; }
   ${more}
@@ -488,15 +494,38 @@ export function f(s, xs) { ${body} }`,
     );
     return verified.includes('f') ? 'verified' : diagnostics.map((d) => d.message).join('\n');
   };
-  for (const args of ['null', '[]', '[1, -2]', 'null, undefined', "null, ['a']"])
+  for (const args of ['null', '[]', 'null, undefined', 'null, []'])
     expect(await run(`return new Dec(s, ${args});`)).toBe('verified');
   expect(await run('return new Dec(s, null);', 'result.s === 1')).toBe('Postcondition failed');
+  // Nothing checks an element against the type of the parameter.
+  for (const [type, value] of [
+    ['readonly number[]', "['a']"],
+    ['readonly number[]', '[1]'],
+    ['readonly number[]', '[1n]'],
+    ['readonly number[]', '[/a/]'],
+    ['readonly int[]', '[1.5]'],
+    ['readonly uint8[] | null', '[300]'],
+    ["readonly ('a' | 'b')[]", "['c']"],
+  ] as const)
+    expect(await run(`return new Dec(s, ${value});`, 'true', undefined, undefined, type)).toContain(
+      'The constructor only keeps d',
+    );
+  for (const value of ['[]', "['a']"])
+    expect(await run(`const o = new Dec(s, ${value}); o.s = o.d[0]; return o;`, 'true')).not.toBe('verified');
+  expect(await run('return new Dec(s, []);', 'true', undefined, undefined, 'readonly uint8[]')).toContain(
+    'whose element type has a range',
+  );
+  expect(await run('return new Dec(s, []);', 'true', undefined, undefined, 'readonly [number, number]')).not.toBe(
+    'verified',
+  );
   // The object would share the array with other code.
   expect(await run('return new Dec(s, xs);')).toContain('The constructor only keeps d');
   expect(await run('return new Dec(s, undefined);')).toBe('Expected every argument of Dec');
   // Nothing is known about the array after the constructor.
   expect(await run('return new Dec(s, null);', 'result.d === null')).not.toBe('verified');
   expect(await run('return new Dec(s, null);', undefined, 'this.d = d; this.n = d.length;')).not.toBe('verified');
+  const used = '/** @type {number[] | null} */ this.d = d; if (d) this.s = d.length;';
+  expect(await run('return new Dec(s, null);', 'true', used)).not.toBe('verified');
   const setter = 'set d(v) { this.s = 1; }';
   expect(await run('return new Dec(s, null);', undefined, 'this.d = d;', setter)).not.toBe('verified');
 });

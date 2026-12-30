@@ -240,7 +240,6 @@ export function forwarded(q) { return f(q); }
 
 test.each([
   ['whole record as a value', 'let q = p; return q.x;', 'A name for an object must be const'],
-  ['computed field access', "return p[p.x > 0 ? 'x' : 'y'];", 'Read record fields by name'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],

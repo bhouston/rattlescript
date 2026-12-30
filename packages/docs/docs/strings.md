@@ -40,6 +40,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
 | `String.fromCharCode(n)`                         | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
 | `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
+| `x.constructor.name`                             | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
 | `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
 | `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
 | `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                                                                                           |
@@ -461,6 +462,7 @@ export function isYes(answer: string): boolean {
 - `r` has no letter from `A` to `Z`. It is empty exactly when `s` is empty. It starts or ends with white space only if `s` does.
 - If `s` is ASCII, `r` is ASCII with the same length. If `s` also has no letter from `A` to `Z`, `r === s`.
 - If `s` is ASCII, these are exact: `r === 'literal'`, `includes`, `startsWith` and `endsWith` with a literal and no position, and `/pattern/.test(r)`.
+- A test such as `/^[0-9]{4}$/.test(s.toUpperCase())`, whose regular expression has no letters and nothing outside ASCII, says the same about `s` itself.
 - If `s.toLowerCase()` equals an ASCII literal, the input has at least as many UTF-16 code units as that literal, also when the input may have non-ASCII characters. This does not extend to `toUpperCase`.
 
 For up to 16 non-ASCII literals of at most 200 code units, the verifier uses its runtime Unicode tables when the input equals that literal. The output can change length, as in `ß` mapping to `SS`. Other inputs retain the general facts above.

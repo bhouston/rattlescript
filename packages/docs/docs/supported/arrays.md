@@ -13,7 +13,9 @@ Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly th
 
 In a top-level TypeScript or JSDoc function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Use unrefined element types. Returning an array parameter preserves its identity and its updates in the caller.
 
-To append with `target.push(value)` or `target[target.length] = value`, prove `target.length < 4294967295` first. At the maximum length, `push` throws and assigning at that index creates an ordinary property. The checker assumes extensible dense arrays with writable lengths, ordinary data properties and the standard `push` method.
+To append with `target.push(value)` or `target[target.length] = value`, prove `target.length < 4294967295` first. At the maximum length, `push` throws and assigning at that index creates an ordinary property. The checker assumes extensible dense arrays with writable lengths, ordinary data properties and the standard `push`, `reverse` and `splice` methods.
+
+`values.reverse()` and `values.splice(start, count, ...items)` as statements also change such a parameter. The checker knows where each element goes, so a contract such as `@ensures Object.is(values[0], old(values[1]))` can say it. Pass the new elements of `splice` as separate arguments, not as a spread. The array that `splice` returns is unsupported. The other methods that change an array, such as `sort`, `pop` and `shift`, are rejected on a parameter.
 
 | Feature                                                                            | Status      | Notes                                                                                                                                                                   |
 | ---------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -106,6 +108,35 @@ export function suffix(n: number): string {
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
+
+## Arrays of arrays
+
+A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
+
+```ts
+/**
+ * @requires ring.length >= 1
+ * @requires ring.every((point) => point.length === 2)
+ * @ensures Object.is(result, ring[0][0])
+ */
+export function firstX(ring: number[][]): number {
+  return ring[0][0];
+}
+```
+
+- `const [x, y] = ring[i]` and `for (const [x, y] of ring)` give names to the elements of a row, and `const point = ring[i]` gives one to the row.
+- `every`, `some`, `find`, `findIndex`, `map`, `reduce` and the other methods for [arrays of objects](#arrays-of-objects) visit the rows.
+- `ring[0] === ring[1]` compares two rows by identity. The same row has the same elements in both places.
+- A call passes the whole array to a checked function with the same type of rows.
+
+**Limits.**
+
+- The function can only read the array and its rows.
+- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- A call cannot pass an array literal of arrays.
+- The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
+- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
 
 ## Arrays of one type or another
 
@@ -248,6 +279,24 @@ export function escapeChar(char: string): string {
 - `T.name` can be the [default of a parameter](functions.md#parameter-defaults), also in a pattern such as `{ digits = T.digits }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
 
+An object can also hold arrow functions, and a call through a key runs the one that the key names:
+
+```ts
+const checks = {
+  DE: (text: string) => text.length === 5,
+  CH: (text: string) => text.length === 4,
+};
+
+/** @ensures !result || text.length === (country === 'DE' ? 5 : 4) */
+export function isPostalCode(text: string, country: 'DE' | 'CH'): boolean {
+  return checks[country](text);
+}
+```
+
+- The proof uses the body of each function, as for [a function inside a function](functions.md#functions-inside-functions), with the same limits. The table belongs to the file of the call.
+- Without `Object.freeze`, the key must be a literal, a parameter of a function with a contract, or a variable that gets its values from these.
+- The key must name a function of the table. For a key of type `string`, use `Object.freeze`, and require or test the names.
+
 An object with defaults can stand in for an options parameter that is missing:
 
 ```ts
@@ -273,7 +322,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal and no function, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length
@@ -316,6 +365,12 @@ Methods can [read and write the elements of a typed array in a field](../classes
 
 **Limits.**
 
-- A read from a `Uint8Array` parameter needs a proof that the index is in bounds.
+- A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
+- A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
+- The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
+- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
+- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- Such a function cannot use `every`, `some` or `forall`. An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

@@ -212,11 +212,15 @@ export interface ObjectForms {
   result?: ObjectType;
   /** Whether a parameter can be undefined. */
   nullable: boolean;
+  /** A parameter without a type counts as a number, as in a method that takes and returns no missing scalar. */
+  untyped?: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** For a call that changes a map and gives a value: the value, and the statements that run before it is read. */
+  update?(lowering: Lowering, node: ts.CallExpression, scope: Scope): { value: Typed; statements: Stmt[] } | undefined;
   /** The fields that an object has where the method returns it, or undefined for anything else. */
   returnedFields?(lowering: Lowering, node: ts.Expression, keys: string[], scope: Scope): Typed[] | undefined;
   /** The first assignment to `let x;`, which the block declares. */
@@ -293,6 +297,8 @@ export interface RecordPath {
   name: string;
   sort: Sort | Shape;
   index?: Expr;
+  /** The position in the element, for an element that is an array itself. See `cellOf`. */
+  cell?: Expr;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
@@ -1280,7 +1286,7 @@ export class Lowering {
     )
       return value;
     // TypeScript accepts it for a type such as 0 | 1, but no sort does.
-    if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
+    if (isAny(type) && !this.methods?.untyped && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
   }

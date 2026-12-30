@@ -358,15 +358,15 @@ test('an array of int and a number give a type parameter the type number', async
   expect(wrong.messages).toEqual(Array(4).fill('Postcondition failed'));
 });
 
-test('a converted array is not claimed to be the same array or another one', async () => {
+test('a returned array with a wider element type is the same array', async () => {
   const { verified, messages } = await check(`
     /** @ensures result === xs */
     export function same(xs: readonly int[]): readonly number[] { return xs; }
     /** @ensures result !== xs */
     export function other(xs: readonly int[]): readonly number[] { return xs; }
   `);
-  expect(verified).toEqual([]);
-  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(verified).toEqual(['same']);
+  expect(messages).toEqual(['Postcondition failed']);
 });
 
 const opaque = 'is unsupported on a value of the type parameter T';

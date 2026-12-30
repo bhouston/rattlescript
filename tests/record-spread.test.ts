@@ -31,3 +31,41 @@ test('uses the last complete record and rejects copying optional fields', async 
   ).toEqual([]);
   expect((await check(reducer.replace('active: boolean', 'active?: boolean')))[0]?.message).toContain('Spread');
 });
+
+const merge = (ensures: string, body: string, parameter = 'options: Options') => `
+interface Options { min?: number; req: number; list?: number[] }
+/** @ensures ${ensures} */
+export function f(${parameter}): number { ${body} }`;
+const merged = 'const m = { min: 4, ...options };';
+test('merges optional fields over defaults (#1946)', async () => {
+  const messages = async (...args: Parameters<typeof merge>) =>
+    (await check(merge(...args))).map((d) => d.message).join('\n');
+  const missing = 'implies(options.min === undefined, result === 4)';
+  for (const [ensures, body, parameter] of [
+    [missing, `${merged} return m.min ?? 4;`],
+    ['implies(options.min !== undefined, Object.is(result, options.min))', `${merged} return m.min ?? 9;`],
+    ['implies(options.min === undefined, result === 4 || result === 9)', `${merged} return m.min ?? 9;`],
+    ['implies(options === undefined, result === 4)', `${merged} return m.min ?? 9;`, 'options?: Options'],
+    ['result === 5', 'const m = { ...options, min: 5 }; return m.min;'],
+    ['result === 5', 'const m = { min: 1, ...options, other: 5 }; const { other } = m; return other;'],
+    [
+      'implies(b.min !== undefined, Object.is(result, b.min))',
+      'const m = { min: 4, ...a, ...b }; return m.min ?? 9;',
+      'a: Options, b: Options',
+    ],
+  ] as const)
+    expect(await messages(ensures, body, parameter)).toBe('');
+  // The field can be there with the value undefined.
+  expect(await messages(missing, `${merged} return m.min ?? 9;`)).toBe('Postcondition failed');
+  expect(await messages('result !== 9', `${merged} return m.min === undefined ? 9 : 1;`)).toBe('Postcondition failed');
+  expect(await messages('true', `${merged} return m.min + 1;`)).toBe('m.min can be undefined');
+  // The type of an object can leave out a field that it has.
+  expect(await messages('result === 1', 'const m = { other: 1, ...options }; return m.other;')).toContain(
+    'cannot be read',
+  );
+  expect(await messages('true', `${merged} m.min = 1; return 1;`)).toContain('is changed here');
+  expect(await messages('true', `let m = { ...options }; return m.req;`)).toContain('needs a const');
+  expect(
+    await messages('true', 'const m = { a: 1, ...options }; return m.a;', 'options: Record<string, number>'),
+  ).not.toBe('');
+});

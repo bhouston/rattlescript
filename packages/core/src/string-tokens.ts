@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { commentAfter, typeComment } from './jsdoc-numeric.js';
 import { memberKey } from './module-writes.js';
+import { commentType } from './syntax.js';
 
 // The literals of a type such as `('low'|'high')`, or undefined for any other
 // type. A string of this type is one of the listed values.
@@ -55,7 +56,7 @@ export function isStringType(type: ts.TypeNode | undefined) {
 // Reading such a field as undeclared would silently make it a number, so only
 // types that agree with a number or with its initializer may be lost.
 export function declaredType(node: ts.Node) {
-  const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
+  const type = commentType(node) ?? (ts.isExpressionStatement(node) ? commentType(node.expression) : undefined);
   if (type) return type;
   if (ts.isPropertyDeclaration(node) && node.type) return node.type;
   const { text } = node.getSourceFile();
@@ -119,7 +120,7 @@ export function constructorFieldType(ctor: ts.ConstructorDeclaration, statement:
     ts.getJSDocParameterTags(parameter).some((tag) => tag.isBracketed)
   )
     return;
-  const type = ts.getJSDocType(parameter);
+  const type = commentType(parameter);
   if (type?.kind === ts.SyntaxKind.StringKeyword) return type;
 }
 
@@ -156,7 +157,7 @@ export function stringDefault(param: ts.ParameterDeclaration, fields: ReadonlySe
   const value = param.initializer;
   return (
     value &&
-    ts.getJSDocType(param)?.kind === ts.SyntaxKind.StringKeyword &&
+    commentType(param)?.kind === ts.SyntaxKind.StringKeyword &&
     ts.isPropertyAccessExpression(value) &&
     !value.questionDotToken &&
     value.expression.kind === ts.SyntaxKind.ThisKeyword &&

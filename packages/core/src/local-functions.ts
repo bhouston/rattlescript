@@ -21,7 +21,7 @@ import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
-import { typedParameter, typedResult } from './lower-arrays.js';
+import { typedParameter, typedResult } from './typed-callbacks.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
 import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
@@ -430,7 +430,14 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
 }
 
 /** A call of a function inside the checked one is its body, with the arguments as constants. */
-function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode, use: Use): Typed {
+export function inline(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Inner,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed {
   if (lowering.projected)
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn);

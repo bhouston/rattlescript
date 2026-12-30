@@ -47,6 +47,7 @@ import {
   leaves,
   objectLeaves,
 } from '@verifyscript/ir';
+import { strip } from './inner-functions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { webType } from './patches.js';
@@ -55,6 +56,7 @@ import { valueSymbol } from './module-scope.js';
 import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
+import { commentType } from './syntax.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -113,8 +115,7 @@ const declaredMember = (node: Member['node']): Member => ({
 
 /** The type that a field declares. A class can leave it out. */
 const typeOf = (prop: Data): ts.TypeNode | undefined => {
-  if (!ts.isJSDocPropertyTag(prop))
-    return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+  if (!ts.isJSDocPropertyTag(prop)) return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? commentType(prop);
   const type = prop.typeExpression?.type;
   return type && ts.isJSDocOptionalType(type) ? type.type : type;
 };
@@ -1282,6 +1283,12 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
   });
 }
 
+/** The object that a parameter with a name takes if the call gives none, as in `options = {}`. */
+export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclaration) {
+  const value = initializer && ts.isIdentifier(name) && strip(initializer);
+  return value && ts.isObjectLiteralExpression(value) ? value : undefined;
+}
+
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
 export function parameterKey(param: ts.ParameterDeclaration): string {
   const text = param.name.getText();
@@ -1378,6 +1385,24 @@ export function elementShape(
       `${element.getText()} is unsupported for the elements of an array. Declare an interface or object type with its fields`,
     );
   return;
+}
+
+/**
+ * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
+ * What a row holds follows from which array it is. See `cellOf`.
+ */
+export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const row = arrayType(type, checker)?.element;
+  const element = arrayType(row, checker)?.element;
+  if (!element) return;
+  // Nothing would check the range where a call passes such an array.
+  const range = numericAnnotationName(element, checker);
+  if (range && !['int', 'number'].includes(range))
+    unsupported(element, `The numbers in an array of arrays need the type number or int, not ${range}`);
+  const sort = arraySort(row, checker, policy, 'parameter');
+  const of = sort && (elementSort(sort) as Exclude<Sort, 'object'>);
+  if (!of || of === 'unknown' || of === 'float32' || isNullable(of)) return;
+  return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger', row: of }];
 }
 
 /** The fields of the values of a Map that are objects of one plain type. Two keys can have the same object. */

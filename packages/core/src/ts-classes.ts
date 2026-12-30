@@ -11,6 +11,14 @@ import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
 import { enumValue } from './refused-features.js';
 
+const typeTags = new Set([
+  ts.SyntaxKind.JSDocParameterTag,
+  ts.SyntaxKind.JSDocReturnTag,
+  ts.SyntaxKind.JSDocTypeTag,
+  ts.SyntaxKind.JSDocSatisfiesTag,
+  ts.SyntaxKind.JSDocOverloadTag,
+]);
+
 /** A closed return expression is safe to evaluate at a call that omits an argument.
  * Never use a function's body in place of a trusted contract or skip a precondition. */
 function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -92,15 +100,18 @@ function structural(name: string, node: ts.Declaration, local: boolean): string 
 /**
  * Whether the type checker finds the same errors in a field without this `!`, which does nothing at run time. A method
  * must prove that the value is there either way. An element of an array is never undefined for the type checker.
+ * A number that can be missing keeps the `!`, which says there that arithmetic needs its value.
  */
-function idle(node: ts.NonNullExpression): boolean {
+function idle(node: ts.NonNullExpression, checker: ts.TypeChecker): boolean {
   const { expression, parent } = node;
   if (ts.isElementAccessExpression(expression)) return true;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) return true;
   if (ts.isCallExpression(parent)) return parent.expression === node;
   // These give the value itself, which can still be stored.
   const passesOn = [...storing, '??', '||', '&&', ','];
-  return ts.isBinaryExpression(parent) && !passesOn.includes(parent.operatorToken.getText());
+  if (!ts.isBinaryExpression(parent) || passesOn.includes(parent.operatorToken.getText())) return false;
+  const present = checker.getNonNullableType(checker.getTypeAtLocation(expression));
+  return !(present.flags & ts.TypeFlags.NumberLike);
 }
 
 // Derived classes by the names of their members, which may override those of a
@@ -389,7 +400,7 @@ export function classesAsJavaScript(
   }
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
   function typeSyntax(node: ts.Node) {
-    if (ts.isNonNullExpression(node) && idle(node)) remove(node, node.expression.end);
+    if (ts.isNonNullExpression(node) && idle(node, checker)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
         ts.isTaggedTemplateExpression(node) ||
@@ -405,7 +416,20 @@ export function classesAsJavaScript(
     }
     ts.forEachChild(node, typeSyntax);
   }
+  // TypeScript ignores a type in a comment, but in JavaScript it would count, also before the generated tag.
+  // Keep the description separate from any preceding contract clause.
+  function ignoreTypes(node: ts.Node) {
+    // One on an assignment stays, because it is only compared with the declared type, and a conflict is an error. At the
+    // top level of a constructor it would declare the field.
+    const compared = (at: ts.Node) =>
+      ts.isExpressionStatement(at) && !(ts.isBlock(at.parent) && ts.isConstructorDeclaration(at.parent.parent));
+    for (const tag of ts.getJSDocTags(node))
+      if (typeTags.has(tag.kind) && !compared(tag.parent.parent))
+        edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
+    ts.forEachChild(node, ignoreTypes);
+  }
   for (const cls of classes) {
+    ignoreTypes(cls);
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     for (const clause of cls.heritageClauses ?? [])
@@ -457,14 +481,6 @@ export function classesAsJavaScript(
       const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
         cls.members.indexOf(member)
       ] as typeof method;
-      // In JavaScript the first @param or inline @type wins over the generated tag.
-      // Keep the description separate from any preceding contract clause.
-      for (const node of [method, ...method.parameters]) {
-        for (const tag of ts.getJSDocTags(node)) {
-          if (node === method ? ts.isJSDocParameterTag(tag) : ts.isJSDocTypeTag(tag))
-            edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
-        }
-      }
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
