@@ -87,6 +87,29 @@ test('a value that is `===` to a literal is that literal', async () => {
     }
 }, 60_000);
 
+test('a literal divided by a value is infinite for the small values of one sign', async () => {
+  const over = (a: FP, b: FP) => a.div(ctx.FloatRM.RNE(), b);
+  // For 1, the largest such value is 2 ** -1024. Its neighbor is the first with a finite quotient.
+  const near = [2 ** -1024, 2 ** -1024 + Number.MIN_VALUE, 2 ** -1023, 2 ** -1024 - Number.MIN_VALUE];
+  const inputs = [...doubles, ...near.flatMap((n) => [n, -n])];
+  for (const k of [1, -1, 2, 0.1, Number.MIN_VALUE, Number.MAX_VALUE])
+    for (const infinity of [Infinity, -Infinity])
+      for (const formula of [
+        fp.compare('===', over(float(k), x), float(infinity))!,
+        fp.compare('===', over(float(k), x), over(float(1), float(infinity < 0 ? -0 : 0)))!,
+        fp.compare('===', over(float(1), float(0)).neg(), over(float(k), x))!,
+        over(float(k), x).eq(float(infinity)),
+      ]) {
+        const changed = restate(ctx, [formula])!.formulas[0]!;
+        expect(changed.sexpr()).not.toMatch(/fp\.div/);
+        const rows = inputs.map((a): Values => [[x, float(a)]]);
+        await agree(rows.map((row) => [formula, row, changed, row]));
+      }
+  // 0 / 0 is NaN, and an infinity divided by any number is infinite.
+  for (const k of [0, Infinity, NaN])
+    expect(restate(ctx, [over(float(k), x).eq(float(Infinity))]), String(k)).toBeUndefined();
+}, 60_000);
+
 test('another rounding mode keeps its difference', () => {
   expect(restate(ctx, [x.sub(ctx.FloatRM.RTP(), y).lt(0)])).toBeUndefined();
 });
@@ -419,6 +442,36 @@ describe('the order of float64 values', () => {
       solver.release();
     }
   });
+  test('abstract arithmetic keeps the elements of a changed array', async () => {
+    const rm = ctx.FloatRM.RNE();
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+    const changed = (value: FP) => ctx.If(c, xs.store(i, value), xs) as typeof xs;
+    const at = (array: typeof xs, index: Arith) => array.select(index) as FP;
+    const sum = x.add(rm, y);
+    const [first, last] = [at(changed(sum), j), at(changed(x), i)];
+    const answers: [Bool[], string][] = [
+      [[i.gt(j), first.eq(at(xs, j)).not()], 'unsat'],
+      [[first.eq(at(xs, j)).not()], 'sat'],
+      [[c, last.eq(x).not()], 'unsat'],
+      [[last.eq(x).not()], 'sat'],
+      // The actual result is one that the abstract form allows.
+      ...pairsOf(x.eq(y)).map(([a, b]): [Bool[], string] => [
+        [c, i.eq(j), x.eq(float(a)), y.eq(float(b)), first.eq(float(a + b))],
+        'sat',
+      ]),
+    ];
+    for (const [formulas, answer] of answers) {
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...ordered(ctx, formulas, true)!.formulas);
+        expect(await solver.check(), formulas.map((each) => each.sexpr()).join()).toBe(answer);
+      } finally {
+        solver.release();
+      }
+    }
+    // Without `abstract`, a changed array has no such form.
+    expect(ordered(ctx, [last.eq(x).not()])).toBeUndefined();
+  }, 60_000);
   test('is not enough for a calculation, a function, another format or a bound float64', () => {
     const single = ctx.Float.const('single', ctx.Float.sort32());
     const sort = ctx.Float.sort64();

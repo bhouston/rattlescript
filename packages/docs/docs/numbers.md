@@ -214,6 +214,7 @@ export function clear(flags, mask) {
 - A shift uses the low five bits of its count, so `x << 33` equals `x << 1`.
 - The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
 - `Math.imul(a, b)` converts its operands in the same way, also in a hash such as `Math.imul(id + 0x9E3779B9, 0x85EBCA6B)` of any number `id`. The result is the low 32 bits of the product as a signed integer, so `Math.imul(0x7fffffff, 2)` is `-2`.
+- Sums, differences and products of the results can be used in further masks and shifts, as in a bit count that starts with `v - ((v >>> 1) & 0x55555555)`. The checker follows the 32 bits if each value is whole, as in `@requires (v | 0) === v`, and below 2⁵³.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
 On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
@@ -284,7 +285,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 - The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.
 - `x ** 2`. JavaScript lets an engine approximate a power, so the result is not known to equal `x * x`. It is NaN for NaN, `0` for either zero, `Infinity` for either infinity, and otherwise an unknown number from `0` to `Infinity`. The same base gives the same square. Write `x * x` if the exact value matters.
-- `2 ** x` and `Math.pow(2, x)`. For a whole `x` from 0 to 1,023 the result is exact, because the power is a binary64 value and engines return it. It is NaN for NaN, `Infinity` for `Infinity` and `0` for `-Infinity`. Any other power is an unknown number: from `0` to `1` for a negative `x`, and above `0.5` for a positive one. The same exponent gives the same power.
+- `2 ** x` and `Math.pow(2, x)`. For a whole `x` from -1,074 to 1,023 the result is exact, because the power is a binary64 value and engines return it. It is NaN for NaN, `Infinity` for `Infinity` and `0` for `-Infinity`. Any other power is an unknown number: from `0` to `1` for a negative `x`, and above `0.5` for a positive one. The same exponent gives the same power.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2`, as deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack, which is always loaded, for domain checks and range guarantees.
 
 A test for zero follows the operands of `+`, `-`, `*`, `x ** 2`, `Math.abs` and `Math.sqrt`. So a contract can say that the distance of a point to itself is zero. It has to require finite coordinates, because `Infinity - Infinity` is NaN:

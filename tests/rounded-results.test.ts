@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import type { QueryTiming } from '../packages/core/src/index.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-rounded-'));
@@ -271,3 +272,41 @@ test.each(inLoops)('%s', async (_, source, [from, to], message) => {
   expect(verified).toEqual([]);
   expect(diagnostics[0]!.message).toMatch(message ?? /./);
 });
+
+test('an element stays the same when a calculated one is added behind it', async () => {
+  const file = join(directory, 'breaks.js');
+  const source = `/**
+ * @param {number} min
+ * @param {number} max
+ * @param {int} count
+ * @returns {readonly number[]}
+ * @requires Number.isFinite(min) && Number.isFinite(max) && 1 <= count && count <= 1000000
+ * @ensures result.length === count && result[0] === min
+ */
+export function breaks(min, max, count) {
+  const all = [min];
+  const size = (max - min) / count;
+  /**
+   * @invariant 1 <= i && i <= count && all.length === i
+   * @invariant all[0] === min
+   * @decreases count - i
+   */
+  for (let i = 1; i < count; i++) {
+    all.push(all[0] + size * i);
+  }
+  return all;
+}`;
+  for (const isolated of [true, false]) {
+    let steps = 0;
+    const onQuery = ({ message, resources }: QueryTiming) => {
+      if (message.startsWith('Loop invariant not preserved')) steps += resources;
+    };
+    writeFileSync(file, source);
+    expect(await verify([file], { isolated, onQuery })).toEqual({ verified: ['breaks'], diagnostics: [] });
+    expect(steps).toBeLessThan(5_000_000);
+    writeFileSync(file, source.replace('all[0] === min', 'all[i - 1] === min'));
+    const { verified, diagnostics } = await verify([file], { isolated });
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]!.message).toMatch('Loop invariant not preserved');
+  }
+}, 120_000);

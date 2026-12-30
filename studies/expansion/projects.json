@@ -1443,7 +1443,7 @@
   "luxon": {
     "upstream": "moment/luxon",
     "base": "f427515a38f6a671f8de663e6bcc040ed81f114e",
-    "ref": "d1a391b2363357004a15ce2bdea8304679348d54",
+    "ref": "3cbfddfaa4e0bb4761f5d3f42a8817f91c937279",
     "args": [
       "--isolated",
       "src/datetime.js",
@@ -2217,6 +2217,7 @@
     "upstream": "Turfjs/turf",
     "base": "8ca25b34d6464b26169a62f054e2afbb95ac723e",
     "ref": "1ae4ff3f53f85249d9aa421129b685aef4bb119d",
+    "manager": "pnpm@12.25.1",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": [
       "packages/turf-along/index.ts",
@@ -2949,6 +2950,7 @@
     "upstream": "chartjs/Chart.js",
     "base": "4696ba4acb1f490a1de774b05490012261f9e809",
     "ref": "45e48de33bf8a8eeefd3aa7b16165367adb06f86",
+    "manager": "pnpm@12.21.0",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
     "total": 1507,
