@@ -20,6 +20,9 @@ const number = '/** @type {number} */\n    ';
 const view = '/** @type {{ options: { size?: number } }} */\n    const v = this;\n    ';
 const wide = view + 'v.options = {};';
 const copy = number + 'this.total = this.options.size;';
+const sizes = '/** @type {number[]} */\n    this.sizes = ';
+/** A type for the object itself, which then loses its size. */
+const member = '/** @type {{ size?: number }} */\n    const o = this.options;\n    ';
 const source = (store: string, body = copy, { before = '', members = '', claim = 'this.total' } = {}) => `${before}
 export class A {
   constructor() {
@@ -122,6 +125,39 @@ describe('a copy of a field with a value of another type', () => {
       ),
     ],
     ['a copy of another field', true, source(wide, `${number}this.other = 1;\n    ${number}this.total = this.other;`)],
+    ...['o.size = undefined;', 'delete o.size;', 'Object.assign(o, { size: undefined });'].map(
+      (store): [string, boolean, string] => [
+        `a member that a wider type changes: ${store}`,
+        false,
+        source(member + store, '', { claim: 'this.options.size' }),
+      ],
+    ),
+    [
+      'a member behind a cast',
+      false,
+      source('/** @type {any} */ (this.options).size = "a";', '', { claim: 'this.options.size' }),
+    ],
+    ['a copy of a member that a wider type changes', false, source(member + 'o.size = undefined;')],
+    ['a member that keeps its type', true, source(member + 'o.size = 3;', '', { claim: 'this.options.size' })],
+    [
+      'an object with another type',
+      true,
+      source("/** @type {{ size: string }} */\n    const o = { size: 'a' };\n    o.size = 'b';", '', {
+        claim: 'this.options.size',
+      }),
+    ],
+    ...[
+      ['a loop over an array', `${sizes}[this.options.size];\n    for (const n of this.sizes) this.total = n;`],
+      ['an element', `${sizes}[this.options.size];\n    this.total = this.sizes[0];`],
+      ['a pushed element', `${sizes}[];\n    this.sizes.push(this.options.size);\n    this.total = this.sizes[0];`],
+      ['a stored element', `${sizes}[1];\n    this.sizes[0] = this.options.size;\n    this.total = this.sizes[0];`],
+      ['a pattern for an array', `${sizes}[this.options.size];\n    const [n] = this.sizes;\n    this.total = n;`],
+      ['forEach', `${sizes}[this.options.size];\n    this.sizes.forEach((n) => { this.total = n; });`],
+      ['a spread', `const xs = [...[this.options.size]];\n    for (const n of xs) this.total = n;`],
+    ].flatMap(([name, body]): [string, boolean, string][] => [
+      [name!, false, source(wide, `${number}this.total = 0;\n    ${body}`)],
+      [`${name}, of the right type`, true, source('', `${number}this.total = 0;\n    ${body}`)],
+    ]),
     ['a copy of itself', true, source(wide, `${number}this.total = 1;\n    this.total = this.total;`)],
   ];
   test.each(cases)('%s', async (_, holds, text) => {
@@ -133,7 +169,7 @@ describe('a copy of a field with a value of another type', () => {
     else {
       expect(verified).not.toContain('A.claim');
       expect(messages).toMatch(
-        /Field (total|copy) is given a value (in line \d+ of m\.js that can have|of) another type/,
+        /Field (total|copy|size) is given a value (in line \d+ of m\.js that can have|of) another type/,
       );
     }
   });

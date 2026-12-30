@@ -161,6 +161,25 @@ function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeC
   return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+/** The array or the element that a change such as `(l.xs as any)[0] = 1` is to, and its keys in the field. */
+function changedElement({ node }: Pick<FieldChange, 'node'>) {
+  const keys: (string | undefined)[] = [];
+  for (;;) {
+    const { parent } = node;
+    if (ts.isElementAccessExpression(parent) && parent.expression === node)
+      keys.push(literalKey(parent.argumentExpression));
+    else if (!wrapper(parent)) return { node, keys };
+    node = parent;
+  }
+}
+
+/** The values that a call such as `xs.push(1)` puts in an array. */
+function addedValues({ parent }: ts.Node) {
+  if (!ts.isPropertyAccessExpression(parent) || !ts.isCallExpression(parent.parent)) return;
+  const { text } = parent.name;
+  return parent.parent.arguments.slice(text === 'splice' ? 2 : 0, text === 'fill' ? 1 : undefined);
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -267,28 +286,15 @@ export function wrongStores(
   };
   /** The same for the change of an element, as in `(l.xs as any)[0] = 1` and `(l.xs as any).push(1)`. */
   const hiddenElement = (store: FieldChange, target: ts.Type) => {
-    let { node } = store;
+    const { node, keys } = changedElement(store);
     let type: ts.Type | undefined = target;
-    for (;;) {
-      const { parent } = node;
-      if (wrapper(parent)) node = parent;
-      else if (ts.isElementAccessExpression(parent) && parent.expression === node) {
-        type = type && memberType(checker.getNonNullableType(type), literalKey(parent.argumentExpression));
-        node = parent;
-      } else break;
-    }
+    for (const key of keys) type = type && memberType(checker.getNonNullableType(type), key);
     // If the place has the type of the field, TypeScript reports a wrong value itself.
     const own = checker.getTypeAtLocation(node);
     if (!type || (!holdsAny(own) && checker.isTypeAssignableTo(own, type))) return;
-    const { parent } = node;
-    if (!ts.isPropertyAccessExpression(parent))
-      return replacedBy(node, placeValue({ node, object: store.object }), type);
+    const values = addedValues(node);
+    if (!values) return replacedBy(node, placeValue({ node, object: store.object }), type);
     const element = memberType(checker.getNonNullableType(type), undefined);
-    const first = parent.name.text === 'splice' ? 2 : 0;
-    const values = (parent.parent as ts.CallExpression).arguments.slice(
-      first,
-      parent.name.text === 'fill' ? 1 : undefined,
-    );
     for (const value of element ? values : []) {
       const given = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
       const found = mismatch(
@@ -323,13 +329,14 @@ export function wrongStores(
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
     const value = placeValue(store);
-    if (!value || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
+    const given = value ? [checker.getTypeAtLocation(value)] : storedTypes(store.node);
+    if (!given || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
     // The initializer in the derived class comes after the constructor of the base class.
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
     if (code && ts.isConstructorDeclaration(code)) return;
     const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
     if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
-    return mismatch(checker.getTypeAtLocation(value), target);
+    return given.map((type) => mismatch(type, target)).find((found) => found);
   };
   // A write to a prototype leaves an instance's own field alone. But in S.prototype.read()
   // the method reads the prototype itself.
@@ -491,20 +498,33 @@ export function wrongStores(
         (word) => word !== 'float64' && knownNumericType(word),
       ),
     );
+  /** The object types that a declared type writes out, also as the elements of an array. */
+  const literals = (type: ts.Type): ts.Type[] => {
+    if (type.isUnion()) return type.types.flatMap(literals);
+    if (checker.isArrayType(type) || checker.isTupleType(type))
+      return checker.getTypeArguments(type as ts.TypeReference).flatMap(literals);
+    return (type.symbol?.flags ?? 0) & ts.SymbolFlags.TypeLiteral ? [type] : [];
+  };
   const judge = (
     given: Parameters<WrongStore>[0],
     key: string | undefined,
     isStatic: boolean,
     /** For a copy, the members that it reads from the object in the field. Only the types of the stores count then. */
     path?: readonly string[],
+    /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
+    literal?: ts.Type,
   ): string | undefined => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
-    const cls = source.statements.find(
-      (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
-    );
-    const shape = cls || !name ? undefined : shapeOf(source, name);
+    const cls = literal
+      ? undefined
+      : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
+    const shape = literal
+      ? { type: literal, fits: (object: FieldChange['object']) => mayFit(object, literal, checker) }
+      : cls || !name
+        ? undefined
+        : shapeOf(source, name);
     if (!cls && !shape) return;
     if (key === undefined) {
       const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
@@ -524,9 +544,9 @@ export function wrongStores(
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
     const mayBe = (object: FieldChange['object']) => {
       // A function reading an interface relies on stores through that same declaration.
-      if (!('file' in given) && ts.isInterfaceDeclaration(given))
+      if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
-      if (!cls) return shape!.fits(object);
+      if (!cls) return shape!.fits(object) || (!ts.isClassLike(object) && shape!.fits(origin(object)));
       if (mayHold(object, cls, subclasses, checker)) return true;
       const from = ts.isClassLike(object) ? object : origin(object);
       return from !== object && mayHold(from, cls, subclasses, checker);
@@ -613,6 +633,12 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    for (const type of target ? literals(target) : [])
+      for (const { name: member } of checker.getPropertiesOfType(type)) {
+        if (path && member !== path[0]) continue;
+        const found = judge(given, member, false, path?.slice(1), type);
+        if (found) return found;
+      }
     // A number outside the range of its type is no value of another type.
     if (path) return;
     const ignored = (change: FieldChange) =>
@@ -633,8 +659,9 @@ export function wrongStores(
     const sources = [...files, ...apart];
     const changed = sources.flatMap((source) => [...fieldChanges(source), ...[...placesOf(source).values()].flat()]);
     const stores = changed.flatMap((store) => {
-      const value = placeValue(store);
-      return value ? { store, value } : [];
+      const { node } = changedElement(store);
+      const values = addedValues(node) ?? [placeValue({ node, object: store.object }) ?? []].flat();
+      return values.map((value) => ({ store, value: ts.isSpreadElement(value) ? value.expression : value }));
     });
     let before: number;
     do {
