@@ -117,6 +117,8 @@ For an array local declared without an initializer, `undefinedLocal` uses `missi
 
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
+**A result that is one object.** If the result type is written in place with scalar `readonly` fields and every `return` gives an object literal, the result is a list of fields (`recordFields` in `records.ts`). No other name can lead to such an object. In any other case `recordResult` in `record-results.ts` returns the object as the only element of an array, which has its fields and its identity. An isolated function with such a result uses mixed mode.
+
 **Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.

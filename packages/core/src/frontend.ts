@@ -199,11 +199,13 @@ import {
   noElement,
   noObject,
   objectNamed,
+  givesNamedObject,
   literalProblem,
   objectResult,
   recordPush,
   recordResult,
   resultFields,
+  returnsLiterals,
   resultPath,
   returnedArms,
   returnedMissing,
@@ -2820,7 +2822,7 @@ export function lower(
                     );
                   }) ||
                     array(resultType(node, checker)) ||
-                    (forceMixed === 'results' && givesArrays(node, checker))))
+                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -3205,11 +3207,15 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
+        // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
+        const newFields = returnsLiterals(node);
+        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
+          (newFields || !plain) &&
           (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
@@ -3220,7 +3226,14 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
+                : (freshFields ??
+                  recordFields(
+                    identified ? undefined : inline && written,
+                    checker,
+                    numericPolicy.defaultSort,
+                    fail,
+                    trusts,
+                  ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =
