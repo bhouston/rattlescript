@@ -28,6 +28,7 @@ import {
   arrayIn,
   sortParts,
   numericRefinement,
+  whenObject,
   whenThere,
 } from '@verifyscript/ir';
 import {
@@ -297,8 +298,8 @@ export interface RecordPath {
   map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** The object can be null or undefined. See `Param.object`. */
-  nil?: Nullable;
+  /** The object can be null or undefined. See `Param.object`. If it is 'unknown', the value can also be a scalar. */
+  nil?: Presence;
   /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
   state?: string;
   /** A key of an index signature. See `Shape`. */
@@ -768,7 +769,7 @@ export class Lowering {
       const field = object.sort.find(({ name }) => name === at.name.text);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
-      const when = own ?? (nil ? whenThere(state, nil) : object.when);
+      const when = own ?? (nil ? whenObject(state, nil) : object.when);
       return (
         field && {
           name: object.name + '.' + field.name,

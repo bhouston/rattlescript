@@ -47,6 +47,7 @@ import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotatio
 import {
   packageElements,
   arrayUnion,
+  objectUnion,
   classFieldTypes,
   packageRecord,
   pairShape,
@@ -1304,7 +1305,7 @@ const omits = ({ fn, nullable: allowed }: Lowering) =>
     : fn.recordResult
       ? fn.recordResult.optional
       : fn.object
-        ? !!fn.object.nil && sortParts(fn.object.nil).undefined
+        ? fn.object.nil === 'unknown' || (!!fn.object.nil && sortParts(fn.object.nil).undefined)
         : allowed && !fn.fields && !fn.arrayResult && (fn.sort === 'unknown' || sortParts(fn.sort).undefined);
 
 function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
@@ -1895,9 +1896,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       if (!isDestructured(parameter)) {
         const type = parameterType(parameter, checker);
         const { text } = parameterName(parameter, true);
-        const nil =
-          fn.records?.find(({ name }) => name === text)?.nil ??
-          (fn.params.find(({ name }) => name === presenceOf(text))?.sort as Nullable | undefined);
+        const nil = (fn.records?.find(({ name }) => name === text)?.nil ??
+          fn.params.find(({ name }) => name === presenceOf(text))?.sort) as Nullable | undefined;
         const rules = schemaFacts(type, text, checker, lowering.policy, readCondition(lowering), undefined, nil);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
@@ -3016,6 +3016,16 @@ export function lower(
           )
             fail(at, `${what} are supported only on parameters of first-order executable functions`);
         };
+        const fixed = (param: ts.ParameterDeclaration, what: string) => {
+          if (param.initializer) fail(param, what + ' cannot have a default. Compare it with undefined in the body');
+          if (isAsync(node))
+            fail(param, what + ' is unsupported in an async function, which can wait while other code changes it');
+          const symbol = checker.getSymbolAtLocation(param.name);
+          assignments(node, (name) => {
+            if (checker.getSymbolAtLocation(name) === symbol && name !== param.name)
+              fail(name, what + ' cannot be assigned. Store the new value in a local');
+          });
+        };
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -3259,23 +3269,26 @@ export function lower(
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
+            const held =
+              external || trusted
+                ? undefined
+                : objectUnion(type, checker, numericPolicy, {
+                    ...reading(keys),
+                    ...withUnions(checker, numericPolicy),
+                  });
+            if (held) {
+              const what = 'A parameter that can be a scalar or an object';
+              firstOrder(param, 'Parameters that can be a scalar or an object');
+              fixed(param, what);
+              records.push({ name: id, ...held });
+              params.push(...objectLeaves(id, held));
+              continue;
+            }
             const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);
             if (either) {
-              const what = 'A parameter that can be a scalar or an array';
               firstOrder(param, 'Parameters that can be a scalar or an array');
-              if (param.initializer)
-                fail(param, what + ' cannot have a default. Compare it with undefined in the body');
-              if (isAsync(node))
-                fail(
-                  param,
-                  what + ' is unsupported in an async function, which can wait while other code changes the array',
-                );
+              fixed(param, 'A parameter that can be a scalar or an array');
               if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
-              const symbol = checker.getSymbolAtLocation(param.name);
-              assignments(node, (name) => {
-                if (checker.getSymbolAtLocation(name) === symbol && name !== param.name)
-                  fail(name, what + ' cannot be assigned. Store the new value in a local');
-              });
               params.push(
                 { name: id, sort: 'unknown', refinement: either.kinds },
                 { name: arrayIn(id), sort: either.sort, when: whenThere(id, 'unknown') },

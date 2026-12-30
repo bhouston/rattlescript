@@ -150,9 +150,9 @@ function countFields(lowering: Lowering, literal: ts.Expression, name: string, s
   }
 }
 
-/** The shape of an array for the object that a path leads to. */
+/** The shape of an array for the object that a path leads to. No path to an element can also give a scalar. */
 export const elementsLike = ({ sort, nil }: RecordPath): Shape =>
-  nil ? maybeElement(sort as Shape, nil) : (sort as Shape);
+  nil ? maybeElement(sort as Shape, nil as Nullable) : (sort as Shape);
 
 /** The same shape for elements that can be null or undefined, if the type of an array says so. */
 function orMissing({ checker }: Lowering, sort: Shape, array: ts.Node): Shape {

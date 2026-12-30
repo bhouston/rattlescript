@@ -84,6 +84,7 @@ import {
   maybeOf,
   objectShape,
   padding,
+  objectUnion,
   pairShape,
   presentType,
   reading,
@@ -231,6 +232,8 @@ export function objectResult(
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
   const reads = { ...reading(), ...withUnions(checker, policy) };
+  const either = objectUnion(type, checker, policy, reads);
+  if (either) return either;
   // A union has several present members, so presentType cannot select one.
   // Keep the identity of a possibly absent array element in recordResult.
   const tagged =
@@ -262,10 +265,10 @@ export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
 export function objectNamed(
   lowering: Lowering,
   name: string,
-  { sort, nil, made }: ObjectResult,
+  { sort, nil, kinds, made }: ObjectResult,
   scope: Scope,
 ): RecordPath {
-  for (const field of objectLeaves(name, { sort, ...(nil && { nil }) })) {
+  for (const field of objectLeaves(name, { sort, ...(nil && { nil }), ...(kinds && { kinds }) })) {
     scope.set(field.name, field.sort);
     const array = arrayName(field.name);
     if (made?.includes(array.slice(name.length))) lowering.newArrays.add(field.name);

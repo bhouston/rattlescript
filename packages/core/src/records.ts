@@ -1421,6 +1421,31 @@ export function arrayUnion(
   return sort && { sort, kinds };
 }
 
+/**
+ * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
+ * `predicate`. There is none for more than one object type.
+ */
+export function objectUnion(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading?: Reading,
+): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
+  const given = type && checker.getTypeFromTypeNode(type);
+  if (!given?.isUnion()) return;
+  const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
+  const [held] = objects;
+  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
+  const kinds = scalarUnion(given, nilOf(given), false, false, held);
+  const members = kinds ? membersOf(type!, checker) : [];
+  const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
+  if (!kinds || object.length !== 1) return;
+  const sort = recordShape(object[0], checker, policy, reading);
+  if (!sort) return;
+  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  return { sort, nil: 'unknown', kinds };
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -1429,6 +1454,6 @@ export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
 /** Whether a record parameter contains a Map or Set. */
-export function collectionFields(shape: Shape): boolean {
+export function collectionFields(shape: readonly Pick<Shape[number], 'collection' | 'sort'>[]): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
 }

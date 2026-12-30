@@ -781,7 +781,8 @@ export interface Fn {
   passes?: { name: string; loc: Location; called?: true }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
-  records?: (Shape[number] & { map?: true })[];
+  // With `kinds`, a parameter can be a scalar instead of the object. See `object`.
+  records?: (Omit<Shape[number], 'nil'> & { nil?: Presence; kinds?: string; map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
@@ -820,7 +821,8 @@ export interface Fn {
   // The result is one object, or can be null or undefined instead of one. `sort` is then `nil`, whose value is a boolean
   // if there is an object, and `fields` has the scalars in the object by their paths. The arrays in it are the others,
   // each with a length of its own. `made` has the paths to those that a caller could change, which are always new.
-  object?: { sort: Shape; nil?: Nullable; made?: string[] };
+  // With `kinds`, it can be a scalar instead of an object. `sort` is then 'unknown', and `kinds` are all of these.
+  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[] };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

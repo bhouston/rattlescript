@@ -126,6 +126,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
+**A scalar or an object.** For a parameter `r: { min: number } | number`, `objectUnion` gives the entry in `Fn.records` the presence `unknown` instead of `boolean|undefined`. The first input `r` is then the whole value with the sort `unknown`, and `Object` in its refinement stands for the object. The inputs for the fields, such as `r.min`, follow, and `whenObject` says that a read of one needs `r` to be an object. A result has the same parts, with `Fn.object`.
+
 For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.
 
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.

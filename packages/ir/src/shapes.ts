@@ -69,17 +69,26 @@ export const arrayInputs = (
   })),
 ];
 
-/** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
+/**
+ * The inputs for an object with this name. If it can be missing, the first one says whether it is there. If it can be a
+ * scalar instead, the first one is the whole value, and `kinds` are the types that it can have.
+ */
 export const objectLeaves = (
   name: string,
-  { sort, nil }: { sort: Shape; nil?: Nullable },
+  { sort, nil, kinds }: { sort: Shape; nil?: Presence; kinds?: string },
   outer?: When,
 ): ReturnType<typeof leaves> =>
-  nil
-    ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
-    : leaves(name, sort, outer);
+  nil === 'unknown'
+    ? [{ name, sort: nil, ...(kinds && { refinement: kinds }) }, ...leaves(name, sort, whenObject(name, nil))]
+    : nil
+      ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
+      : leaves(name, sort, outer);
 
 /** The condition for the fields of an object that can be missing. */
+export const whenObject = (name: string, nil: Presence): When =>
+  nil === 'unknown' ? { tag: name, sort: nil, values: 'Object' } : whenThere(name, nil);
+
+/** The same for the elements of an array that can be missing. */
 export const whenThere = (name: string, nil: Presence): When => ({
   tag: name,
   sort: nil,

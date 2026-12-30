@@ -512,6 +512,10 @@ export function guardExports(
       );
       continue;
     }
+    if ([...(fn.records ?? []), fn.object].some((r) => r?.nil === 'unknown')) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot check a value that can be a scalar or an object'));
+      continue;
+    }
     if ([...(fn.records ?? []), fn.object, fn.recordResult].some((r) => r && holdsPair(r.sort))) {
       diagnostics.push(
         error(
@@ -587,14 +591,18 @@ export function guardExports(
               `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
             ]
           : checked;
-        const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
+        const nil = ('nil' in p ? p.nil : 'when' in p ? p.when?.sort : undefined) as Nullable | undefined;
         return nil ? unlessMissing(p.name, nil, found) : found;
       }),
       ...fn.params.flatMap((p) => {
         const name = unionOf(p.name);
         return name ? [`if (globalThis.Array.isArray(${name})) {`, ...sortChecks(name, p.sort, argument), '}'] : [];
       }),
-      ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
+      ...new Set(
+        fn.copied?.map((steps) =>
+          copyChecks(steps, argument, record(steps[0]!.name)?.nil as Nullable | undefined).join('\n    '),
+        ),
+      ),
       // The checks of a default are those of the type of its parameter, which are above.
       ...fn.requires
         .filter((e) => !(e.kind === 'binding' && e.name.startsWith('#default:')))
@@ -644,7 +652,7 @@ export function guardExports(
       if (factories.has(input)) return input;
       const value = values.find((p) => p.name === input)!;
       if ('array' in value) return input;
-      return entry(input, value.sort, 'nil' in value ? value.nil : undefined);
+      return entry(input, value.sort, 'nil' in value ? (value.nil as Nullable | undefined) : undefined);
     };
     // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.

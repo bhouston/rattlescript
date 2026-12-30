@@ -1475,7 +1475,11 @@ export class Answering {
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
             const whole = fn.object?.nil && q.result ? display(this.ctx, model, q.result) : undefined;
-            const none = whole === 'null' || whole === 'undefined';
+            // What can be a scalar has the kind before the number of the object.
+            const none =
+              whole === 'null' ||
+              whole === 'undefined' ||
+              (fn.object?.nil === 'unknown' && !whole!.startsWith('object'));
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;

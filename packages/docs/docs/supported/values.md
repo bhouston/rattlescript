@@ -23,6 +23,7 @@ This page lists the types that a checked function can use and shows how to handl
 | Literal unions                | Partial     | [Literal types](#literal-types)                                                                                                                      |
 | `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
 | `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter or result                                                                               |
+| `{ x: number } \| number`     | Partial     | [A scalar or an object](#a-scalar-or-an-object) in a parameter or result                                                                             |
 | Functions as values           | Partial     | [Beside `undefined`, `null` or scalars](#a-function-as-a-value)                                                                                      |
 | `object`                      | Partial     | [Compare it, test it and pass it on](#an-object-without-declared-fields)                                                                             |
 | Properties of `window`        | Partial     | [Properties that the project declares](#properties-of-a-global-object)                                                                               |
@@ -210,7 +211,7 @@ export function css(value: string | bigint): string {
 
 - A default value works only if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
-- Unsupported members are objects other than `Date` and [an array in a parameter or result](#a-scalar-or-an-array), a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
+- Unsupported members are objects other than `Date` and [an array](#a-scalar-or-an-array) or [an object](#a-scalar-or-an-object) in a parameter or result, a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
 - A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
 
@@ -242,6 +243,35 @@ export function first(command: string | readonly string[] | undefined): string {
 - After `Array.isArray`, TypeScript gives the elements of a `readonly` array the type `any`. Test an element, or test the parameter with `typeof x === 'string'` instead.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object or an array parameter.
 - A checked function cannot pass an array literal or another array for such a parameter. Locals, fields and parameters of methods cannot have such a type.
+
+### A scalar or an object
+
+A parameter or a result of a function can be a scalar or one plain object, also beside `null` and `undefined`:
+
+```ts
+/**
+ * @ensures typeof range !== 'number' || result === (n >= range)
+ * @ensures typeof range === 'number' || result === (n >= (range as { min: number }).min)
+ */
+export function isAtLeast(n: number, range: { min: number } | number): boolean {
+  const min = typeof range === 'object' ? range.min : range;
+  return n >= min;
+}
+
+/** @ensures n !== 0 || result === false */
+export function pointFor(n: number): { x: number } | false {
+  return n === 0 ? false : { x: n };
+}
+```
+
+- **Tests.** Use `typeof x`, a comparison or `if (x)`. Each read of a field needs a proof that there is an object, and reports `range.min can be read only if range is an object` otherwise.
+- **Calls.** A checked function can pass a scalar, a record, a fresh literal or a parameter of its own with such a type.
+
+**Limits.**
+
+- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). The proof assumes that the object is not a function.
+- The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object.
+- Fields, elements of an array, parameters of methods, functions with `@trusted` and [runtime checks](../jsdoc.md#check-calls-at-run-time) do not support such a type.
 
 ### A function as a value
 

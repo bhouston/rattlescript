@@ -1073,3 +1073,81 @@ test('rejects a default, a wait and an array argument for a scalar or an array',
     argument,
   ]);
 });
+
+const held = `type Opt = { readonly min: number; readonly max?: number };
+/** @ensures typeof o !== 'number' || Object.is(result, o)
+ * @ensures typeof o === 'number' || Object.is(result, (o as Opt).min) */
+export function min(o: Opt | number): number { return typeof o === 'object' ? o.min : o; }
+/** @ensures n === 0 ? result === false : result !== false && Object.is((result as { x: number }).x, n) */
+export function point(n: number): { x: number } | false { return n === 0 ? false : { x: n }; }
+/** @ensures true */
+export function need(o: Opt): number { return o.min; }
+`;
+test.each([
+  // Parameters.
+  ['o: Opt | number', 'return (o as Opt).min;', 'true', false],
+  ['o: Opt | number', "return typeof o === 'object' ? o.min : 0;", 'result === 0', false],
+  ['o: Opt | number', "return typeof o === 'object' ? o.max! : 0;", 'true', false],
+  ['o: Opt | number', 'return 0;', "typeof o === 'number' || typeof o === 'object'", true],
+  ['o: Opt | number', 'return 0;', "typeof o === 'number'", false],
+  ['o: Opt | number', 'return 0;', "typeof o === 'object'", false],
+  [
+    'o: Opt | string | null',
+    "if (o === null) return 0; return typeof o === 'string' ? o.length : o.min;",
+    'o !== null || result === 0',
+    true,
+  ],
+  ['o: Opt | string | null', "return typeof o === 'string' ? o.length : o!.min;", 'true', false],
+  ['a: Opt | number, b: Opt | number', 'return a === b ? 1 : 0;', 'result === 0', false],
+  // Arguments.
+  ['x: number', 'return min({ min: x });', 'Object.is(result, x)', true],
+  ['x: number', 'return min(x);', 'Object.is(result, x)', true],
+  ['x: number', 'return min({ min: x });', 'result === 1', false],
+  ['o: Opt', 'return min(o);', 'Object.is(result, o.min)', true],
+  ['o: Opt | number', 'return min(o);', "typeof o !== 'number' || Object.is(result, o)", true],
+  ['o: Opt | null', 'return o ? min(o) : 0;', 'o === null || Object.is(result, o.min)', true],
+  ['o: Opt | null', 'return min(o!);', 'true', false],
+  ['o: Opt | number', "return typeof o === 'object' ? need(o) : 0;", 'true', true],
+  ['o: Opt | number', 'return need(o as Opt);', 'true', false],
+  // Results.
+  ['n: number', 'const p = point(n); return p === false ? 0 : p.x;', 'n !== 0 || result === 0', true],
+  ['n: number', 'const p = point(n); return p ? p.x : 0;', 'result === n || result !== result', true],
+  ['n: number', 'const p = point(n); return p ? p.x : 0;', 'result === 1', false],
+  ['n: number', 'const p = point(n); return (p as { x: number }).x;', 'true', false],
+  // Changes.
+  ['o: Opt | number', 'o = 3; return o;', 'true', false],
+  ['o: { min: number } | number', "if (typeof o === 'object') o.min = 3; return 1;", 'true', false],
+])('a scalar or an object: f(%s) { %s } with %s', async (param, body, post, ok) => {
+  const { verified, messages } = await check(
+    `${held}/** @ensures ${post} */\nexport function f(${param}): number { ${body} }`,
+  );
+  expect({ ok: verified.includes('f'), messages }).toMatchObject({ ok });
+  expect(verified).toEqual(expect.arrayContaining(['min', 'point', 'need']));
+});
+
+test.each([
+  ['n === 0 ? false : { x: n }', 'result === false', false],
+  ['n === 0 ? false : { x: n }', 'result !== false', false],
+  ['n === 0 ? false : { x: 1 }', 'result === false || (result as { x: number }).x === 1', true],
+  ['n === 0 ? false : { x: 1 }', '(result as { x: number }).x === 1', false],
+  ['n === 0 ? (true as never) : { x: 1 }', 'true', false],
+])('returns %s with %s', async (value, post, ok) => {
+  const { verified } = await check(
+    `/** @ensures ${post} */\nexport function f(n: number): { x: number } | false { return ${value}; }`,
+  );
+  expect(verified).toEqual(ok ? ['f'] : []);
+});
+
+test('unsupported places for a scalar or an object', async () => {
+  const { verified, messages } = await check(`type O = { a: number } | number;
+export function two(o: O | { q: string }): number { return 1; }
+export async function waits(o: O): Promise<number> { await null; return 1; }
+export function default_(o: O = 3): number { return 1; }
+export function field(o: { v: O }): number { return typeof o.v === 'number' ? 1 : 0; }`);
+  expect(verified).toEqual([]);
+  expect(messages).toHaveLength(4);
+  const guards = await compile([fixture(held)], { checkedExports: true });
+  expect(guards.diagnostics.map((d) => d.message)).toContain(
+    'Checked exports cannot check a value that can be a scalar or an object',
+  );
+});
