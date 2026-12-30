@@ -230,7 +230,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
-import { byteInput } from './lower-views.js';
+import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -3333,6 +3333,13 @@ export function lower(
         const result = isGenerator(node)
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
+        // Only the heap has an identity for a typed array.
+        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        if (view) {
+          signatures.set(name, view);
+          for (const part of readParts(node)) checkNames(part);
+          return;
+        }
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');

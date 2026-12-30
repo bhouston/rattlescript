@@ -78,6 +78,13 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
   ];
 }
 
+/** The kind of typed array that a type is. The project can declare a type with such a name. */
+export function viewOf(type: ts.Type): ViewName | undefined {
+  const symbol = type.getSymbol();
+  const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
+  return known ? viewNamed(symbol?.name) : undefined;
+}
+
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
 function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker): ts.TypeNode[] | undefined {
   const type = param && parameterType(param, checker);
@@ -88,13 +95,7 @@ function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.Typ
       : ts.isUnionTypeNode(node)
         ? node.types.flatMap(members)
         : [node];
-  const isBytes = (node: ts.TypeNode) => {
-    const symbol = checker.getTypeFromTypeNode(node).getSymbol();
-    return (
-      symbol?.name === 'Uint8Array' &&
-      !!symbol.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
-    );
-  };
+  const isBytes = (node: ts.TypeNode) => viewOf(checker.getTypeFromTypeNode(node)) === 'Uint8Array';
   const all = members(type);
   const others = all.filter((member) => !isBytes(member));
   const numbers = others.every((other) => arrayType(other, checker)?.element.kind === ts.SyntaxKind.NumberKeyword);
