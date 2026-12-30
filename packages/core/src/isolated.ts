@@ -132,6 +132,13 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
+const plainTypes = new Set([ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword]);
+const isBoolean = (node: ts.Node) =>
+  node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
+/** Whether code has a name with a $ or an escape, which a projection reserves. A text can have both. */
+const hasReservedName = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) && /[$\\]/.test(node.getText())) || !!ts.forEachChild(node, hasReservedName);
+
 const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
 
 /**
@@ -146,11 +153,7 @@ function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
   });
   if (typeof table !== 'object') return table;
   const literal = (node: ts.Expression) =>
-    closedNumericExpression(node) ||
-    ts.isStringLiteralLike(node) ||
-    ts.isBigIntLiteral(node) ||
-    node.kind === ts.SyntaxKind.TrueKeyword ||
-    node.kind === ts.SyntaxKind.FalseKeyword;
+    closedNumericExpression(node) || ts.isStringLiteralLike(node) || ts.isBigIntLiteral(node) || isBoolean(node);
   // Native files keep their own declaration rules. Only a JavaScript
   // projection needs to establish row privacy before dropping other functions.
   const problem = tableProblem(
@@ -179,7 +182,8 @@ const minus = ts.SyntaxKind.MinusToken;
 // constants and unshadowed built-ins may contribute to its value.
 function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclaration>): boolean {
   const accepts = (value: ts.Expression): boolean => constantExpression(value, earlier);
-  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return true;
+  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node) || ts.isStringLiteralLike(node) || isBoolean(node))
+    return true;
   if (ts.isPropertyAccessExpression(node) && node.getText() === 'Array.isArray' && ts.isIdentifier(node.expression))
     return !bindingsOf(node.expression).length && !moduleWrites(node.getSourceFile()).properties.has('isArray');
   if (ts.isIdentifier(node)) {
@@ -238,7 +242,7 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
   );
 }
 
-// Copy numeric initializers, including the numbers of imported consts. The copies stand
+// Copy the initializers of scalar constants, and the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
 // same places. `host` has the comment of the function.
 function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): Piece[] {
@@ -301,12 +305,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       const problem = names.has(d.name.getText()) && isolatedTable(d);
       if (typeof problem === 'string')
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
-      if (
-        ts.isIdentifier(d.name) &&
-        d.initializer &&
-        !/[$\\]/.test(d.getText()) &&
-        constantExpression(d.initializer, earlier)
-      )
+      if (ts.isIdentifier(d.name) && d.initializer && !hasReservedName(d) && constantExpression(d.initializer, earlier))
         earlier.add(d);
     }
   }
@@ -317,9 +316,9 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const stmt = d.parent.parent as ts.VariableStatement;
     const value = d.initializer!;
     const closed = closedNumericExpression(value);
-    // Copying drops a type. Only a plain number says nothing that has to be checked.
+    // Copying drops a type. Only a type such as number or string says nothing that has to be checked.
     const type = ts.getJSDocType(d);
-    const typed = (type && type.kind !== ts.SyntaxKind.NumberKeyword) || ts.getJSDocSatisfiesTag(d);
+    const typed = (type && !plainTypes.has(type.kind)) || ts.getJSDocSatisfiesTag(d);
     if (!closed && !bigintConstant(d) && typed) continue;
     const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
     if (claim) throw new Error(claim);
