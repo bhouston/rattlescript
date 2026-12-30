@@ -7,6 +7,7 @@ import { changed, changers } from './field-types.js';
 import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { commentReturnType, commentType } from './syntax.js';
+import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -289,21 +290,29 @@ function results(
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
     if (!passing.has(operator)) return [];
+    if (operator === ',') return inner(value.right);
     // In `await (p() ?? 2)`, a promise is there, so `??` does not replace what it gives.
     const left =
       ['??', '||'].includes(operator) && !awaited ? as({ defined: true, awaited }, value.left) : inner(value.left);
     return [...left, ...inner(value.right)];
   }
-  const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
-  if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
+  const variable = ts.isIdentifier(value) && readSymbol(value, checker)?.valueDeclaration;
+  if (variable && ts.isVariableDeclaration(variable) && !ts.isForOfStatement(variable.parent.parent))
+    return [
+      { value, defined, awaited },
+      ...(variable.initializer && !tested(value, checker) ? inner(variable.initializer) : []),
+    ];
   const property = literalProperty(value, checker);
-  if (property) return inner(property);
+  if (property) return [{ value, defined, awaited }, ...inner(property)];
   const field = fieldRead(value, checker)?.symbol?.valueDeclaration;
   if (field && ts.isPropertyDeclaration(field) && field.initializer)
     return [{ value, defined, awaited }, ...inner(field.initializer)];
   // A declared result type hides the initializer of a property in `make().n`.
   const object = fieldRead(value, checker)?.object;
   if (object && ts.isCallExpression(object)) return [{ value, defined, awaited }, ...within(object)];
+  // `for (const s of [f()])` and `const [s] = [f()]`
+  const array = heldArray(value, checker);
+  if (array) return [{ value, defined, awaited }, ...within(array)];
   return [{ value, defined, awaited }];
 }
 
@@ -559,7 +568,9 @@ export function unsetNames(
       const name = memberKey(method.name);
       if (name) overrides.set(name, [...(overrides.get(name) ?? []), method]);
     }
-  const known = { values: passed, members, callbacks, overrides };
+  /** The declarations of what the code gives a value of the type `void`, which can be anything. */
+  const voids = new Set<ts.Node>();
+  const known = { values: passed, members, callbacks, overrides, voids };
   const context: Context = { checker, unset, passed: known, wrong };
   let memberCount = 0;
   const remember = (object: ts.Symbol | ts.Node, key: string, message: string) => {
@@ -686,8 +697,45 @@ export function unsetNames(
     before = passed.size + memberCount;
     files.forEach(visit);
   } while (passed.size + memberCount > before);
+  if (!wrong && files.some((file) => usesVoid(file, checker))) {
+    const give = (to: ts.Symbol | undefined, value: ts.Expression) => {
+      const d = to?.declarations?.find(ts.isSetAccessor)?.parameters[0] ?? to?.valueDeclaration;
+      // All code shares the declaration of a library, such as that of the values of a `Map`.
+      if (!d || voids.has(d) || d.getSourceFile().isDeclarationFile || takesAnything(checker.getTypeOfSymbol(to!)))
+        return;
+      if (voidSource(value, context)) voids.add(d);
+    };
+    // `xs` in `xs[0] = f()`
+    const place = (node: ts.Expression): ts.Symbol | undefined => {
+      const to = unwrap(node);
+      return ts.isElementAccessExpression(to) ? place(to.expression) : readSymbol(to, checker);
+    };
+    const follow = (node: ts.Node): void => {
+      ts.forEachChild(node, follow);
+      if (ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText())) give(place(node.left), node.right);
+      if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+      const { expression: to } = node;
+      if (ts.isPropertyAccessExpression(to) && changers.has(to.name.text))
+        for (const arg of node.arguments ?? []) give(place(to.expression), arg);
+      const parameters = checker.getResolvedSignature(node)?.parameters;
+      for (const [i, arg] of (node.arguments ?? []).entries())
+        give(parameters?.[i] ?? parameters?.at(-1), ts.isSpreadElement(arg) ? arg.expression : arg);
+    };
+    do {
+      before = voids.size;
+      files.forEach(follow);
+    } while (voids.size > before);
+  }
   return known;
 }
+
+/** Why a value can be anything: the result of a function with the type `void` can be. */
+function voidSource(value: ts.Expression, context: Context) {
+  const from = results(value, context.checker).find((result) => wrongResult(result, context) === anything);
+  return from && voidMessage(from.value);
+}
+const voidMessage = (value: ts.Expression) =>
+  `${value.getText()} can give a value of any type, because it comes from a function with the result void. TypeScript lets such a function return anything`;
 
 /** The stores of a field without a value by an assignment or a loop, each with the reason. */
 function unsetStores(node: ts.Node, context: Context) {
@@ -701,7 +749,8 @@ function unsetStores(node: ts.Node, context: Context) {
   const given = value ? type : type.getNumberIndexType();
   return (given ? stored(target, given, value, checker) : []).flatMap((place) => {
     const message = place.value
-      ? unsetSource(place.value, context)
+      ? (unsetSource(place.value, context) ??
+        (place.target.parent === node || context.wrong ? undefined : voidSource(place.value, context)))
       : unsetField({ symbol: place.symbol, object: value }, place.target, context);
     return message ? [{ target: place.target, message }] : [];
   });
@@ -717,6 +766,8 @@ function wrongResult(
   const { value, defined: replaced, awaited } = result;
   const { checker, passed } = context;
   const direct = called(value, checker);
+  if (!context.wrong && givesVoid(value, awaited, passed.voids, checker))
+    if (!direct || direct.declared !== direct.fn || !runsItself(value, direct.fn, checker)) return anything;
   if (ts.isCallExpression(value)) {
     const call = value.expression;
     if (ts.isIdentifier(call)) {
@@ -763,7 +814,8 @@ function wrongResult(
     seen.push({ fn, declared, defined, awaited });
     const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
     const target = typeOf(checker.getReturnTypeOfSignature(signature));
-    if (target.flags & ts.TypeFlags.Void) return;
+    // The type `() => void` takes any function, but the body of `function f(): void` cannot return a value.
+    if (target.flags & ts.TypeFlags.Void && (context.wrong || declared !== fn)) return;
     const fits = (type: ts.Type) => checker.isTypeAssignableTo(type, target);
     const wrong = (result: ts.Expression | undefined): string | undefined => {
       if (!result && defined) return;
@@ -900,7 +952,9 @@ export function hiddenIn(
     });
   for (const result of results(value, checker, { defined: added, awaited: false })) {
     const type = wrongResult(result, context);
-    if (type)
+    if (type === anything) {
+      if (!takesAnything(target)) found.push({ store: node, message: voidMessage(result.value), nullable: false });
+    } else if (type)
       found.push({
         store: node,
         message: `${result.value.getText()} has the type ${checker.typeToString(checker.getTypeAtLocation(result.value))}, but the function can return a value of type ${type}`,
