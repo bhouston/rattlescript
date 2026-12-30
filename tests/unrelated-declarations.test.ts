@@ -29,6 +29,7 @@ const wrong = '/** @ensures result === 5 */\nexport function wrong(): number { r
 const abs =
   '/** @requires x > -5 && x < 5\n * @ensures result >= 0 */\nexport function abs(x: number): number { return Math.abs(x); }\n';
 const unknown = 'whose value is unknown here';
+const dom: Options = { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } };
 
 describe('declarations that no checked function uses', () => {
   test.each([
@@ -306,6 +307,85 @@ ${abs}export class D {
     expect((await check(set)).verified).toEqual([]);
   });
 
+  // The code of React, as written and minified. With `value`, `off` gives the methods that value.
+  const silence = (off = '{ configurable: true, enumerable: true, value: disabledLog, writable: true }', more = '') => `
+const assign = Object.assign;
+let depth = 0, prevLog: any, prevWarn: any;
+function disabledLog() {}
+${more}
+export function disableLogs() {
+  if (depth === 0) {
+    prevLog = console.log;
+    prevWarn = console.warn;
+    const props = ${off};
+    Object.defineProperties(console, { log: props, warn: props });
+  }
+  depth++;
+}
+export function reenableLogs() {
+  depth--;
+  if (depth === 0) {
+    const props = { configurable: true, enumerable: true, writable: true };
+    Object.defineProperties(console, {
+      log: assign({}, props, { value: prevLog }),
+      warn: assign({}, props, { value: prevWarn }),
+    });
+  }
+}`;
+  const minified = `var Un = Object.assign, Ch = 0, Vb: any, $b: any;
+function xr() {} function tl() { if (Ch === 0) { Vb = console.log, $b = console.info; var e = { configurable: !0, enumerable: !0, value: xr, writable: !0 }; Object.defineProperties(console, { info: e, log: e }) } Ch++ }
+function sm() { if (Ch--, Ch === 0) { var e = { configurable: !0, enumerable: !0, writable: !0 }; Object.defineProperties(console, { log: Un({}, e, { value: Vb }), info: Un({}, e, { value: $b }) }) } }
+export const both = [tl, sm];`;
+  test.each([silence(), minified])('methods of console that are turned off and on', async (vendor) => {
+    const log = '/** @ensures result === 1 */\nexport function log(): number { console.log("a"); return 1; }\n';
+    const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}${log}`;
+    const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor }, dom);
+    expect(right.verified).toEqual(['abs', 'log']);
+    const wrong = await check({ 'a.ts': main('result > 0'), 'vendor.ts': vendor }, dom);
+    expect(wrong.verified).toEqual(['log']);
+    expect(wrong.messages).toContain('Postcondition failed');
+  });
+  test.each([
+    ...['() => 5', 'function () { return 5; }', 'function* () {}', 'async () => {}', '(x = Date.now()) => {}'].map(
+      (value) => silence(`{ value: ${value} }`),
+    ),
+    silence('{ get: disabledLog }'),
+    silence('{ value: disabledLog, ...{ value: () => 5 } }'),
+    silence('{ value: other }', 'let other: any = disabledLog; other = () => 5;'),
+    silence('{ value: other }', 'const other = 5;'),
+    silence(undefined, 'export function set() { prevLog = () => 5; }'),
+    silence(undefined, 'export function set() { [prevLog] = [() => 5]; }'),
+    silence(undefined, 'export function set() { [prevLog = console.log] = [() => 5]; }'),
+    silence(undefined, 'for (prevLog of [() => 5]);'),
+    silence()
+      .replace('const props = {', 'const props: any = {')
+      .replace('Object.define', 'props.value = () => 5; Object.define'),
+    silence()
+      .replace('const props = {', 'const props: any = {')
+      .replace('Object.define', 'change(props); Object.define'),
+    silence('shared', 'export const shared: any = { value: disabledLog };'),
+    silence().replace('Object.assign', '(...xs: any[]) => ({ value: () => 5 })'),
+    silence().replace('{ log: props', '{ ...{ log: { value: () => 5 } }, log: props'),
+    silence().replace('log: props, warn', 'level: props, warn'),
+    'console.log = () => {};',
+    '(console as any).log = () => 5;',
+    '(globalThis as any).console = { log: () => 5 };',
+    'Object.assign(console, { log: () => 5 });',
+    "Object.defineProperty(console, 'log', { value: () => 5 });",
+    '(console as any).__proto__ = null;',
+  ])('another change of console: %s', async (code) => {
+    // The type of the result says that it is a text.
+    const vendor = `declare function change(x: unknown): void;
+${code}\nexport function where(): string { return console.log() ?? 'a'; }`;
+    const main = `import { where } from './vendor.js';
+${abs}export class D {
+  t: string = '';
+  mark(): void { this.t = where(); }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.t === 'string'; }
+}`;
+    expect((await check({ 'a.ts': main, 'vendor.ts': vendor }, dom)).verified).toEqual([]);
+  });
   test('a method of an array', async () => {
     const every =
       '/** @ensures result === true */\nexport function every(xs: readonly number[]): boolean { return xs.every((x) => true || x === 1); }\n';

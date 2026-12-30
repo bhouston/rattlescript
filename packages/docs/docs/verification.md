@@ -147,6 +147,8 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 
 A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted. So are writes that keep `stack` a text of the engine: `Error.prepareStackTrace = undefined`, `Error.stackTraceLimit = 50` with a number, and a write that puts back what a local variable saved, as in `const saved = Error.prepareStackTrace; …; Error.prepareStackTrace = saved`. A function in `Error.prepareStackTrace` can make `stack` anything, so it is refused.
 
+React turns the methods of `console` off for a short time with `Object.defineProperties(console, { log: { value: disabledLog } })`, where `disabledLog` is an empty function, and then puts the old ones back. This form is accepted. Any other write to a member of `console` is refused.
+
 **Assumed not to happen.** VerifyScript may report nothing, and a contract could be reported as verified although it is false:
 
 - **A change through another name,** as in `const m = Math; m.max = f` and `export const Other = Counter`, also one for the global object.
