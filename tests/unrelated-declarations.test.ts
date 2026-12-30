@@ -1300,7 +1300,7 @@ export class User {
   test.each([
     ['let Q = Base;', 'Q'],
     ['class Q { constructor() { return new Counter(); } }', 'Q'],
-    ['const swap = (): any => Counter; @swap class Q {}', 'Q'],
+    ['const swap = (_: any, _c: any): any => Counter; @swap class Q {}', 'Q'],
     ['const o = { P: Base }; o.P = Counter;', 'o.P'],
     ['const o = { P: Base }; const alias = o; alias.P = Counter;', 'o.P'],
     ['class K { static readonly Z = Base } Object.assign(K, {Z: Counter});', 'K.Z'],

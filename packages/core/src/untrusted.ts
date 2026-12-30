@@ -4,7 +4,8 @@ import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
-import { isNewObject, namedWrites } from './module-writes.js';
+import { modifies } from './field-types.js';
+import { isNewObject, namedWrites, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -49,6 +50,11 @@ export const acceptedErrors = new WeakMap<
   ts.SourceFile,
   readonly { start: number; code: number; problem: Diagnostic }[]
 >();
+/** The type errors of the other files that can give a value a wrong type. They stop only the classes that it reaches. */
+export const visibleErrors = new WeakMap<
+  ts.SourceFile,
+  { errors: ts.Diagnostic[]; problem: (error: ts.Diagnostic) => Diagnostic }
+>();
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
@@ -65,11 +71,14 @@ const within =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) =>
     accepted(source, pos) ?? suppression(source, pos, ` in ${name}${advice}`);
+const typeErrorIn =
+  (problem: Diagnostic) =>
+  (name: string): Diagnostic => ({ ...problem, message: `${name} uses code with a type error. ${problem.message}` });
 const usedBy =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) => {
     const problem = accepted(source, pos);
-    if (problem) return { ...problem, message: `${name} uses code with a type error. ${problem.message}` };
+    if (problem) return typeErrorIn(problem)(name);
     return suppression(source, pos, ` in code that ${name} uses${advice}`);
   };
 
@@ -93,7 +102,7 @@ const keepsTypes = (code: number) =>
   [2531, 2532, 2533, 2564, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
 
 /** The errors that can give a value another type than its declared one, also those that a comment hides. */
-function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnostic[] {
+export function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnostic[] {
   const file = source as ts.SourceFile & { checkJsDirective?: unknown };
   const { checkJsDirective } = file;
   // With `@ts-nocheck` in it, TypeScript does not look for errors.
@@ -110,13 +119,27 @@ function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnost
  * The name of the field if an error is about a store such as `object.field = value;`. The search for wrong stores refuses
  * each proof that reads the field.
  */
-function wrongField(statement: ts.Node, { start, length }: ts.Diagnostic): string | undefined {
+function wrongField(statement: ts.Node, { start, length }: ts.Diagnostic, checker: ts.TypeChecker): string | undefined {
   let found: string | undefined;
+  // `o[0]` and `Object.values(o)` read an element without the text of its key.
+  const hasField = (object: ts.Expression, key: string) => {
+    const type = checker.getApparentType(checker.getTypeAtLocation(object));
+    return (type.isUnion() ? type.types : [type]).every(
+      (t) => !checker.isArrayType(t) && !checker.isTupleType(t) && !!checker.getPropertyOfType(t, key),
+    );
+  };
   visitAll(statement, (node) => {
     if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return;
-    const { left, operatorToken } = node.expression;
-    const store = operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(left);
-    if (store && left.getStart() === start && left.end === start + length!) found = left.name.text;
+    const { left } = node.expression;
+    if (!modifies(node.expression) || left.getStart() !== start || left.end !== start + length!) return;
+    const field = unwrap(left);
+    const key = ts.isPropertyAccessExpression(field)
+      ? field.name
+      : ts.isElementAccessExpression(field) &&
+        ts.isStringLiteralLike(field.argumentExpression) &&
+        field.argumentExpression;
+    if (key && (ts.isPrivateIdentifier(key) || hasField((field as ts.AccessExpression).expression, key.text)))
+      found = key.text;
   });
   return found;
 }
@@ -1352,6 +1375,10 @@ export function untrustedStatements(
   const wrongValues = new Map<Part, Part>();
   // The statements that give a field of this name a value of a wrong type.
   const fields = new Map<string, Set<ts.Node>>();
+  // The classes that a visible error stops. Any other problem says more.
+  const reached = new Map<ts.Node, Distrust>();
+  // The statements with a visible error, and the name of the field if the error is a store in one.
+  const visible: { node: ts.Statement; key: string | undefined; problem: Diagnostic }[] = [];
   let ownChecker: ts.TypeChecker | undefined;
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source)) {
@@ -1364,15 +1391,21 @@ export function untrustedStatements(
       } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     }
     const wrong = new Set<ts.Node>();
-    for (const error of suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : []) {
+    const placed = (error: ts.Diagnostic) => {
       const { start = 0 } = error;
       const node = source.statements.find((s) => s.getStart(source, true) <= start && start < s.end);
       const body = node && trustedBody(node);
-      if (!node || (body && body.getStart(source) < start && start < body.end)) continue;
-      const key = wrongField(node, error);
+      if (!node || (body && body.getStart(source) < start && start < body.end)) return [];
+      return [{ node, key: wrongField(node, error, checker) }];
+    };
+    for (const { node, key } of (suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : []).flatMap(placed))
       if (key === undefined) wrong.add(node);
       else fields.set(key, (fields.get(key) ?? new Set()).add(node));
-    }
+    const lines = suppressedLines(source);
+    const { errors = [], problem } = visibleErrors.get(source) ?? {};
+    for (const error of errors)
+      if (!lines.has(source.getLineAndCharacterOfPosition(error.start!).line))
+        for (const place of placed(error)) visible.push({ ...place, problem: problem!(error) });
     const start = (statement: ts.Node) => {
       for (const node of [statement, ...innerTypes(statement)])
         for (const part of [node, partsOf(node).types, partsOf(node).reach])
@@ -1381,7 +1414,6 @@ export function untrustedStatements(
     for (const node of wrong) start(node);
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
-    const lines = suppressedLines(source);
     const hidden = (node: ts.Node) => {
       const [from, to] = [node.getStart(), node.end].map((at) => source.getLineAndCharacterOfPosition(at).line);
       const line = [...lines.keys()].find((at) => from! <= at && at <= to!);
@@ -1498,7 +1530,8 @@ export function untrustedStatements(
   };
   // An augmentation changes the types of other files without a name, and a value of a wrong type can get into an object
   // of a class through any file.
-  const near = wrongValues.size || fields.size ? new Set(files) : withImports(program, inputs);
+  const anyWrong = !!(wrongValues.size || fields.size || visible.length);
+  const near = anyWrong ? new Set(files) : withImports(program, inputs);
   const queue = files.flatMap((source) => [
     ...source.statements
       .filter((s) => (near.has(source) ? !ts.isExportDeclaration(s) : ts.isModuleDeclaration(s)))
@@ -1621,98 +1654,137 @@ export function untrustedStatements(
     for (const node of all) for (const next of named.get(node) ?? []) all.add(next);
     return all;
   };
-  const classesWithProofs = (wrongValues.size || fields.size ? queue : []).filter(
+  const classesWithProofs = (anyWrong ? queue : []).filter(
     (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && hasContractTag(s),
   );
   const lent = lentClasses(classesWithProofs, checker, files);
-  const checked = new Map<ts.Node, Set<ts.Node> | undefined>(
-    classesWithProofs.flatMap((s) => (lent.has(s) || !keepsFields(s, checker, files) ? [[s, undefined]] : [])),
-  );
+  const open = classesWithProofs.filter((s) => lent.has(s) || !keepsFields(s, checker, files));
+  const shared = new Map<ts.Node, Set<ts.Node>>();
   const sharedBy = (cls: ts.Node) => {
     const known =
-      checked.get(cls) ?? new Set([cls, ...reachable(cls)].filter((statement) => sharesObject(statement, checker)));
-    checked.set(cls, known);
+      shared.get(cls) ?? new Set([cls, ...reachable(cls)].filter((statement) => sharesObject(statement, checker)));
+    shared.set(cls, known);
     return known;
   };
-  // The stores of a wrong type, and the code that such a value reaches only because it reads the field, or a member that
-  // reads it. The objects that this code names still have their other fields.
-  const stores = new Set<Part>();
-  const readers = new Set<Part>();
-  const readNames = new Set<string>();
-  const follow = (key: string, origin: Part) => {
-    if (readNames.has(key)) return;
-    readNames.add(key);
-    for (const statement of files.flatMap((file) => [...file.statements]))
-      for (const node of [statement, ...innerTypes(statement)])
-        for (const code of ts.isClassDeclaration(node) ? node.members : [node]) {
-          if (!readsField(code, key, checker)) continue;
-          const part = memberParts.get(code) ?? node;
-          const { name } = code as ts.ClassElement;
-          // Any code can use a member with a calculated name.
+  /** Follows the wrong values, and those that a store gives a field of this name, into the classes that they reach. */
+  const walk = (
+    wrongValues: Map<Part, Part>,
+    storesOf: Iterable<[key: string, origin: Part]>,
+    stop: (cls: ts.ClassDeclaration, origin: Part) => void,
+  ) => {
+    const checked = new Set(open);
+    // The stores of a wrong type, and the code that such a value reaches only because it reads the field, or a member that
+    // reads it. The objects that this code names still have their other fields.
+    const stores = new Set<Part>();
+    const readers = new Set<Part>();
+    const readNames = new Set<string>();
+    const follow = (key: string, origin: Part) => {
+      if (readNames.has(key)) return;
+      readNames.add(key);
+      for (const statement of files.flatMap((file) => [...file.statements]))
+        for (const node of [statement, ...innerTypes(statement)])
+          for (const code of ts.isClassDeclaration(node) ? node.members : [node]) {
+            if (!readsField(code, key, checker)) continue;
+            const part = memberParts.get(code) ?? node;
+            const { name } = code as ts.ClassElement;
+            // Any code can use a member with a calculated name.
+            if (
+              code !== node &&
+              part === node &&
+              !(name && ts.isComputedPropertyName(name)) &&
+              !changesObjects(code, checker, true, true)
+            )
+              follow(name?.text ?? key, origin);
+            else if (!wrongValues.has(part)) {
+              wrongValues.set(part, origin);
+              readers.add(part);
+            }
+          }
+    };
+    for (const [key, origin] of checked.size ? storesOf : []) {
+      stores.add(origin);
+      follow(key, origin);
+    }
+    for (const [part, origin] of wrongValues) {
+      if (!checked.size) break;
+      // `reach` only says that a type leads to the error, not that the code runs with a wrong value.
+      if ('reach' in part) continue;
+      const node =
+        'kind' in part ? part : 'member' in part && typeof part.member !== 'string' ? part.member : undefined;
+      const copies =
+        stores.has(origin) &&
+        (node !== part || !ts.isClassDeclaration(node) || !node.members.some((m) => memberParts.has(m)));
+      const changes = !!node && changesObjects(node, checker, node !== part, copies);
+      // Without such a change, a call such as `own.method()` can still run a method with an object of the code itself.
+      if (changes || (node && lent.size && callsMethod(node))) {
+        const all = reachable(part);
+        if (ts.isClassDeclaration(node)) all.add(node);
+        else if (node !== part) all.add(node.parent);
+        for (const cls of checked.keys())
           if (
-            code !== node &&
-            part === node &&
-            !(name && ts.isComputedPropertyName(name)) &&
-            !changesObjects(code, checker, true, true)
-          )
-            follow(name?.text ?? key, origin);
-          else if (!wrongValues.has(part)) {
-            wrongValues.set(part, origin);
-            readers.add(part);
+            changes
+              ? all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))
+              : lent.has(cls) && all.has(cls)
+          ) {
+            const { reach, value } = partsOf(cls);
+            stop(cls, origin);
+            for (const to of [cls, reach, value]) if (!wrongValues.has(to)) wrongValues.set(to, origin);
+            checked.delete(cls);
           }
+      }
+      const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
+      const name = reads && node && node !== part ? (node as ts.ClassElement).name : undefined;
+      if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);
+      else {
+        // Any code can use a member with a calculated name.
+        if (name && !wrongValues.has(node!.parent)) {
+          wrongValues.set(node!.parent, origin);
+          readers.add(node!.parent);
         }
+        for (const user of [...(users.get(part) ?? []), ...(holders.get(part) ?? [])]) {
+          if (wrongValues.has(user) && (reads || !readers.delete(user))) continue;
+          wrongValues.delete(user);
+          wrongValues.set(user, origin);
+          if (reads) readers.add(user);
+        }
+      }
+    }
   };
-  for (const [key, [statement]] of checked.size ? fields : []) {
+  walk(
+    wrongValues,
     // Only the types of a class can be marked, if its own proofs do not depend on the store.
-    const { types } = partsOf(statement!);
-    const origin = found.has(statement!) ? statement! : types;
-    stores.add(origin);
-    follow(key, origin);
-  }
-  for (const [part, origin] of wrongValues) {
-    if (!checked.size) break;
-    // `reach` only says that a type leads to the error, not that the code runs with a wrong value.
-    if ('reach' in part) continue;
-    const node = 'kind' in part ? part : 'member' in part && typeof part.member !== 'string' ? part.member : undefined;
-    const copies =
-      stores.has(origin) &&
-      (node !== part || !ts.isClassDeclaration(node) || !node.members.some((m) => memberParts.has(m)));
-    const changes = !!node && changesObjects(node, checker, node !== part, copies);
-    // Without such a change, a call such as `own.method()` can still run a method with an object of the code itself.
-    if (changes || (node && lent.size && callsMethod(node))) {
-      const all = reachable(part);
-      if (ts.isClassDeclaration(node)) all.add(node);
-      else if (node !== part) all.add(node.parent);
-      for (const cls of checked.keys())
-        if (
-          changes
-            ? all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))
-            : lent.has(cls) && all.has(cls)
-        ) {
-          const { reach, value } = partsOf(cls);
-          for (const to of [cls, reach, value]) {
-            edge(origin, to);
-            if (!wrongValues.has(to)) wrongValues.set(to, origin);
-          }
-          checked.delete(cls);
+    [...fields].map(([key, [node]]) => [key, found.has(node!) ? node! : partsOf(node!).types]),
+    (cls, origin) => {
+      const { reach, value } = partsOf(cls);
+      for (const to of [cls, reach, value]) edge(origin, to);
+    },
+  );
+  // The check reports a visible error for its own file, so the classes there count only the errors of other files. A walk
+  // finds one error for each class, so each such file has its own.
+  const withErrors = new Set(visible.map(({ node }) => node.getSourceFile()));
+  const fileOf = (cls: ts.Node) => [cls.getSourceFile()].find((file) => withErrors.has(file));
+  for (const file of new Set(visible.length ? open.map(fileOf) : [])) {
+    const others = visible.filter(({ node }) => node.getSourceFile() !== file);
+    const storesOf: [string, Part][] = [];
+    const origins = new Map<Part, Diagnostic>();
+    const values = new Map<Part, Part>();
+    for (const { node, key, problem } of others) {
+      if (key !== undefined) {
+        // The statement can have another error, whose value reaches more than the readers of the field.
+        const store = { types: node };
+        storesOf.push([key, store]);
+        origins.set(store, problem);
+        continue;
+      }
+      for (const statement of [node, ...innerTypes(node)])
+        for (const part of [statement, partsOf(statement).types, partsOf(statement).reach]) {
+          if (!origins.has(part)) origins.set(part, problem);
+          values.set(part, part);
         }
     }
-    const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
-    const name = reads && node !== part ? (node as ts.ClassElement).name : undefined;
-    if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);
-    else {
-      // Any code can use a member with a calculated name.
-      if (name && !wrongValues.has(node!.parent)) {
-        wrongValues.set(node!.parent, origin);
-        readers.add(node!.parent);
-      }
-      for (const user of [...(users.get(part) ?? []), ...(holders.get(part) ?? [])]) {
-        if (wrongValues.has(user) && (reads || !readers.delete(user))) continue;
-        wrongValues.delete(user);
-        wrongValues.set(user, origin);
-        if (reads) readers.add(user);
-      }
-    }
+    walk(values, storesOf, (cls, origin) => {
+      if (fileOf(cls) === file) reached.set(cls, typeErrorIn(origins.get(origin)!));
+    });
   }
   const spread = (except?: Set<Part>) => {
     for (const { part, indirect } of pending)
@@ -1733,7 +1805,7 @@ export function untrustedStatements(
     const distrust = () => problem;
     add(topLevel(cls), distrust, distrust);
   }
-  spread();
+  declarations(reached);
   // Only the direct proof is independent. Keep the conflict on the
   // class's public type and reach edges for every other user. Propagate
   // these last so a conflict cannot mask an unrelated error on the path.

@@ -111,7 +111,7 @@ interface LoadRequest {
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
   /** Runs before the search for code that no proof may rely on. */
-  acceptErrors?: (program: ts.Program, files: string[]) => void;
+  acceptErrors?: (program: ts.Program, files: string[], own: () => ts.TypeChecker) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -596,7 +596,7 @@ function inspectProgram(
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
   own: () => ts.TypeChecker,
-  acceptErrors: () => void,
+  acceptErrors: LoadRequest['acceptErrors'],
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -621,7 +621,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  if (!problems.length) acceptErrors();
+  if (!problems.length) acceptErrors?.(program, files, own);
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
   if (walked) registerMissing(program.getTypeChecker(), walked);
   const { untrusted, errorsBehind } = untrustedStatements(
@@ -786,7 +786,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     (strictNullChecks ?? strict) === false
       ? () => programWith({ strictNullChecks: false }).getTypeChecker()
       : () => checker,
-    () => request.acceptErrors?.(program, files),
+    request.acceptErrors,
   );
   if (problems.length)
     return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };

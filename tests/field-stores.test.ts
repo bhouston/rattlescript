@@ -625,7 +625,10 @@ test.each([
     const { verified, messages } = await run({ 'lamp.js': base, 'main.js': start + code }, ['lamp.js', 'main.js']);
     expect(verified).toEqual(valid ? ['Lamp.read'] : []);
     expect(messages).toEqual(
-      valid ? [] : [expect.stringMatching(/^Field f .* of main\.js: the base class gives it the type number, not /)],
+      // TypeScript reports the text itself, as TS2415, and that error stops the base class.
+      valid || store.includes("'a'")
+        ? []
+        : [expect.stringMatching(/^Field f .* of main\.js: the base class gives it the type number, not /)],
     );
   }
 });
