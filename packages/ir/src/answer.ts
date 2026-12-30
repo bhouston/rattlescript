@@ -54,6 +54,7 @@ import {
   onlyFloats,
   ordered,
   restate,
+  rootInCall,
   simpleValues,
   useFloats,
   valueAt,
@@ -978,13 +979,22 @@ export class Answering {
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
-        if (
-          status === 'unknown' &&
-          allowed > resourceLimits.quick &&
-          !tape &&
-          !requireCertificates &&
-          useFloats(facts)
-        ) {
+        const easier = allowed > resourceLimits.quick && !tape && !requireCertificates && useFloats(facts);
+        const rounded = async (): Promise<Answer> =>
+          q.expectSat
+            ? 'unknown'
+            : this.aside(facts, async (copies, ctx) => {
+                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
+                return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
+              });
+        // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
+        const early = easier && rootInCall(facts);
+        if (status === 'unknown' && early) status = await rounded();
+        if (status === 'unknown' && early) {
+          status = await restated(facts);
+          if (status === 'sat') first = 'sat';
+        }
+        if (status === 'unknown' && easier) {
           // What Z3 tries here must not lead a longer search astray, so this is not the solver of that search.
           const quick = new this.ctx.Solver();
           const originalLimit = limit;
@@ -997,13 +1007,11 @@ export class Answering {
           if (status === 'sat') retry = quick;
           else quick.release();
           if (status === 'unknown') {
-            status = await restated(facts);
-            // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
-            if (status === 'unknown' && !q.expectSat)
-              status = await this.aside(facts, async (copies, ctx) => {
-                const order = await weaker(ordered(ctx, copies, true)?.formulas, 'restated');
-                return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
-              });
+            if (!early) {
+              status = await restated(facts);
+              // Most proofs about rounding end here.
+              if (status === 'unknown') status = await rounded();
+            }
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.

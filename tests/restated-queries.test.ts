@@ -156,3 +156,25 @@ export function multiply(x: number, y: number) { return x * y; }`,
   );
   expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+// The circuits of the square roots took all the memory of Z3, because the arguments of an unknown function need them.
+test('an angle between two square roots needs little memory', async () => {
+  const file = join(directory, 'angle.js');
+  const source = `/**
+ * @param {number} a
+ * @returns {number}
+ * @requires 0 <= a && a <= 1
+ * @ensures !Number.isNaN(result)
+ */
+export function centralAngle(a) {
+  const halfAngle = Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  /** @assert -4 < halfAngle && halfAngle < 4 */
+  return 2 * halfAngle;
+}`;
+  writeFileSync(file, source);
+  expect(await verify([file], { isolated: true })).toMatchObject({ verified: ['centralAngle'], diagnostics: [] });
+  writeFileSync(file, source.replace('-4 < halfAngle', '4 < halfAngle'));
+  const { verified, diagnostics } = await verify([file], { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([{ message: 'Assertion failed', counterexample: { a: '1' } }]);
+}, 60_000);

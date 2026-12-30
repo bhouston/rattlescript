@@ -665,6 +665,13 @@ export function onlyFloats(formulas: Bool[]): boolean {
   return useFloats(formulas) && !!termsOf(formulas)?.every(allowed);
 }
 
+/** Whether an unknown function gets an argument that is calculated from a square root. */
+export const rootInCall = (formulas: Bool[]): boolean =>
+  formulas.some((formula) => formula.sexpr().includes('(fp.sqrt ')) &&
+  !!termsOf(formulas)?.some(
+    (t) => kindOf(t) === Op.Z3_OP_UNINTERPRETED && t.numArgs() > 0 && t.sexpr().includes('(fp.sqrt '),
+  );
+
 /**
  * Formulas that are only about float64 values and bits, with an unknown value for each call of an unknown function. Z3
  * translates them at once. That only adds models, so `unsat` is a proof.
