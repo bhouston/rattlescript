@@ -239,7 +239,7 @@ An array has at most 4294967295 elements, so the method needs a precondition or 
 
 **Limits.**
 
-- VerifyScript does not know what the new elements are. A method that adds elements, and every method that it calls, uses only the lengths of arrays, not their elements.
+- VerifyScript does not know what the new elements are. A method that adds elements or changes a length, and every method that it calls, uses only the lengths of arrays, not their elements. Another field can hold the same array.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
 

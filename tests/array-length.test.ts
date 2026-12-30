@@ -29,6 +29,7 @@ export class Model {
 }`);
 const longer =
   'The new length of the array can be larger than the old one, which leaves holes. Add elements with push instead';
+const reads = 'Array elements in a method that changes the length of an array are unsupported';
 
 test.each([
   ['this.weights.length = 0;', 'this.weights.length === 0'],
@@ -94,4 +95,52 @@ test.each([false, true])('JSDoc types, with --isolated: %s', async (isolated) =>
 }`;
   expect(await run(text(0), '.js', isolated)).toEqual({ ok: true, messages: [] });
   expect(await run(text(5), '.js', isolated)).toEqual({ ok: false, messages: [longer] });
+});
+
+test.each([
+  ['a fixed index', '', 'this.others.length = 0; return this.values[0]!;'],
+  ['a variable index', 'i: int', 'this.others.length = 0; return this.values[i]!;'],
+  ['a method that calls another one', 'i: int', 'this.reset(); return this.values[i]!;'],
+  ['a loop', 'i: int', 'for (let k = 0; k < 2; k++) this.others.length = 0; return this.values[i]!;'],
+  ['a loop with a call', 'i: int', 'for (let k = 0; k < 2; k++) this.clear(); return this.values[i]!;'],
+  ['a local', 'i: int', 'const a = this.others; a.length = 0; return this.values[i]!;'],
+])('no element is read where a length changes: %s', async (_, params, body) => {
+  const at = params ? 'i' : '0';
+  const text = (code: string) => `import type { int } from '@verifyscript/core';
+export class Model {
+  values: Array<number> = [];
+  others: number[] = [];
+  clear(): void { this.others.length = 0; }
+  reset(): void { this.clear(); }
+  /** @requires this.others.length > 1
+   * @requires ${params ? 'i >= 0 && i < this.values.length' : 'this.values.length === 2'}
+   * @ensures Object.is(result, old(this.values[${at}])) */
+  f(${params}): number { ${code} }
+}`;
+  expect(await run(text(`return this.values[${at}]!;`))).toEqual({ ok: true, messages: [] });
+  expect(await run(text(body))).toEqual({ ok: false, messages: [reads] });
+});
+
+test.each([false, true])('no element is read where a length changes, with --isolated: %s', async (isolated) => {
+  const text = (code: string) => `export class Model {
+  constructor() {
+    /** @type {Array<number>} */
+    this.values = [];
+    /** @type {number[]} */
+    this.others = [];
+  }
+  /** @requires this.values.length === 2
+   * @ensures Object.is(result, old(this.values[0]))
+   * @returns {number} */
+  f() { ${code} return this.values[0]; }
+}`;
+  expect(await run(text(''), '.js', isolated)).toEqual({ ok: true, messages: [] });
+  expect(await run(text('this.others.length = 0;'), '.js', isolated)).toEqual({ ok: false, messages: [reads] });
+});
+
+test.each(['number[]', 'Array<number>'])('two parameters of the type %s can be one array', async (type) => {
+  const { messages } = await run(`/** @requires values.length === 2
+ * @ensures Object.is(result, values[0]) */
+export function f(values: ${type}, others: ${type}): number { others.length = 0; return values[0]!; }`);
+  expect(messages).toEqual([expect.stringContaining('Array parameter others is changed here')]);
 });

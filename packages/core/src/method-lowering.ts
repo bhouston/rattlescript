@@ -4159,6 +4159,8 @@ function lowerWith(
     for (const node of read) standardCalls(node, written, own);
   }
   const used = accessed.get(checked)!;
+  // An object that is not one of a class can be an array.
+  const setsLength = used.some(({ key, kind, type }) => kind === 'write' && sizesArray(key, type));
   const others = unknownObjects(used, root);
   if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
@@ -4184,10 +4186,7 @@ function lowerWith(
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
   } else if (
-    (storesCell ||
-      resizes ||
-      // An object that is not one of a class can be an array.
-      used.some(({ key, kind, type }) => kind === 'write' && sizesArray(key, type))) &&
+    (storesCell || resizes || setsLength) &&
     bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
   )
     // A readonly array can be the array of a field.
@@ -4203,8 +4202,9 @@ function lowerWith(
       root,
       'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
     );
-  if (resizes && readsCell)
-    fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
+  // Whether an element is there was checked with the length at entry.
+  if ((resizes || setsLength) && readsCell)
+    fail(resizes ?? readsCell, 'Array elements in a method that changes the length of an array are unsupported');
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
