@@ -1,8 +1,9 @@
+import { exportFile } from '../cli-shared.js';
 import { defineCommand } from 'yargs-file-commands';
 import { exportTla } from '../export-tla.js';
 
 export const command = defineCommand({
-  command: 'export-tla <file>',
+  command: 'export-tla [file]',
   describe: 'Print a bounded TLA-ts model that checks a package export against a JSDoc contract',
   builder: (parser) =>
     parser
@@ -21,6 +22,6 @@ export const command = defineCommand({
         },
       } as const),
   handler(args) {
-    console.log(exportTla(args.file, args.function, args.module, JSON.parse(args.domain)));
+    console.log(exportTla(exportFile(args.file), args.function, args.module, JSON.parse(args.domain)));
   },
 });

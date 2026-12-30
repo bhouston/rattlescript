@@ -169,6 +169,91 @@ test('mapping a package or a different file leaves the import alone', async () =
   expect(report).toMatchObject({ verified: ['f', 'id'], messages: [] });
 });
 
+test('a JavaScript file imports a TypeScript file by its .js name', async () => {
+  const files = (claim: number): Files => ({
+    'src/a.ts': "export * from './c.js';",
+    'src/c.js': `import { id } from './b.js';
+import { Point } from './point.js';
+/**
+ * @returns {number}
+ * @ensures result === ${claim}
+ */
+export function f() { return id(); }
+export class Line {
+  /** @param {Point} end */
+  constructor(end) {
+    /** @type {Point} */
+    this.end = end;
+  }
+  /** @ensures this.end.x === ${claim} */
+  move() { this.end.set(1); }
+}
+`,
+    'src/b.ts': id(1),
+    'src/point.ts': `export class Point {
+  x: number = 0;
+  /** @ensures Object.is(this.x, x) */
+  set(x: number): void { this.x = x; }
+}
+`,
+  });
+  const options = { allowJs: true };
+  expect(await check(files(1), options)).toMatchObject({
+    verified: ['Line.move', 'Point.set', 'f', 'id'],
+    messages: [],
+  });
+  expect(await check(files(2), options)).toMatchObject({
+    verified: ['Point.set', 'id'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
+  const rival = await check({ ...files(1), 'src/b.js': js }, options);
+  expect(rival.verified).not.toContain('f');
+  expect(rival.messages.join()).toMatch(/'.\/b.js' can mean src\/b.ts or src\/b.js/);
+});
+
+test('code in a JavaScript file can break the facts about a class in a TypeScript file', async () => {
+  const report = async (code: string) =>
+    check(
+      {
+        'src/a.ts': "export * from './c.js';",
+        'src/c.js': `import { Count } from './count.js';\n${code}\n`,
+        'src/count.ts': `/** @invariant this.n >= 0 */
+export class Count {
+  n: number = 0;
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+export class Use {
+  c: Count = new Count();
+  /** @ensures result >= 0 */
+  run(): number { return this.c.get(); }
+}
+`,
+      },
+      { allowJs: true },
+    );
+  expect((await report('export const one = () => new Count();')).verified).toContain('Use.run');
+  const write = await report('/** @param {Count} c */\nexport function bad(c) { c.n = -1; }');
+  expect(write.verified).toEqual(['Count.constructor']);
+  expect(write.messages.join()).toContain('field n is changed in line 3 of c.js');
+  const patched = await report('Count.prototype.get = function () { return -1; };');
+  expect(patched.verified).not.toContain('Use.run');
+  const derived = await report('export class Sub extends Count { get() { return -1; } }');
+  expect(derived.verified).not.toContain('Use.run');
+});
+
+test('an isolated check names the TypeScript file that an import leads to', async () => {
+  const dir = join(root, String(++count));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'b.ts'), id(1));
+  writeFileSync(join(dir, 'a.js'), use('./b.js').replace(': number', ''));
+  const { verified, diagnostics } = await verify([join(dir, 'a.js')], { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    `--isolated reads only JavaScript files, and this import leads to ${join(dir, 'b.ts')}. Check the file without --isolated`,
+  ]);
+});
+
 test('an import with an extension names both files too', async () => {
   const report = await check({ 'src/a.ts': use('./b.js'), 'src/b.ts': id(1), 'src/b.js': js });
   expect(report.verified).toEqual([]);
