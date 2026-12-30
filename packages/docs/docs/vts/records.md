@@ -205,7 +205,8 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 
 **Limits.** These apply to a function that assigns to a field of a parameter, and to each function that passes an object to one:
 
-- **Where.** A top-level function, or a top-level arrow with written types and a block body, as in `const clear = (a: Account): void => { a["value"] = 0n; };`. The functions cannot call themselves or each other in a cycle.
+- **Where.** A top-level function, or a top-level arrow with written types and a block body, as in `const clear = (a: Account): void => { a["value"] = 0n; };`.
+- **Recursion.** A function that calls itself, also through others, needs a `@decreases` measure and cannot throw or be `async`. A call of it relies on its contract, not on its body. After the call, the caller knows nothing of a field that the function writes, in any object, except what `@ensures` says. So write `@ensures p.y === old(p.y)` for what stays the same.
 - **Writes.** Write `a.x = v`, `a["x"] = v`, `a.x += v` or `a.x++` as a statement of its own. A synchronous function can also return an assignment, as in `return a.x = v`. Replace destructuring assignments and `Object.assign` with individual writes. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
 - **Fields.** A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, whose range each write has to prove, or an object with such fields.
 - **Nullable fields.** A scalar field can be optional, `null` or `undefined`, as in `count?: bigint`, but not with a refined type such as `uint8` or a literal type. Test it again after a call, which can change it through another argument.

@@ -611,7 +611,11 @@ const rejected: [name: string, body: string, message: string][] = [
     'export function f(a: Account, xs: bigint[]): void { xs.forEach((x) => { a.value += x; }); }',
     '',
   ],
-  ['recursion', 'export function f(a: Account, n: int): void { a.value = 1n; if (n > 0) f(a, n - 1); }', 'Recursion'],
+  [
+    'recursion without a measure',
+    'export function f(a: Account, n: int): void { a.value = 1n; if (n > 0) f(a, n - 1); }',
+    'Recursive call to f requires decreases',
+  ],
   [
     'a call in a contract',
     '/** @ensures inc(a) === undefined */\nexport function f(a: Account): void { a.value = 1n; }',
@@ -1074,4 +1078,90 @@ export function handle(a:A,b:B):void { if(!Object.is(a,b)) a.x++; }`;
     const report = await verify([save(replacement + '\n' + source)]);
     expect(report.verified, messages(report).join()).not.toContain('handle');
   }
+});
+
+const failed = 'Postcondition failed';
+const countdown = (name: string, body: string, ensures = 'p.x === 0n', more = '') => `/**
+ * @requires n >= 0n
+ * @ensures ${ensures}
+ * @decreases n
+ */
+export function ${name}(p: { x: bigint; y: bigint }${more}, n: bigint): void { ${body} }
+`;
+const recursion = async (source: string) => {
+  const file = join(dir, 'recursion.ts');
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+};
+
+test('a recursive function changes an object, and each call relies on its contract (#1877)', async () => {
+  const reset = countdown('reset', 'if (n > 0n) reset(p, n - 1n); p.x = 0n;');
+  const add = countdown(
+    'add',
+    'if (n > 0n) { p.x += 1n; add(p, n - 1n); }',
+    'p.x === old(p.x) + n && p.y === old(p.y)',
+  );
+  const even = countdown('even', 'if (n > 0n) odd(p, n - 1n); p.x = 0n;');
+  const odd = countdown('odd', 'if (n > 0n) even(p, n - 1n); p.x = 0n;');
+  const caller = `/** @ensures result === old(p.x) + 5n && p.y === old(p.y) */
+export function twice(p: { x: bigint; y: bigint }): bigint { add(p, 2n); add(p, 3n); return p.x; }
+`;
+  expect(await recursion(reset + add + even + odd + caller)).toEqual({
+    verified: expect.arrayContaining(['reset', 'add', 'even', 'odd', 'twice']),
+    messages: [],
+  });
+});
+
+test('a recursive call forgets the fields that it writes, in every object (#1877)', async () => {
+  const weak = countdown('weak', 'if (n > 0n) weak(p, n - 1n); p.x = 0n;', 'true');
+  const caller = (body: string, ensures: string) => `/** @ensures ${ensures} */
+export function use(p: { x: bigint; y: bigint }, q: { x: bigint; y: bigint }): void { ${body} }
+`;
+  const use = (ensures: string) => recursion(weak + caller('weak(p, 1n);', ensures));
+  expect(await use('p.y === old(p.y) && q.y === old(q.y)')).toEqual({ verified: ['weak', 'use'], messages: [] });
+  for (const ensures of ['p.x === old(p.x)', 'q.x === old(q.x)', 'p.x === 0n'])
+    expect(await use(ensures), ensures).toEqual({ verified: ['weak'], messages: [failed] });
+  const loop =
+    '\n/** @invariant p.x === 5n && 0n <= i && i <= 2n\n @decreases 2n - i */\nwhile (i < 2n) { weak(p, 0n); i += 1n; }';
+  const { verified, messages } = await recursion(weak + caller(`let i = 0n; p.x = 5n; ${loop}`, 'p.x === 5n'));
+  expect(verified).toEqual(['weak']);
+  expect(messages).toEqual(['Loop invariant not preserved']);
+});
+
+test.each([
+  ['a false claim', countdown('f', 'if (n > 0n) f(p, n - 1n); p.x = 0n;', 'p.x === 1n'), failed],
+  ['a claim that only the recursion makes', countdown('f', 'if (n > 0n) f(p, n - 1n);'), failed],
+  ['false', countdown('f', 'if (n > 0n) f(p, n - 1n);', 'false'), failed],
+  ['the same measure', countdown('f', 'f(p, n);'), 'Recursive call did not strictly decrease'],
+  [
+    'the same measure in a cycle',
+    countdown('f', 'if (n > 0n) g(p, n); p.x = 0n;') + countdown('g', 'if (n > 0n) f(p, n); p.x = 0n;'),
+    'Recursive call did not strictly decrease',
+  ],
+  [
+    'no measure',
+    countdown('f', 'if (n > 0n) f(p, n - 1n); p.x = 0n;').replace(' * @decreases n\n', ''),
+    'Recursive call to f requires decreases',
+  ],
+  [
+    'an alias',
+    countdown('f', 'if (n > 0n) f(p, q, n - 1n); p.x = 0n;', 'q.x === old(q.x)', ', q: { x: bigint; y: bigint }'),
+    failed,
+  ],
+  [
+    'a throw',
+    countdown('f', 'if (p.y === 9n) throw new Error("no"); if (n > 0n) f(p, n - 1n); p.x = 0n;'),
+    'f calls itself and can throw, which is unsupported if it changes an object',
+  ],
+  [
+    'a measure that the function changes',
+    `/** @requires p.x >= 0n\n * @ensures p.x === 0n\n * @decreases p.x */
+export function f(p: { x: bigint }): void { if (p.x > 0n) { p.x += 1n; f(p); } }`,
+    'Recursive call did not strictly decrease',
+  ],
+])('refuses a recursive function with %s (#1877)', async (_, source, message) => {
+  const { verified, messages } = await recursion(source);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
 });
