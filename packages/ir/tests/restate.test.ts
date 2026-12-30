@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { Arith, Bool, Context, Expr, FP } from 'z3-solver';
+import { operations } from '../src/binary64-range.js';
 import { getContext } from '../src/engine.js';
+import { nextState } from '../src/index.js';
 import * as fp from '../src/float64.js';
 import { onlyFloats, ordered, placeOf, restate, simpleValues, valueAt, withoutFloats } from '../src/restate.js';
+import { roundingFacts, type Operation } from '../src/rounding-facts.js';
 import { safe } from '../src/terms.js';
 
 // The rules replace what Z3 calculates bit by bit, so Z3 itself is the reference here: each formula has to have the same
@@ -253,8 +256,93 @@ describe('the order of float64 values', () => {
     expect(await solve(x.eq(float(0)), y.eq(float(-0)), float(1).div(rm, x).eq(float(1).div(rm, y)).not())).toBe('sat');
     expect(await solve(x.add(rm, y).eq(x.sub(rm, y)).not())).toBe('sat');
     expect(await solve(x.div(rm, y).eq(y.div(rm, x)).not())).toBe('sat');
-    expect(ordered(ctx, [x.add(ctx.FloatRM.RTP(), y).lt(1)], true)).toBeUndefined();
+    expect(await solve(x.add(rm, y).eq(x.add(ctx.FloatRM.RTP(), y)).not())).toBe('sat');
     expect(ordered(ctx, [x.lt(y)], true)).toBeUndefined();
+  });
+
+  test('the facts about rounding are true for each pair of edge cases', async () => {
+    const place = (value: number) => ctx.Int.val(placeOf(value));
+    const calculations = [...operations, ['sqrt', Math.sqrt] as const];
+    const near = [...sizes, Number.MIN_VALUE, 1 - Number.EPSILON / 2, 2 ** -54, 1 / 3, Number.MAX_VALUE, Infinity];
+    const values = [...near.flatMap((a) => [a, -a]), NaN];
+    const facts = calculations.flatMap(([op, calculate]) =>
+      values.flatMap((a) =>
+        (op === 'sqrt' ? [0] : values).map((b) => {
+          const all = ctx.And(...roundingFacts(op as Operation, place(calculate(a, b)), place(a), place(b)));
+          return [`${a} ${op} ${b}`, all] as const;
+        }),
+      ),
+    );
+    if (ctx.isTrue(await ctx.simplify(ctx.And(...facts.map(([, fact]) => fact))))) return;
+    for (const [name, fact] of facts) expect((await ctx.simplify(fact)).sexpr(), name).toBe('true');
+    expect.unreachable();
+  }, 60_000);
+
+  test('the actual results stay possible when arithmetic is abstract', async () => {
+    let state = 7;
+    const random = (below: number) => (state = nextState(state)) % below;
+    const values = [...sizes, 0.1, 5, Number.MIN_VALUE, 1e200, Infinity].flatMap((a) => [a, -a]);
+    const rm = ctx.FloatRM.RNE();
+    // An expression as a term and as its value for the values of the inputs.
+    type Made = [FP, number];
+    const make = (depth: number, inputs: Made[]): Made => {
+      const kind = depth ? random(9) : 0;
+      if (kind < 2) return inputs[random(inputs.length)]!;
+      if (kind === 2) {
+        const value = values[random(values.length)]!;
+        return [float(value), value];
+      }
+      const [a, m] = make(depth - 1, inputs);
+      const [b, n] = make(depth - 1, inputs);
+      if (kind === 3) return [a.sqrt(rm), Math.sqrt(m)];
+      if (kind === 4) return [ctx.If(a.lt(b), a, b.neg()) as FP, m < n ? m : -n];
+      if (kind === 5) return [a.add(rm, b), m + n];
+      if (kind === 6) return [a.sub(rm, b), m - n];
+      return kind === 7 ? [a.mul(rm, b), m * n] : [a.div(rm, b), m / n];
+    };
+    for (let round = 0; round < 150; round++) {
+      const [a, b] = [values[random(values.length)]!, values[random(values.length)]!];
+      const [m, n] = [random(9) - 4, random(3) ? random(9) - 4 : 2 ** 53 - 1];
+      const inputs: Made[] = [
+        [x, a],
+        [y, b],
+        [fp.promote(i), m],
+        [fp.promote(j), n],
+      ];
+      const [term, value] = make(4, inputs);
+      const known = [x.eq(float(a)), y.eq(float(b)), i.eq(m), j.eq(n)];
+      // The bounds give ranges, and one of them is strict.
+      const bounds = [x.ge(a), ctx.Or(x.gt(a), y.lt(b)).not(), y.le(Math.max(b, 1)), x.gt(Math.min(a, -1) * 2)];
+      const facts = [...known, ...(a > -Infinity ? bounds : []), term.eq(float(value))];
+      const found = ordered(ctx, facts, true);
+      if (!found) continue;
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...found.formulas);
+        expect(await solver.check(), `${term.sexpr()} for ${[a, b, m, n].join()}`).toBe('sat');
+      } finally {
+        solver.release();
+      }
+    }
+  }, 60_000);
+
+  test('abstract arithmetic keeps what does not depend on a quantifier, and leaves out what it cannot say', async () => {
+    const rm = ctx.FloatRM.RNE();
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+    const at = (index: Arith) => xs.select(index) as FP;
+    const rule = ctx.ForAll([i], at(i).mul(rm, at(i)).le(at(i)));
+    const other = ctx.ForAll([x], x.lt(y));
+    const stored = (xs.store(0, x).select(j) as FP).lt(1);
+    const goal = at(j).mul(rm, at(j)).le(at(j)).not();
+    const { formulas } = ordered(ctx, [rule, other, stored, goal], true)!;
+    expect(formulas.map((each) => each.sexpr()).join()).not.toMatch(/fp\.|FloatingPoint/);
+    const solver = new ctx.Solver();
+    try {
+      solver.add(...formulas);
+      expect(await solver.check()).toBe('unsat');
+    } finally {
+      solver.release();
+    }
   });
   test('is not enough for a calculation, a function, another format or a bound float64', () => {
     const single = ctx.Float.const('single', ctx.Float.sort32());

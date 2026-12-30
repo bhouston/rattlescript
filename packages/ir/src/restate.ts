@@ -7,7 +7,9 @@ import {
   type FP,
   type SMTArray,
 } from 'z3-solver';
+import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import * as fp from './float64.js';
+import { isNumber, roundingFacts, type Operation } from './rounding-facts.js';
 import { safe } from './terms.js';
 
 // Z3 turns a float64 into bits and an operation on it into a circuit. The rules here say the same in terms that it
@@ -283,20 +285,125 @@ export interface Ordered {
   places: [value: FP, place: Arith][];
 }
 
+const arithmetic = new Map<Op, Operation>([
+  [Op.Z3_OP_FPA_ADD, '+'],
+  [Op.Z3_OP_FPA_SUB, '-'],
+  [Op.Z3_OP_FPA_MUL, '*'],
+  [Op.Z3_OP_FPA_DIV, '/'],
+  [Op.Z3_OP_FPA_SQRT, 'sqrt'],
+]);
+
+type Part = [part: Bool, holds: boolean];
+/** The parts of a formula that all have to hold, and those that must not. */
+function parts(t: Bool, holds = true): Part[] {
+  const kind = kindOf(t);
+  if (kind === Op.Z3_OP_NOT) return parts(t.arg(0) as Bool, !holds);
+  if (kind === (holds ? Op.Z3_OP_AND : Op.Z3_OP_OR)) return t.children().flatMap((each) => parts(each as Bool, holds));
+  if (kind === Op.Z3_OP_IMPLIES && !holds) return [...parts(t.arg(0) as Bool), ...parts(t.arg(1) as Bool, false)];
+  return [[t, holds]];
+}
+
+const anything: Binary64Range = { min: -Infinity, max: Infinity, mayNaN: true };
+/** What is in both ranges. If nothing is, the formulas contradict each other, and then either range will do. */
+function overlap(a: Binary64Range, b: Binary64Range): Binary64Range {
+  // NaN as an end says that the value is no number.
+  if (Number.isNaN(a.min) || Number.isNaN(b.min)) return hull([NaN]);
+  const [min, max] = [Math.max(a.min, b.min), Math.min(a.max, b.max)];
+  return { ...(placeOf(min) <= placeOf(max) ? { min, max } : a), mayNaN: a.mayNaN && b.mayNaN };
+}
+
+const integerComparisons = new Map<Op, Comparison>([
+  [Op.Z3_OP_LT, '<'],
+  [Op.Z3_OP_LE, '<='],
+  [Op.Z3_OP_GT, '>'],
+  [Op.Z3_OP_GE, '>='],
+]);
+
+/** The value of a float64 literal or of a safe integer. */
+function literal(t: Z3Expr): number | undefined {
+  if (isDouble(t)) return fp.constant(t);
+  const value = t.ctx.isIntVal(t) ? Number(t.value()) : NaN;
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** What a converted integer can be: an unsafe one gives the value of its last 54 bits. */
+const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false };
+
+/** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
+function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
+  const given = new Map<number, Binary64Range>();
+  for (const [part, holds] of facts) {
+    const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
+    if (!op) continue;
+    for (const [t, other, order] of [
+      [part.arg(0), part.arg(1), op],
+      [part.arg(1), part.arg(0), mirrored[op]],
+    ] as const) {
+      const limit = literal(other);
+      if (limit === undefined || Number.isNaN(limit)) continue;
+      const below = (order === '<' || order === '<=') === holds;
+      const strict = (order === '<' || order === '>') === holds;
+      // Comparisons take -0 for 0, so a limit of 0 includes both zeros, or none if it is strict.
+      const end = limit === 0 ? (below === strict ? -0 : 0) : limit;
+      const bound = strict ? valueAt(placeOf(end) + (below ? -1n : 1n)) : end;
+      if (Number.isNaN(bound)) continue;
+      // A comparison that does not hold can have NaN.
+      const range = { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds };
+      given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
+    }
+  }
+  const found = new Map<number, Binary64Range>();
+  function calculated(t: Z3Expr): Binary64Range {
+    if (!isDouble(t)) return anything;
+    const value = fp.constant(t);
+    if (value !== undefined) return hull([value]);
+    const integer = fp.promoted(t);
+    if (integer) {
+      const range = given.get(integer.id()) ?? anything;
+      // Outside this range the integer may be unsafe. The converted value is never -0.
+      const safe = Math.max(Math.abs(range.min), Math.abs(range.max)) < 2 ** 53;
+      return safe ? { ...range, min: range.min || 0, mayNaN: false } : converted;
+    }
+    const values = (i: number) => corners(rangeOf(t.arg(i)));
+    const kind = kindOf(t)!;
+    if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
+    if (kind === Op.Z3_OP_FPA_NEG) return hull(values(0).map((x) => -x));
+    if (kind === Op.Z3_OP_FPA_ABS) return hull(values(0).map(Math.abs));
+    const op = arithmetic.get(kind);
+    if (!op || !nearest(t)) return anything;
+    if (op === 'sqrt') return hull(values(1).map(Math.sqrt));
+    const [apply, right] = [operations.get(op)!, values(2)];
+    return hull(values(1).flatMap((x) => right.map((y) => apply(x, y))));
+  }
+  function rangeOf(t: Z3Expr): Binary64Range {
+    let range = found.get(t.id());
+    if (!range) found.set(t.id(), (range = overlap(calculated(t), given.get(t.id()) ?? anything)));
+    return range;
+  }
+  return rangeOf;
+}
+
+/** The most integers and literals for which the order as a float64 is stated. Each pair takes a fact. */
+const maxCompared = 12;
+
 /**
- * Compare, choose, negate and classify float64 values, optionally abstracting arithmetic by fresh
- * functions for a proof-only attempt. Represent each value by an integer, its place in
- * their order. A place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
+ * Compare, choose, negate and classify float64 values. Represent each value by an integer, its place in their order. A
+ * place outside the range is NaN too. That only adds models with several NaN, so `unsat` is a proof.
+ *
+ * With `abstract`, for an attempt that can only prove, each other operation becomes a fresh function of its operands. The
+ * actual operation is one of these functions, and the facts about rounding are true for it. A part of the formulas
+ * without such a form is left out.
  */
-export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = false): Ordered | undefined {
+export function ordered(ctx: Context, formulas: Bool[], abstract = false): Ordered | undefined {
   class Calculates extends Error {}
   const terms = new Map<number, Z3Expr>();
   const places: Ordered['places'] = [];
   const int = ctx.Int.sort();
-  const functions = new Map<Op, ReturnType<typeof ctx.Function.fresh>>();
+  const functions = new Map<string, ReturnType<typeof ctx.Function.fresh>>();
+  const calculations: [t: FP, place: Arith][] = [];
+  const integers: [z: Arith, place: Arith][] = [];
   let found = false;
 
-  const isNumber = (a: Arith) => a.ge(-top - 1n).and(a.le(top));
   // Comparisons take -0 for 0.
   const plain = (a: Arith) => ctx.If(a.eq(-1), ctx.Int.val(0), a) as Arith;
   const compare = (op: Comparison, a: Arith, b: Arith) =>
@@ -313,6 +420,32 @@ export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = fal
     const { sort } = t as SMTArray;
     return ctx.isFPSort(sort.range());
   };
+
+  function call(key: string, operands: Z3Expr[], sort: Z3Expr['sort']): Z3Expr {
+    if (!operands.length) return ctx.FreshConst(sort, '#value');
+    let operation = functions.get(key);
+    if (!operation) {
+      operation = ctx.Function.fresh(...(operands.map((x) => x.sort) as [typeof int]), sort);
+      functions.set(key, operation);
+    }
+    return operation.call(...(operands as [Arith]));
+  }
+  /** A fresh function in place of an operation. For a fixed rounding mode, the operands say what the result is. */
+  function unknown(t: Z3Expr): Z3Expr {
+    if (!abstract || hasDoubles(t)) throw new Calculates();
+    const modes = t.children().filter((child) => ctx.isFPRM(child));
+    if (modes.some((mode) => kindOf(mode) === Op.Z3_OP_UNINTERPRETED || mode.numArgs())) throw new Calculates();
+    const operands = t.children().flatMap((child) => (ctx.isFPRM(child) ? [] : visit(child)));
+    const key = [t.decl().id(), ...modes.map((mode) => mode.id())].join();
+    return call(key, operands, ctx.isFP(t) ? int : t.sort);
+  }
+  function calculated(t: FP): Arith {
+    const z = abstract ? fp.promoted(t) : undefined;
+    const result = (z ? call('integer', [visit(z)], int) : unknown(t)) as Arith;
+    if (z) integers.push([z, result]);
+    else if (arithmetic.has(kindOf(t)!) && nearest(t)) calculations.push([t, result]);
+    return result;
+  }
 
   function visit(t: Z3Expr): Z3Expr {
     const known = terms.get(t.id());
@@ -331,13 +464,13 @@ export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = fal
     const kind = kindOf(t)!;
     const place = (i: number) => visit(t.arg(i)) as Arith;
     if (ctx.isFP(t)) {
-      if (!isDouble(t)) throw new Calculates();
+      if (!isDouble(t)) return unknown(t);
       found = true;
       const value = fp.constant(t);
       if (value !== undefined) return ctx.Int.val(placeOf(value));
       switch (kind) {
         case Op.Z3_OP_UNINTERPRETED: {
-          if (t.numArgs()) throw new Calculates();
+          if (t.numArgs()) return unknown(t);
           const own = ctx.Int.const('#place ' + String(t.decl().name()));
           places.push([t, own]);
           return own;
@@ -347,32 +480,18 @@ export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = fal
         case Op.Z3_OP_SELECT:
           if (t.numArgs() !== 2 || !ctx.isInt(t.arg(1))) throw new Calculates();
           return (array(t.arg(0)) as SMTArray).select(visit(t.arg(1)) as Arith);
-        case Op.Z3_OP_FPA_ADD:
-        case Op.Z3_OP_FPA_SUB:
-        case Op.Z3_OP_FPA_MUL:
-        case Op.Z3_OP_FPA_DIV:
-        case Op.Z3_OP_FPA_SQRT: {
-          // For a fixed rounding mode each operation is a function of its operand places, including
-          // distinct places for the two zeros. The actual operation is one possible interpretation.
-          if (!abstractArithmetic || !nearest(t) || t.sort.sbits() !== 53) throw new Calculates();
-          let operation = functions.get(kind);
-          if (!operation) {
-            operation = kind === Op.Z3_OP_FPA_SQRT ? ctx.Function.fresh(int, int) : ctx.Function.fresh(int, int, int);
-            functions.set(kind, operation);
-          }
-          return operation.call(...(kind === Op.Z3_OP_FPA_SQRT ? [place(1)] : [place(1), place(2)]));
-        }
         case Op.Z3_OP_FPA_NEG:
           return ctx.If(isNumber(place(0)), mirror(place(0)), place(0));
         case Op.Z3_OP_FPA_ABS:
           return ctx.If(isNumber(place(0)).and(place(0).lt(0)), mirror(place(0)), place(0));
         default:
-          throw new Calculates();
+          return calculated(t);
       }
     }
     const children = t.children();
     if (children.some(hasDoubles)) throw new Calculates();
     if (!children.some((child) => ctx.isFP(child))) return withChildren(t, visit);
+    if (children.some((child) => ctx.isFP(child) && !isDouble(child))) return unknown(t);
     const op = comparisons.get(kind);
     if (op) return compare(op, place(0), place(1));
     switch (kind) {
@@ -391,13 +510,73 @@ export function ordered(ctx: Context, formulas: Bool[], abstractArithmetic = fal
       case Op.Z3_OP_FPA_IS_POSITIVE:
         return isNumber(place(0)).and(place(0).ge(0));
       default:
-        throw new Calculates();
+        return unknown(t);
     }
   }
 
+  const open = new Map<number, boolean>();
+  /** Whether a term has a variable of a quantifier. A fact outside the quantifier cannot name it. */
+  function isOpen(t: Z3Expr): boolean {
+    let result = open.get(t.id());
+    if (result === undefined) {
+      result = ctx.isApp(t) && (t.numArgs() ? t.children().some(isOpen) : String(t.decl().name()).startsWith('#bound'));
+      open.set(t.id(), result);
+    }
+    return result;
+  }
+  function facts(split: Part[]): Bool[] {
+    const rangeOf = rangesOf(split);
+    const result: Bool[] = [];
+    for (const [t, z] of calculations) {
+      if (isOpen(t)) continue;
+      const op = arithmetic.get(kindOf(t)!)!;
+      const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
+      result.push(...roundingFacts(op, z, x, y));
+      const { min, max, mayNaN } = rangeOf(t);
+      if (!mayNaN) result.push(isNumber(z));
+      if (!Number.isNaN(min)) result.push(isNumber(z).implies(z.ge(placeOf(min)).and(z.le(placeOf(max)))));
+    }
+    // A safe integer keeps its value as a float64, so the order stays the same. No other integer gives NaN or an
+    // infinity.
+    const compared = [-1, 0, 1].map((x): [Arith, Arith] => [ctx.Int.val(x), ctx.Int.val(placeOf(x))]);
+    for (const [integer, place] of integers) {
+      if (compared.length >= maxCompared) break;
+      if (isOpen(integer)) continue;
+      const z = visit(integer) as Arith;
+      result.push(place.ge(placeOf(converted.min)).and(place.le(placeOf(converted.max))));
+      for (const [other, its] of compared)
+        result.push(
+          safe(z)
+            .and(safe(other))
+            .implies(
+              z
+                .le(other)
+                .eq(place.le(its))
+                .and(z.ge(other).eq(place.ge(its))),
+            ),
+        );
+      compared.push([z, place]);
+    }
+    return result;
+  }
+
   try {
-    const translated = formulas.map((formula) => visit(formula) as Bool);
-    return found && (!abstractArithmetic || functions.size > 0) ? { formulas: translated, places } : undefined;
+    if (!abstract) {
+      const translated = formulas.map((formula) => visit(formula) as Bool);
+      return found ? { formulas: translated, places } : undefined;
+    }
+    const split = formulas.flatMap((formula) => parts(formula));
+    const translated = split.flatMap(([part, holds]) => {
+      try {
+        const next = visit(part) as Bool;
+        return holds ? next : next.not();
+      } catch (error) {
+        // Without this part there are only more models.
+        if (error instanceof Calculates) return [];
+        throw error;
+      }
+    });
+    return functions.size ? { formulas: [...translated, ...facts(split)], places } : undefined;
   } catch (error) {
     if (error instanceof Calculates || error instanceof TooLarge) return;
     throw error;
