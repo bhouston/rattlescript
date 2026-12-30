@@ -691,6 +691,20 @@ export function put(s: ${given}, name: string): void { ${change}; }
     expect((await store("(s as any).width = 'a'", given)).verified, given).toContain('claim');
 });
 
+test('counts a store through a base interface for a function that reads a derived one', async () => {
+  const store = (value: string) =>
+    run({
+      'main.ts': `export interface Size { width: number }
+export interface Big extends Size { depth: number }
+/** @ensures result === true */
+export function claim(b: Big): boolean { return typeof b.width === 'number'; }
+export function put(s: Size): void { (s as any).width = ${value}; }
+`,
+    });
+  expect((await store("'a'")).verified).toEqual([]);
+  expect((await store('2')).verified).toEqual(['claim']);
+});
+
 test('counts a store to a generic object for a function with a type parameter', async () => {
   const store = (declared: string, change: string) =>
     run({

@@ -784,10 +784,15 @@ export function wrongStores(
       const from = ts.isClassLike(object) ? object : unwrap(object);
       return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
     };
+    /** Whether the type of an object is the one that declares the property, also for a type that extends it. */
+    const declares = (object: FieldChange['object']) => {
+      const own = checker.getTypeAtLocation(object).symbol?.declarations;
+      return !!property?.declarations?.some(({ parent }) => own?.some((d) => d === parent));
+    };
     const mayBe = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : origin(object);
       // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
-      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, true));
+      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, !declares(node)));
       if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
     };
@@ -827,14 +832,17 @@ export function wrongStores(
           subclasses.includes(member.parent)
             ? mismatch(checker.getTypeAtLocation(member.initializer), target)
             : undefined;
+        const value = placeValue(store);
+        // For a function, a value that only other code can make wrong counts under the declaration of the type that it reads.
+        const named = !asked || declares(store.object);
+        const plain = !named && value && target && !mismatch(checker.getTypeAtLocation(unwrap(value)), target);
         const wrong = isApart.has(source)
           ? misfitOf(
               store.node,
               misfits.filter((misfit) => !unread(misfit, store.node)),
               placeValue(store),
             )
-          : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
-        const value = placeValue(store);
+          : ((plain ? undefined : misfitOf(store.node, misfits)) ?? (target && widerStore(store, key, target)));
         // An object of a generic class says which types its parameters stand for.
         const instance = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
         const given =
@@ -862,8 +870,6 @@ export function wrongStores(
               (hiding(store)
                 ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
                 : undefined));
-        // For a function, a copy counts only under the declaration of the type that it reads.
-        const named = !asked || checker.getTypeAtLocation(store.object).symbol === literal!.symbol;
         const copy = path?.length || !named ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
