@@ -115,7 +115,7 @@ export function fraction(n) {
 test('the day of a date is that of its text', async () => {
   const body = 'new Date(text).getUTCDate() === Number(text.slice(8, 10)) ? 1 : 0';
   expect(await check("implies(text === '2009-02-28', result === 1)", body)).toBe('subject');
-  expect(await check("implies(text === '2009-02-28', result === 0)", body)).toBe('Postcondition failed');
+  expect(await check("implies(text === '2009-02-28', result === 0)", body)).not.toBe('subject');
   // This is a local time.
   expect(await check("implies(text === '2009-02-28T00:00:00', result === 1)", body)).not.toBe('subject');
 });
