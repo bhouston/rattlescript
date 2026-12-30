@@ -4821,7 +4821,7 @@ class Execution {
       case 'joined': {
         const array = this.arrayValue(e.array, env, path);
         const { z: separator } = evaluate(e.separator) as StringTerm;
-        if (elementSort(array.sort) !== 'string') {
+        if (array.sort !== 'string') {
           if (this.quantifierDepth)
             throw new Unsupported(loc, 'The text of an array is unsupported in a quantifier or an array callback');
           // Only the text of no elements is known.
