@@ -98,7 +98,7 @@ import {
 } from './methods.js';
 import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
-import { moduleWrites, wrapper } from './module-writes.js';
+import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
@@ -1147,7 +1147,9 @@ function lowerWith(
     const pure = (expr: ts.Expression): boolean => {
       if (ts.isParenthesizedExpression(expr)) return pure(expr.expression);
       if (ts.isBinaryExpression(expr))
-        return /^(\+|-|\*|\/|%)$/.test(expr.operatorToken.getText()) && pure(expr.left) && pure(expr.right);
+        return (
+          /^(\+|-|\*|\/|%|===|!==|<|<=|>|>=)$/.test(expr.operatorToken.getText()) && pure(expr.left) && pure(expr.right)
+        );
       if (ts.isPrefixUnaryExpression(expr))
         return (
           (expr.operator === ts.SyntaxKind.MinusToken || expr.operator === ts.SyntaxKind.ExclamationToken) &&
@@ -1156,11 +1158,16 @@ function lowerWith(
       if (ts.isPropertyAccessExpression(expr) && expr.expression.kind === ts.SyntaxKind.ThisKeyword)
         return !expr.questionDotToken && !methods.accessor(type, expr.name.text);
       if (ts.isIdentifier(expr)) return locals.has(expr.text);
-      return ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr);
+      return ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr) || ts.isStringLiteralLike(expr);
     };
     return (
       lines.every((line, i) => {
         if (i === lines.length - 1) return ts.isReturnStatement(line) && !!line.expression && pure(line.expression);
+        if (ts.isIfStatement(line) && !line.elseStatement && pure(line.expression)) {
+          const branch = line.thenStatement;
+          const stmt = ts.isBlock(branch) && branch.statements.length === 1 ? branch.statements[0]! : branch;
+          return ts.isReturnStatement(stmt) && !!stmt.expression && pure(stmt.expression);
+        }
         if (!ts.isVariableStatement(line) || !(line.declarationList.flags & ts.NodeFlags.Const)) return false;
         return line.declarationList.declarations.every(({ name, initializer }) => {
           if (!ts.isIdentifier(name) || !initializer || !pure(initializer)) return false;
@@ -3807,7 +3814,22 @@ function lowerWith(
       (m): m is ts.AccessorDeclaration =>
         (kind === 'get' ? ts.isGetAccessorDeclaration(m) : ts.isSetAccessorDeclaration(m)) && m.name?.getText() === key,
     );
-    if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
+    if (accessor?.modifiers?.some((m) => m.kind !== ts.SyntaxKind.StaticKeyword))
+      fail(accessor, 'Unsupported accessor modifier');
+    if (accessor && isStaticMember(accessor)) {
+      if (some(accessor, (n) => n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.SuperKeyword))
+        fail(accessor, 'A static accessor using this or super is unsupported');
+      if (
+        cls.members.some(
+          (m) =>
+            m !== accessor &&
+            m.name &&
+            (ts.isComputedPropertyName(m.name) ||
+              (memberKey(m.name) === key && (!ts.isAccessor(m) || m.kind === accessor.kind || !isStaticMember(m)))),
+        )
+      )
+        fail(accessor, 'Duplicate or potentially shadowed static accessor');
+    }
     if (accessor) methods.checkMember(cls, accessor, cls, true);
     const member =
       accessor ??
