@@ -173,6 +173,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
       if (path) {
         lowering.introduce(d.name, scope, false, path);
+        if (path.includes('.')) lowering.pageNames.set(d.name, path);
         // The path itself can be null, but not the objects before it.
         const guard = guardOf(lowering, path.slice(0, path.lastIndexOf('.')));
         const checked = guard.length && input(lowering, location(d), guard.at(-1)!, guard);
@@ -461,26 +462,20 @@ export function assign(
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-  const set = setField(
-    lowering,
-    left,
-    scope,
-    (sort, read) => {
-      if (saved) return convert(saved, sort, left);
-      if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-        return lowering.expected(assignment.right, scope, executable, sort);
-      if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
-      const { right } = assignment;
-      const value = lowering.expression(right, scope, executable);
-      return convert(
-        scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
-        sort,
-        update,
-      );
-    },
-    !saved && assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignment.right : undefined,
-  );
-  if (set) return [set];
+  const plain = assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignment.right : undefined;
+  const newValue = (sort: Sort | undefined, read: () => Typed) => {
+    if (saved) return sort ? convert(saved, sort, left) : saved.expr;
+    if (plain)
+      return sort
+        ? lowering.expected(plain, scope, executable, sort)
+        : lowering.expression(plain, scope, executable).expr;
+    if (!assignment || !compound || !sort) return fail(update, `Write ${left.getText()} = ... with the new value`);
+    const { right } = assignment;
+    const value = lowering.expression(right, scope, executable);
+    return convert(scalarBinary(update, loc, compound, left, read(), right, value, float64, mixed, fail), sort, update);
+  };
+  const set = setField(lowering, left, newValue, scope, saved ? undefined : plain);
+  if (set) return set;
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';

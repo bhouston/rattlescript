@@ -596,8 +596,9 @@ export type Stmt = {
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known. Those in
   // `kept` are parameters of the type unknown: each is the same value, but an object can have changed. With `heap`, every
-  // field of every object can have another value too, and only the class invariants are known.
-  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
+  // field of every object can have another value too, and only the class invariants are known. The facts hold for all
+  // values of the inputs. What is known only right after this statement is in `after`.
+  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; after?: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
   // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
@@ -633,7 +634,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'start':
       return s.values;
     case 'wait':
-      return s.facts;
+      return [...s.facts, ...(s.after ?? [])];
     case 'external':
       return [s];
     case 'yield':
@@ -883,8 +884,11 @@ export interface Fn {
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  /** A guarantee that another clause implies has its own `message`. */
-  ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
+  /**
+   * A guarantee that another clause implies has its own `message`. The names in `exit` are inputs that the body changes,
+   * and the clause reads what each return leaves. Callers do not get such a guarantee from the engine.
+   */
+  ensures: { result: string; expr: Expr; refinement?: string; message?: string; exit?: string[] }[];
   body: Stmt[];
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */

@@ -63,10 +63,11 @@ export const webAttribute = (d: ts.Declaration) => webDeclaration(d) && !(d as t
 
 /** Whether TypeScript's own library declares a field for the DOM that is always there. */
 export const webDeclaration = (d: ts.Declaration) =>
-  ts.isPropertySignature(d) &&
-  !d.questionToken &&
-  builtIn(d) &&
-  /^lib\.(dom|webworker)\b/.test(basename(d.getSourceFile().fileName));
+  ((ts.isPropertySignature(d) && !d.questionToken) || ts.isAccessor(d)) && webType(d);
+
+/** Whether TypeScript's own library declares something for the DOM. */
+export const webType = (d: ts.Declaration) =>
+  builtIn(d) && /^lib\.(dom|webworker)\b/.test(basename(d.getSourceFile().fileName));
 
 const ownLength = (d: ts.Declaration) =>
   ts.isPropertySignature(d) &&

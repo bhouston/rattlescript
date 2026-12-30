@@ -26,7 +26,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
-import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
   elementSort,
@@ -75,6 +75,7 @@ import {
 } from './lower-sequences.js';
 import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
+import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import {
   converted,
@@ -104,6 +105,8 @@ import {
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
+  heldByBrowser,
+  browserField,
   fieldType as classFieldType,
   overloadDefault,
   classInvariants,
@@ -124,7 +127,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { instantiation } from './lower-calls.js';
+import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
@@ -575,6 +578,8 @@ function lowerWith(
   /** A type that says nothing about the value but that it is a number. */
   const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
+  /** The fields of browser objects that each body and its contract use. */
+  const pages = new Map<Fn, PageFields>();
   const heap: HeapField[] = [];
   /** A read of the size of an object without a known class, which can be a map. */
   let sized: ts.Node | undefined;
@@ -1078,7 +1083,10 @@ function lowerWith(
     const layouts: Partial<Record<Stated, Declared>> = {
       view: { sort: 'object', view: 'Float64Array' },
       flag: { sort: 'boolean' },
-      owner: { sort: 'object', field: { owner: cls, key } },
+      owner: {
+        sort: 'object',
+        field: { owner: cls, key },
+      },
       integer: { sort: 'number' },
     };
     if (from) {
@@ -1091,7 +1099,11 @@ function lowerWith(
       if (stated === 'owner')
         return {
           sort: 'object',
-          field: { owner: known, key },
+          field: {
+            owner: known,
+            key,
+            ...((heldByBrowser(from) || methods.storesBrowser(from, key)) && { browser: true }),
+          },
           ...(known && methods.nullable(known, key) && { nullable: true }),
         };
       return (stated && layouts[stated]) ?? number;
@@ -1756,6 +1768,8 @@ function lowerWith(
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part };
     lowered.push(entry);
     accessed.set(fn, accesses);
+    const page: PageFields = new Map();
+    pages.set(fn, page);
     /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
     let self: Typed = {
       sort: 'object',
@@ -1803,7 +1817,8 @@ function lowerWith(
     }
 
     /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
-    function access({ object }: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
+    function access(owner: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
+      const { object } = owner;
       // A postcondition can say what the method stores.
       const stored =
         object?.path === 'this' &&
@@ -1819,6 +1834,21 @@ function lowerWith(
         if (problem) fail(node, problem);
       }
       if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind, type: object?.type });
+      onPage(owner, key, node);
+    }
+
+    function onPage({ expr, object }: Typed, key: string, node: ts.Node) {
+      const types = object?.union ?? [object?.type];
+      const fields = [object?.field, ...types.map((type) => type?.field)].filter((field) => field !== undefined);
+      const array = object?.array || (object?.field?.owner && methods.arrayField(object.field.owner, object.field.key));
+      if (
+        heldByBrowser(object?.field) ||
+        types.some((type) => type && browserField(type, key)) ||
+        // No collection of the language is an object of the browser.
+        (!array && !object?.view && !object?.map && types.some((type) => methods.hidesBrowser(type, key))) ||
+        fields.some((field) => methods.storesBrowser(field, key))
+      )
+        page.set(pageField(expr, key), node);
     }
 
     /** The type of a field, which the method then uses. */
@@ -1856,6 +1886,7 @@ function lowerWith(
       if (known.nil) fail(method, `${root} can be ${known.nil}, so its fields are unsupported in @${tag}`);
       const param: Typed = { sort: 'object', expr: { kind: 'var', name: root, loc }, object: known };
       const object = keys.reduce((from, step) => load(from, step, use(from, step, method), loc), param);
+      onPage(object, key, method);
       return { object, key, declared: use(object, key, method) };
     }
 
@@ -2236,7 +2267,9 @@ function lowerWith(
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
           accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
-        return { object, index, ...element(slot(node), object.object.view) };
+        const cell = element(slot(node), object.object.view);
+        onPage(object, cell.key, node);
+        return { object, index, ...cell };
       }
       const index = fixed(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
@@ -2283,12 +2316,14 @@ function lowerWith(
         if (sort !== 'number') fail(node.argumentExpression, 'Expected a whole number as an index, such as an int');
         field('length', lengthField, node);
         const key = field(cellsOf(declared.sort), declared, node);
+        onPage(object, key, node);
         if (!mode.inContract) accesses.push({ root: path, key, kind, array: { field: arrayField } });
         return { object, key, declared, index: at };
       }
       fixedCell = node;
       const key = String(index);
       field(key, declared, node);
+      onPage(object, key, node);
       if (!mode.inContract || inLoop(node))
         accesses.push({ root: type && path, key, kind, array: { field: object.object?.field } });
       return { object, key, declared };
@@ -3036,7 +3071,8 @@ function lowerWith(
 
     /**
      * A call of a function that the ordinary pass has verified. The JavaScript form of a TypeScript file does not lead to
-     * it. Only scalars go to the function and come back, so it cannot change an object of the method.
+     * it. Only scalars and arrays of scalars that it reads go to the function, and only a scalar comes back, so it cannot
+     * change an object of the method.
      */
     function linkedCall(
       lowering: Lowering,
@@ -3055,12 +3091,26 @@ function lowerWith(
       if (given.length > fn.params.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
       const loc = location(node);
       const inputs = fn.params.map((param) => param.name);
+      // Elsewhere in a method, null stands for an object.
+      for (const arg of given) {
+        const isNull = arg.kind === ts.SyntaxKind.NullKeyword;
+        if (isNull || isUndefined(arg)) lowering.updates.set(arg, nothing(isNull ? null : undefined, location(arg)));
+      }
       const { types, lowered: known, sortOf } = instantiation(lowering, node, fn, inputs, -1, 0, scope, mode);
       if (Object.values(types ?? {}).some((sort) => recordFields(sort)))
         fail(node, 'An object cannot be an argument of ' + callee.text + ' here');
-      const args = fn.params.map((param, i) => {
-        const sort = sortOf(param.sort) as Sort;
+      const args = fn.params.map((param, i): Expr => {
+        const sort = sortOf(param.sort) as Sort | ArraySort;
         const arg = given[i];
+        if (isArray(sort)) {
+          // An array parameter of the method or a local array. No code here can write to it through a field.
+          if (!arg || arrayArgument(lowering, arg, scope) !== sort)
+            return fail(
+              arg ?? node,
+              `Expected the name of a ${sort} array, which is a parameter with a readonly type or a local const`,
+            );
+          return { kind: 'var', name: lowering.irName(arg), loc: location(arg) };
+        }
         const value = arg ? (known.get(arg) ?? lowering.expression(arg, scope, mode)) : nothing(undefined, loc);
         const absent = value.sort === 'unknown' || sortParts(value.sort).undefined;
         if (absent && found.parameters[i]!.initializer)
@@ -4386,6 +4436,7 @@ function lowerWith(
   if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)
     if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
+  refuseStaleReads(pages);
   // The replacement can throw after it has changed the field.
   if (
     lowered.some(({ fn }) => fn.trusted && fn.expanded) &&

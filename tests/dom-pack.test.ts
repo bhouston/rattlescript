@@ -33,9 +33,11 @@ const fields = [...libraries].flatMap(([type, lib]) =>
     ...domain(info),
   })),
 );
-// The scalar and the object fields.
+// The scalar and the object fields that code cannot set.
 const members = [...libraries].flatMap(([type, lib]) =>
-  [...lib.fields.keys(), ...lib.objects.keys()].map((name) => type + '.' + name),
+  [...lib.fields.keys(), ...lib.objects.keys()]
+    .filter((name) => !lib.fields.get(name)?.state)
+    .map((name) => type + '.' + name),
 );
 
 interface Domain {
@@ -448,39 +450,33 @@ ${rest}`,
     ['0 <= result && result <= 1', 'ctx.globalAlpha *= 0.5; ctx.globalAlpha = 7; return ctx.globalAlpha;', 'number'],
     ['result', "ctx.font += ' serif'; const font = ctx.font; ctx.font = 'x'; return font === font;", 'boolean'],
     ['result === ctx.canvas.width', 'ctx.lineWidth = 3; return ctx.canvas.width;', 'number'],
+    ['result === 1', 'ctx.lineWidth = 1; return ctx.lineWidth;', 'number'],
+    ['result === false', 'ctx.imageSmoothingEnabled = false; return ctx.imageSmoothingEnabled;', 'boolean'],
+    ["result === 'butt'", "ctx.lineCap = 'butt'; return ctx.lineCap;", 'string'],
+    ['result', 'return ctx.lineWidth === ctx.lineWidth || Number.isNaN(ctx.lineWidth);', 'boolean'],
   ])('proves %s after %s', async (claim, body, type) => {
     expect(await run(claim, body, type)).toEqual({ verified: ['f'], messages: [] });
   });
   test.each([
-    ['a number that was set', 'result === 1', 'ctx.lineWidth = 1; return ctx.lineWidth;', 'number'],
-    [
-      'a flag that was set',
-      'result === false',
-      'ctx.imageSmoothingEnabled = false; return ctx.imageSmoothingEnabled;',
-      'boolean',
-    ],
-    ['a string that was set', "result === 'butt'", "ctx.lineCap = 'butt'; return ctx.lineCap;", 'string'],
+    ['a number that some browsers round', 'result === 0.3', 'ctx.lineWidth = 0.3; return ctx.lineWidth;', 'number'],
+    ['a number that is ignored', 'result === 0', 'ctx.lineWidth = 0; return ctx.lineWidth;', 'number'],
+    ['a color that was set', "result === 'red'", "ctx.shadowColor = 'red'; return ctx.shadowColor;", 'string'],
     [
       'an old value after a write to another name',
       'result',
       'const old = ctx.lineWidth; other.lineWidth = 2; return old === ctx.lineWidth;',
       'boolean',
     ],
-    ['a second read', 'result', 'return ctx.lineWidth === ctx.lineWidth;', 'boolean'],
+    ['a second read of a color', 'result', 'return ctx.shadowColor === ctx.shadowColor;', 'boolean'],
     ['code after a write', 'result === 4', 'ctx.lineWidth = 3; return n;', 'number'],
   ])('knows nothing about %s', async (_, claim, body, type) => {
     expect(await run(claim, body, type)).toEqual({ verified: [], messages: ['Postcondition failed'] });
   });
   test.each([
     [
-      'ctx.lineWidth === 1',
-      'ctx.lineWidth = 1;',
-      'The value of ctx.lineWidth is unknown in a contract, because the object can ignore or change what code writes',
-    ],
-    [
-      'true',
-      'ctx.canvas.width = 5;',
-      'A proof takes ctx.canvas.width as fixed during a call, so a checked function cannot set it',
+      "ctx.shadowColor === 'red'",
+      "ctx.shadowColor = 'red';",
+      'The value of ctx.shadowColor is unknown in a contract, because the object can ignore or change what code writes',
     ],
     ['true', 'ctx.lineWidth++;', 'Write ctx.lineWidth = ... with the new value'],
     ['true', "ctx.fillStyle += 'x';", 'The contract of ctx.fillStyle does not say what a read gives'],
@@ -495,7 +491,7 @@ ${rest}`,
  * @ensures true */
 export function thin(context) { context.lineWidth = 1; }
 /** @param {CanvasRenderingContext2D} context @returns {number}
- * @ensures result === 1 */
+ * @ensures result === 2 */
 export function wrong(context) { context.lineWidth = 1; return context.lineWidth; }`,
     );
     for (const isolated of [false, true]) {
@@ -517,13 +513,15 @@ export function wrong(context) { context.lineWidth = 1; return context.lineWidth
     );
   });
   test.each([
-    ['width', 'result >= 0', 'return ctx.canvas.width;'],
-    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;'],
-  ])('an assignment to %s, which has facts, still counts', async (name, claim, body) => {
+    ['width', 'result >= 0', 'return ctx.canvas.width;', []],
+    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;', ['f']],
+  ])('an assignment to %s in code that is not checked', async (name, claim, body, verified) => {
     expect((await run(claim, body, 'number')).verified).toEqual(['f']);
     const report = await run(claim, body, 'number', `export function g(o: any) { o.${name} = 5; o.x = 1; }`);
-    expect(report.verified).toEqual([]);
-    expect(report.messages).toContain(`${name} may be replaced: code that is not checked writes to this name`);
+    expect(report.verified).toEqual(verified);
+    expect(report.messages.includes(`${name} may be replaced: code that is not checked writes to this name`)).toBe(
+      !verified.length,
+    );
   });
   test('takes a gradient or a pattern as a style', async () => {
     const paint = (type: string, field: string, claim = 'true') =>

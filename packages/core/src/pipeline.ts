@@ -7,6 +7,7 @@ import {
   type Review,
   type ContractSummary,
   dependencies,
+  elementSort,
   isArray,
   isCollection,
   isGeneric,
@@ -61,7 +62,7 @@ import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
-import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
+import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
@@ -603,6 +604,7 @@ async function checkGroup(
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
+      browserArguments,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -1209,17 +1211,21 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       signature.nativeQueuePush ||
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
-      ![fn.sort, ...fn.params.map(({ sort }) => sort)].every(isScalar) ||
+      !isScalar(fn.sort) ||
+      fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
       fn.params.length !== parameters.length ||
       fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
     )
-      return `A method can call ${name} only if its parameters and its result are numbers, bigints, strings, booleans, null, undefined or unknown`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too or a readonly array of them`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
 }
 
-/** What a function has that only takes and returns scalars. Such a function cannot reach the objects of its caller. */
+/**
+ * What a function has that takes only scalars and arrays of scalars, and returns a scalar. Such a function cannot reach the
+ * objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
+ */
 const scalarParts = new Set<string>([
   'name',
   'loc',
@@ -1388,6 +1394,9 @@ function classInputs(
         return !cls || !from || mayDerive(cls, from, checker);
       },
       seenAs: seenAs(sources, checker),
+      browserObject: browserObjects([...sources, ...others], checker, (file) =>
+        program.getSourceFile(written(resolve(file.fileName))),
+      ),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       linked: (file, name) => linked(written(resolve(file)), name),

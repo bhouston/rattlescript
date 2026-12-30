@@ -47,6 +47,7 @@ import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
+import { nestedPath, objectPath } from './lower-objects.js';
 import {
   armOf,
   checkFields,
@@ -344,7 +345,7 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
 }
 
 /** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
-function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
+export function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
   const sort = lowering.isName(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
   if (!isCollection(sort)) return sort;
   const { key, value } = collectionParts(sort);
@@ -569,6 +570,48 @@ export function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts
   return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
 }
 
+/** Whether a call can pass library objects to a function. Its inputs are known once it is lowered. */
+function checkObjectCall(lowering: Lowering, node: ts.CallExpression, target: Signature) {
+  const { lower, methods, signatures } = lowering;
+  // The bytes of a DataView or a Buffer are no input of their own.
+  const reads = [...target.objects.values()].some((library) => !!library.elements || library.methods.size > 0);
+  if (reads || methods || !lower || signatures.get(target.fn.name) !== target)
+    fail(node, 'Calls to functions with library object parameters are unsupported');
+  if (target.fn.callback || target.fn.callbackContext || node.arguments.some(ts.isSpreadElement))
+    fail(node, 'Pass each library object as an argument of its own');
+  const problem = lower(target);
+  if (problem) fail(node, problem);
+}
+
+/** The path of a library object that a call passes for `input`. */
+function libraryArgument(lowering: Lowering, node: ts.CallExpression, arg: ts.Expression | undefined, input: string) {
+  const path = arg && objectPath(lowering, arg);
+  if (!path) return fail(arg ?? node, `Expected a library object, such as a parameter, for ${input}`);
+  if (lowering.guards.get(path)?.length)
+    fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
+  return { arg, input, path };
+}
+
+/** The input `name` of the called function as that of the library object that the caller passes. */
+function libraryField(
+  lowering: Lowering,
+  { arg, input, path }: ReturnType<typeof libraryArgument>,
+  { name, sort }: Param,
+  callee: string,
+): Expr {
+  const flag = name.endsWith(' !== null') ? ' !== null' : '';
+  const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
+  let owner = path;
+  for (const key of keys)
+    if (lowering.objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
+    else owner += '.' + key;
+  const own = lowering.fn.params.find((p) => p.name === owner + flag);
+  if (own?.sort !== sort)
+    return fail(arg, `${callee} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`);
+  lowering.fieldsRead.add(owner + flag);
+  return { kind: 'var', name: owner + flag, loc: location(arg) };
+}
+
 /**
  * Refuse to pass the result of a parse, or a part of it, to a function that runs a trusted one with a change of its
  * argument. The caller keeps what it knows of the result while it waits.
@@ -665,7 +708,7 @@ export function functionCall(
   const functionTypes = target.fn.functions ?? {};
   if (isAsync(target.declaration) && target.fn.functions)
     fail(node, 'Calls to functions with a promise parameter are unsupported');
-  if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
+  if (target.objects.size) checkObjectCall(lowering, node, target);
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
@@ -952,7 +995,7 @@ export function functionCall(
   const indices = new Map<ts.Expression, { name: string; value: Expr }>();
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
-    if (functionTypes[input]) return [];
+    if (functionTypes[input] || target.objects.has(input)) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
       const held = handedOver(passed);
@@ -1157,6 +1200,20 @@ export function functionCall(
       lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
+  // The fields of a library object can stand anywhere between the other inputs, so each one is found by its name.
+  if (target.objects.size) {
+    const given = inputs.flatMap((input, i) =>
+      target.objects.has(input) ? [libraryArgument(lowering, node, node.arguments[i + offset], input)] : [],
+    );
+    const others = args.splice(0);
+    for (const param of target.fn.params) {
+      const object = given.find(({ input }) => param.name.startsWith(input + '.'));
+      const value = object ? libraryField(lowering, object, param, declaredName(target.fn.name)) : others.shift();
+      args.push(value ?? fail(node, 'Unsupported parameters'));
+    }
+    if (others.length) fail(node, 'Unsupported parameters');
+  }
+  // What no input takes comes last.
   const passed = [...args, ...unread];
   const bindings = [...indices].map(([index, { name, value }]) => {
     lowering.updates.delete(index);
