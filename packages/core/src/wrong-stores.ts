@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
-import { hidesNil, type ShapeDeclaration } from './class-fields.js';
+import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
@@ -35,10 +35,10 @@ import type { Location } from '@verifyscript/ir';
 
 /**
  * The problem of a field that some code gives a value of another type, for a class of the second pass, the name of an
- * interface or the declaration of an object type. Without a field, that of the invariants of the class.
+ * interface or an object type. Without a field, that of the invariants of the class.
  */
 export type WrongStore = (
-  type: ts.ClassDeclaration | ShapeDeclaration | ClassRef,
+  type: ts.ClassDeclaration | ts.Type | ClassRef,
   key?: string,
   isStatic?: boolean,
 ) => string | undefined;
@@ -166,16 +166,26 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
   return original({ file: source.fileName, line: line + 1, column: character + 1 });
 }
 
-/** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
-function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
+/**
+ * Whether the object of a store may be one that the code uses as `shape`, which is no class. With `declared`, its type
+ * has to have the members of the shape, except for one of a type parameter.
+ */
+function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker, declared = false): boolean {
+  const reference = 'objectFlags' in shape && (shape as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference;
+  const own = reference ? checker.getTypeArguments(shape as ts.TypeReference) : [];
+  const args = [...(shape.aliasTypeArguments ?? []), ...own];
+  const open = !!shape.symbol && args.some(({ flags }) => flags & ts.TypeFlags.TypeParameter);
   const fits = (type: ts.Type): boolean => {
     if (type.isUnion()) return type.types.some(fits);
-    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return !exact;
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
-    return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
+    // A parameter `b: Box<T>` of a function with the type parameter T can get a Box<number>.
+    if (open && type.symbol === shape.symbol) return true;
+    return checker.isTypeAssignableTo(type, shape) || (!exact && checker.isTypeAssignableTo(shape, type));
   };
   // The type of a literal itself allows no other members, but TypeScript accepts its object with them from a variable.
   const type = checker.getWidenedType(checker.getTypeAtLocation(object));
+  const exact = declared && !(type.flags & ts.TypeFlags.TypeParameter);
   return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
@@ -726,25 +736,24 @@ export function wrongStores(
     seen = new Set<ts.Type>(),
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
-    const literal =
-      inner ??
-      (!('file' in given) && (ts.isTypeLiteralNode(given) || ts.isJSDocTypeLiteral(given))
-        ? checker.getTypeFromTypeNode(given)
-        : undefined);
-    const [file, name] =
-      'file' in given
+    /** Whether a function asks for the type of an object. */
+    const asked = 'getProperties' in given;
+    const literal = inner ?? (asked ? given : undefined);
+    const [file, name] = asked
+      ? []
+      : 'file' in given
         ? [given.file, given.name]
-        : [given.getSourceFile(), 'name' in given ? given.name?.text : undefined];
-    const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
-    if (!source) return;
+        : [given.getSourceFile(), given.name?.text];
+    const source = file && program.getSourceFile(resolve(written(resolve(file.fileName))));
+    if (!source && !literal) return;
     const cls = literal
       ? undefined
-      : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
+      : source!.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
     const shape = literal
       ? { type: literal, fits: (object: FieldChange['object']) => mayFit(object, literal, checker) }
       : cls || !name
         ? undefined
-        : shapeOf(source, name);
+        : shapeOf(source!, name);
     if (!cls && !shape) return;
     if (key === undefined) {
       const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
@@ -763,7 +772,9 @@ export function wrongStores(
     const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
     const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
     const property = checker.getPropertyOfType(owner, key);
-    const target = property && checker.getTypeOfSymbol(property);
+    const declared = property && checker.getTypeOfSymbol(property);
+    // A function knows nothing about a field of its own type `T`, except the constraint.
+    const target = declared && asked ? (checker.getBaseConstraintOfType(declared) ?? declared) : declared;
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
@@ -775,6 +786,8 @@ export function wrongStores(
     };
     const mayBe = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : origin(object);
+      // The object of a wider type, such as one with only optional members, is rarely the one of the parameter.
+      if (asked) return [object, from].some((node) => mayFit(node, literal!, checker, true));
       if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
     };
@@ -849,7 +862,9 @@ export function wrongStores(
               (hiding(store)
                 ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
                 : undefined));
-        const copy = path?.length ? undefined : copies.get(store.node);
+        // For a function, a copy counts only under the declaration of the type that it reads.
+        const named = !asked || checker.getTypeAtLocation(store.object).symbol === literal!.symbol;
+        const copy = path?.length || !named ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
           (target && pickedStore(store, target, from)) ??

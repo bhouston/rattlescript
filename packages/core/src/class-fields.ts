@@ -45,17 +45,16 @@ interface MissingValues {
   /** For a member of an interface or of a type such as `{ x: number }`. */
   member: (declaration: ts.Node) => string | undefined;
 }
-/** The declaration of an object type: an interface, or the members that an alias, a `@typedef` or a parameter writes out. */
-export type ShapeDeclaration = ts.InterfaceDeclaration | ts.TypeLiteralNode | ts.JSDocTypeLiteral;
 type FieldQuestion = (
-  cls: ts.ClassDeclaration | ShapeDeclaration,
+  /** A class, or an object type with its type arguments. */
+  cls: ts.ClassDeclaration | ts.Type,
   key: string,
   isStatic?: boolean,
 ) => string | undefined;
 const wrongValues = new WeakMap<ts.TypeChecker, FieldQuestion>();
 /** Give what finds the code of a program that stores a value of another type in a field of a class. */
 export const registerWrong = (checker: ts.TypeChecker, found: FieldQuestion) => wrongValues.set(checker, found);
-export const shapeStore = (type: ShapeDeclaration, key: string, checker: ts.TypeChecker) =>
+export const shapeStore = (type: ts.Type, key: string, checker: ts.TypeChecker) =>
   wrongValues.get(checker)?.(type, key);
 const missingValues = new WeakMap<ts.TypeChecker, MissingValues>();
 /** Give what the constructors of a program leave without a value. */

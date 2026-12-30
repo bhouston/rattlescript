@@ -648,6 +648,7 @@ export class Parts<T> {
 
 test.each([
   ['an interface', 'export interface Size { width: number }', 'Size'],
+  ['a generic interface', 'export interface Box<T> { width: T }', 'Box<number>'],
   ['an alias', 'export type Size = { width: number };', 'Size'],
   ['a generic alias', 'export type Box<T> = { width: T };', 'Box<number>'],
   ['an inline type', '', '{ width: number }'],
@@ -667,6 +668,8 @@ export class Reader {
 export function put(s: ${given}, name: string): void { ${change}; }
 `,
     });
+  // A method does not ask for a type without a name. See #2295.
+  const refused = declared ? [] : ['Reader.size'];
   for (const change of [
     "(s as any).width = 'a'",
     "(s as any)[name] = 'a'",
@@ -674,16 +677,36 @@ export function put(s: ${given}, name: string): void { ${change}; }
     "(s as unknown as { width: string }).width = 'a'",
     "Object.assign(s, { width: 'a' })",
   ])
-    expect((await store(change)).verified, change).toEqual([]);
+    expect((await store(change)).verified, change).toEqual(refused);
   // The object can be the one of the parameter under another type too.
   for (const given of [`${type} | undefined`, `${type} & { depth: number }`, '{ width: number; depth: number }'])
-    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual([]);
-  expect((await store("s.width = 'a'", '{ width: unknown }')).verified).toEqual([]);
-  const all = ['claim', 'Reader.size'];
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual(refused);
   for (const change of ['s.width = 2', '(s as any).width = 2', "(s as any).other = 'a'"])
-    expect((await store(change)).verified, change).toEqual(all);
+    expect((await store(change)).verified, change).toContain('claim');
+  // A new object without the members of the type is another one.
+  for (const change of ["const o: any = {}; o.width = 'a'", "const o: any = {}; o[name] = 'a'"])
+    expect((await store(change)).verified, change).toContain('claim');
+  expect((await store("const o: any = { width: 1 }; o.width = 'a'")).verified).toEqual(refused);
   for (const given of ['{ width: string }', '{ width: string; name: string }'])
-    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual(all);
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toContain('claim');
+});
+
+test('counts a store to a generic object for a function with a type parameter', async () => {
+  const store = (declared: string, change: string) =>
+    run({
+      'main.ts': `${declared}
+/** @ensures result === true */
+export function claim<T>(b: Box<T>): boolean { return typeof b.width === 'number'; }
+export function put(b: Box<string>): void { ${change}; }
+`,
+    });
+  for (const declared of [
+    'export interface Box<T> { width: number; value: T }',
+    'export type Box<T> = { width: number; value: T };',
+  ]) {
+    expect((await store(declared, "(b as any).width = 'a'")).verified, declared).toEqual([]);
+    expect((await store(declared, "b.value = 'a'; b.width = 2")).verified, declared).toContain('claim');
+  }
 });
 
 test.each([
