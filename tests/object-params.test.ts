@@ -96,7 +96,7 @@ test.each([
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
   ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
-  ['an array pattern', '[s.v] = [1n]; return s.v;', separate],
+  ['an array pattern', '[s.v = 2n] = [1n]; return s.v;', separate],
   ['an object pattern', '({ v: s.v } = t); return s.v;', separate],
   ['a loop', 'for (s.v = 0n; s.v < 3n; s.v++) {} return s.v;', 'Expected a let declaration'],
   ['Object.assign', 'Object.assign(s, t); return s.v;', separate],

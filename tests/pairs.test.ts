@@ -191,7 +191,9 @@ test.each([
   ['r: M', 'number', 'r[0] = 1; (r as unknown as number[]).push(2); return r.length;', 'may be aliased'],
   ['r: M', 'number', 'r[0] = 1; return sizeOf(r);', 'Unverified callee sizeOf'],
   ['r: R', 'number', 'r = [1, 2]; return r[0];', 'a checked function can only read it'],
-  ['r: M', 'number', '[r[0], r[1]] = [r[1], r[0]]; return r[0];', 'Write each field of the object separately'],
+  ['r: M', 'number', '[r[0], r[1] = 1] = [r[1], r[0]]; return r[0];', 'Write each field of the object separately'],
+  ['r: M', 'number', '[r[0], r[1]] = [...r]; return r[0];', 'Write each field of the object separately'],
+  ['r: M', 'number', '[r[0]] = [r[1], r[0]]; return r[0];', 'Write each field of the object separately'],
   ['r: M', 'number', 'r.sort(); return r[0];', 'whose behavior is unknown'],
   ['r: M', 'number', 'r.reverse(); return r[0];', 'whose behavior is unknown'],
   ['r: R', 'number', '(r as unknown as number[])[0] = 1; return r[0];', 'may be aliased'],
@@ -258,6 +260,12 @@ test.each([
   ['const a = r[0]; r[0] = r[1]; r[1] = a; return 0;', swapped, true],
   ['r[0] = r[1]; r[1] = r[0]; return 0;', swapped, false],
   ['r[0] = r[1]; r[1] = r[0]; return 0;', 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[1]))', true],
+  ['[r[0], r[1]] = [r[1], r[0]]; return 0;', swapped, true],
+  ['[r[0], r[1]] = [r[1], r[1]]; return 0;', swapped, false],
+  ['[r[0], r[0]] = [1, 2]; return r[0];', `result === 2 && ${kept}`, true],
+  ['[r[0], r[0]] = [1, 2]; return r[0];', 'result === 1', false],
+  ['[r[0], s[0]] = [s[0], r[0]]; return 0;', 'Object.is(r[0], old(s[0])) && Object.is(s[0], old(r[0]))', true],
+  ['[r[0], s[1]] = [s[1], r[0]]; return 0;', kept, false],
   ['r[0] = 1; return s[0];', 'r === s ? result === 1 : Object.is(result, old(s[0]))', true],
   ['r[0] = 1; return s[0];', 'Object.is(result, old(s[0]))', false],
   ['r[0]++; s[0]++; return r[0];', 'Object.is(result, r === s ? old(r[0]) + 1 + 1 : old(r[0]) + 1)', true],
@@ -283,6 +291,39 @@ test.each([
   );
   expect(answers.every(Boolean)).toBe(ok);
 });
+// An index that is not a literal, in a function that writes.
+test.each([
+  ['r[i] = 0; return r[i];', 'result === 0 && Object.is(r[1 - i], old(r[1 - i]))', true],
+  ['r[i] = 0; return 0;', 'r[0] === 0', false],
+  ['r[i] = 0; return 0;', 'Object.is(r[i], old(r[i]))', false],
+  ['[r[i], r[1 - i]] = [r[1 - i], r[i]]; return 0;', 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[0]))', true],
+  ['r[i]++; return 0;', 'Object.is(r[i], old(r[i]) + 1)', true],
+  ['r[i + 1] = 0; return 0;', 'true', false],
+  ['r[0] = r[i + 1]; return 0;', 'true', false],
+])('a write at a calculated index: %s with %s', async (body, post, ok) => {
+  const code = (condition: string) => `/** @requires ${condition}
+ * @ensures ${post} */
+export function f(r: [number, number], i: number): number { ${body} }`;
+  expect((await verify([save(code('i === 0 || i === 1'))])).verified).toEqual(ok ? ['f'] : []);
+  // The index can be a fraction or outside the array.
+  expect((await verify([save(code('i >= 0 && i <= 1'))])).verified).toEqual([]);
+});
+
+test('a write at a calculated index keeps the range of each element', async () => {
+  const code = (value: string, type = 'uint8') => `import type { uint8 } from '@verifyscript/core';
+/** @requires i === 0 || i === 1
+ * @ensures r[i] === ${value} */
+export function set(r: [uint8, ${type}], i: number): void { r[i] = ${value}; }`;
+  const run = async (text: string) => {
+    const { verified, diagnostics } = await verify([save(text)]);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  expect(await run(code('255'))).toEqual({ verified: ['set'], messages: [] });
+  expect((await run(code('256'))).verified).toEqual([]);
+  expect((await run(code('256', 'number'))).verified).toEqual([]);
+  expect((await run(code("''", 'string'))).verified).toEqual([]);
+});
+
 test('a write keeps the range of an element', async () => {
   const range = (contract: string) => `import type { uint8 } from '@verifyscript/core';
 /** ${contract} */
