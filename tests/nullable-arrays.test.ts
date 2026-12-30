@@ -463,3 +463,40 @@ export function unsafe(${xs}): bigint { return xs[0]!; }`);
     expect(messages.toSorted()).toEqual(['Postcondition failed', `The value can be ${missing}`]);
   }
 });
+
+test('isolated mode creates an object with a constructor that keeps an array (#2057)', async () => {
+  const run = async (body: string, post = 'Object.is(result.s, s)', store = 'this.d = d;', more = '') => {
+    const { verified, diagnostics } = await verify(
+      [
+        save(
+          `class Dec {
+  /** @param {number} s
+   * @param {number[] | null} d
+   * @param {readonly string[]} [t] */
+  constructor(s, d, t) { this.s = s; ${store} this.t = t; }
+  ${more}
+}
+/** @param {number} s
+ * @param {readonly number[]} xs
+ * @returns {Dec}
+ * @ensures ${post} */
+export function f(s, xs) { ${body} }`,
+          '.js',
+        ),
+      ],
+      { isolated: true, numericMode: 'float64' },
+    );
+    return verified.includes('f') ? 'verified' : diagnostics.map((d) => d.message).join('\n');
+  };
+  for (const args of ['null', '[]', '[1, -2]', 'null, undefined', "null, ['a']"])
+    expect(await run(`return new Dec(s, ${args});`)).toBe('verified');
+  expect(await run('return new Dec(s, null);', 'result.s === 1')).toBe('Postcondition failed');
+  // The object would share the array with other code.
+  expect(await run('return new Dec(s, xs);')).toContain('The constructor only keeps d');
+  expect(await run('return new Dec(s, undefined);')).toBe('Expected every argument of Dec');
+  // Nothing is known about the array after the constructor.
+  expect(await run('return new Dec(s, null);', 'result.d === null')).not.toBe('verified');
+  expect(await run('return new Dec(s, null);', undefined, 'this.d = d; this.n = d.length;')).not.toBe('verified');
+  const setter = 'set d(v) { this.s = 1; }';
+  expect(await run('return new Dec(s, null);', undefined, 'this.d = d;', setter)).not.toBe('verified');
+});

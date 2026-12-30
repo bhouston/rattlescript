@@ -72,6 +72,8 @@ An object of a subclass can be passed, stored or returned where its base class i
 
 A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. VerifyScript runs the constructor like a called method, and that of a [base class](inheritance.md#subclasses) where it calls `super(...)`. The new object differs from every other object. The `@requires` of the constructor must hold for the arguments, and the class invariants must hold when it returns.
 
+A constructor can keep an array without a check of its contents, as in `this.table = table` for `@param {readonly number[] | null} table`. This needs a class without a base class, and `table` cannot have another use in the constructor. Pass `null` or `undefined` where the type of the parameter has it, or a new array of literals such as `[1, 2]`. Nothing is known about the field after the call, so a method that reads or writes it cannot be checked together with the call.
+
 A parameter can have a new object as its default, as in `getPoint(t, target = new Point())`. The method is checked for any object of the class, and each call that omits the argument gets a new one.
 
 **Limits.**
