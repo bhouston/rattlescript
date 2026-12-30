@@ -179,14 +179,29 @@ export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | und
 export const isIntegral = (x: FloatTerm): boolean => !!x.integral || bitsOf(x) !== undefined;
 
 /**
- * How large a sum or a difference of rounded quotients can be, and each of these terms with a free value for it. A bound
- * of the exact result is a power of two or the dividend, which rounding does not go past. `size` is the
- * free value of the whole sum.
+ * How large a sum or a difference of rounded quotients can be, as in `Math.ceil(a / k) - Math.floor(b / k) + 1`, and each
+ * of these terms with a free value for it. A bound of the exact result is a power of two or the dividend, which rounding
+ * does not go past. `size` is the free value of the whole sum. Other sums get no facts. A term can use another one
+ * twice, as `x + x` does, so a walk without a limit can take exponential time.
  */
 export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[]; size?: FP } {
   const { ctx } = z;
+  const isA = (x: FP, ...kinds: Op[]) => ctx.isApp(x) && kinds.includes(x.decl().kind());
+  const isSum = (x: FP) => isA(x, Op.Z3_OP_FPA_ADD, Op.Z3_OP_FPA_SUB);
+  const parts = (x: FP) => x.children().slice(1) as FP[];
+  const fits = (x: FP, depth: number): boolean =>
+    isSum(x)
+      ? depth > 0 && parts(x).every((part) => fits(part, depth - 1))
+      : isA(x, Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) || constant(x) !== undefined;
+  // One rounded value is easy for the solver without this.
+  if (!isSum(z) || !fits(z, 4)) return { relaxed: [], facts: [] };
   const relaxed: [FP, FP][] = [];
   const facts: Bool[] = [];
+  const free = (x: FP) => {
+    const value = ctx.Float.const('#size' + x.id(), ctx.Float.sort64());
+    relaxed.push([x, value]);
+    return value;
+  };
   /** If each operand is at most 2^32 or 2^53, the result is at most twice that for each sum inside. */
   const bound = (operands: FP[], inner: number, x: FP, sums: number) => {
     for (const bits of [32, 53]) {
@@ -196,25 +211,25 @@ export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[]; size?: F
   };
   /** Returns how many sums are inside each other. */
   const visit = (x: FP): number => {
-    if (!ctx.isApp(x)) return 0;
-    const kind = x.decl().kind();
-    const [, a, b] = x.children() as FP[];
-    let sums = 0;
-    if (kind === Op.Z3_OP_FPA_ADD || kind === Op.Z3_OP_FPA_SUB) {
-      const inner = Math.max(visit(a!), visit(b!));
-      sums = inner + 1;
-      bound([a!, b!], inner, x, sums);
-    } else if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
-      visit(a!);
-      bound([a!], 0, x, 0);
-    } else if (kind === Op.Z3_OP_FPA_DIV)
-      facts.push(b!.abs().ge(1).and(a!.abs().le(Number.MAX_VALUE)).implies(x.abs().le(a!.abs())));
-    else return 0;
-    relaxed.push([x, ctx.Float.const('#size' + x.id(), ctx.Float.sort64())]);
-    return sums;
+    if (isSum(x)) {
+      const inner = Math.max(...parts(x).map(visit));
+      bound(parts(x), inner, x, inner + 1);
+      free(x);
+      return inner + 1;
+    }
+    if (!isA(x, Op.Z3_OP_FPA_ROUND_TO_INTEGRAL)) return 0;
+    const [from] = parts(x) as [FP];
+    if (isA(from, Op.Z3_OP_FPA_DIV)) {
+      const [a, b] = parts(from) as [FP, FP];
+      facts.push(b.abs().ge(1).and(a.abs().le(Number.MAX_VALUE)).implies(from.abs().le(a.abs())));
+      free(from);
+    }
+    bound([from], 0, x, 0);
+    free(x);
+    return 0;
   };
-  // One rounded value is easy for the solver without this.
-  return visit(z) ? { relaxed, facts, size: relaxed.at(-1)![1] } : { relaxed: [], facts: [] };
+  visit(z);
+  return { relaxed, facts, size: relaxed.at(-1)![1] };
 }
 
 /**
