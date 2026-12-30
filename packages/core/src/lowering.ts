@@ -515,6 +515,8 @@ export class Lowering {
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
   readonly guards = new Map<string, string[]>();
+  /** The paths of the results of `getBoundingClientRect`, whose fields are constants. */
+  readonly measured = new Set<string>();
   /** How many calls the source has where no call is written, or where no statement is lowered. */
   hiddenCalls = 0;
   private readonly identifiers = new Set<string>();

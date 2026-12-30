@@ -49,6 +49,7 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
+import { webType } from './patches.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { valueSymbol } from './module-scope.js';
 import { asDeclared } from './property-origin.js';
@@ -855,7 +856,7 @@ function recordField(
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
-    array && reading?.lengths?.().has(name)
+    array && (reading?.lengths?.().has(name) || (reading?.arrays && ofPage(whole, checker)))
       ? length
       : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
         (written && !reading?.all ? partPair(list, checker, policy) : undefined) ??
@@ -880,6 +881,13 @@ function recordField(
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
   return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
+}
+
+/** Whether the elements of an array are browser objects, or can also be null or undefined. */
+function ofPage(array: ts.Type, checker: ts.TypeChecker): boolean {
+  const element = checker.getIndexTypeOfType(checker.getNonNullableType(array), ts.IndexKind.Number);
+  const declarations = element && checker.getNonNullableType(element).getSymbol()?.declarations;
+  return !!declarations?.some(webType);
 }
 
 /** The field for a value that is no object, or an error. */

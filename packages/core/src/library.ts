@@ -591,6 +591,9 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
 /** The global objects that the DOM pack declares as fields of `Window`, and that are never null. */
 export const pageObjects = ['document', 'history', 'location', 'navigator', 'performance', 'screen'];
 
+/** The global functions that every platform has and that change nothing for the caller. */
+export const timerFunctions = ['clearTimeout', 'clearInterval'];
+
 /** A variable that the platform declares and no code of the project does. */
 export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
   if (!ts.isIdentifier(node)) return false;

@@ -47,7 +47,7 @@ import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
-import { nestedPath, objectPath } from './lower-objects.js';
+import { guardOf, matchInput, nestedPath, objectPath } from './lower-objects.js';
 import {
   armOf,
   checkFields,
@@ -593,21 +593,43 @@ function libraryArgument(
 ) {
   const path = arg && objectPath(lowering, arg);
   if (!path) return fail(arg ?? node, `Expected a library object, such as a parameter, for ${input}`);
-  if (lowering.guards.get(path)?.length)
+  const { params } = target.fn;
+  const takesNull = params.some(({ name }) => name === input + ' !== null');
+  const own = path + ' !== null';
+  const guard = guardOf(lowering, path).filter((flag) => !takesNull || flag !== own);
+  if (guard.length && !params.some(({ name }) => ofObject(name, input)))
     fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
   // The methods of an object without a contract can change what is known of another library object.
   if (target.objects.get(input)!.unknown !== lowering.objects.get(path)!.unknown)
     fail(arg, `${arg.getText()} has another type than ${input}, and no contract says what its methods change`);
-  return { arg, input, path };
+  return { arg, input, path, guard };
 }
+
+/** Whether an input of a function belongs to the library object of a parameter. */
+const ofObject = (name: string, input: string) => name.startsWith(input + '.') || name === input + ' !== null';
 
 /** The input `name` of the called function as that of the library object that the caller passes. */
 function libraryField(
   lowering: Lowering,
-  { arg, input, path }: ReturnType<typeof libraryArgument>,
+  { arg, input, path, guard }: ReturnType<typeof libraryArgument>,
   { name, sort }: Param,
   callee: string,
 ): Expr {
+  const loc = location(arg);
+  // One of the inputs asks for the object.
+  const checked = guard.length ? { guard: guard.splice(0) } : {};
+  if (name === input + ' !== null') {
+    const own = lowering.guards.get(path)?.includes(name.replace(input, path));
+    return own ? { kind: 'var', name: path + ' !== null', loc, ...checked } : { kind: 'literal', value: true, loc };
+  }
+  const selector = /^(?:(.*?)\.)??matches\((".*")\)$/.exec(name.slice(input.length + 1));
+  if (selector) {
+    let owner = path;
+    for (const key of selector[1]?.split('.') ?? []) owner = nestedPath(lowering, owner, key, arg);
+    const match = matchInput(lowering, owner, JSON.parse(selector[2]!) as string);
+    lowering.fieldsRead.add(match);
+    return { kind: 'var', name: match, loc, ...checked };
+  }
   const flag = name.endsWith(' !== null') ? ' !== null' : '';
   const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
   let owner = path;
@@ -618,7 +640,7 @@ function libraryField(
   if (own?.sort !== sort)
     return fail(arg, `${callee} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`);
   lowering.fieldsRead.add(owner + flag);
-  return { kind: 'var', name: owner + flag, loc: location(arg) };
+  return { kind: 'var', name: owner + flag, loc, ...checked };
 }
 
 /**
@@ -1216,7 +1238,7 @@ export function functionCall(
     );
     const others = args.splice(0);
     for (const param of target.fn.params) {
-      const object = given.find(({ input }) => param.name.startsWith(input + '.'));
+      const object = given.find(({ input }) => ofObject(param.name, input));
       const value = object ? libraryField(lowering, object, param, declaredName(target.fn.name)) : others.shift();
       args.push(value ?? fail(node, 'Unsupported parameters'));
     }
