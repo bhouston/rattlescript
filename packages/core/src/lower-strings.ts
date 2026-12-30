@@ -28,6 +28,7 @@ import {
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { listText } from './lower-arrays.js';
 import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { namesOf } from './scopes.js';
@@ -571,7 +572,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isTemplateExpression(node)) {
     let expr: Expr = { kind: 'literal', loc, value: node.head.text };
     for (const span of node.templateSpans) {
-      const part = toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
+      const part =
+        listText(lowering, span.expression, scope, mode) ??
+        toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
       expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
     }
@@ -600,6 +603,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
+    const list = listText(lowering, arg!, scope, mode);
+    if (list) return { sort: 'string', expr: list };
     const value = lowering.expression(arg!, scope, mode);
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
