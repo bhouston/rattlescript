@@ -583,3 +583,46 @@ test.each([
   const report = await check('/** @spec */ function valid(x: bigint) { return x >= 0n; }\n' + body);
   expect(report.problems.length).toBeGreaterThan(0);
 });
+
+test('a callback uses a lemma under the condition that reaches it', async () => {
+  const code = `/**
+ * @lemma
+ * @requires n >= 0n
+ * @ensures n*n >= n
+ */
+function grows(n:bigint):void {}
+/** @ensures result */
+export function check(xs:readonly bigint[]): boolean {
+ return xs.every(x=>{
+   if(x<0n) return true;
+   const v=x;
+   /** @lemma grows(v) */
+   return v*v>=v;
+ });
+}`;
+  expect(await check(code)).toMatchObject({ verified: ['grows', 'check'], problems: [] });
+  const wrong = await check(code.replace('if(x<0n) return true;', ''));
+  expect(wrong.verified).toEqual(['grows']);
+  expect(wrong.problems.join()).toMatch(/Precondition failed calling grows/);
+  const bad = await check(code.replace('n*n >= n', 'n*n > n'));
+  expect(bad.verified).toEqual([]);
+  expect(bad.problems.join()).toMatch(/Postcondition failed/);
+}, 120_000);
+
+test('lemma facts hold at each callback index', async () => {
+  const code =
+    int +
+    ordered() +
+    `/**
+ * @requires xs.length > 0 && ${sorted('xs')}
+ * @ensures result
+ */
+export function first(xs:readonly bigint[]):boolean {
+ return xs.every((x,i)=>{
+   /** @lemma ordered(xs, 0, i) */
+   return xs[0]! <= x;
+ });
+}`;
+  expect(await check(code)).toMatchObject({ verified: ['ordered', 'first'], problems: [] });
+  expect((await check(code.replace('xs[0]! <= x', 'xs[0]! < x'))).verified).toEqual(['ordered']);
+}, 120_000);
