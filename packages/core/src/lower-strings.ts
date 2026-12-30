@@ -563,6 +563,27 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   })).expr;
 }
 
+// The constructor that a primitive value gets from the prototype of its type. A number has one sort in each mode.
+const constructors: Partial<Record<Sort, string>> = {
+  string: 'String',
+  number: 'Number',
+  float64: 'Number',
+  float32: 'Number',
+  bigint: 'BigInt',
+  boolean: 'Boolean',
+};
+
+/** `x.constructor.name` for a name with a primitive value. An object can have another constructor than its type says. */
+function constructorName(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'name' || node.questionDotToken) return;
+  const read = node.expression;
+  if (!ts.isPropertyAccessExpression(read) || read.name.text !== 'constructor' || read.questionDotToken) return;
+  if (!ts.isIdentifier(read.expression)) return;
+  const value = constructors[lowering.expression(read.expression, scope, mode).sort];
+  if (value === undefined) return fail(node, 'Only a string, number, bigint or boolean has a known constructor');
+  return { sort: 'string', expr: { kind: 'literal', loc: location(node), value } };
+}
+
 export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
@@ -609,6 +630,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     const json = (node.expression as ts.PropertyAccessExpression).expression;
     if (builtIn(checker.getSymbolAtLocation(json)?.valueDeclaration)) return jsonText(lowering, node, scope, mode);
   }
+  const wrapper = constructorName(lowering, node, scope, mode);
+  if (wrapper) return wrapper;
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
       ? node
