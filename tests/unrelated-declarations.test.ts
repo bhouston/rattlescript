@@ -300,6 +300,20 @@ ${abs}export class D {
     expect(verified).toEqual([]);
     expect(messages.join()).toContain('may be replaced by code that is not checked');
   });
+  // The file is not in strict mode, so the function in the block is also the value of the variable around it.
+  test.each([
+    'var s = ERROR.prepareStackTrace; { function s() { return 5; } } ERROR.prepareStackTrace = s;',
+    'var s = ERROR.prepareStackTrace; try { if (now) { function s() { return 5; } } } finally { ERROR.prepareStackTrace = s; }',
+    '{ function n() {} } ERROR.stackTraceLimit = n;',
+  ])('a function in a block with the name of a value for Error: %s', async (code) => {
+    const vendor = `const now = Date.now() > 5, n = 10;
+/** @returns {any} */
+function where() { ${code.replaceAll('ERROR', '/** @type {any} */ (Error)')} return new Error('x').stack; }
+where();`;
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
   test('a parameter with the name Error is another object', async () => {
     const vendor = 'export function change(Error: any): void { Error.prepareStackTrace = undefined; }';
     const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor });
