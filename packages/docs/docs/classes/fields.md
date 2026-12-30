@@ -239,7 +239,7 @@ An array has at most 4294967295 elements, so the method needs a precondition or 
 
 If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
 
-The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. An object of another type needs the same numeric types in its own fields.
+The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. The literal can leave out an optional field. An object of another type needs the same numeric types in its own fields, and has to declare the optional ones too.
 
 **Limits.**
 

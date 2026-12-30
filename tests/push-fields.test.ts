@@ -183,3 +183,29 @@ export class Best {
   expect(ok).toBe(false);
   expect(messages).toEqual([expect.stringMatching(/uint8|safe integer/)]);
 });
+
+test('push adds an object without an optional field (#1981)', async () => {
+  const add = (body: string, claim = grows('items', 1), id = 'id?: uint8') =>
+    run(`import type { uint8 } from '@verifyscript/core';
+interface Item { ${id}; score: number }
+interface Scored { score: number }
+export class Best {
+  items: Item[] = [];
+  /** @requires this.items.length < 9
+   * @ensures ${claim} */
+  f(scored: Scored): void { ${body} }
+}`);
+  const without = 'this.items.push({ score: 1 });';
+  expect(await add(without)).toEqual(proved);
+  expect(await add(without, grows('items', 2))).toEqual(refuted);
+  // The missing field is no number, and a field that is there is still checked.
+  const last = 'this.items[old(this.items.length)].id';
+  for (const id of ['id?: uint8', 'id?: number'])
+    for (const claim of [`${last} === 0`, `typeof ${last} === 'number'`])
+      expect((await add(without, claim, id)).ok).toBe(false);
+  expect((await add('this.items.push({ score: 1, id: 300 });')).ok).toBe(false);
+  expect((await add(without, undefined, 'id: uint8')).ok).toBe(false);
+  // Such an object can have an id of any type, which its own type does not show.
+  for (const body of ['this.items.push(scored);', 'this.items.push({ ...scored });'])
+    expect((await add(body)).ok).toBe(false);
+});
