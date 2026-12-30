@@ -1,11 +1,12 @@
-// Fields and parameters that hold a Float64Array, which a contract declares with one of the functions below. Two
-// views can share storage, so each element has an address on one line of 64-bit cells: the hidden start of the view
-// plus the index. Views of different buffers have separate places on that line.
+// Fields and parameters that hold a typed array, which their type declares, or for a Float64Array one of the functions
+// below. Two views can share storage, so each element has an address on one line of cells: the hidden start of the view
+// plus the index. Views of different buffers have separate places on that line. Each kind of view has a line of its own.
+// Two kinds can share a buffer, so after a write to one kind the engine knows no element of the others.
 import ts from 'typescript';
-import type { Expr, HeapField } from '@verifyscript/ir';
+import type { Expr, HeapField, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
-import type { Typed } from './scalar.js';
+import { convert, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 /** The contract functions about views. Several say nothing without the other clauses, so none has a meaning at run time. */
@@ -26,14 +27,50 @@ export const viewClause = /\b(?:float64View|disjointFloat64|stridedFloat64)\s*\(
 const fields = {
   length: { sort: 'number', refinement: 'NonNegativeInteger' },
   '#view start': { sort: 'bigint' },
-  '#view cells': { sort: 'float64' },
 } satisfies Record<string, Omit<HeapField, 'name'>>;
 export const viewLength = fields.length;
+const viewNames = [
+  'Float64Array',
+  'Float32Array',
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+] as const;
+export type ViewName = (typeof viewNames)[number];
+export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
 export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
-/** Declare the fields of an element. */
-export function element(slot: Slot) {
+/** Declare the fields of an element, and give the one with its value. */
+export function element(slot: Slot, view: ViewName) {
   for (const [name, declared] of Object.entries(fields)) slot(name, declared);
-  return '#view cells';
+  const declared: Omit<HeapField, 'name'> =
+    view === 'Float64Array'
+      ? { sort: 'float64' }
+      : view === 'Float32Array'
+        ? { sort: 'float32' }
+        : { sort: 'number', refinement: view };
+  const key = view === 'Float64Array' ? '#view cells' : `#${view} cells`;
+  slot(key, declared);
+  return { key, declared };
+}
+
+/** Statements that make a view with a buffer of its own. All its elements are zero. */
+export function newView(name: string, view: ViewName, length: Expr, loc: Expr['loc'], slot: Slot): Stmt[] {
+  const { key, declared } = element(slot, view);
+  const object: Expr = { kind: 'var', name, loc };
+  const zero: Expr = { kind: 'literal', value: 0, floating: declared.sort !== 'number', loc };
+  const size: Expr = { kind: 'var', name: name + '.length', loc };
+  return [
+    { kind: 'const', name: size.name, expr: length, loc },
+    { kind: 'assert', expr: binary('>=', size, { ...zero, floating: false }), refinement: viewLength.refinement, loc },
+    { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+    { kind: 'write', object, field: 'length', value: size, loc },
+    // Without an index, this writes every element.
+    { kind: 'write', object, field: key, value: zero, loc },
+  ];
 }
 
 /** What the clauses of a method say about paths such as `this.array`. */
@@ -128,6 +165,36 @@ export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boole
 const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 const all = (...tests: Expr[]) => tests.reduce((a, b) => binary('&&', a, b));
 
+/** The number that a view stores for a value, which the result can repeat. */
+export function converted(view: ViewName, value: Typed, node: ts.Node): Expr {
+  const { expr } = value;
+  const { loc } = expr;
+  const number = (n: number, floating = false): Expr => ({ kind: 'literal', value: n, floating, loc });
+  const choose = (test: Expr, yes: Expr, other: Expr): Expr => ({ kind: 'conditional', test, yes, else: other, loc });
+  // Also refuses a value that is not certainly a number.
+  const float = convert(value, 'float64', node, fail);
+  if (view === 'Float64Array') return float;
+  if (view === 'Float32Array') return { kind: 'math', method: 'fround', args: [float], loc };
+  if (view === 'Int32Array') return binary('>>', expr, number(0));
+  if (view === 'Uint32Array') return binary('>>>', expr, number(0));
+  if (view === 'Uint8ClampedArray') {
+    const whole = value.sort === 'number';
+    // It rounds to the nearest integer, and to the even one of two.
+    const low = binary('>>', expr, number(0));
+    const rest = binary('-', float, { kind: 'convert', target: 'float64', operand: low, loc });
+    const odd = binary('===', binary('&', low, number(1)), number(1));
+    const half = number(0.5, true);
+    const up = binary('||', binary('>', rest, half), all(binary('===', rest, half), odd));
+    const rounded = whole ? expr : choose(up, binary('+', low, number(1)), low);
+    const limited = choose(binary('>=', expr, number(255, !whole)), number(255), rounded);
+    return choose(binary('>', expr, number(0, !whole)), limited, number(0));
+  }
+  const size = view.includes('16') ? 2 ** 16 : 2 ** 8;
+  const low = binary('&', expr, number(size - 1));
+  if (view.startsWith('Uint')) return low;
+  return choose(binary('>=', low, number(size / 2)), binary('-', low, number(size)), low);
+}
+
 /** A condition on views, in a contract. */
 export function viewFact(
   lowering: Lowering,
@@ -154,8 +221,8 @@ export function viewFact(
   const integer = (arg: ts.Expression) => big(lowering.expected(arg, scope, atEntry, 'number'));
   const viewOf = (arg: ts.Expression, at = atEntry) => {
     const { expr, object } = lowering.expression(arg, scope, at);
-    if (!object?.view) return fail(arg, 'Expected Float64Array fields or parameters');
-    element(slot);
+    if (object?.view !== 'Float64Array') return fail(arg, 'Expected Float64Array fields or parameters');
+    element(slot, object.view);
     return expr;
   };
   const read = (object: Expr, field: string): Expr => ({ kind: 'field', object, field, loc });

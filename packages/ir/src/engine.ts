@@ -107,6 +107,7 @@ import {
   isConversion,
   isGeneric,
   isHidden,
+  isViewCells,
   isMixed,
   isNullable,
   nullable,
@@ -1016,7 +1017,8 @@ class Execution {
     this.queries.push({
       loc: index.loc,
       message: 'Array index out of bounds',
-      formula: path.and(at.lt(0).or(at.ge(this.heap!.size(value)))),
+      // The length of a view never changes, but one that the method made has none at entry.
+      formula: path.and(at.lt(0).or(at.ge(((env.get('.length') as FieldMap).read(value) as Term).z as Arith))),
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
     if (access.field === '#array cells') return { ...value, key: { sort: 'number', z: at } };
@@ -4753,7 +4755,7 @@ class Execution {
       writes.some((s) => s.objectParameter) &&
       !dependencies({ requires: [], ensures: [], body: [stmt] }).size;
     for (const field of this.heap?.fields ?? []) {
-      const stores = writes.filter((s) => s.field === field.name);
+      const stores = writes.filter((s) => s.field === field.name || (isViewCells(s.field) && isViewCells(field.name)));
       if (!waits && !stores.length) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
@@ -5049,6 +5051,13 @@ class Execution {
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         env.set(key, this.heap!.write(map, object, value));
+        // A typed array of another kind can share the buffer, except with a new one.
+        for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
+          if (other !== field && isViewCells(other.name)) {
+            this.fresh++;
+            const name = '.' + other.name;
+            env.set(name, this.heap!.arbitrary(other, [], env.get(name) as FieldMap));
+          }
         continue;
       }
       if (stmt.kind === 'external') {

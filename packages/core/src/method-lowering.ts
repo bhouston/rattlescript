@@ -73,7 +73,17 @@ import {
 import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
-import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
+import {
+  converted,
+  element,
+  newView,
+  viewFact,
+  viewLength,
+  viewNamed,
+  viewPaths,
+  type ViewName,
+  type Views,
+} from './lower-views.js';
 import {
   convert,
   narrowTo,
@@ -95,6 +105,7 @@ import {
   overloadDefault,
   classInvariants,
   type ClassRef,
+  globalName,
   hasMethodCall,
   isContainer,
   numberElement,
@@ -118,7 +129,7 @@ import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableD
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
 import { Scratch } from './scratch.js';
-import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
+import { binary, compoundOperator, numeric, truth, type ObjectType, type Typed } from './scalar.js';
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -287,7 +298,7 @@ const fresh = '#new';
 const local = '#made';
 const isMade = (path = '') => path.startsWith(local) && !path.includes('.');
 /** What an assignment writes. The id names its temporaries. */
-type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
+type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number; view?: ViewName };
 /**
  * A field that can hold null or undefined, or one of these literals, which has no domain. The kind is 0 for null, 1
  * for undefined and any other integer for a value. Only a number has its value in the field itself.
@@ -296,9 +307,9 @@ type Nullish = { kind: Expr; domain?: NullableDomain; object?: Expr; value?: Typ
 /** What the contract of a method says that a field holds. */
 type Stated = 'sequence' | 'array' | 'capacity' | 'view' | 'integer' | 'flag' | 'owner';
 
-const isView = (type: ts.TypeNode | undefined) => {
+const viewType = (type: ts.TypeNode | undefined) => {
   const named = namedType(type);
-  return named?.name === 'Float64Array' && !named.generic;
+  return named && viewNamed(globalName(named));
 };
 
 const isAccess = (node: ts.Node): node is ts.AccessExpression =>
@@ -632,7 +643,8 @@ function lowerWith(
     const elements = type?.element;
     if (elements && !elements.element && !elements.generic && methods.classDeclaration(elements))
       return { sort: 'object', array: true, elements, known: true };
-    if (isView(node) && !methods.classDeclaration(type!)) return { sort: 'object', view: true, known: true };
+    const view = !type?.element && viewType(node);
+    if (view) return { sort: 'object', ...(view !== 'Float64Array' && { type }), view, known: true };
     if (!type || type.element || (type.generic && type.name !== 'Object')) return;
     const cls = methods.classDeclaration(type);
     const invariantClass = cls && classOf(type, node);
@@ -945,7 +957,15 @@ function lowerWith(
     const { sort, refinement, nullable, class: type } = declared;
     const keys = 'keys' in declared && declared.keys;
     const known = heap.find((other) => other.name === slot);
-    if (!known)
+    // One method can use the length of an array and that of a typed array, which can be greater.
+    if (
+      known &&
+      name === 'length' &&
+      known.sort === sort &&
+      [known.refinement, refinement].includes(viewLength.refinement)
+    )
+      known.refinement = viewLength.refinement;
+    else if (!known)
       heap.push({
         name: slot,
         sort,
@@ -979,10 +999,8 @@ function lowerWith(
   function data(object: Typed, key: string, node: ts.Node, stated?: Stated, views?: Views): Declared {
     const { type: cls, array, view, map, field: from } = object.object ?? {};
     if (map) return fail(node, `Unsupported use of ${key} of a ${map.name}`);
-    if (view) {
-      if (key !== 'length') fail(node, 'Expected the length or an element of a Float64Array');
-      return viewLength;
-    }
+    if (view && key === 'length') return viewLength;
+    if (view && !cls) fail(node, `Expected the length or an element of a ${view}`);
     if (array) {
       if (key !== 'length') fail(node, 'Expected the length or an element of an array');
       return lengthField;
@@ -995,7 +1013,7 @@ function lowerWith(
     const holder = cls ?? (from && container(from));
     if (key === 'size' && !(holder && !holder.record && methods.classDeclaration(holder))) sized ??= node;
     const layouts: Partial<Record<Stated, Declared>> = {
-      view: { sort: 'object', view: true },
+      view: { sort: 'object', view: 'Float64Array' },
       flag: { sort: 'boolean' },
       owner: { sort: 'object', field: { owner: cls, key } },
       integer: { sort: 'number' },
@@ -1054,7 +1072,7 @@ function lowerWith(
         : number;
     // The type can also be one that the class does not know, such as TypedArray.
     const unknown = written?.type && !methods.classDeclaration(written.type);
-    if (stated === 'view' && annotation && written && !written.view && !unknown)
+    if (stated === 'view' && annotation && written && written.view !== 'Float64Array' && (written.view || !unknown))
       fail(node, 'Expected Float64Array fields, but the type of ' + key + ' is ' + annotation.getText());
     const declared: Declared | undefined = sequence
       ? { sort: 'object', array: true, sequence: true }
@@ -1081,7 +1099,7 @@ function lowerWith(
     if (declared.view) {
       const path = 'this.' + key;
       const guarded = !annotation && object.object?.path === 'this' && views?.guarded.has(path);
-      if (methods.checkContainer(cls, key, 'Float64Array', guarded)) views!.mixed.add(path);
+      if (methods.checkContainer(cls, key, declared.view, guarded)) views!.mixed.add(path);
     }
     if (declared.map) methods.checkMap(cls, key, declared.map.name);
     return declared.array ? { ...declared, field: { owner: cls, key } } : declared;
@@ -1091,7 +1109,7 @@ function lowerWith(
   function assigned(value: Typed, declared: Omit<Declared, 'class'>, node: ts.Node) {
     if (declared.sort !== 'object') return convert(value, declared.sort, node);
     const { type, array, sequence, elements, items, view } = value.object ?? {};
-    const arrays = (array && !sequence && declared.array) || (view && declared.view);
+    const arrays = (array && !sequence && declared.array) || (view && view === declared.view);
     const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
     const same = declared.union
       ? !!a && declared.union.some((other) => methods.sameType(a, other))
@@ -1296,13 +1314,9 @@ function lowerWith(
         fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
       if (waits) waiting ??= method;
     }
-    const views = viewPaths(
-      declaration.body!,
-      checker,
-      method.parameters.some((param) => isView(ts.getJSDocType(param))),
-      caller,
-    );
-    const layout = views.views.size > 0 || method.parameters.some((param) => isView(ts.getJSDocType(param)));
+    const fixedView = method.parameters.some((param) => viewType(ts.getJSDocType(param)) === 'Float64Array');
+    const views = viewPaths(declaration.body!, checker, fixedView, caller);
+    const layout = views.views.size > 0 || fixedView;
     const permissions = [
       ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
       ...(ts.isMethodDeclaration(method) && !isAsync(method) ? [] : ['preserves']),
@@ -1391,7 +1405,7 @@ function lowerWith(
         ? value.kind === ts.SyntaxKind.ThisKeyword
           ? ({ sort: 'object', type } as const)
           : // The method returns the second view.
-            views.inputs.size > 0 && ({ sort: 'object', view: true } as const)
+            views.inputs.size > 0 && ({ sort: 'object', view: 'Float64Array' } as const)
         : undefined;
     const signature = checker.getSignatureFromDeclaration(declaration)!;
     const instance = namedType(returned);
@@ -2130,13 +2144,13 @@ function lowerWith(
       if (object.object?.sequence) fail(node, 'The elements of an array of records are unsupported');
       if (object.object?.view) {
         // Each object of the class would need the elements of the others to stay the same.
-        if (code) fail(node, 'The elements of a Float64Array are unsupported in an invariant');
+        if (code) fail(node, `The elements of a ${object.object.view} are unsupported in an invariant`);
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
         // A permission names the field that holds the view.
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
           accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
-        return { object, key: element(slot(node)), index, declared: number };
+        return { object, index, ...element(slot(node), object.object.view) };
       }
       const index = fixed(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
@@ -2716,6 +2730,7 @@ function lowerWith(
       const from = nullish(lowering, right, scope, {});
       if (from?.domain && (declared || from.declared)) fail(right, notNumber);
       if (from) return [mark(object, held(from, domain, name, right))];
+      const lower = (part: ts.Expression) => lowering.expression(part, scope, {});
       const id = temporaries++;
       const owner: Expr = { kind: 'var', name: '#nullable' + id, loc };
       if (!declared) {
@@ -2735,7 +2750,7 @@ function lowerWith(
         if (parts.base !== declared.sort || (parts.null && !domain.null) || (parts.undefined && !domain.undefined))
           fail(right, 'Expected the declared nullable field type');
         let body: Stmt[] = [
-          ...assign([place], () => narrowTo(value, declared.sort), right),
+          ...assign([place], () => narrowTo(value, declared.sort), right, lower),
           mark(owner, { kind: 'literal', value: 2n, loc }),
         ];
         for (const tag of [0n, 1n]) {
@@ -2753,7 +2768,7 @@ function lowerWith(
       }
       return [
         { kind: 'const', name: owner.name, expr: object, loc },
-        ...assign([place], () => lowering.expression(right, scope, {}), right),
+        ...assign([place], () => lower(right), right, lower),
         mark(owner, { kind: 'literal', value: 2n, loc }),
       ];
     }
@@ -3174,7 +3189,7 @@ function lowerWith(
       // A precondition that a field holds a view is a type, which nothing proves.
       for (const view of entry.views.views) {
         const path = moved(view);
-        const declared = !view.includes('.') || isView(methods.fieldTypeNode(cls, view.replace('this.', '')));
+        const declared = !view.includes('.') || !!viewType(methods.fieldTypeNode(cls, view.replace('this.', '')));
         if (entry.views.mixed.has(view)) {
           if (!path || !views.guarded.has(path))
             return fail(node, 'Expected float64View(' + path + ') in the contract of the caller');
@@ -3411,11 +3426,20 @@ function lowerWith(
         if ((object.object?.array || object.object?.view) && key === 'length') fail(target, 'Expected a field');
         // The writes before it could change the index.
         if (index && targets.length > 1) fail(node, 'Expected only fields in a chained assignment');
-        return { object: object.expr, key, index, declared, id: temporaries++ };
+        return {
+          object: object.expr,
+          key,
+          index,
+          declared,
+          id: temporaries++,
+          ...(index && { view: object.object?.view }),
+        };
       });
       // A field that can be null takes the parameter as it is.
       const given = !op && places.every(({ declared }) => declared.nullable) && optional(lowering, right, scope);
-      return assign(places, given && given.nil === 'null' ? () => given : value, right);
+      return assign(places, given && given.nil === 'null' ? () => given : value, right, (part) =>
+        lowering.expression(part, scope, {}),
+      );
     }
 
     function resetArray(object: Expr, field: string, id: number, right: ts.Expression): Stmt[] {
@@ -3430,7 +3454,12 @@ function lowerWith(
     let materializedRest = false;
 
     /** Write a value to the places from right to left. */
-    function assign(places: Place[], value: () => Typed, right: ts.Expression): Stmt[] {
+    function assign(
+      places: Place[],
+      value: () => Typed,
+      right: ts.Expression,
+      lower: (part: ts.Expression) => Typed,
+    ): Stmt[] {
       const loc = location(right);
       const name = (id: number | string, kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
       const [first] = places;
@@ -3448,6 +3477,20 @@ function lowerWith(
         methods.dictionary(first.declared.type)
       ) {
         return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
+      }
+      const created = places.length === 1 && first!.declared.view;
+      if (created && ts.isNewExpression(right) && viewNamed(right.expression.getText()) === created) {
+        const { object, key: field, id } = first!;
+        const local = '#new' + id;
+        // Any other argument can be an array or a buffer to share.
+        const size = right.arguments?.length ? lower(right.arguments[0]!) : integer(0, loc);
+        if ((right.arguments?.length ?? 0) > 1 || !numeric(size.sort))
+          fail(right, `Expected new ${created}(length) with a number`);
+        return [
+          { kind: 'const', name: '#owner' + id, expr: object, loc },
+          ...newView(local, created, convert(size, 'number', right), loc, slot(right)),
+          { kind: 'write', object: name(id, '#owner'), field, value: name(id, '#new'), loc },
+        ];
       }
       if (!none && places.some(({ declared }) => declared.array)) {
         // A constructor rest argument is fresh. Keep its length but leave the cells unknown.
@@ -3490,6 +3533,22 @@ function lowerWith(
         ];
       }
       let stored = value();
+      if (first!.view) {
+        // The value can call a method that changes the array or the index, and its conversion can repeat it.
+        const { object, key: field, index, id, view } = first!;
+        const saved = Object.entries({ '#owner': object, '#index': index!, '#given': stored.expr });
+        return [
+          ...saved.map(([kind, expr]): Stmt => ({ kind: 'const', name: kind + id, expr, loc })),
+          {
+            kind: 'write',
+            object: name(id, '#owner'),
+            field,
+            index: name(id, '#index'),
+            value: converted(view, { ...stored, expr: name(id, '#given') }, right),
+            loc,
+          },
+        ];
+      }
       if (places.length === 1 && !first!.declared.refinement)
         return [
           {
@@ -3538,7 +3597,8 @@ function lowerWith(
         const declared = use(self, name.text, member);
         accesses.push({ root: 'this', key: name.text, kind: 'write' });
         const place = { object: self.expr, key: name.text, declared, id: temporaries++ };
-        return assign([place], () => lowering.expression(initializer, new Map(), {}), initializer);
+        const lower = (part: ts.Expression) => lowering.expression(part, new Map(), {});
+        return assign([place], () => lower(initializer), initializer, lower);
       });
     }
 
