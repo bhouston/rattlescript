@@ -402,6 +402,8 @@ function rewriteProgram(
   const suppressions = new Map<string, Diagnostic[]>();
   const spelling = new Map<string, ReturnType<typeof tagWarnings>>();
   const rejectedSources = new Map<string, ts.SourceFile>();
+  /** The projected files, with the number of functions that others wanted then. */
+  const projections = new Map<string, number>();
   host.getSourceFile = (givenPath, version, ...args) => {
     let path = givenPath;
     // Syntax does not depend on the target of the project.
@@ -443,6 +445,7 @@ function rewriteProgram(
       const fields: MethodFields | undefined = usage && new Map();
       // A projection has no other code of the file, so read the comments here.
       const untrusted = projected && !classesOnly ? untrustedNames(original) : undefined;
+      projections.set(path, methodSources.wanted.get(path)?.size ?? 0);
       if (config.mixed === true)
         for (const node of untrusted ? original.statements.filter(ts.isClassDeclaration) : [])
           if (node.name && hasContractTag(node)) untrusted!.set(node.name.text, { node, problem: mixedClass(node) });
@@ -518,7 +521,7 @@ function rewriteProgram(
       ),
     );
   }
-  const load = (others: string[], known?: ts.Program) =>
+  const load = (others: string[], known?: ts.Program, stale?: ReadonlySet<string>) =>
     ts.createProgram(
       // checkTypes reports a missing file.
       [...inputs.files, ...definitions, ...(projected ? [consoleLib] : [...others, ...inputs.ambient])].filter(
@@ -528,7 +531,9 @@ function rewriteProgram(
       known
         ? {
             ...host,
-            getSourceFile: (path, ...format) => known.getSourceFile(path) ?? host.getSourceFile(path, ...format),
+            getSourceFile: (path, ...format) =>
+              (stale?.has(resolve(path)) ? undefined : known.getSourceFile(path)) ??
+              host.getSourceFile(path, ...format),
           }
         : host,
     );
@@ -539,6 +544,21 @@ function rewriteProgram(
   for (let added = missing(); added.length; added = missing()) {
     others = [...others, ...added];
     program = load(others, program);
+  }
+  // A projection can call a function of a file that was projected before, without that function. The wanted functions
+  // only grow and a file is refused once, so this ends.
+  const outdated = () => {
+    const stale = new Set<string>();
+    for (const [path, names] of [...methodSources.wanted]) {
+      if (!projections.has(path)) continue;
+      if (projections.get(path) !== names.size) stale.add(path);
+      else if (annotationErrors.has(path)) for (const importer of methodSources.refuse(path)) stale.add(importer);
+    }
+    return stale;
+  };
+  for (let stale = projected ? outdated() : undefined; stale?.size; stale = outdated()) {
+    for (const path of stale) for (const map of [annotationErrors, rejectedSources, suppressions]) map.delete(path);
+    program = load(others, program, stale);
   }
   return {
     program,
