@@ -12,7 +12,7 @@ import {
 } from 'z3-solver';
 import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
-import type { Word } from './int32.js';
+import type { Word, WordParts } from './int32.js';
 
 export { trigArity } from './verified-math.js';
 
@@ -94,6 +94,8 @@ export interface FloatTerm {
   partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
+  /** The low 32 bits, for arithmetic with the result of a 32-bit operator. Builds no Z3 term before the first call. */
+  word?: (() => WordParts | undefined) | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
   /** The exact condition under which rounding this value to binary32 changes it. */
