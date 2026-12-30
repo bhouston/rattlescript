@@ -3675,7 +3675,14 @@ class Execution {
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');
             if (fp.constant(b.z) === undefined || square) this.fresh++;
-            return square ? fp.square(a) : fp.powerOfTwo(b);
+            if (square) return fp.square(a);
+            const power = fp.powerOfTwo(b);
+            if (!this.quantifierDepth && fp.constant(b.z) === undefined) {
+              // Most proofs need only the bounds of the power, and not the bits of its exponent.
+              this.relaxed.push([power.z, this.ctx.Float.const('#power' + power.z.id(), this.ctx.Float.sort64())]);
+              this.relaxFacts.push(...fp.powerBounds(b.z, power.z));
+            }
+            return power;
           }
           const wholes = this.wholes(e.op, a, b);
           if (wholes && !('limit' in wholes)) return bool(wholes);
