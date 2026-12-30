@@ -212,7 +212,7 @@ test.each([
   ['r: R', 'number', 'const [a = 1] = r; return a;', uses],
   ['r: R', 'R', 'return [...r];', 'Write each element'],
   ['r: R', 'number[]', 'return [...r];', 'Expected to spread'],
-  ['r: R', 'number', 'return Math.max(...r);', 'Spread arguments to Math.max are unsupported'],
+  ['r: R', 'number', 'return Math.max(...r);', 'Math.max spread requires a dense numeric array'],
   ['r: R', 'number', 'for (const x of r) return x; return 0;', 'for...of is only supported over'],
   ['r: R', 'number', 'return sizeOf(r);', 'Expected the name of a float64[] array'],
   ['r: R', 'number', 'return size(r);', 'needs a field length'],
