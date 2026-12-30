@@ -625,6 +625,16 @@ export class Parts<T> {
     "Reflect.set(this.parts as object, name, 'a')",
     "const put = <K extends string>(key: K) => { Reflect.set(l, key, 'a'); }; put(name)",
     "for (const key of ['g', name]) Reflect.set(l, key, 'a')",
+    "Object.defineProperties(l, { f: { value: 1 }, [name]: { value: 'a' } })",
+    "Object.assign(l, { f: 1, [name]: 'a' })",
+    'Object.defineProperty(l, name, { set(v: number) {} })',
+    'Object.defineProperty(l, name, { get: undefined, set: undefined })',
+    "const put = <K extends PropertyKey>(key: K) => { Object.defineProperty(l, key, { value: 'a' }); }; put(name)",
+    "const key = name as string | number; Reflect.set(l, key, 'a')",
+    "const key = name as string | number; (l as any)[key] = 'a'",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); put('f')",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put(name)",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g'); [name].forEach(put)",
   ])
     expect((await store(change)).verified, change).toEqual([]);
   for (const change of [
@@ -634,8 +644,11 @@ export class Parts<T> {
     "const other: { g?: string } = {}; Reflect.set(other, name, 'a')",
     "const words: Record<string, string> = {}; Object.defineProperty(words, name, { value: 'a' })",
     "for (const key of ['g']) Reflect.set(l, key, 'a')",
+    "Object.defineProperties(l, { [name]: { value: 2 }, g: { value: 'b' } })",
+    "const put = (key: string) => { Reflect.set(l, key, 'a'); }; put('g')",
+    "const put = (key: string) => { (l as any)[key] = 'a'; }; put('g')",
   ])
-    expect((await store(change)).verified, change).toEqual(['L.read', 'Reader.size']);
+    expect((await store(change)).verified.toSorted(), change).toEqual(['L.read', 'Reader.size']);
   for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
     expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
 });
