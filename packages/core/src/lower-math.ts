@@ -306,7 +306,9 @@ export function moduleVariable(lowering: Lowering, node: ts.Expression, scope: S
       ? node
       : undefined;
   const target = store ? unwrap(store.left) : step ? unwrap(step.operand) : node;
-  const variable = ts.isIdentifier(target) && valueSymbol(target, checker)?.valueDeclaration;
+  // The checker does not know a copy, such as the default of a callee. A module variable there stays refused.
+  if (!ts.isIdentifier(target) || node.getSourceFile() !== declaration.getSourceFile()) return;
+  const variable = valueSymbol(target, checker)?.valueDeclaration;
   const problem = !!variable && numberVariable(variable, checker);
   if (problem) fail(target, problem);
   if (!variable || problem === false) return;
