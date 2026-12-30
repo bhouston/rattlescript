@@ -104,6 +104,7 @@ import {
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
+  heldByBrowser,
   browserField,
   fieldType as classFieldType,
   overloadDefault,
@@ -1083,7 +1084,7 @@ function lowerWith(
       flag: { sort: 'boolean' },
       owner: {
         sort: 'object',
-        field: { owner: cls, key, ...(cls && browserField(cls, key) && { browser: true }) },
+        field: { owner: cls, key },
       },
       integer: { sort: 'number' },
     };
@@ -1097,7 +1098,11 @@ function lowerWith(
       if (stated === 'owner')
         return {
           sort: 'object',
-          field: { owner: known, key, ...(from.browser && { browser: true }) },
+          field: {
+            owner: known,
+            key,
+            ...((heldByBrowser(from) || methods.storesBrowser(from, key)) && { browser: true }),
+          },
           ...(known && methods.nullable(known, key) && { nullable: true }),
         };
       return (stated && layouts[stated]) ?? number;
@@ -1833,7 +1838,12 @@ function lowerWith(
 
     function onPage({ expr, object }: Typed, key: string, node: ts.Node) {
       const types = object?.union ?? [object?.type];
-      if (object?.field?.browser || types.some((type) => type && browserField(type, key)))
+      const fields = [object?.field, ...types.map((type) => type?.field)].filter((field) => field !== undefined);
+      if (
+        heldByBrowser(object?.field) ||
+        types.some((type) => type && browserField(type, key)) ||
+        fields.some((field) => methods.storesBrowser(field, key))
+      )
         page.set(pageField(expr, key), node);
     }
 
@@ -2253,7 +2263,9 @@ function lowerWith(
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
           accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
-        return { object, index, ...element(slot(node), object.object.view) };
+        const cell = element(slot(node), object.object.view);
+        onPage(object, cell.key, node);
+        return { object, index, ...cell };
       }
       const index = fixed(node.argumentExpression);
       const width = object.object?.array && path ? widths.get(path) : undefined;
@@ -2300,12 +2312,14 @@ function lowerWith(
         if (sort !== 'number') fail(node.argumentExpression, 'Expected a whole number as an index, such as an int');
         field('length', lengthField, node);
         const key = field(cellsOf(declared.sort), declared, node);
+        onPage(object, key, node);
         if (!mode.inContract) accesses.push({ root: path, key, kind, array: { field: arrayField } });
         return { object, key, declared, index: at };
       }
       fixedCell = node;
       const key = String(index);
       field(key, declared, node);
+      onPage(object, key, node);
       if (!mode.inContract || inLoop(node))
         accesses.push({ root: type && path, key, kind, array: { field: object.object?.field } });
       return { object, key, declared };

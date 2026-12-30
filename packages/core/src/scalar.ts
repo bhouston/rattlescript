@@ -60,7 +60,7 @@ export interface ObjectType {
   /** A Map, a Set, a WeakMap or a WeakSet in a field. See lower-maps.ts. */
   map?: MapType;
   /** The field of an object without a declared class, which a contract uses as the owner of a view. */
-  /** `browser` says that a field of a browser object holds it, so it is one too. */
+  /** `browser` says that a field of a browser object holds the owner. */
   field?: { owner?: ClassRef; key: string; browser?: true };
   /** Set for a result that is null, undefined or an unknown value. Its value is the kind of a `Nullish`. */
   missing?: NullableDomain;

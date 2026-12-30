@@ -743,6 +743,10 @@ export const browserField = (type: ClassRef, key: string) => {
   return !!name && browserProperty(name, key);
 };
 
+/** Whether an object without a declared class is in a field of a browser object, so it is one too. */
+export const heldByBrowser = (field?: { owner?: ClassRef; key: string; browser?: true }) =>
+  !!field && (!!field.browser || (!!field.owner && browserField(field.owner, field.key)));
+
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.
@@ -2122,6 +2126,17 @@ export class Methods {
       throw new Error(
         `Cannot tell whether ${key} is a data field of ${field}, which only holds null or undefined. ${declareClass}`,
       );
+  }
+
+  /** Whether some code stores a browser object with the property `name` in a field, whose own type can hide that. */
+  storesBrowser({ owner, key }: { owner?: ClassRef; key: string }, name: string) {
+    const values = this.stored(owner, key).filter((value) => value !== 'unseen');
+    return values
+      .flatMap((value) => this.origins(value).flatMap(({ types }) => types ?? []))
+      .some((type) => {
+        const ref = typeof type !== 'string' && namedType(type);
+        return !!ref && browserField(ref, name);
+      });
   }
 
   // Every value that a class and its base classes give the field `key`, and
