@@ -226,7 +226,7 @@ test.each([
     'The field #array contents can have no value at entry',
   ],
   ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', called],
-  ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', 'Expected an object with a known class'],
+  ['an array push without a length bound', ['@ensures true'], 'this.xs.push({v:1});', 'Type invariant failed: uint32'],
 ])('finds the error with %s', async (_, tags, body, message) => {
   const report = await check(marked(lists(tags, 'run()', body, add)));
   expect(report.verified).not.toContain('Lists.run');

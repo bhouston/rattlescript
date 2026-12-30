@@ -866,7 +866,7 @@ function created(
       fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
-  if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
+  if (ts.isArrayLiteralExpression(call) && !lowering.entriesOf(call) && (declared ?? holdsObjects(lowering, call)))
     return { path: listed(lowering, call.elements, call, name, scope, naming, made, declared), made, checked: true };
   const parse = parsed(lowering, call, name, scope);
   if (parse) return parse;

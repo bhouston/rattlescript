@@ -135,7 +135,11 @@ test.each([
   ],
   ['a receiver', max + f('return { m }.m(a, 1);'), 'Unsupported expression'],
   ['an optional call', max + f('return m?.(a, 1);'), 'Optional chaining is unsupported'],
-  ['a replaced member', 'Math.max = () => 0;\n' + max + f('return m(a, 1);'), 'Unsupported top-level statement'],
+  [
+    'a replaced member',
+    'Math.max = () => 0;\n' + max + f('return m(a, 1);'),
+    'This may replace Math or one of its members',
+  ],
   ['a Math of the file', 'const Math = { max: (a = 1, b = 1) => a + b };\n' + max + f('return m(a, 1);'), typed],
 ])('rejects %s', async (_, code, message) => {
   const { verified, diagnostics } = await check(code);

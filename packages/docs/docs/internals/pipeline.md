@@ -363,6 +363,8 @@ When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric 
 
 ### Object identities in maps
 
+For a Map parameter, `created` leaves a spread of its entries to `entriesOf`. This keeps the key and value paired and avoids treating the entries as ordinary record literals. For a local Map, `listed` directs the caller to spread its keys or values separately.
+
 For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
