@@ -859,7 +859,11 @@ test.each([
     'm.v can be something other than string',
   ],
   ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
-  ['m: { [key: string]: any; v: any }', 'return long(m) > 0;', 'The type of the argument needs a field v'],
+  [
+    'm: { [key: string]: any; v: any }',
+    'return long(m) > 0;',
+    'The type of v is any, which TypeScript accepts for every other type',
+  ],
   [
     'p: { x: null; d: Date }',
     'return +p.d > 0;',
