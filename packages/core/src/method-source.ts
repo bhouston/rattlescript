@@ -187,6 +187,27 @@ export class MethodSources {
     return shared.get(path);
   }
 
+  // This lookup only decides whether to keep a named import in the projection.
+  // The projected program must resolve the binding and verify its proof.
+  lemmaExports(file: ts.SourceFile, specifier: string) {
+    const names = new Set<string>();
+    if (!/^\.{1,2}\//.test(specifier)) return names;
+    const path = ts.resolveModuleName(specifier, file.fileName, this.options, this.host).resolvedModule
+      ?.resolvedFileName;
+    if (!path || !javascriptFile.test(path)) return names;
+    for (const fn of this.load(path)?.statements ?? []) {
+      if (
+        ts.isFunctionDeclaration(fn) &&
+        fn.name &&
+        fn.body &&
+        fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+        ts.getJSDocTags(fn).some((t) => t.tagName.text === 'lemma')
+      )
+        names.add(fn.name.text);
+    }
+    return names;
+  }
+
   read(file: ts.SourceFile): MethodSource {
     const known = this.files.get(file);
     if (known) return known;
