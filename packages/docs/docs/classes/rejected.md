@@ -137,6 +137,20 @@ export class Span {
 
 VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If a field can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
+Other code can get the new object while some of its fields are not set: a call such as `list.push(this)`, a store in another object, or a callback that uses `this`. From then on, VerifyScript looks for every function that a call, a getter, a setter or a conversion can run, by its name and the type of its object. The class is rejected with `` `start` can be read before the constructor sets it `` if such a function can read a field that is not set, or if the function cannot be found:
+
+```js
+export class Task {
+  /** @param {(task: Task) => number} rank */
+  constructor(rank) {
+    this.order = rank(this); // rank can read this.start
+    this.start = 0;
+  }
+}
+```
+
+Set all fields first, and give the object to other code at the end of the constructor.
+
 A helper function can spread the field into a new object early if the type of its parameter says that the field can be missing:
 
 ```js
@@ -193,13 +207,11 @@ VerifyScript rejects a method if its code or its contract reads a field that som
 - With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. VerifyScript rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
 - With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
 
-**Not found.** A proof can rely on a field that is `undefined` if the early read takes one of these forms, so set each field at the top of the constructor, before `this` goes to other code:
+- A function that comes from a parameter of the constructor, from an element of a list or a map, or from a package without a source cannot be found. So a call such as `emitter.on('change', this.update, this)` of a package has to come after the last field.
+- A timer, `then` of a promise and `addEventListener` run their function after the constructor. `this.update.bind(this)` runs nothing.
 
-- a function that gets `this` through an argument list built at run time, or through `call` if the function comes from a list
-- a function or an object of type `any` that code accesses through several aliases
-- a callback that another object keeps under a dynamic key and calls before the constructor ends
-- a key that is only known at run time
-- a constructor of a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, that calls a method that other code replaces
-- a setter that `Object.defineProperty` hides on the object
+**Not found.** A proof can rely on a field that is `undefined` in these cases:
+
+- code that replaces a method of a class under a key known only at run time, in an object of type `any`
 - `undefined` copied from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
 - code without a source, such as a package with only a `.d.ts` file, whose classes are trusted to set their fields

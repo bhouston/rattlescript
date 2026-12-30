@@ -26,6 +26,35 @@ export class C {
 ${after}`;
 const early = /`\w+` is read before the constructor sets it/;
 
+const possible = /`\w+` can be read before the constructor sets it, because this runs code that/;
+/** Forms that run a function which the check cannot find. The twin is accepted only if it sets every field first. */
+const notFound = new Set([
+  'Object.assign by another name',
+  'Object.assign that replaces a method',
+  'Object.assign under another name',
+  'Object.assign with a list of arguments',
+  'Reflect.set',
+  'Reflect.set with a receiver',
+  'a field with two possible values',
+  'a function beside the object',
+  'a function default on a field',
+  'a function of an earlier call',
+  'a getter in a descriptor',
+  'a parameter of two calls in a closure',
+  'a parameter that is the object or a function',
+  'a write in a class that is made elsewhere',
+  'a write in a function that a list holds',
+  'another prototype',
+  'another prototype that a class gives the same object',
+  'descriptor of any',
+  'descriptor record',
+  'element access to setPrototypeOf',
+]);
+const setFirst = (name: string) =>
+  'this.x = a; ' +
+  (notFound.has(name) ? 'this.y = 0; ' : '') +
+  (name === 'a function default on a field' ? 'this.f = () => 0; ' : '');
+
 const get = 'get() { return this.x; }';
 const wrong: [name: string, source: string][] = [
   ['a direct read', js('this.y = this.x; this.x = a;')],
@@ -454,12 +483,85 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
   ['a static field', 'C.last = this; this.y = C.last.x; this.x = a;', '/** @type {C} */\n static last;'],
 ];
 
+// Nothing in the constructor shows which code gets the object, so the check has to find each function that can run.
+const takes =
+  '/** @param {C} c */ function take(c) { return c.x; }\n/** @param {C} c */ function zero(c) { return 0; }';
+const kept = `/** @type {(() => void)[]} */ const kept = [];`;
+const readsBack = 'this.y = this.x;';
+twins.push(
+  [
+    'a function in a variable of the module that other code changes',
+    'this.y = alt(this); this.x = a;',
+    '',
+    `${takes}\nlet alt = zero; export function set() { alt = take; }`,
+  ],
+  [
+    'a function in an object that other code changes',
+    'this.y = h.f(this); this.x = a;',
+    '',
+    `${takes}\nconst h = { f: zero }; export function set() { h.f = take; }`,
+  ],
+  [
+    'a method that a subclass of a parameter replaces',
+    'this.y = b.m(this); this.x = a;',
+    '',
+    'class M { m(/** @type {C} */ c) { return 0; } } export class N extends M { m(/** @type {C} */ c) { return c.x; } }\n/** @type {M} */ const b = JSON.parse("{}");',
+  ],
+  [
+    'a method of an object that keeps it',
+    'const k = new K(this); this.y = k.go(); this.x = a;',
+    '',
+    'class K { constructor(/** @type {C} */ c) { this.c = c; } go() { return this.c.x; } }',
+  ],
+  [
+    'a setter of another object',
+    'this.y = 0; o.c = this; this.x = a;',
+    '',
+    'const o = { set c(/** @type {C} */ c) { c.y = c.x; } };',
+  ],
+  ['a hidden conversion', 'this.y = 0; JSON.stringify([this]); this.x = a;', `toJSON() { ${readsBack} return ''; }`],
+  [
+    'a hidden instanceof',
+    'this.y = 0; this instanceof H; this.x = a;',
+    '',
+    'class H { static [Symbol.hasInstance](/** @type {C} */ c) { c.y = c.x; return true; } }',
+  ],
+  ['a catch clause', 'try { throw this; } catch (e) { this.y = /** @type {C} */ (e).x; } this.x = a;'],
+  [
+    'a listener',
+    `${S} this.y = 0; const t = new EventTarget(); t.addEventListener('a', () => { s.y = s.x; }); t.dispatchEvent(new Event('a')); this.x = a;`,
+  ],
+  [
+    'a method that bind gives to a list',
+    'this.y = 0; kept.push(this.go.bind(this)); kept.forEach((f) => f()); this.x = a;',
+    `go() { ${readsBack} }`,
+    kept,
+  ],
+  [
+    'a function that is declared below and that a list keeps',
+    `${S} this.y = 0; kept.push(h); for (const f of kept) f(); function h() { s.y = s.x; } this.x = a;`,
+    '',
+    kept,
+  ],
+  [
+    'a setter from defineProperty',
+    `${S} this.y = 0; Object.defineProperty(this, 'v', { set() { s.y = s.x; } }); this.v = 1; this.x = a;`,
+    '/** @type {number} */ v = 0;',
+  ],
+  [
+    'a getter under a key known only at run time',
+    "this.y = 0; probe(this, 'v'); this.x = a;",
+    `get v() { ${readsBack} return 1; }`,
+    'const probe = (/** @type {any} */ o, /** @type {string} */ k) => { if (o[k]) return 1; return 2; };',
+  ],
+);
+
 describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
-  test.each(twins)('%s', async (_, body, members, before) => {
+  test.each(twins)('%s', async (name, body, members, before) => {
     const bad = await check(js(body, members, before), { isolated });
     expect(bad.verified).not.toContain('C.read');
-    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
-    const good = await check(js('this.x = a; ' + body, members, before), { isolated });
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(/`\w+` (is|can be) read before the constructor/);
+    const good = await check(js(setFirst(name) + body, members, before), { isolated });
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 
@@ -506,6 +608,71 @@ describe.each([false, true])('with a twin that sets the field first, isolated: %
     expect(rejected.verified).toEqual([]);
     expect(rejected.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
   });
+});
+
+describe.each([false, true])('code that the check cannot follow, isolated: %s', (isolated) => {
+  const fn = '/** @type {number} */ a, /** @type {(c: C) => number} */ f';
+  const map = '/** @type {Map<string, any>} */\nconst fs = new Map();';
+  test.each<[name: string, body: string, before?: string]>([
+    ['a function parameter', 'this.y = f(this);'],
+    ['a function in a map', "this.y = fs.get('a')(this);", map],
+    ['a function parameter that gets a function', `${S} this.y = 0; f(/** @type {any} */ (() => { s.y = s.x; }));`],
+    ['new with this.constructor', 'this.y = 0; if (a > 5) new (/** @type {any} */ (this.constructor))(this);'],
+  ])('stops the class at %s before all fields are set', async (_, body, before) => {
+    const at = (text: string) => js(text, '', before).replace('/** @type {number} */ a', fn);
+    const bad = await check(at(`${body} this.x = a;`), { isolated });
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+    const good = await check(at(`this.x = a; this.y = 0; ${body}`), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+  });
+
+  // None of these gives the object to code that can read it early.
+  test.each<[name: string, body: string, members?: string, before?: string]>([
+    ['a function parameter that gets a number', 'this.y = f(/** @type {any} */ (a)); this.x = a;'],
+    ['a method that bind keeps', 'this.g = this.go.bind(this); this.x = a; this.y = 0;', 'go() { return this.x; }'],
+    ['a timer', 'setTimeout(() => { this.y = this.x; }, 0); this.x = a; this.y = 0;'],
+    ['a list that keeps it', 'all.push(this); this.x = a; this.y = this.x;', '', '/** @type {C[]} */ const all = [];'],
+    [
+      'a copy of the options under calculated keys',
+      'fill(this, { y: a }); this.x = a; this.y = a;',
+      '',
+      'function fill(/** @type {any} */ to, /** @type {any} */ from) { for (const k of Object.keys(from)) if (from[k] !== undefined) to[k] = from[k]; }',
+    ],
+  ])('accepts %s', async (_, body, members = '', before = '') => {
+    const source = js(body, members, before).replace('/** @type {number} */ a', fn);
+    const { verified, diagnostics } = await check(source, { isolated });
+    expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+  });
+});
+
+test('an isolated function stops at a class with an early read', async () => {
+  const source = (body: string) => `export class C {
+  /** @type {number} */ x;
+  /** @type {number} */ y;
+  constructor(/** @type {number} */ a) { const s = this; ${body} }
+}
+/** @param {C} c @returns {number} @ensures result !== result || result <= 0 || result > 0 */
+export function read(c) { return c.y; }`;
+  const bad = await check(source('this.y = s.x; this.x = a;'), { isolated: true });
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  expect((await check(source('this.x = a; this.y = s.x;'), { isolated: true })).verified).toEqual(['read']);
+});
+
+test('a base class without a source can run the members that the class replaces', async () => {
+  const source = (member: string) => `declare class B { constructor(); init(): void; }
+export class C extends B {
+  x = 1;
+  y = 0;
+  ${member}(): void { this.y = this.x; }
+  /** @ensures result === true */
+  read(): boolean { return typeof this.y === 'number'; }
+}`;
+  const bad = await check(source('init'), { ext: 'ts' });
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+  expect((await check(source('other'), { ext: 'ts' })).verified).toEqual(['C.read']);
 });
 
 test('trusts the fields of a class without a source, and follows a store through super', async () => {
@@ -1589,12 +1756,12 @@ test.each<[name: string, body: string, members?: string, before?: string, heir?:
     putX,
     'class First { constructor(o: object) { return o; } }\nclass Second extends First { put: () => void; constructor(o: object) { super(o); this.put = () => {}; } }',
   ],
-])('does not count what a function stores that can be replaced by %s', async (_, body, members, before, heir) => {
+])('does not count what a function stores that can be replaced by %s', async (name, body, members, before, heir) => {
   const read = 'const q = this; this.y = q.x; this.x = a;';
   const { verified, diagnostics } = await check(typed(`${body} ${read}`, members, before, heir), { ext: 'ts' });
   expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message).join('\n')).toMatch(early);
-  const twin = await check(typed(`this.x = a; ${body} ${read}`, members, before, heir), { ext: 'ts' });
+  const twin = await check(typed(`${setFirst(name)}${body} ${read}`, members, before, heir), { ext: 'ts' });
   expect(twin.verified, JSON.stringify(twin.diagnostics)).toEqual(['C.read']);
 });
 
@@ -1755,12 +1922,12 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   ['string conversion', "this.y = 1; '' + this;", asString],
   ['relational conversion', 'this.y = 1; (this as any) > 1;', 'valueOf(): number { this.y = this.x; return 1; }'],
   ['array join', 'this.y = 1; [this].join();', asString],
-])('checks reads through %s', async (_, body, members, before) => {
+])('checks reads through %s', async (name, body, members, before) => {
   const run = (first: string) => check(typed(first + body + ' this.x = a;', members, before), { ext: 'ts' });
   const bad = await run('');
   expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
   expect(bad.verified).not.toContain('C.read');
-  const good = await run('this.x = a; ');
+  const good = await run(setFirst(name));
   expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
 });
 
@@ -1830,7 +1997,7 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   ],
   ['descriptor of any', `const f: any = ${nothing}; Object.defineProperty(this, k, { value: f }); this.put();`, putX],
   ['element access to setPrototypeOf', `Object['setPrototypeOf'](this, { put: ${nothing} }); this.put();`, putX],
-])('does not trust a method after %s', async (_, body, members, before) => {
+])('does not trust a method after %s', async (name, body, members, before) => {
   const run = (first: string) =>
     check(
       typed(
@@ -1844,7 +2011,7 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
     );
   const report = await run('');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
-  const twin = await run('this.x = a; ');
+  const twin = await run(setFirst(name));
   expect(twin.verified, JSON.stringify(twin.diagnostics)).toContain('C.read');
 });
 
