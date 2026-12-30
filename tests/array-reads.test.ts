@@ -146,15 +146,19 @@ const id = helper('id', 'return ys;', 'readonly bigint[]');
 
 const changed = 'Array parameter xs is changed here';
 const readOnly = 'Array parameter xs can only be read here';
-const direct: [string, string][] = [
-  ['xs[0] = 9n;', ''],
+// The isolated checker rejects parameter mutation up front. The heap checker
+// can execute a store, so it must refute the untouched-input claim or name
+// the unsupported operation in that context.
+type Mutation = [body: string, isolated: string, heap?: string];
+const direct: Mutation[] = [
+  ['xs[0] = 9n;', changed, 'Postcondition failed'],
   ['xs[0] += 1n;', changed],
   ['xs[0]++;', changed],
   ['--xs[0];', changed],
   ['xs.length = 0;', changed],
   ['xs.length--;', changed],
   ['delete xs[0];', changed],
-  ['xs.push(1n);', ''],
+  ['xs.push(1n);', changed, 'uint32'],
   ['xs.pop();', changed],
   ['const last = xs.pop();', changed],
   ['xs.shift();', changed],
@@ -169,9 +173,9 @@ const direct: [string, string][] = [
   ['[xs[0], xs[1]] = [xs[1], xs[0]];', ''],
   ['({ a: xs[0] } = { a: 9n });', ''],
   ['for (xs[0] of [9n]) {}', ''],
-  ['for (const x of xs) xs[0] = x + 1n;', changed],
+  ['for (const x of xs) xs[0] = x + 1n;', changed, 'for...of is only supported over a readonly array parameter'],
   ['for (let i = 0; i < 1; xs[0]++) i++;', changed],
-  ['if (xs[0] === first) { xs[0] = 9n; }', changed],
+  ['if (xs[0] === first) { xs[0] = 9n; }', changed, 'Postcondition failed'],
   ['(xs)[0] = 9n;', readOnly],
   ['(xs.push)(1n);', readOnly],
   ["xs['push'](1n);", ''],
@@ -179,7 +183,7 @@ const direct: [string, string][] = [
   ['Object.assign(xs, [9n]);', readOnly],
   ['Reflect.set(xs, 0, 9n);', readOnly],
 ];
-const aliases: [string, string][] = [
+const aliases: Mutation[] = [
   ['const ys = xs; ys[0] = 9n;', readOnly],
   ['const ys = xs; ys.push(1n);', readOnly],
   ['let ys = xs; ys[0] = 9n;', readOnly],
@@ -192,18 +196,26 @@ const aliases: [string, string][] = [
   ['(xs && xs)[0] = 9n;', readOnly],
   ['(xs || [1n])[0] = 9n;', readOnly],
   ['const ys = length > 1 && xs; if (ys) ys[0] = 9n;', readOnly],
-  ['const { [0]: x, ...rest } = xs; xs[0] = 9n;', readOnly],
+  ['const { [0]: x, ...rest } = xs; xs[0] = 9n;', readOnly, 'Expected local with initializer'],
 ];
-const callbacks: [string, string][] = [
-  ['xs.forEach((x, i) => { xs[i] = 9n; });', 'Unsupported array method forEach'],
-  ['const t = xs.every((x, i) => { xs[i] = 9n; return true; });', changed],
+const callbacks: Mutation[] = [
+  [
+    'xs.forEach((x, i) => { xs[i] = 9n; });',
+    'Unsupported array method forEach',
+    'Unsupported statement: ExpressionStatement',
+  ],
+  ['const t = xs.every((x, i) => { xs[i] = 9n; return true; });', changed, 'Unsupported library method Array.every'],
   ['const t = xs.some((x) => xs.push(x) > 5);', changed],
   ['const t = xs.findIndex((x) => (xs[0] = x + 1n) === x);', changed],
   ['const ys = xs.map((x, i, all) => (all[0] = 9n));', ''],
   ['const ys = xs.filter((x, i, all) => all.push(x) > 9);', ''],
-  ['const t = xs.reduce((s, x) => { xs[0] = 9n; return s; }, 0n);', changed],
+  ['const t = xs.reduce((s, x) => { xs[0] = 9n; return s; }, 0n);', changed, 'Unsupported library method Array.reduce'],
   ['const t = xs.reduce((s, x, i, all) => (all[0] = 9n), 0n);', ''],
-  ['const write = () => { xs[0] = 9n; }; write();', changed],
+  [
+    'const write = () => { xs[0] = 9n; }; write();',
+    changed,
+    'A function with statements inside a method is unsupported',
+  ],
 ];
 const callees: [string, string, string][] = [
   ['const t = poke(xs);', poke, ''],
@@ -244,7 +256,11 @@ describe.each(modes)('writes with options %j', (options) => {
     expect(evaluate(source, 'f').f!([5n, 3n])).toBe(true);
   });
 
-  test.each([...direct, ...aliases, ...callbacks, ...callees.map(([body, helpers, m]) => [body, m, helpers])])(
+  const mutations = [...direct, ...aliases, ...callbacks].map(([body, isolated, heap]) => [
+    body,
+    options.isolated ? isolated : (heap ?? isolated),
+  ]);
+  test.each([...mutations, ...callees.map(([body, helpers, m]) => [body, m, helpers])])(
     'rejects %s',
     async (body, message, helpers = '') => {
       const source = probe(body!, helpers);
@@ -288,7 +304,7 @@ const size = `/** @param {bigint[]} xs\n * @returns {int}\n * @ensures result ==
 export function size(xs) { return xs.length; }
 /** @param {bigint[]} xs\n * @returns {bigint}\n * @requires xs.length > 0\n * @ensures result === xs[0] */
 export function head(xs) { return xs[0]; }
-/** @param {bigint[]} xs\n * @returns {bigint}\n * @requires xs.length > 0\n * @ensures true */
+/** @param {bigint[]} xs\n * @returns {bigint}\n * @requires xs.length > 0\n * @ensures xs[0] === 0n && result === 0n */
 export function zero(xs) { xs[0] = 0n; return 0n; }
 `;
 test.each([
@@ -301,10 +317,11 @@ test.each([
   const source = (text: string) =>
     `${size}/** @returns {boolean}\n * @ensures result */\nexport function f() { const r = [1n]; r[0] = 1n; ${text} }`;
   const report = await check(source(body), {});
-  expect(report.verified).toEqual(['size', 'head']);
+  expect(report.verified).toEqual(['size', 'head', 'zero']);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
   expect(evaluate(source(body), 'f').f!()).toBe(false);
   if (!fixed) return;
   const corrected = source(body.replace(/return .*;/, `return ${fixed};`));
-  expect((await check(corrected, {})).verified).toEqual(['size', 'head', 'f']);
+  expect((await check(corrected, {})).verified).toEqual(['size', 'head', 'zero', 'f']);
   expect(evaluate(corrected, 'f').f!()).toBe(true);
 });
