@@ -70,7 +70,7 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
     'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
   );
   expect(messages).toEqual([
-    'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
+    'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
   ]);
 });
 

@@ -70,7 +70,7 @@ export function all(ys: readonly number[]): int {
 }
 ```
 
-- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. It can combine these values with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use.
+- A default reads parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` or an element of an earlier scalar array. It can combine these values with literals, top-level constants, operators and the `Math` functions that a [constant](../verification.md#what-is-checked) can use. It can also call `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger` on a scalar.
 - A call that leaves the argument out, or passes `undefined`, evaluates the default with its own arguments. A later default that reads the parameter sees the same value.
 - A contract reads the value after the default, so there `undefined` is already replaced.
 
@@ -80,8 +80,8 @@ export function all(ys: readonly number[]): int {
 - A `@requires` clause helps to prove these checks only if it comes before each clause that names the parameter or a later one. Write `@requires a < 100` and `@requires b > a` as two clauses in this order.
 - A default that reads an element needs a bound. `xs: readonly bigint[], i: int, value: bigint = xs[i]!` needs `@requires 0 <= i && i < xs.length`, because the `!` does not prove that the index is in bounds.
 - A clause that compares a parameter with a default with `undefined` is an error, also with `typeof`. For `s: string | undefined = ''`, ask for `s === ''` instead.
-- Each argument that the default reads can be a name, a literal or a scalar expression over names and literals, such as `x + 1`. Store any other expression in a `const` before the call.
-- Unsupported: a call, as in `b = g(a)`, a record field, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
+- Each argument that the default reads can be a name, a literal or a scalar expression over names and literals, such as `x + 1`. The number tests above and `Math.abs`, `min`, `max`, `floor`, `ceil`, `round` and `trunc` can also be repeated on these values. Store any other expression in a `const` before the call.
+- Unsupported: a call to a user function, as in `b = g(a)`, a record field, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
 
 ## Arrow functions with a type on the constant
 

@@ -2867,7 +2867,7 @@ export function lower(
             if (!closed(param.initializer, checker, constants, true, earlier))
               fail(
                 param.initializer,
-                'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
+                'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
               );
           }
           if (taken.has(id)) fail(param, 'Duplicate parameter');

@@ -503,7 +503,7 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
 
-// A later default substitutes this argument. Never duplicate a call, a read through a
+// A later default substitutes this argument. Never duplicate a user call, a read through a
 // reference, or a computation that can run user code. Local scalar bindings cannot be
 // assigned by another argument of a supported call.
 function repeatableArgument(expr: Expr): boolean {
@@ -517,6 +517,26 @@ function repeatableArgument(expr: Expr): boolean {
       return repeatableArgument(expr.operand);
     case 'binary':
       return repeatableArgument(expr.left) && repeatableArgument(expr.right);
+    case 'math':
+      // No user code, approximation, iteration or fresh result on the repeated evaluation.
+      return (
+        !expr.spread &&
+        !expr.quotient &&
+        [
+          'abs',
+          'min',
+          'max',
+          'floor',
+          'ceil',
+          'round',
+          'trunc',
+          'isNaN',
+          'isFinite',
+          'isInteger',
+          'isSafeInteger',
+        ].includes(expr.method) &&
+        expr.args.every(repeatableArgument)
+      );
     default:
       return false;
   }
