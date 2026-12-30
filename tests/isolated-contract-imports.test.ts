@@ -240,7 +240,7 @@ export function b(xs) { return a(xs); }`;
   expect(verified).toEqual([]);
 });
 
-test('a helper that changes its array is refused with both messages', async () => {
+test('an imported array write checks the index and invalidates the old value', async () => {
   const files = {
     'put.js': `/** @param {number[]} xs
       * @returns {number} */
@@ -255,8 +255,8 @@ test('a helper that changes its array is refused with both messages', async () =
   const { verified, diagnostics } = await check(files);
   expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining('Array parameter xs is changed here'),
-    'Unverified callee put',
+    'Postcondition failed',
+    'Type invariant failed: array index in bounds',
   ]);
 });
 

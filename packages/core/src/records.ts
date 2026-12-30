@@ -820,7 +820,7 @@ function recordField(
   if (anything(whole) && !reading?.all && (!reading?.keys || reading.keys())) return { name, sort: 'unknown', ...mark };
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
-    const map = mapShape(list, checker, policy);
+    const map = mapShape(list, checker, policy, false, (value) => valueShape(value, checker, policy));
     const set = setSort(list, checker, policy);
     if (map || set)
       return {
@@ -1338,6 +1338,14 @@ export function elementShape(
       `${element.getText()} is unsupported for the elements of an array. Declare an interface or object type with its fields`,
     );
   return;
+}
+
+/** The fields of the values of a Map that are objects of one plain type. Two keys can have the same object. */
+export function valueShape(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const given = checker.getTypeFromTypeNode(type);
+  if (anything(given) || !isObject(given, checker)) return;
+  const shape = objectShape(type, checker, policy);
+  return shape && elementFields(shape, type);
 }
 
 /** The members of a union type, also through aliases. A type that is no union is its own only member. */

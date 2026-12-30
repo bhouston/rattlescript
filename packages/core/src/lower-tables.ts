@@ -4,7 +4,7 @@ import { privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
 import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
-import { sameValueZero } from './lower-arrays.js';
+import { sameValueZero } from './value-search.js';
 import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
 import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
 import {

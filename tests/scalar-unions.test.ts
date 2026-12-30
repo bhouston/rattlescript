@@ -326,7 +326,12 @@ test.each([
     'A union of scalar types with undefined cannot have a default',
   ],
   ['xs: readonly (string | number)[]', 'number', 'return xs.length;', 'found an array'],
-  ['m: ReadonlyMap<string, string | number>', 'number', 'return m.size;', 'Map and Set keys and values'],
+  [
+    'm: ReadonlyMap<string, string | number>',
+    'number',
+    'return m.size;',
+    'Map values must be bigint, number, boolean or string',
+  ],
   [
     'ps: readonly Props[]',
     'boolean',
