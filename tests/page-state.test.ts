@@ -335,7 +335,7 @@ describe('a method that writes to a browser object', () => {
   constructor(canvas: HTMLCanvasElement) { this.canvas = canvas; }
   /** @ensures ${claim} */
   ${type.startsWith('Promise') ? 'async ' : ''}draw(${type.startsWith('Promise') ? '' : 'context: CanvasRenderingContext2D, other: CanvasRenderingContext2D'}): ${type} { ${body} }
-  ${more.replaceAll('Given', given)}
+  ${more}
 }
 `,
     );
