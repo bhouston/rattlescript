@@ -249,3 +249,42 @@ test.each([
     );
   }
 });
+
+test.each(['ts', 'js'])('a %s module uses native proof imports only in comments', async (ext) => {
+  save(
+    'facts' + ext,
+    `export spec function same(x:bigint,y:bigint):boolean { return x === y; }
+export lemma function right(x:bigint):void ensures same(x,x); {}`,
+  );
+  const path = join(dir, 'caller.' + ext);
+  const text = `/** @import { same, right as prove } from './facts${ext}.vts' */
+/** @param {bigint} x
+ * @returns {bigint}
+ * @ensures same(result,x)
+ */
+export function f(x${ext === 'ts' ? ':bigint' : ''}) {
+  /** @lemma prove(x) */
+  return x;
+}`;
+  writeFileSync(path, text);
+  const proof = await verify([path]);
+  expect(proof.diagnostics).toEqual([]);
+  expect(proof.verified).toContain('f');
+  writeFileSync(path, text.replace('same(result,x)', 'result === x'));
+  const report = await compile([path], { checkedExports: true });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.outputs).toHaveLength(1);
+  const js = ts.createSourceFile('output.js', report.outputs[0]!.javascript, ts.ScriptTarget.Latest);
+  expect(js.statements.some(ts.isImportDeclaration)).toBe(false);
+  writeFileSync(path, text.replace('return x;', 'return x+1n;'));
+  expect((await verify([path])).verified).not.toContain('f');
+  writeFileSync(path, text.replace('return x;', 'prove(x); return x;'));
+  expect((await verify([path])).verified).not.toContain('f');
+  writeFileSync(path, text);
+  save(
+    'facts' + ext,
+    `export spec function same(x:bigint,y:bigint):boolean { return x === y; }
+export lemma function right(x:bigint):void ensures same(x,x+1n); {}`,
+  );
+  expect((await verify([path])).verified).not.toContain('f');
+});

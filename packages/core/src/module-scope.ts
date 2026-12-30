@@ -1,6 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { proofImport } from './proof-imports.js';
 import { frozenValue, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
@@ -901,7 +902,7 @@ export function checkModule(
       !!resolved &&
       !ts.sys.fileExists(requested) &&
       compilesTo(resolved, requested);
-    if (isNative(source)) {
+    if (isNative(source) || proofImport(node)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
     } else if (!describesAsset(source, path, declared)) {
@@ -926,7 +927,8 @@ export function checkModule(
     const mapping = mapped(resolve(target.fileName), checker);
     if (mapping) fail(node, `Ambiguous import. A bundler can replace '${path}' because ${mapping}`);
   }
-  for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
+  for (const specifier of (contracts || (relative && (isNative(source) || proofImport(node))) ? named : undefined) ??
+    []) {
     if (clause!.phaseModifier === ts.SyntaxKind.TypeKeyword || specifier.isTypeOnly) {
       const imported = (specifier.propertyName ?? specifier.name).text;
       if (contracts && !knownNumericType(imported) && imported !== 'IncreasingBigInt' && imported !== 'GrowingStep')
