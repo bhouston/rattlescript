@@ -481,7 +481,9 @@ const staysModule = (file: ts.SourceFile) => {
 /** The same as `plainName`, if no other file can store in the name either. A script shares its own names with others. */
 function closedName(node: ts.Node): ts.Identifier | undefined {
   const name = plainName(node);
-  return name && (codeOfName(name) || staysModule(name.getSourceFile())) ? name : undefined;
+  // The name of a function is outside its own code.
+  const outer = name && codeAround(ts.isFunctionDeclaration(name.parent) ? name.parent.parent : name);
+  return name && (outer || staysModule(name.getSourceFile())) ? name : undefined;
 }
 
 /** The only value of a name, as a function or an expression, or the node itself. */
