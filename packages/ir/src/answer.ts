@@ -956,6 +956,7 @@ export class Answering {
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
+        let tryCongruence = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         if (
           status === 'unknown' &&
@@ -977,6 +978,12 @@ export class Answering {
           else quick.release();
           if (status === 'unknown') {
             status = await restated(facts);
+            if (status === 'unknown' && !q.expectSat) {
+              // A square root circuit can exhaust the solver before a final retry.
+              if (facts.some((f) => f.sexpr().includes('(fp.sqrt ')))
+                status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
+              else tryCongruence = true;
+            }
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
@@ -1125,14 +1132,7 @@ export class Answering {
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
         // Creating fresh functions earlier can change Z3's search order for the original goal.
-        if (
-          status === 'unknown' &&
-          !q.expectSat &&
-          !tape &&
-          !requireCertificates &&
-          allowed > resourceLimits.quick &&
-          useFloats(facts)
-        )
+        if (status === 'unknown' && tryCongruence)
           status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
