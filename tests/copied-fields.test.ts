@@ -299,6 +299,104 @@ ${after}`,
     expect(forms.filter((_, i) => verified.includes(`L${i}.claim`))).toEqual(proved);
   });
 
+  // What a function with `v: N` and `x: any` runs, other code of the file, and other members of the class.
+  const calls: [name: string, call: string, code?: string, members?: string][] = [
+    ['a cast of the object', '(v as any).set(X);'],
+    ['a constant', 'const a: any = v; a.set(X);'],
+    ['a variable', 'let a: any; a = v; a.set(X);'],
+    ['a parameter', 'put(v);', 'function put(a: any): void { a.set(X); }'],
+    ['two parameters', 'put(v, X);', 'function put(a: any, y: any): void { a.set(y); }'],
+    ['a result', 'same(v).set(X);', 'function same(a: N): any { return a; }'],
+    ['an element', 'const all: any[] = [v]; all[0].set(X);'],
+    ['a callback', '[v].forEach((a: any) => a.set(X));'],
+    [
+      'an interface',
+      'put(v);',
+      'interface S { set(x: number): void }\nfunction put(s: S): void { (s as any).set(X); }',
+    ],
+    ['a wrong signature', '(v as unknown as { set(x: unknown): void }).set(X);'],
+    ['an optional call', '(v as any)?.set?.(X);'],
+    ['a name in a text', "(v as any)['set'](X);"],
+    ['a spread', '(v as any).set(...[X]);'],
+    ['a spread of a constant', 'const xs = [X]; (v as any).set(...xs);'],
+    ['call', '(v.set as any).call(v, X);'],
+    ['call on a constant', 'const f: any = v.set; f.call(v, X);'],
+    ['apply', '(v.set as any).apply(v, [X]);'],
+    ['Reflect.apply', 'Reflect.apply(v.set as any, v, [X]);'],
+    ['a function', '(put as any)(v, X);', 'function put(a: N, x: number): void { a.n = x; }'],
+    ['an arrow function', '(put as any)(v, X);', 'const put = (a: N, x: number): void => { a.set(x); };'],
+    ['a rest parameter', '(v as any).all(X);', '', 'all(...xs: number[]): void { this.n = xs[0] ?? 0; }'],
+    ['a member', '(v as any).size({ n: X });', '', 'size(o: { n: number }): void { this.n = o.n; }'],
+    [
+      'a member next to any',
+      '(v as any).size({ n: X, k: 1 });',
+      '',
+      'size(o: { n: number; k: any }): void { this.n = o.n; }',
+    ],
+    ['the result of a callback', '(v as any).by(() => X);', '', 'by(f: () => number): void { this.n = f(); }'],
+    ['this', '(v as any).own();', '', 'own(): void { (this as any).set(X); }'],
+    ['a write to a variable', 'let a: any = v; a.n = X;'],
+    ['a write to a parameter', 'put(v);', 'function put(a: any): void { a.n = X; }'],
+  ];
+  const optional = 'size(o: { n: number; k?: 1 | 2 }): void { this.n = o.n; }';
+  const fits: typeof calls = [
+    ['a default', '(v as any).or();', '', 'or(x: number = 2): void { this.n = x; }'],
+    ['an empty rest parameter', '(v as any).all();', '', 'all(...xs: number[]): void { this.n = xs[0] ?? 0; }'],
+    ['one argument more', "(v as any).set(1, 'x');"],
+    ['a value that nothing is known about', "(v as any).set(JSON.parse('1'));"],
+    ['a literal', '(v as any).size({ n: 1, k: 2 });', '', optional],
+    ['a literal with undefined', '(v as any).size({ n: 1, k: undefined });', '', optional],
+  ];
+  const misfits: typeof calls = [
+    ['no argument', '(v as any).set();'],
+    ['null', '(v as any).set(null);'],
+    ['a literal without the member', '(v as any).size({});', '', optional],
+    ['an array for an object', '(v as any).size([]);', '', optional],
+  ];
+  test.each([
+    ['of another type', calls, "'x'", []],
+    ['of the right type', calls, '3', calls],
+    ['that fits', fits, '', fits],
+    ['that does not fit', misfits, '', []],
+  ])('from a call through any with an argument %s (#2077)', async (_, forms, value, proved) => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const files = forms.map(([, call, code = '', members = ''], i) => {
+      const file = join(folder, `n${i}.ts`);
+      const text = `export class N${i} {
+  n: number = 0;
+  set(x: number): void { this.n = x; }
+  MEMBERS
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+type N = N${i};
+CODE
+export function go(v: N${i}): void { ${call} }
+`;
+      writeFileSync(file, text.replace('MEMBERS', members).replace('CODE', code).replaceAll('X', value));
+      return file;
+    });
+    const { verified } = await verify(files);
+    expect(forms.filter((_, i) => verified.includes(`N${i}.claim`)).map(([name]) => name)).toEqual(
+      proved.map(([name]) => name),
+    );
+  });
+
+  test('from a call through any in JavaScript (#2077)', async () => {
+    const program = (value: string) => `export class P {
+  constructor() { /** @type {number} */ this.x = 1; }
+  /** @param {number} v */
+  set(v) { this.x = v; }
+  /** @returns {boolean} @ensures result === true */
+  claim() { return typeof this.x === 'number'; }
+}
+/** @param {P} p */
+export function go(p) { const a = /** @type {any} */ (p); a.set(${value}); }`;
+    expect((await check(program("'a'"))).verified).toEqual([]);
+    expect((await check(program('3'))).verified).toEqual(['P.claim']);
+  });
+
   test('a spread of a value with an optional member can store undefined (#2170)', async () => {
     const claim = (...fields: string[]) => `/** @ensures result === true */
   ok(): boolean { return ${fields.map((name) => `typeof this.${name} === 'number'`).join(' && ')}; }`;

@@ -275,12 +275,13 @@ export function copiedValues(
   const wrongResults = new Map<ts.Node, string>();
   /** Compares an argument that TypeScript did not compare with the type of its parameter. */
   const unchecked = (call: ts.Node, p: ts.ParameterDeclaration, value: ts.Expression | undefined, isList = false) => {
-    if (!p.type || isGenericParameter(p)) return;
+    const declared = p.type ?? ts.getJSDocType(p);
+    if (!declared || hasTypeParameter(declared)) return;
     const says = (message: string) =>
       `The call ${placeOf(call)} gives the parameter ${p.name.getText()} a value of another type: ${message}`;
     const target = typeOfParameter(p);
     const why: Why = (path, isDefined) => {
-      const replaced = isDefined || !!p.initializer || !!p.questionToken;
+      const replaced = isDefined || !!p.initializer || checker.isOptionalParameter(p);
       if (!value) {
         const missing = replaced || path.length ? undefined : mismatchAt(checker.getUndefinedType(), target, path);
         return missing && says(missing.message);
@@ -298,16 +299,9 @@ export function copiedValues(
     if (message) wrongResults.set(unwrap(value!), message);
     return why;
   };
-  const isGenericParameter = (p: ts.ParameterDeclaration) => {
-    let generic = false;
-    const visit = (node: ts.Node): void => {
-      if (ts.isTypeReferenceNode(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)
-        generic = true;
-      if (!generic) ts.forEachChild(node, visit);
-    };
-    if (p.type) visit(p.type);
-    return generic;
-  };
+  const hasTypeParameter = (node: ts.Node): boolean =>
+    (ts.isTypeReferenceNode(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) ||
+    !!ts.forEachChild(node, hasTypeParameter);
   /** The function, the arguments and the list of arguments of a call such as `f.call(o, 1)` and `Reflect.apply(f, o, xs)`. */
   const appliedBy = (node: ts.CallExpression | ts.NewExpression) => {
     const callee = unwrap(node.expression);
