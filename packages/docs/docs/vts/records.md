@@ -106,7 +106,6 @@ A key with a [literal type](../supported/values.md#literal-types), as in `item[a
 
 - The record itself cannot be stored in a local, returned, read with a computed key that can have any value, used with `delete` or passed to a function that is not checked.
 - The parameter can have a constant object as its default, as in `options: { final?: boolean } = {}`. A function that [assigns to the fields](#change-a-record) and a class method cannot have such a default.
-- The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
 - `'min' in range` and `range.hasOwnProperty('min')` are true if the type has the field `min` and its value is not `undefined`. Otherwise either result is possible, because an object can have a field that its type leaves out, and a field can hold `undefined`. The name is a literal. The proof assumes that `range` is an object. A type for which TypeScript accepts a scalar, such as `{ length: number }`, is rejected. The test works in the code of a function, but not in a contract, a loop condition or a callback. `Object.hasOwn(range, 'min')` is rejected.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
