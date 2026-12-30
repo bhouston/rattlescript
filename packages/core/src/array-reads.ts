@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { basename } from 'node:path';
-import { arrayType } from './declared-sorts.js';
+import { arrayKinds, arrayType } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { unwrapped } from './field-types.js';
 import type { Fn } from '@verifyscript/ir';
@@ -247,9 +247,12 @@ export function checkArrayReads(
       }
       // `Array` alone in a comment has elements of type any.
       const text = element.getText().replace(/^Array$/, 'any');
+      const own = arrayKinds(element, checker)
+        ? 'each array in its type as readonly'
+        : `it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`;
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare ${own}`,
       );
     };
     visit(declaration.body!);

@@ -85,6 +85,22 @@ export function suffix(n: number): string {
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
+## Arrays of one type or another
+
+A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
+
+```ts
+export function isFlat(rows: number[] | number[][]): rows is number[] {
+  return rows.length === 0 || !Array.isArray(rows[0]);
+}
+```
+
+**Limits.**
+
+- The elements of each array are numbers, strings, booleans, bigints or arrays, and each member of the union has another kind of element.
+- An element is an [array of any values](values.md#arrays-of-any-values) element, so test it before you use it. The contents of an inner array are unknown.
+- Such a parameter cannot be optional or `null`, and the function can only read it.
+
 ## Array results
 
 A synchronous function can return a new array of numbers, strings, booleans or bigints without a result annotation when TypeScript infers that array type, as in `return xs.slice(1)`.
