@@ -119,6 +119,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Calls.** The caller must prove the callee's `requires` clauses and may then assume its `ensures` clauses. For a function from a package, one more query must be satisfiable: that some result meets those clauses. Its body is never executed.
 
+**Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
+
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
 **Exceptions.** A `throw` ends the path without a result.
@@ -162,6 +164,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
+
+A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
