@@ -1,13 +1,20 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import { tableOf, unwrap, type Table } from './constant-tables.js';
+import { privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
 import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './lower-arrays.js';
 import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
 import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
-import { constantTable, importedArray, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
+import {
+  namedConstant,
+  constantTable,
+  importedArray,
+  isModuleValue,
+  moduleValue,
+  resolveSymbol,
+} from './module-scope.js';
 import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -38,14 +45,21 @@ function misuse(node: ts.Expression, { kind }: Table): never {
 function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
   const { checker, constants } = lowering;
   const at = unwrap(given);
-  const table = constantTable(at, checker, constants);
+  let table = constantTable(at, checker, constants);
+  if (!table && ts.isPropertyAccessExpression(at)) {
+    const outer = constantTable(at.expression, checker, constants);
+    const entry = outer?.kind === 'object' && outer.entries.findLast((e) => e.name === at.name.text);
+    const inner = entry && tableOf({ initializer: entry.value });
+    if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen) table = inner;
+  }
   const d = table ? undefined : resolveSymbol(at, checker)?.valueDeclaration;
   // A method has no earlier check of the names that it uses.
   if (d && ts.isVariableDeclaration(d) && isModuleValue(d) && !constants.has(d) && tableOf(d))
     fail(at, moduleValue(at.getText(), d, false, checker, constants));
   // The operands belong to the file of the constant, so they mean what they mean there.
   if (!table) return;
-  const value = (e: ts.Expression) => {
+  const value = (e: ts.Expression, part?: string): Typed => {
+    if (part !== undefined) return { sort: 'string', expr: { kind: 'literal', value: part, loc: location(e) } };
     if (ts.isArrayLiteralExpression(e))
       fail(given, 'The contents of a nested array can change. Pass it as a parameter instead');
     if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
@@ -63,7 +77,7 @@ type Found = NonNullable<ReturnType<typeof tableIn>>;
 function namedValue({ entries, value, at }: Found, name: string, node: ts.Node): Typed {
   // The last entry with a key is the one that counts.
   const own = entries.findLast((entry) => entry.name === name);
-  if (own) return value(own.value);
+  if (own) return value(own.value, own.part);
   if (inherited.includes(name)) fail(node, `${at.getText()} has no field ${name}, so this reads Object.prototype`);
   return { sort: 'undefined', expr: { kind: 'literal', loc: location(node), value: undefined } };
 }
@@ -78,7 +92,7 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
 
   /** The last entry with a key is the one that counts. */
   const lookup = ({ entries, value }: Found, missing: Typed, matches: (entry: Table['entries'][number]) => Expr) => {
-    const values = entries.map((entry) => [entry, value(entry.value)] as const);
+    const values = entries.map((entry) => [entry, value(entry.value, entry.part)] as const);
     const sort = values.reduce<Sort>((all, [{ value: at }, one]) => common(all, one.sort, at, fail), missing.sort);
     return {
       sort,
@@ -151,13 +165,62 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     return once(lowering, argumentOf(argument!), (key) => {
       const matches = (entry: Table['entries'][number]) => {
         const item = entry.key ?? entry.value;
-        return sameValueZero(lowering, node, [item, value(item)], [argument!, key]);
+        return sameValueZero(lowering, node, [item, value(item, entry.part)], [argument!, key]);
       };
       return method === 'get' ? lookup(table, missing, matches) : { sort: 'boolean', expr: any(entries.map(matches)) };
     });
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const table = tableIn(lowering, node.expression, mode);
+  if (
+    !table &&
+    ts.isElementAccessExpression(node) &&
+    ts.isElementAccessExpression(node.expression) &&
+    ts.isNumericLiteral(node.argumentExpression)
+  ) {
+    const rows = node.expression;
+    const declaration = namedConstant(rows.expression, checker, lowering.constants);
+    const outer = tableIn(lowering, rows.expression, mode);
+    const index = Number(node.argumentExpression.text);
+    if (
+      declaration &&
+      outer?.kind === 'object' &&
+      privateRows(declaration) &&
+      outer.entries.length &&
+      outer.entries.every(
+        (e) =>
+          ts.isArrayLiteralExpression(e.value) &&
+          index < e.value.elements.length &&
+          !e.value.elements.some((item) => ts.isSpreadElement(item) || ts.isOmittedExpression(item)),
+      )
+    ) {
+      // Read a column as a scalar table. A missing row must fail before the
+      // element read, even if the surrounding expression accepts undefined.
+      const entries = outer.entries.map((e) => ({
+        ...e,
+        value: (e.value as ts.ArrayLiteralExpression).elements[index]!,
+      }));
+      const key = propertyKey(rows.argumentExpression);
+      return once(lowering, key, (used) => {
+        const column = lookup({ ...outer, entries }, missing, ({ name }) =>
+          isName(name!, [rows.argumentExpression, used]),
+        );
+        const base = sortParts(column.sort).base;
+        if (!base || base === 'object' || entries.some((e) => sortParts(outer.value(e.value).sort).undefined))
+          return fail(node, 'Expected defined scalar entries in each row');
+        return {
+          sort: base,
+          expr: {
+            kind: 'convert',
+            target: base,
+            operand: column.expr,
+            loc,
+            message: 'The table may have no row for this key',
+          },
+        };
+      });
+    }
+  }
   if (!table) return;
   const { kind, entries, at } = table;
   if (node.questionDotToken || kind === 'Set' || kind === 'Map') misuse(at, table);

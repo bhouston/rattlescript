@@ -30,7 +30,8 @@ import {
 import { unsupportedMethod } from './array-reads.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { resolveSymbol, valueSymbol } from './module-scope.js';
+import { frozenValue } from './constant-tables.js';
+import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
   nothing,
@@ -792,6 +793,16 @@ export function joined(
     if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
     if (!ts.isSpreadElement(e)) return { node: e, value: lowered?.get(e) ?? lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
+    const declaration = namedConstant(e.expression, lowering.checker, lowering.constants);
+    const frozen = declaration?.initializer && frozenValue(declaration.initializer);
+    if (frozen?.frozen && ts.isArrayLiteralExpression(frozen.node)) {
+      const copy = arrayValue(lowering, frozen.node, new Map(), mode, sort, true);
+      if (copy) {
+        if (sort && sort !== copy.sort) fail(e, 'Expected the same element type in each spread');
+        sort = copy.sort;
+        return { node: e, array: copy.expr };
+      }
+    }
     const local = localLists(lowering, e.expression, scope)?.lists;
     if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
     const visited = lowering.listName(e.expression);
