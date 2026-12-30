@@ -320,7 +320,8 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
-- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
+- `subarray` and a new typed array from a buffer or an array of numbers are unsupported.
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.

@@ -325,10 +325,16 @@ test.each([
   ['a second name', 'b.length > 0', 'b[0] === 1', 'const c = b; b[0] = 1; c[0] = 2;'],
   ['a write past the end', 'b.length === 3', 'b[0] === 1', 'b[0] = 1; b[3] = 1;'],
   ['a negative index', 'b.length === 3', 'true', 'b[-1] = 1;'],
-  ['a new array of an array', 'true', 'true', 'const c = new Uint8Array([1, 2]); c[0] = 1;'],
+  ['a new array of numbers', 'true', 'true', 'const xs = [1, 2]; const c = new Uint8Array(xs); c[0] = 1;'],
   ['a new view of a buffer', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; const c = new Uint8Array(b.buffer); c[0] = 2;'],
   ['subarray', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; const c = b.subarray(0, 1); c[0] = 2;'],
   ['fill', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; b.fill(0);'],
+  ['a fill of shared memory', 'a.length > 3 && b.length > 3', 'a[0] === old(a[0])', 'b.fill(1, 1, 2);'],
+  ['a source that does not fit', 'b.length === 3', 'true', 'b.set([1, 2], 2);'],
+  ['an empty source past the end', 'b.length === 3', 'true', 'b.set([], 4);'],
+  ['a negative offset', 'a.length === 3', 'true', 'a.set(a, -1);'],
+  ['a source that shares memory', 'a.length === 3 && b.length === 5', 'b[2] === a[0]', 'b.set(a, 2);'],
+  ['a contradiction', 'b.length === 4', 'false', 'b.fill(1, 1, 3); const c = b.slice(1); b.set(c, 1); c.fill(3);'],
 ])('a write to a typed array is refused: %s', async (_, requires, ensures, body) => {
   const { verified, messages } = await checkPlain(
     `/** @requires ${requires}\n * @ensures ${ensures} */\nexport function f(a: Uint8Array, b: Uint8Array): void { ${body} }`,
@@ -394,6 +400,69 @@ export function f(d: Float64Array): void { d[1] = 0.5; }`,
     ['d[1] = 0.5', 'd[1] = NaN'],
   ],
 ])('a claim about all elements of a typed array that changes: %s', async (_, text, [from, to]) => {
+  expect(await checkPlain(text)).toEqual({ verified: ['f'], messages: [] });
+  expect(text).toContain(from);
+  const wrong = await checkPlain(text.replace(from!, to!));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).not.toEqual([]);
+});
+
+test.each([
+  [
+    'a part that fill changes',
+    `/** @requires b.length > 5
+ * @ensures b.every((x, i) => x === (2 <= i && i < 5 ? 44 : old(b[i]))) */
+export function f(b: Uint8Array): void { b.fill(300, 2, 5); }`,
+    ['i < 5', 'i < 6'],
+  ],
+  [
+    'a negative start',
+    `/** @requires b.length > 5
+ * @ensures b.every((x, i) => x === (i < b.length - 2 ? old(b[i]) : 1)) */
+export function f(b: Uint8Array): void { b.fill(1, -2); }`,
+    ['fill(1, -2)', 'fill(1, -1)'],
+  ],
+  [
+    'slice',
+    `/** @requires b.length === 4
+ * @ensures result.length === 2 && result[0] === b[1] && result[1] === b[2] */
+export function f(b: Uint8Array): Uint8Array { return b.slice(1, 3); }`,
+    ['slice(1, 3)', 'slice(0, 2)'],
+  ],
+  [
+    'a slice with an end before its start',
+    `/** @ensures result.length === 0 */
+export function f(b: Uint8Array): Uint8Array { return b.slice(3, 2); }`,
+    ['slice(3, 2)', 'slice(2, 3)'],
+  ],
+  [
+    'a copy that a later write does not change',
+    `/** @requires b.length > 2
+ * @ensures result === old(b[1]) */
+export function f(b: Uint8Array): number { const c = new Uint8Array(b); b[1] = 9; return c[1]!; }`,
+    ['return c[1]!', 'return b[1]!'],
+  ],
+  [
+    'a new array of a literal',
+    `/** @ensures result.length === 3 && result[0] === 1 && result[1] === 0 && result[2] === 255 */
+export function f(): Uint8Array { return new Uint8Array([1, 256, -1]); }`,
+    ['result[1] === 0', 'result[1] === 256'],
+  ],
+  [
+    'set with a literal',
+    `/** @requires b.length > 3
+ * @ensures b[0] === old(b[0]) && b[1] === 7 && b[2] === 8 && b[3] === old(b[3]) */
+export function f(b: Uint8Array): void { b.set([7, 8], 1); }`,
+    ['8], 1', '8], 2'],
+  ],
+  [
+    'set with an array that can share the memory',
+    `/** @requires a.length === 3 && b.length === 5
+ * @ensures b[2] === old(a[0]) && b[4] === old(a[2]) */
+export function f(a: Uint8Array, b: Uint8Array): void { b.set(a, 2); }`,
+    ['b[4] === old(a[2])', 'b[4] === a[2]'],
+  ],
+])('a typed array is filled or copied: %s', async (_, text, [from, to]) => {
   expect(await checkPlain(text)).toEqual({ verified: ['f'], messages: [] });
   expect(text).toContain(from);
   const wrong = await checkPlain(text.replace(from!, to!));
