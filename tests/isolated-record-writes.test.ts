@@ -162,9 +162,9 @@ test('a write cannot break the type of a class field (#1918)', async () => {
     ]);
   // The parameter then has to keep the range itself.
   expect((await run(box('uint8', '0') + write('{x: uint8}', 'p.x = 300;'))).verified).not.toContain('write');
-  const typedef = `/** @typedef {{x: number}} P */\n`;
-  expect((await run(typedef + box('uint8', '0') + write('P', 'p.x = 300;'))).verified).not.toContain('write');
-  expect((await run(typedef + box('number', '0') + write('P', 'p.x = 300;'))).verified).toContain('write');
+  const named = '\n/** @typedef {{x: number}} P */' + write('P', 'p.x = 300;');
+  expect((await run(box('uint8', '0') + named)).verified).not.toContain('write');
+  expect((await run(box('number', '0') + named)).verified).toContain('write');
 });
 
 test('a method and a helper cannot break the type of a class field either (#1918)', async () => {
