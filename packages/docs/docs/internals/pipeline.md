@@ -133,6 +133,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
+**Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
+
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
 **Exceptions.** A `throw` ends the path without a result.
@@ -209,13 +211,15 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 - `emit` in [emit.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations.
 - [contract-docs.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs.
-- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
+
+When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
 
@@ -250,5 +254,7 @@ For an isolated function with a string parameter, the default numeric policy use
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
 
 ### Object identities in maps
+
+For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
