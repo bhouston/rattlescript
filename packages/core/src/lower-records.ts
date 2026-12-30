@@ -2000,7 +2000,7 @@ export function arraysFor(
         ? { sort: own, expr: { kind: 'var', name: element, loc } }
         : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
       const body = convert(value, other, node);
-      return { kind: 'iterate', method: 'map', name: given[0]!.name, element, body, sort: want.sort, loc };
+      return { kind: 'iterate', method: 'map', name: given[0]!.name, element, body, same: true, sort: want.sort, loc };
     }
     const field = given.find((f) => f.name === name + want.name);
     if (field?.sort === 'number[]' && want.sort === 'float64[]' && !lowering.mapOf(node))
