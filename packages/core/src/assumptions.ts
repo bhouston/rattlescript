@@ -34,6 +34,8 @@ export interface Assumptions extends Location, NumericAssumptions {
   };
   /** Verified function or method. */
   name: string;
+  /** Ordinary writable global array with the native push method. */
+  nativeQueuePush?: string;
   /** Whole-module analysis or an isolated JavaScript projection. */
   scope: 'module' | 'isolated';
   /** Lowered input names and types, including any density and stability assumptions. */
@@ -141,7 +143,7 @@ export function collectAssumptions(
   }
 
   return verified.map((name) => {
-    const { fn, policy } = signatures.get(name)!;
+    const { fn, policy, nativeQueuePush } = signatures.get(name)!;
     const trusted = new Set<string>();
     const reachable = new Set([name]);
     for (const target of reachable) {
@@ -159,6 +161,7 @@ export function collectAssumptions(
       ...fn.loc,
       ...(fields && { fields }),
       ...(permissions && { permissions }),
+      ...(nativeQueuePush && { nativeQueuePush }),
       name,
       scope: projected ? 'isolated' : 'module',
       ...numericAssumptions(policy),

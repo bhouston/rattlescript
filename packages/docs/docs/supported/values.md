@@ -294,13 +294,30 @@ export function getTag(): Window['tag'] | undefined {
 
 **Limits.**
 
-- A property can hold a function, an array, a `string`, `number`, `bigint` or `boolean`, or a union of these with `null` and `undefined`. The elements of an array are unknown, and `push` on one is unsupported.
+- A property can hold a function, an array, a `string`, `number`, `bigint` or `boolean`, or a union of these with `null` and `undefined`. The elements of an array are unknown except for the [forwarded arguments](#forwarding-arguments) below.
 - A property cannot have the name of another global, such as a function of a script.
 - The function can use one global, only under its own name. `self.x`, `globalThis.x`, `window?.x`, `window['x']` and `const w = window` are unsupported.
 - Other code could change the properties, so the function cannot call other functions, convert an object to a string or number, or be `async`. Checked functions cannot call it.
 - Its parameters and result are scalars, functions or values of any type. An object parameter could be the global itself.
 - The proof assumes that each property is an ordinary one, without a getter or setter, and that the global is not frozen.
 - `--checked-exports` rejects these functions.
+
+### Forwarding arguments
+
+For a property declared as `unknown[]` or `any[]`, a parameterless top-level function declaration in a module can forward its native arguments object:
+
+```ts
+/**
+ * @ensures window.queue === old(window.queue)
+ * @ensures window.queue.length === old(window.queue.length) + 1
+ * @ensures window.queue[old(window.queue.length)] === arguments
+ */
+function forward() {
+  window.queue.push(arguments);
+}
+```
+
+This must be the whole body. The proof assumes an ordinary writable array with the native `push`, recorded as `nativeQueuePush` in the assumptions. It does not cover a queue whose owner overrides `push` to dispatch events. The function throws if the global or queue is missing or if the array already has the maximum length. On normal return, the appended object preserves the actual argument count and order. For an `any[]` queue, a postcondition can compare its `length` and numeric literal positions with those of `arguments`. Use `Object.is` for a value that could be `NaN`.
 
 ## Values of any type
 
