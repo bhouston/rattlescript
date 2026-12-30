@@ -102,6 +102,21 @@ export class Scale {
 }
 ```
 
+## Functions assigned to a field
+
+A contract on `Scale.twice = function (n) { ... }` is rejected, because another assignment can replace the function. Write a static method, which has its contract in the class:
+
+```ts
+export class Scale {
+  /** @ensures Object.is(result, n + n) */
+  static twice(n: number): number {
+    return n + n;
+  }
+}
+```
+
+A static method is rejected too if code in its file assigns to it.
+
 ## `arguments`
 
 The one supported use is [forwarding the native object to a queue](values.md#forwarding-arguments) in a strict function.

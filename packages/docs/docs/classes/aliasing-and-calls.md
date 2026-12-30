@@ -82,13 +82,37 @@ A parameter can have a new object as its default, as in `getPoint(t, target = ne
 
 ### Call a top-level function
 
-A class method can call a top-level function of the same module or of a named relative import, and use its result or, in a statement such as `reset(this);`, only what it changes. Each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own.
+A class method can call a top-level function of the same module or of a relative import, and use its result or, in a statement such as `check(x);`, only what it does.
+
+```ts
+/** @ensures result === (value !== undefined && value !== null) */
+export function isDefined(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+export class Counter {
+  count = 0;
+
+  /**
+   * @requires Number.isSafeInteger(this.count + 1)
+   * @ensures this.count >= old(this.count)
+   */
+  add(value: string | undefined): void {
+    if (!isDefined(value)) return;
+    this.count += 1;
+  }
+}
+```
+
+In TypeScript, the function is checked on its own, as for a call from another function. The method proves its `@requires` and learns only its `@ensures`. If the function is not verified, neither is the method. In a JavaScript class, each call checks the body of the function with these arguments, so the function needs no `@ensures` of its own and can change an object that it gets, as in `reset(this);`.
 
 A method can also read module constants, [lookup tables](../supported/arrays.md#lookup-tables), and an array of numbers, strings, booleans or bigints that it takes as `readonly number[]` or another of the [array types](../vts/collections.md#check-array-callbacks) for functions.
 
 **Limits.**
 
-- Recursion is unsupported.
+- In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. An object or an array cannot be an argument. Pass a value for a parameter with a default.
+- In a JavaScript class, recursion is unsupported.
+- An `async` function is unsupported here, and so is a call through `import * as name`.
 - A module constant is initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal. An isolated function that reads one has a single return.
 - A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
 

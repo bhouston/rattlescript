@@ -249,6 +249,40 @@ test.each([
   expect(messages).toContain(message);
 });
 
+describe('a function that is assigned to a static field', () => {
+  const assigned =
+    'A function that is assigned to a field is not checked, because another assignment can replace it. Write a static method in the class, as in static f(x) { ... }, or a function declaration';
+  const claim = (value: string) =>
+    `/** @param {number} n\n * @returns {number}\n * @ensures Object.is(result, ${value}) */\n`;
+  const method = `${claim('n + n')}static twice(n) { return n + n; }`;
+  const caller = `${claim('n + n')}static again(n) { return Counter.twice(n); }`;
+  test.each([
+    ['ts', false, 'function (n: number): number { return n + n; }', 'static twice: (n: number) => number;'],
+    ['js', false, 'function (n) { return n + n; }', ''],
+    ['js', false, '(n) => n + n', ''],
+    ['js', true, 'function (n) { return n + n; }', ''],
+    ['js', true, '(n) => n + n', ''],
+  ])('names the static method to write (%s, isolated %s, %s)', async (ext, isolated, fn, member) => {
+    const code = `export class Counter { ${member} }\n${claim('n + n')}Counter.twice = ${fn};\n`;
+    const { verified, messages } = await check(code, ext, isolated);
+    expect(verified).toEqual([]);
+    expect(new Set(messages)).toEqual(new Set([assigned]));
+  });
+  test('the static method verifies, and a false claim fails', async () => {
+    const code = `export class Counter {\n${method}\n${caller}\n}`;
+    expect(await check(code, 'js')).toEqual({ verified: ['Counter.twice', 'Counter.again'], messages: [] });
+    const wrong = await check(code.replace('n + n)', 'n + 1)'), 'js');
+    expect(wrong.verified).not.toContain('Counter.twice');
+    expect(wrong.messages).toContain('Postcondition failed');
+  });
+  test.each([false, true])('an assignment that replaces a static method rejects it (isolated %s)', async (isolated) => {
+    const code = `export class Counter {\n${method}\n${caller}\n}\nCounter.twice = (n) => 7;`;
+    const { verified, messages } = await check(code, 'js', isolated);
+    expect(verified).toEqual([]);
+    expect(messages.join('\n')).toContain('Counter.twice may be replaced');
+  });
+});
+
 test('a class can have methods with these names', async () => {
   const { verified, messages } = await check(
     `export class C {\n/** @ensures Object.is(result, x) */\ncall(x: number): number { return x; }\n/** @ensures result === 1 */\nm(): number { return this.call(1); }\n}`,
