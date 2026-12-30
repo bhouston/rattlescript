@@ -179,7 +179,11 @@ import {
   checkRows,
   count,
   join,
+  evaluates,
   listText,
+  listTextCalls,
+  readsListText,
+  textReplacedHere,
   isNewArray,
   iterate,
   noteArrays,
@@ -1381,11 +1385,7 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
 }
 
 /** Whether a function uses the time value of a Date. */
-function readsDate({ requires, ensures, body }: Fn): boolean {
-  const reads = (e: Expr): boolean => e.kind === 'date' || children(e).some(reads);
-  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
-  return own.some(reads);
-}
+const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
 /** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
 function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
@@ -2463,6 +2463,8 @@ export function lower(
   closedRegexImports = false,
   // Where the code gives a browser object the type of an object that a function changes.
   argumentsOfBrowser: typeof browserArguments = () => [],
+  // Whether the original of a projection writes to a method that the text of an array calls.
+  replacesText: (file: string) => boolean = () => false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -3937,6 +3939,12 @@ export function lower(
       if (!use && unknown && unknown !== written.get(own))
         reject(cls, `A built-in object that the methods use ${mayReplace(unknown)}`);
     });
+  for (const { fn, declaration } of projected ? signatures.values() : [])
+    if (!unsupported.has(fn.name) && replacesText(declaration.getSourceFile().fileName) && readsListText(fn))
+      attempt(() => {
+        owner = fn.name;
+        fail(declaration, textReplacedHere);
+      });
   for (const { fn, declaration, uncallable } of signatures.values()) {
     if ((!replaced.size && !unknown && !assigned.size) || uncallable || unsupported.has(fn.name)) continue;
     if (externals.has(declaration)) continue;
@@ -3972,6 +3980,11 @@ export function lower(
         fail(
           declaration,
           `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
+        );
+      if ((unknown || listTextCalls.some((name) => foreignNames.has(name))) && readsListText(fn))
+        fail(
+          declaration,
+          `The text of an array ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to join or toString'}`,
         );
       const member = find(foreignNames);
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);

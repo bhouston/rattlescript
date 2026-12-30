@@ -13,6 +13,7 @@ import {
   typedef,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
+import { listTextCalls } from './lower-arrays.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
@@ -815,6 +816,7 @@ function project(
     const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
   }
+  let replacesText = false;
   /** The text of a function, with the constants and the imported helpers that it uses. */
   function functionPieces(statement: ts.Statement, arrow?: ts.ArrowFunction): Piece[] {
     const body = trustedBody(statement);
@@ -823,7 +825,9 @@ function project(
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
     if (ts.isFunctionDeclaration(statement)) stable(statement);
-    standardCalls(statement, moduleWrites(source).properties);
+    const { properties } = moduleWrites(source);
+    standardCalls(statement, properties);
+    replacesText = listTextCalls.some((name) => properties.has(name));
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
     keepClasses(fn, methods);
@@ -1216,6 +1220,7 @@ function project(
     isolatedTags,
     imported,
     dependencyCalls,
+    replacesText,
     original: (d) => original(parsed.original(d)),
   };
 }
