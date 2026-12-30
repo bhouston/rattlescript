@@ -88,3 +88,5 @@ The contracts on seven methods of [`RechartsAnimation`](https://github.com/bhous
 The [JSX check](../supported/files.md#jsx) covers the empty-input branch of a reduced [CurveImpl](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/shape/Curve.tsx) and the conditional circle in a reduced [DotImpl](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/shape/Dot.tsx). The tests use a plain array and path for the first, and pass the visibility decision and a coordinate to the second.
 
 The original components still spread SVG props and event handlers. CurveImpl also calls a layout hook and passes a ref. DotImpl uses a class name helper and tests several optional coordinates. The exported wrappers render another component and can pass a function as a child. The study count above excludes these reductions.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 95 of the 166 contracts allow only one result for each permitted input, and 53 of these repeat the body of the function. Another 28 allow more than one result for some input. The review gives no answer for the other 43.
