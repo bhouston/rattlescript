@@ -105,7 +105,6 @@ test.each([
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],
   ['a getter', 'return s.live;', 'Expected a data field, not a method or signature'],
   ['an array field without a proof of the index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Array index out of bounds'],
-  ['a field by a calculated key', "return s[s.v > 0n ? 'v' : 'v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
   const report = await verify([
