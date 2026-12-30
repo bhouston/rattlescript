@@ -207,7 +207,6 @@ test.each([
   ['function f(x:int):float64{return x+1n;}', /TS2365/],
   ['/** @numeric real */ function f():number{return 1;}', /@numeric/],
   ['function f(x:float64):float64 decreases x; {return x;}', /termination/],
-  ['function f(x:float64):float64 {return x%-0.5;}', /remainder/],
 ] as const)('rejects unsupported numeric code %s', async (source, pattern) => {
   const report = await compile([fixture(source)]);
   expect(report.outputs).toEqual([]);
@@ -333,7 +332,7 @@ test.each(['uint8 | number', 'Alias'])('rejects unsupported nested numeric annot
   expect((await verify([file])).diagnostics[0]?.message).toContain('numeric annotation directly');
 });
 
-test('integer remainder checks zero divisors and floating diagnostics name the operand type', async () => {
+test('integer remainder checks zero divisors, and floating remainder allows them', async () => {
   const source = (left: string, right: string, divisor: string, marker = '') =>
     `/** ${marker}@param {${left}} a
  * @param {${right}} b
@@ -348,14 +347,11 @@ export function mod(a, b) { return a % ${divisor}; }`;
   );
   for (const divisor of ['-1', '4'])
     expect((await verify([fixture(source('int', 'int', divisor), 'js')])).diagnostics).toEqual([]);
-  for (const [left, right, expected, name] of [
-    ['float64', 'int', 'float64', 'a'],
-    ['int', 'float64', 'float64', 'b'],
-    ['float32', 'int', 'float32', 'a'],
-  ]) {
-    const report = await verify([fixture(source(left, right, 'b'), 'js')]);
-    expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      `Unsupported ${expected} remainder. Use a positive finite literal as the divisor. Declare ${name} as int if it is always whole`,
-    );
-  }
+  // With a floating operand, a zero divisor gives NaN.
+  for (const [left, right] of [
+    ['float64', 'int'],
+    ['int', 'float64'],
+    ['float32', 'int'],
+  ])
+    expect((await verify([fixture(source(left!, right!, 'b'), 'js')])).diagnostics).toEqual([]);
 });

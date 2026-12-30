@@ -65,7 +65,7 @@ export function wrong(a, b) { return a % b; }
   expect(report.diagnostics).toContainEqual(expect.objectContaining({ message: 'Postcondition failed' }));
 }, 30000);
 
-test('models negative zero dividends, zero divisors, and rejects floating remainder', async () => {
+test('models negative zero dividends, zero divisors, and a float64 dividend', async () => {
   for (const mode of ['mixed', 'safe-integer'] as const) {
     const report = await check(
       `
@@ -86,14 +86,18 @@ export function zero(a, b) { return a % b; }
     expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['negZero']);
     expect(report.diagnostics).toContainEqual(expect.objectContaining({ message: 'Division by zero' }));
   }
-  const report = await check(`
+  const floating = `
 /** @param {float64} a
  * @param {int} b
+ * @requires Number.isFinite(a) && b > 0
+ * @ensures result < b
  */
 export function floating(a, b) { return a % b; }
-`);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toMatch(/remainder/);
+`;
+  expect(await check(floating)).toEqual({ verified: ['floating'], diagnostics: [] });
+  // A zero divisor gives NaN.
+  const { diagnostics } = await check(floating.replace('b > 0', 'b >= 0'));
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { b: '0' } }]);
 });
 
 test('checks literal zero divisors and evaluates negative literal divisors with truncation', async () => {
