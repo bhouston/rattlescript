@@ -4,6 +4,7 @@ import { builtIn } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
 import { foreignWrites, isAccess, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
+import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
@@ -236,21 +237,90 @@ export function derivedClasses(file: ts.SourceFile) {
 export const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
 export const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
 
-/** Whether a `return` can end the constructor in a statement. */
-export const returns = (node: ts.Node, value: boolean): boolean =>
+/** Whether a `return` can end the constructor in a statement, any one or only one with or without a value. */
+export const returns = (node: ts.Node, value?: boolean): boolean =>
   !ts.isFunctionLike(node) &&
   !ts.isClassLike(node) &&
-  ((ts.isReturnStatement(node) && (!value || !!node.expression)) ||
+  ((ts.isReturnStatement(node) && (value === undefined || value === !!node.expression)) ||
     !!ts.forEachChild(node, (child) => returns(child, value) || undefined));
 
 export const constructorOf = (cls: ts.ClassLikeDeclaration) =>
   cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
 
+/**
+ * Whether the constructor returns a value, and each one is an instance that it got: `if (x instanceof C) return x;`, before any
+ * use of `this`. Then `new C(...)` gives an object of the class, but not always a new one, and no object of a subclass.
+ */
+export function returnsGiven(cls: ts.ClassLikeDeclaration): boolean {
+  const own = constructorOf(cls);
+  const usesThis = (node: ts.Node, end: number): boolean =>
+    node.pos < end &&
+    (node.kind === ts.SyntaxKind.ThisKeyword ||
+      node.kind === ts.SyntaxKind.SuperKeyword ||
+      !!ts.forEachChild(node, (child) => usesThis(child, end) || undefined));
+  const changes = (node: ts.Node, name: ts.Identifier): boolean =>
+    (ts.isIdentifier(node) && assigned(node) && bindingOf(node) === name) ||
+    !!ts.forEachChild(node, (child) => changes(child, name) || undefined);
+  const isInstance = (node: ts.ReturnStatement): boolean => {
+    const value = node.expression && unwrap(node.expression);
+    const holder = ts.isBlock(node.parent) ? node.parent : node;
+    const test = holder.parent;
+    if (!value || !ts.isIdentifier(value) || !ts.isIfStatement(test) || test.thenStatement !== holder) return false;
+    const condition = unwrap(test.expression);
+    const binding = bindingOf(value);
+    return (
+      test.parent === own!.body &&
+      ts.isBinaryExpression(condition) &&
+      condition.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
+      ts.isIdentifier(condition.left) &&
+      ts.isIdentifier(condition.right) &&
+      !!cls.name &&
+      bindingOf(condition.right) === cls.name &&
+      !!binding &&
+      ts.isParameter(binding.parent) &&
+      binding.parent.parent === own &&
+      bindingOf(condition.left) === binding &&
+      !changes(own!, binding) &&
+      !usesThis(own!, node.end)
+    );
+  };
+  const given = (node: ts.Node): boolean =>
+    ts.isReturnStatement(node)
+      ? !node.expression || isInstance(node)
+      : ts.isFunctionLike(node) ||
+        ts.isClassLike(node) ||
+        !ts.forEachChild(node, (child) => !given(child) || undefined);
+  return (
+    !!own &&
+    returns(own.body!, true) &&
+    given(own.body!) &&
+    // The class can say itself what `instanceof` means, and the initializer of a field can keep the unfinished object.
+    cls.members.every((m) =>
+      isStaticMember(m)
+        ? !m.name || !ts.isComputedPropertyName(m.name)
+        : !ts.isPropertyDeclaration(m) || !m.initializer || !usesThis(m.initializer, m.end),
+    )
+  );
+}
+
+/** The class that a parameter of a constructor is no instance of where a name uses it, because the constructor has returned it. */
+export function returnedBefore(use: ts.Identifier): ts.ClassLikeDeclaration | undefined {
+  const name = bindingOf(use);
+  const own = name && ts.isParameter(name.parent) && name.parent.parent;
+  if (!own || !ts.isConstructorDeclaration(own) || !own.body || !returnsGiven(own.parent)) return;
+  const returned = (node: ts.Node): boolean =>
+    node.end < use.pos && ts.isReturnStatement(node)
+      ? !!node.expression && bindingOf(unwrap(node.expression) as ts.Identifier) === name
+      : !ts.isFunctionLike(node) && !!ts.forEachChild(node, (child) => returned(child) || undefined);
+  return returned(own.body) ? own.parent : undefined;
+}
+
 /** Why the objects that `new` makes can be other ones than the class describes. */
-export function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
+export function replaced(cls: ts.ClassLikeDeclaration, given = false): string | undefined {
   if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
   const body = constructorOf(cls)?.body;
-  if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
+  if (body && returns(body, true) && !(given && returnsGiven(cls)))
+    return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
 /** Whether code can assign another value to the name of a declaration. */
