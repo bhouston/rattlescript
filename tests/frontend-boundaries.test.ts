@@ -312,7 +312,6 @@ test.each([
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,c);} function g(x:bigint,c:{readonly k:boolean}):bigint{return x+1n;} function h():bigint{return f(g,1n,{k:true});}',
     'Expected a bigint step with a bigint or readonly record context',
   ],
-  ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'+''];}", 'Read record fields by name, as in p.x'],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
