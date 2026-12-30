@@ -97,8 +97,10 @@ interface Math {
   atan2(y: float64, x: float64): float64;
 
   /**
-   * @requires x === x
+   * @requires x === x || y === 0
    * @ensures y !== 0 || result === 1
+   * @ensures y !== 1 || result === x
+   * @ensures x !== 1 || result === 1
    * @ensures x < 0 || (x === 0 && y < 0) || result >= 0
    * @ensures x !== 0 || y <= 0 || result === 0
    * @ensures x < 0 || x > 1 || y < 0 || result <= 1
