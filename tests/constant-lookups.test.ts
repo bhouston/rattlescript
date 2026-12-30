@@ -723,8 +723,23 @@ export function f(s: string, k: ${key}, ${LEN}: number): boolean { return T[k](s
     "export function g(k: string, x: any) { (T as any)[k]('DE', x); }",
     "export function g(k: string) { T[k as 'DE']('x'); }",
     'export const alias = T;',
+    // The type of a key says nothing if its value comes from a cast.
+    "export function g(k: string) { const key = k as 'DE'; (T[key] as any)('a', () => () => true); }",
+    "export function g(k: string) { let key: 'DE' = 'DE'; key = k as 'DE'; (T[key] as any)('a', () => () => true); }",
+    "export function g(k: string, key: 'DE' = k as 'DE') { (T[key] as any)('a', () => () => true); }",
+    "function h(k: 'DE') { (T[k] as any)('a', () => () => true); }\nexport const g = (k: string) => h(k as 'DE');",
+    "export function g(k: any) { const key: 'DE' = k; const next = key; (T[next] as any)('a', () => () => true); }",
+    "export function g(k: any) { const [key]: ['DE'] = k; (T[key] as any)('a', () => () => true); }",
+    "export function g(o: any) { const p: { key: 'DE' } = o; (T[p.key] as any)('a', () => () => true); }",
+    "export function g(ks: any) { for (const key of ks as 'DE'[]) (T[key] as any)('a', () => () => true); }",
+    "export function g(ks: any) { (ks as 'DE'[]).forEach((key) => (T[key] as any)('a', () => () => true)); }",
+    `const is = (k: string): k is 'DE' => k !== '';
+export function g(k: string) { if (is(k)) (T[k] as any)('a', () => () => true); }`,
   ])
     expect((await check(call('true', undefined, `${checks}\n${change}`))).verified).toEqual([]);
+  const known = `/** @ensures true */
+export function g(k: 'DE') { let key: 'DE' | 'CH' = k; key = k.length === 0 ? 'CH' : k; T[key]('x'); }`;
+  expect((await check(call(exact, undefined, `${checks}\n${known}`))).verified).toContain('f');
   // A function with `this` could change the table.
   const method = checks.replace('(s: string) => s.length === 5', 'function (s: string) { return s.length === 5; }');
   expect((await check(call('true', undefined, method))).verified).toEqual([]);

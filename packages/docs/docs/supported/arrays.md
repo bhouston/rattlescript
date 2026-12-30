@@ -263,6 +263,7 @@ export function isPostalCode(text: string, country: 'DE' | 'CH'): boolean {
 ```
 
 - The proof uses the body of each function, as for [a function inside a function](functions.md#functions-inside-functions), with the same limits. The table belongs to the file of the call.
+- Without `Object.freeze`, the key must be a literal, a parameter of a function with a contract, or a variable that gets its values from these.
 - The key must name a function of the table. For a key of type `string`, use `Object.freeze`, and require or test the names.
 
 An object with defaults can stand in for an options parameter that is missing:

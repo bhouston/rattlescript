@@ -162,6 +162,40 @@ export function importedArray(value: ts.Expression, checker: ts.TypeChecker): bo
   );
 }
 
+/**
+ * The names that a calculated key can have, if they are certain. A cast, a type predicate or a value of type `any` can
+ * give a variable another one, so its values count too. Only the callers of a function with a contract have to
+ * respect the types of its parameters.
+ */
+function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts.Node[] = []): string[] | undefined {
+  if (ts.isStringLiteralLike(key)) return [key.text];
+  if (ts.isParenthesizedExpression(key)) return keyNames(key.expression, checker, seen);
+  if (ts.isConditionalExpression(key)) {
+    const [yes, no] = [keyNames(key.whenTrue, checker, seen), keyNames(key.whenFalse, checker, seen)];
+    return yes && no && [...yes, ...no];
+  }
+  const symbol = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key) : undefined;
+  const d = symbol?.valueDeclaration;
+  if (!d || !(ts.isVariableDeclaration(d) || ts.isParameter(d)) || !ts.isIdentifier(d.name) || seen.includes(d)) return;
+  const { name, initializer } = d;
+  const type = checker.getTypeOfSymbol(symbol);
+  const members = type.isUnion() ? type.types : [type];
+  if (!members.every((member) => member.isStringLiteral())) return;
+  const known = (value: ts.Expression) => !!keyNames(value, checker, [...seen, d]);
+  const given = ts.isParameter(d) && !!(d.type ?? ts.getJSDocType(d)) && hasContract(d.parent, checker);
+  const writes = namesOf(d.getSourceFile())
+    .get(name.text)!
+    .filter((use) => use !== name && assigned(use) && bindingsOf(use).includes(name));
+  if (
+    (initializer ? known(initializer) : given) &&
+    writes.every(
+      ({ parent }) =>
+        ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && known(parent.right),
+    )
+  )
+    return members.map((member) => (member as ts.StringLiteralType).value);
+}
+
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
   return typeof table === 'string'
@@ -178,13 +212,7 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
                 ts.isArrayLiteralExpression(value) &&
                 value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
-        (key) => {
-          const type = checker.getTypeAtLocation(key);
-          const members = type.isUnion() ? type.types : [type];
-          return wrapper(key) || !members.every((member) => member.isStringLiteral())
-            ? undefined
-            : members.map((member) => (member as ts.StringLiteralType).value);
-        },
+        (key) => keyNames(key, checker),
       );
 }
 
