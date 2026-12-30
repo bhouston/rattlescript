@@ -255,6 +255,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
 5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation. If the easier form of item 3 has only float64 values, bits and calls of unknown functions, such as `x ** 2`, an unknown value replaces each call. That form gets a smaller limit and can only establish a proof.
 
+If an unknown function such as `Math.atan2` gets a square root, the easier forms come before the first 30,000 steps, because the circuits can use all the memory of Z3 without taking many steps.
+
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
 A strict comparison of `Math.floor(x)` above `x` is false even for NaN. When a path bounds a nonnegative input by a promoted safe integer, the engine can prove that its floor is a safe integer between zero and that bound. The easier query replaces the conversion, its safety check and the comparison by free constants and keeps this implication. The exact query remains available for other cases. For a normalized input multiplied by a literal integer, the floor also has its exact value at up to eight literal factors from equality tests.

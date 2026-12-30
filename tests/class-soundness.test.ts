@@ -4400,6 +4400,14 @@ test.each(['', "/** @typedef {import('./Point.js').Point} Point */", "/** @impor
   },
 );
 
+// A file system that ignores case also finds this file for `Point.js`.
+test('does not find a class in a sibling module whose name differs in case', async () => {
+  const extra = { 'point.js': siblings['Point.js'] };
+  const report = await check({ name: '', isolated: true, source: readsPoint, extra });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(/^Cannot resolve Point/));
+});
+
 const sizedPoint = `export class Point {
   constructor() {
     /** @type {number} */
