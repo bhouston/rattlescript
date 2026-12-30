@@ -665,18 +665,33 @@ function project(
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
   // Keep a call in the function checker when both files can expose its contract.
   // Resolve only imports that a call uses. A file may have many other dependencies.
-  const exportsByModule = new Map<string, Set<string>>();
+  // A contracted function that needs method lowering is absent from the
+  // ordinary projection. Propagate that choice across module boundaries too.
+  const exportsByModule = new Map<string, Map<string, ts.FunctionDeclaration>>();
+  const byFile = new Map<ts.SourceFile, Set<ts.FunctionDeclaration> | undefined>();
+  function available(fn: ts.FunctionDeclaration): boolean {
+    const file = fn.getSourceFile();
+    if (!byFile.has(file)) {
+      // Break cycles by treating a file still under inspection as unavailable.
+      byFile.set(file, undefined);
+      byFile.set(file, objectFunctions(file, contractImport));
+    }
+    return byFile.get(file)?.has(fn) === false;
+  }
   function contractImport(item: ts.ImportSpecifier) {
     const stmt = item.parent.parent.parent;
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.attributes) return;
     const specifier = stmt.moduleSpecifier.text;
-    let exported = exportsByModule.get(specifier);
+    const from = item.getSourceFile();
+    const key = from.fileName + '\0' + specifier;
+    let exported = exportsByModule.get(key);
     if (!exported) {
-      exported = methodSources.contractExports(source, specifier);
-      exportsByModule.set(specifier, exported);
+      exported = methodSources.contractExports(from, specifier);
+      exportsByModule.set(key, exported);
     }
     const original = (item.propertyName ?? item.name).text;
-    if (!/^\w+$/.test(original) || !exported.has(original) || bindingOf(item.name) !== item.name) return;
+    const target = exported.get(original);
+    if (!/^\w+$/.test(original) || !target || bindingOf(item.name) !== item.name || !available(target)) return;
     const name = item.propertyName ? original + ' as ' + item.name.text : original;
     return 'import { ' + name + ' } from ' + JSON.stringify(specifier) + ';\n';
   }

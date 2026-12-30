@@ -190,7 +190,7 @@ export class MethodSources {
   // This lookup only decides whether to keep a named import in the projection.
   // The projected program must resolve the binding and verify its proof.
   contractExports(file: ts.SourceFile, specifier: string, lemma = false) {
-    const names = new Set<string>();
+    const names = new Map<string, ts.FunctionDeclaration>();
     if (!/^\.{1,2}\//.test(specifier)) return names;
     const path = ts.resolveModuleName(specifier, file.fileName, this.options, this.host).resolvedModule
       ?.resolvedFileName;
@@ -205,7 +205,7 @@ export class MethodSources {
           .getJSDocTags(fn)
           .some((t) => (lemma ? t.tagName.text === 'lemma' : ['ensures', 'trusted'].includes(t.tagName.text)))
       )
-        names.add(fn.name.text);
+        names.set(fn.name.text, fn);
     }
     return names;
   }
