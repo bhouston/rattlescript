@@ -2795,7 +2795,9 @@ export function lower(
         const array = (written: ts.TypeNode | undefined, plain?: 'parameter') => {
           const type = presentType(written, checker);
           return (
-            !!arraySort(type, checker, float64Policy, plain) ||
+            // A fresh array result may be mutable too. Keep the shape test
+            // for arrays of objects specific to parameters.
+            !!arraySort(type, checker, float64Policy, 'parameter') ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
@@ -2825,7 +2827,7 @@ export function lower(
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
                   }) ||
-                    array(resultType(node, checker), 'parameter') ||
+                    array(resultType(node, checker)) ||
                     (forceMixed === 'results' && givesArrays(node, checker))))
               : forceMixed,
         );

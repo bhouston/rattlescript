@@ -14,7 +14,7 @@ import {
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { tableOf, tableProblem } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
@@ -128,7 +128,21 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     ts.isBigIntLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword;
-  const problem = typeof table === 'string' ? table : tableProblem(d, table, literal);
+  // Native files keep their own declaration rules. Only a JavaScript
+  // projection needs to establish row privacy before dropping other functions.
+  const problem =
+    typeof table === 'string'
+      ? table
+      : tableProblem(
+          d,
+          table,
+          (value) =>
+            literal(value) ||
+            (table.kind === 'object' &&
+              ts.isArrayLiteralExpression(value) &&
+              privateRows(d) &&
+              value.elements.every(literal)),
+        );
   // The names that a projection adds contain $.
   return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
 }

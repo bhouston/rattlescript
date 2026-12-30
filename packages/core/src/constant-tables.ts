@@ -233,7 +233,6 @@ export function tableProblem(
       const inner = tableOf({ initializer: value });
       if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen)
         return inner.entries.every((entry) => known(entry.value));
-      if (ts.isArrayLiteralExpression(value) && privateRows(d)) return value.elements.every(known);
     }
     return known(value);
   };
