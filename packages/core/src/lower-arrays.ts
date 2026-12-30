@@ -1163,7 +1163,10 @@ export function widened(
 
 /** Whether an expression makes an array itself. The array of a name or of a choice between names can have that name too. */
 export const makesNewArray = (lowering: Lowering, expr: Expr) =>
-  expr.kind !== 'array' && expr.kind !== 'conditional' && isNewArray(lowering, expr);
+  expr.kind !== 'array' &&
+  expr.kind !== 'conditional' &&
+  !(expr.kind === 'iterate' && expr.same) &&
+  isNewArray(lowering, expr);
 
 /** Whether the function made the array that an expression gives, so that nothing else holds it. */
 export function isNewArray(lowering: Lowering, expr: Expr): boolean {
@@ -1175,6 +1178,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'call':
       return !!lowering.signatures.get(expr.name)?.fn.newArray;
     case 'iterate':
+      if (expr.same) return isNewArray(lowering, { kind: 'array', name: expr.name, loc: expr.loc });
       return expr.method === 'map' || expr.method === 'flatMap' || expr.method === 'filter';
     case 'external':
       return isArray(expr.spec.sort as Sort);

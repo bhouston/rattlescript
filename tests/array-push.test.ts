@@ -357,6 +357,46 @@ test('a copy that changes keeps the bounds of its length', async () => {
   expect((await check(js('number', 'xs.length > 0', 'true', choice), 'ts')).verified).toEqual([]);
 });
 
+test('another name with a wider element type is no copy', async () => {
+  const code = (made: string, body: string, ensures = 'result === 1', type = 'number') =>
+    `import type { int } from '@verifyscript/core';
+type P = { v: int }; type Q = { v: number };
+/** @ensures result.length === 2 && result[0] === 1 */
+export function make(): int[] { return [1, 2]; }
+/** @requires xs.length === 2 && xs[0] === 1
+ * @ensures ${ensures} */
+export function f(xs: readonly int[]): ${type} { const a = ${made}; ${body} }`;
+  const write = 'const r: number[] = a; r[0] = 9; return a[0]!;';
+  for (const [source, extension] of [
+    ...['[1, 2]', 'xs.slice()', '[...xs]', 'xs.map((x) => x)', 'make()'].map((made) => [code(made, write), 'ts']),
+    [code('[1, 2]', write.replace('const', 'let')), 'ts'],
+    [code('[1, 2]', 'const r: number[] = a; r.push(9); return a.length;', 'result === 2'), 'ts'],
+    [code('[1, 2]', 'const r: number[] = a; r[0] = 9; return a;', 'result[0] === 1', 'number[]'), 'ts'],
+    [code('[1, 2]', 'const r: (number | null)[] = a; r.push(null); return a.length;', 'result === 2'), 'ts'],
+    [code('[{ v: 1 }]', 'const r: (Q | null)[] = a; r.push(null); return a.length;'), 'ts'],
+    [
+      `/** @ensures result === 1
+ * @returns {number} */
+export function f() {
+  const a = [1, 2];
+  /** @type {number[]} */
+  const r = a;
+  r[0] = 9;
+  return a[0];
+}`,
+      'js',
+    ],
+  ] as [string, string][]) {
+    const { verified, diagnostics } = await check(source, extension);
+    expect(verified, source).not.toContain('f');
+    expect(diagnostics.map((d) => d.message).join(), source).toContain('Only an array literal or a copy');
+  }
+  const copied = code('[1, 2]', write.replace('= a;', '= a.slice();'));
+  expect(await check(copied, 'ts')).toEqual({ verified: ['make', 'f'], diagnostics: [] });
+  const renamed = code('[1, 2]', 'const r: number[] = a; return r;', 'result[0] === 1', 'number[]');
+  expect(await check(renamed, 'ts')).toEqual({ verified: ['make', 'f'], diagnostics: [] });
+});
+
 test('a write at the end of an array that starts empty adds an element', async () => {
   const filled = (body: string, ensures = 'result.length === xs.length') =>
     js('number', 'true', ensures, `const r: number[] = []; ${body} return r;`);
