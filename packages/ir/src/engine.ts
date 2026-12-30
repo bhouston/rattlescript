@@ -693,8 +693,21 @@ const quiet = new Set<Expr['kind']>([
   'store',
 ]);
 
+/** Whether a term compares the text with a literal, as a lookup in a table does. */
+function testsText(term: Z3Expr, key: Z3Expr, seen = new Set<number>()): boolean {
+  const { ctx } = term;
+  if (!ctx.isApp(term)) return ctx.isQuantifier(term);
+  if (seen.has(term.id())) return false;
+  seen.add(term.id());
+  const parts = term.children() as Z3Expr[];
+  const literal = (part: Z3Expr) => ctx.isString(part) && constantText(part) !== undefined;
+  if (ctx.isEq(term) && parts.some((part) => part.eqIdentity(key)) && parts.some(literal)) return true;
+  return parts.some((part) => testsText(part, key, seen));
+}
+
 // Each disjunct supplies an exact value under which to check the same
 // consequent. Keep the guard, including any other conjuncts, in each case.
+// A value that decides no test only gives the solver other texts to join.
 function specializeText(guard: Bool, claim: Bool): Bool | undefined {
   const { ctx } = guard;
   let remaining = 8;
@@ -709,8 +722,9 @@ function specializeText(guard: Bool, claim: Bool): Bool | undefined {
     for (const term of terms) {
       if (!ctx.isEq(term)) continue;
       const [key, value] = term.children();
-      if (ctx.isString(key) && ctx.isConst(key) && ctx.isString(value) && constantText(value) !== undefined)
-        return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
+      if (!ctx.isString(key) || !ctx.isConst(key) || !ctx.isString(value) || constantText(value) === undefined)
+        continue;
+      if (testsText(claim, key)) return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
     }
   };
   return specialize(guard);
