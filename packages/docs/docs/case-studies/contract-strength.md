@@ -4,7 +4,7 @@ title: How much the contracts rule out
 
 # How much the contracts rule out
 
-A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,276 verified: 468 exact (172 repeat the body), 544 loose, 25 inconclusive, 239 unsupported**.
+A proof says that a function meets its contract. It does not say whether the contract would catch a wrong result. [`vsc check --review`](../ai-agents.md#review-the-contract) measures that for 33 of the projects: **1,269 verified: 468 exact (172 repeat the body), 545 loose, 24 inconclusive, 232 unsupported**.
 
 - An **exact** contract allows only one result for each permitted input. It can still state the wrong rule, and one that repeats the body also repeats its mistakes.
 - A **loose** contract allows two results for some input. That can be deliberate.
@@ -38,7 +38,7 @@ A proof says that a function meets its contract. It does not say whether the con
 | nodemon             |       14 |    12 |                         0 |     2 |            0 |           0 |
 | PixiJS              |      105 |    12 |                         3 |    11 |            1 |          81 |
 | Ramda               |       54 |    39 |                        10 |    11 |            1 |           3 |
-| Recharts            |      173 |    95 |                        53 |    27 |            1 |          50 |
+| Recharts            |      166 |    95 |                        53 |    28 |            0 |          43 |
 | tanstack-router-ga4 |        4 |     2 |                         0 |     0 |            0 |           2 |
 | tween.js            |       42 |     4 |                         4 |    35 |            0 |           3 |
 | Underscore          |        6 |     5 |                         3 |     1 |            0 |           0 |

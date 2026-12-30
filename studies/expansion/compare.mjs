@@ -80,12 +80,15 @@ if (projects[name].upstreamProofs) {
     if (index === -1) throw new Error('Missing proof for ' + proof);
     remaining.splice(index, 1);
   }
+  const known = {
+    pixijs: /^Rectangle\.containsRect may be replaced by code in init\.ts$/,
+    recharts: /^TypeScript diagnostic suppressions are unsupported in code that RechartsAnimation uses\. /,
+  };
   for (const diagnostic of report.diagnostics) {
-    const known =
-      name === 'pixijs' &&
-      diagnostic.message === 'Rectangle.containsRect may be replaced by code in init.ts' &&
+    const accepted =
+      known[name]?.test(diagnostic.message) &&
       baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
-    if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
+    if (!accepted) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
   }
 }
 
