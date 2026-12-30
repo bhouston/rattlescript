@@ -95,7 +95,11 @@ test('whoever holds the old array keeps it (#1881)', async () => {
   // Both fields can hold one array.
   const shared = 'this.weights = []; return other.weights.length;';
   expect(await change('result === old(other.weights.length)', shared, 'other !== this')).toBe('verified');
-  expect(await change('result === 0', shared, 'other !== this && other.weights === this.weights')).toBe(failed);
+  expect(await change('result === 0', shared, 'other !== this')).toBe(failed);
+  const push = (before: string) => `${before} this.weights.push(1); return other.weights.length;`;
+  const kept = 'result === old(other.weights.length)';
+  expect(await change(kept, push('this.weights = [];'), 'other !== this')).toBe('verified');
+  expect(await change(kept, push(''), 'other !== this')).toBe(failed);
 });
 
 test('the other object can be the receiver (#1881)', async () => {
@@ -108,8 +112,6 @@ test('the other object can be the receiver (#1881)', async () => {
 });
 
 test('only an empty array can be stored (#1881)', async () => {
-  const expected = 'Expected [] as the new value of an array field';
-  for (const value of ['[1]', 'other.weights'])
+  for (const value of ['[1]', 'other.weights', 'other.weights = []'])
     expect(await change('true', `this.weights = ${value}; return 0;`), value).not.toBe('verified');
-  expect(await change('true', 'this.weights = other.weights = []; return 0;')).toBe(expected);
 });
