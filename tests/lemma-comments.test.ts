@@ -354,7 +354,7 @@ export function zero() {
   120_000,
 );
 
-test('an isolated function cannot use a lemma of a class or of another file', async () => {
+test('an isolated function can use an imported lemma, but a class still cannot', async () => {
   const good = '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */';
   const [lemma, user] = javascript.replace('USE', good).split(/\n(?=\/\*\*\n \* @param \{readonly bigint\[\]\} xs)/);
   const imported = await check(
@@ -365,8 +365,26 @@ test('an isolated function cannot use a lemma of a class or of another file', as
       'lemmas.js': lemma!.replace('function ordered', 'export function ordered'),
     },
   );
-  expect(imported.verified).toEqual([]);
-  expect(imported.problems.join()).toMatch(/ordered is imported, and isolated functions cannot use imports/);
+  expect(imported.problems).toEqual([]);
+  expect(imported.verified).toEqual(['ordered', 'spread']);
+  const exported = lemma!.replace('function ordered', 'export function ordered');
+  const fromFile = (text: string, body = user!) =>
+    check(
+      `import { ordered as sorted } from './lemmas.js';\n${body.replace('@lemma ordered(', '@lemma sorted(')}`,
+      'js',
+      { isolated: true },
+      { 'lemmas.js': text },
+    );
+  expect((await fromFile(exported)).verified).toEqual(['ordered', 'spread']);
+  const wrong = await fromFile(exported.replace('a[Number(i)] <= a[Number(j)]', 'a[Number(i)] < a[Number(j)]'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.problems.join()).toMatch(/Postcondition failed/);
+  const outside = await fromFile(exported, user!.replace('BigInt(xs.length) - 1n)', 'BigInt(xs.length))'));
+  expect(outside.verified).toEqual(['ordered']);
+  expect(outside.problems.join()).toMatch(/Precondition failed/);
+  const ordinary = await fromFile(exported.replace('@lemma', ''));
+  expect(ordinary.verified).not.toContain('spread');
+  expect(ordinary.problems.join()).toMatch(/sorted is imported/);
   const method = `export class Box {
   /**
    * @returns {bigint}

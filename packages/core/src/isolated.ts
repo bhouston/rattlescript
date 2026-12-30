@@ -794,6 +794,42 @@ function project(
         const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
         pieces.push({ origin: d.getStart(), text });
       }
+  // A proof-only import connects the two projected modules so that the
+  // imported lemma is proved in the same group as each of its uses.
+  if (!classesOnly && source.text.includes('@lemma')) {
+    const uses = new Set(
+      functions.flatMap(({ statement }) =>
+        bodyTags(statement).flatMap((tag) => {
+          const match = tag.tagName.text === 'lemma' && /^\s*(\w+)\s*\(/.exec(bodyClause(tag));
+          return match ? [match[1]!] : [];
+        }),
+      ),
+    );
+    if (uses.size)
+      for (const stmt of source.statements) {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.attributes) continue;
+        const names = stmt.importClause?.namedBindings;
+        if (!names || !ts.isNamedImports(names)) continue;
+        const candidates = names.elements.filter(
+          ({ name }) =>
+            uses.has(name.text) &&
+            namesOf(source)
+              .get(name.text)
+              ?.every((id) => id === name),
+        );
+        if (!candidates.length) continue;
+        const lemmas = methodSources.lemmaExports(source, stmt.moduleSpecifier.text);
+        for (const { name, propertyName } of candidates) {
+          const original = (propertyName ?? name).text;
+          if (!/^\w+$/.test(original) || !lemmas.has(original)) continue;
+          const imported = propertyName ? original + ' as ' + name.text : original;
+          pieces.push({
+            origin: stmt.getStart(),
+            text: '\nimport { ' + imported + ' } from ' + JSON.stringify(stmt.moduleSpecifier.text) + ';\n',
+          });
+        }
+      }
+  }
   const input = pieces.map((p) => p.text).join('');
   const parsed: ReturnType<typeof annotate> =
     pieces.length || !(checked.length || problems.length)
@@ -801,7 +837,7 @@ function project(
       : { text: '', bind() {}, original: (d) => d };
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
-  // The projection holds only checked functions, so an import is out of scope.
+  // Explain missing names whose imports the projection left out.
   const imported = new Set(
     source.statements
       .filter(ts.isImportDeclaration)
