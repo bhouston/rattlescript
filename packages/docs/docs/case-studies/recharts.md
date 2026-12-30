@@ -5,7 +5,7 @@ sidebar_label: Recharts
 
 # Verifying Recharts with VerifyScript
 
-[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **173 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
+[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **166 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
 
 ## Bugs found
 
@@ -60,7 +60,7 @@ The selector must preserve each margin independently. If the left margin is 12 a
 
 ## How it was integrated
 
-[The study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) adds contracts and number types and changes 24 functions. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/recharts/tree/rattlescript-contracts) without changing its implementation. The check uses the project's `tsconfig.json` and reports no diagnostics.
+[The study branch](https://github.com/bhouston/recharts/tree/rattlescript-contracts) adds contracts and number types and changes 24 functions. The [additional study contracts](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts) live in VerifyScript. They add comments to [the study fork](https://github.com/bhouston/recharts/tree/rattlescript-contracts) without changing its implementation. The check uses the project's `tsconfig.json`. Its only diagnostic is for the class `RechartsAnimation`, described [below](#limits-to-further-coverage).
 
 For `makeDomainFinite`, a lower endpoint of positive infinity becomes zero and an upper endpoint of negative infinity becomes zero. The contract uses `Object.is` to require that every other endpoint survives unchanged, including negative zero. The function can still return an infinite endpoint when the opposite sign appears.
 
@@ -80,6 +80,8 @@ npm run verify
 ## Limits to further coverage
 
 For finite inputs, the double remainder in `normalizeAngle` gives a value from 0 inclusive to 180 exclusive. The distance in `distanceBetweenPoints` is nonnegative or NaN. Infinite coordinates can give NaN even when the points are equal. The [geometry checks](https://github.com/bhouston/verifyscript/blob/main/tests/remainder-regressions.test.ts) exercise both helpers in isolation. The checker cannot establish the string literal union claimed by the type predicate `isValidTextAnchor`.
+
+The contracts on seven methods of [`RechartsAnimation`](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/animation/AnimationHandle.ts) are not proven. Comments with `@ts-expect-error` hide type errors in code that leads to the class. For example, in [Scatter.tsx](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/cartesian/Scatter.tsx) a value of any type can reach the string fields `fill` and `stroke` of the line. VerifyScript follows names, not single values, so it cannot rule out that such a value reaches a field of an animation. This does not show an error in Recharts.
 
 ### Component checks
 

@@ -14,15 +14,17 @@ const { manager, args, added, strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
-function run(command, params) {
-  const child = spawnSync(command, params, { cwd, stdio: 'inherit' });
+function run(command, params, from = cwd) {
+  const child = spawnSync(command, params, { cwd: from, stdio: 'inherit' });
   if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
 }
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
 else if (manager?.startsWith('yarn@'))
   run('node', ['.yarn/releases/yarn-' + manager.slice(5) + '.cjs', 'install', '--immutable', '--mode=skip-build']);
-else if (manager) run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
+// npx does not start in a project whose devEngines names another package manager.
+else if (manager)
+  run('npx', ['--yes', manager, '--dir', cwd, 'install', '--frozen-lockfile', '--ignore-scripts'], here);
 
 for (const { source: input, output } of strip ?? []) {
   const source = readFileSync(join(cwd, input), 'utf8');
@@ -78,12 +80,15 @@ if (projects[name].upstreamProofs) {
     if (index === -1) throw new Error('Missing proof for ' + proof);
     remaining.splice(index, 1);
   }
+  const known = {
+    pixijs: /^Rectangle\.containsRect may be replaced by code in init\.ts$/,
+    recharts: /^TypeScript diagnostic suppressions are unsupported in code that RechartsAnimation uses\. /,
+  };
   for (const diagnostic of report.diagnostics) {
-    const known =
-      name === 'pixijs' &&
-      diagnostic.message === 'Rectangle.containsRect may be replaced by code in init.ts' &&
+    const accepted =
+      known[name]?.test(diagnostic.message) &&
       baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
-    if (!known) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
+    if (!accepted) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
   }
 }
 

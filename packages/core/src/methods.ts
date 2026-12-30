@@ -1033,7 +1033,8 @@ export class Methods {
       const { fileName } = type.file;
       const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
         .map((extension) => resolve(dirname(fileName), type.name + extension))
-        .find((candidate) => ts.sys.fileExists(candidate));
+        // Some file systems also find `zone.js` for `Zone.js`. The result must be the same on all of them.
+        .find((file) => ts.sys.fileExists(file) && basename(ts.sys.realpath?.(file) ?? file) === basename(file));
       if (path && (!this.imported(type) || typedefFile(type) === path))
         cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
