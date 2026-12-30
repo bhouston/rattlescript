@@ -96,6 +96,12 @@ export function expandGlobs(paths: string[]): string[] {
   return [...new Map(expanded.map((path) => [resolve(path), path])).values()];
 }
 
+export function exportFile(file: string) {
+  const files = file ? expandGlobs([file]) : [];
+  if (files.length !== 1) throw new Error('An export requires exactly one source file');
+  return files[0];
+}
+
 type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
 
 /** Find the files and compiler options, as `tsc` does. `only` limits the files taken from a project. */

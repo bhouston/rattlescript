@@ -20,6 +20,9 @@ const number = '/** @type {number} */\n    ';
 const view = '/** @type {{ options: { size?: number } }} */\n    const v = this;\n    ';
 const wide = view + 'v.options = {};';
 const copy = number + 'this.total = this.options.size;';
+const sizes = '/** @type {number[]} */\n    this.sizes = ';
+/** A type for the object itself, which then loses its size. */
+const member = '/** @type {{ size?: number }} */\n    const o = this.options;\n    ';
 const source = (store: string, body = copy, { before = '', members = '', claim = 'this.total' } = {}) => `${before}
 export class A {
   constructor() {
@@ -122,6 +125,39 @@ describe('a copy of a field with a value of another type', () => {
       ),
     ],
     ['a copy of another field', true, source(wide, `${number}this.other = 1;\n    ${number}this.total = this.other;`)],
+    ...['o.size = undefined;', 'delete o.size;', 'Object.assign(o, { size: undefined });'].map(
+      (store): [string, boolean, string] => [
+        `a member that a wider type changes: ${store}`,
+        false,
+        source(member + store, '', { claim: 'this.options.size' }),
+      ],
+    ),
+    [
+      'a member behind a cast',
+      false,
+      source('/** @type {any} */ (this.options).size = "a";', '', { claim: 'this.options.size' }),
+    ],
+    ['a copy of a member that a wider type changes', false, source(member + 'o.size = undefined;')],
+    ['a member that keeps its type', true, source(member + 'o.size = 3;', '', { claim: 'this.options.size' })],
+    [
+      'an object with another type',
+      true,
+      source("/** @type {{ size: string }} */\n    const o = { size: 'a' };\n    o.size = 'b';", '', {
+        claim: 'this.options.size',
+      }),
+    ],
+    ...[
+      ['a loop over an array', `${sizes}[this.options.size];\n    for (const n of this.sizes) this.total = n;`],
+      ['an element', `${sizes}[this.options.size];\n    this.total = this.sizes[0];`],
+      ['a pushed element', `${sizes}[];\n    this.sizes.push(this.options.size);\n    this.total = this.sizes[0];`],
+      ['a stored element', `${sizes}[1];\n    this.sizes[0] = this.options.size;\n    this.total = this.sizes[0];`],
+      ['a pattern for an array', `${sizes}[this.options.size];\n    const [n] = this.sizes;\n    this.total = n;`],
+      ['forEach', `${sizes}[this.options.size];\n    this.sizes.forEach((n) => { this.total = n; });`],
+      ['a spread', `const xs = [...[this.options.size]];\n    for (const n of xs) this.total = n;`],
+    ].flatMap(([name, body]): [string, boolean, string][] => [
+      [name!, false, source(wide, `${number}this.total = 0;\n    ${body}`)],
+      [`${name}, of the right type`, true, source('', `${number}this.total = 0;\n    ${body}`)],
+    ]),
     ['a copy of itself', true, source(wide, `${number}this.total = 1;\n    this.total = this.total;`)],
   ];
   test.each(cases)('%s', async (_, holds, text) => {
@@ -133,7 +169,7 @@ describe('a copy of a field with a value of another type', () => {
     else {
       expect(verified).not.toContain('A.claim');
       expect(messages).toMatch(
-        /Field (total|copy) is given a value (in line \d+ of m\.js that can have|of) another type/,
+        /Field (total|copy|options\.size) is given a value (in line \d+ of m\.js that can have|of) another type/,
       );
     }
   });
@@ -155,5 +191,75 @@ export class B extends A {
 }`;
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
+  });
+
+  test('an element is not followed out of an array that a cast picks from a union', async () => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'm.ts');
+    const program = (
+      cast: string,
+      given = 'number[] | Point[] | (number[] | Point[])[]',
+      store = (value: string) => `this.points = ${value}`,
+    ) => `
+interface Point { x: number; y: number }
+export class Wrong { v: number[] | string[] = [1]; }
+export function store(q: Wrong): void { (q as any).v = [true]; }
+export class Bounds {
+  x: number = 0;
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.x === 'number'; }
+}
+export class Matrix {
+  tx: number = 0;
+  move(x: number): void { this.tx += x; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.tx === 'number'; }
+}
+export class Polygon {
+  points: number[];
+  constructor(flat: ${given}) { ${store(cast)}; }
+  /** @ensures result === true */
+  claim(): boolean { return this.points.length === 0 || typeof this.points[0] === 'number'; }
+  bounds(out: Bounds, matrix: Matrix): void {
+    let min = Infinity;
+    for (let i = 0; i < this.points.length; i++) {
+      const x = this.points[i]!;
+      min = x < min ? x : min;
+    }
+    out.x = min;
+    matrix.move(out.x);
+  }
+}`;
+    const verified = async (...of: Parameters<typeof program>) => {
+      writeFileSync(file, program(...of));
+      return (await verify([file])).verified;
+    };
+    // The method that uses the array itself is refused.
+    expect(await verified('flat as number[]')).toEqual(['Bounds.claim', 'Matrix.claim']);
+    // Every other cast can hide a wrong value.
+    for (const [cast, given] of [
+      ['flat as any'],
+      ['flat as unknown as number[]'],
+      ['flat as never'],
+      ['flat as any as number[]', 'number[] | string[]'],
+      ['flat as number[]', 'unknown'],
+      ['flat as number[]', '(number | string)[]'],
+      ['flat as number[]', '(number | string)[] | Point[]'],
+      ['flat as number[]', 'any[] | string[]'],
+      ['flat as any[]', 'any[] | string[]'],
+      ['flat as number[]', 'number[] | string[] | undefined'],
+      ['flat.v as number[]', 'Wrong'],
+    ] as const)
+      expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
+    // The part that the cast picks does not fit the field, and something else hides it.
+    const [cast, given] = ['flat as string[]', 'string[] | boolean[]'];
+    for (const store of [
+      (value: string) => `(this as any).points = ${value}`,
+      (value: string) => `(this as any)['points'] = ${value}`,
+      (value: string) => `const wide: { points: (number | string)[] } = this; wide.points = ${value}`,
+    ])
+      expect(await verified(cast, given, store), store(cast)).toEqual([]);
+    expect(await verified('flat as string[] | number[]', 'string[] | number[] | boolean[]')).toEqual([]);
   });
 });

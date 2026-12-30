@@ -561,6 +561,36 @@ ${rest}
       undefined,
       'static id<T extends Line>(x: T): Line { return x; }',
     ],
+    [
+      'a spread argument of new',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(...c: [Given]): Pen { return new Pen(...c); }',
+    ],
+    [
+      'a for...of that stores',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(p: Pen, all: Given[]): void { for (p.line of all) p.draw(); }',
+    ],
+    [
+      'Object.assign',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(p: Pen, o: { line: Given }): void { Object.assign(p, o); }',
+    ],
+    [
+      'a constructor in a variable',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(c: Given): Pen { const K: new (c: Given) => Pen = Pen; return new K(c); }',
+    ],
+    [
+      'Reflect.construct',
+      'constructor(l: Line) { this.line = l; }',
+      undefined,
+      'static of(c: Given): Pen { return Reflect.construct(Pen, [c]); }',
+    ],
   ])('follows a browser object through %s', async (_, made, body = 'this.line.lineWidth = -1;', more) => {
     const check = (given: string) =>
       run(
@@ -580,6 +610,45 @@ export class Pen {
     const { verified, messages } = await check('CanvasRenderingContext2D');
     expect(verified).not.toContain('Pen.draw');
     expect(messages).toContain(stale);
+  });
+  // A pattern that stores in a field is refused for each type, so there is no program that verifies.
+  test('follows a browser object through a pattern that stores in a field', async () => {
+    const { verified, messages } = await run(
+      `interface Line { lineWidth: number }
+export class Pen {
+  line: Line;
+  constructor(l: Line) { this.line = l; }
+  /** @ensures this.line.lineWidth === -1 */
+  draw(): void { this.line.lineWidth = -1; }
+  static of(p: Pen, o: { all: { c: CanvasRenderingContext2D }[] }): void { ({ all: [{ c: p.line }] } = o); }
+}
+`,
+      false,
+      'ts',
+    );
+    expect(verified).toEqual([]);
+    expect(messages).toContain(stale);
+  });
+  test.each([
+    ['a callback', 'cs.forEach(p.bad);'],
+    ['call', 'p.bad.call(p, cs[0]!);'],
+    ['a variable', 'const f: (c: Given) => void = p.bad; f(cs[0]!);'],
+  ])('follows an argument of a method through %s', async (_, body) => {
+    const check = (given: string) =>
+      run(
+        `interface Line { lineWidth: number }
+export class Pen {
+  n: number = 1;
+  /** @ensures l.lineWidth === -1 */
+  bad(l: Line): void { l.lineWidth = -1; }
+  static of(p: Pen, cs: ${given}[]): void { ${body.replaceAll('Given', given)} }
+}
+`,
+        false,
+        'ts',
+      );
+    expect(await check('Line')).toEqual({ verified: ['Pen.bad'], messages: [] });
+    expect(await check('CanvasRenderingContext2D')).toEqual({ verified: [], messages: [stale] });
   });
   test('follows a field of a browser object', async () => {
     const check = (given: string) =>
@@ -821,10 +890,36 @@ describe('a function that changes an object of a type of the project', () => {
     const { messages } = await started('CanvasRenderingContext2D', body, more);
     expect(messages).toEqual([expect.stringContaining(message)]);
   });
+  test.each([
+    ['a spread argument', 'thin(...[c]);'],
+    ['a callback', '[c].forEach(thin);'],
+    ['a variable that holds the function', 'const f: (c: Given) => void = thin; f(c);'],
+    ['call', 'thin.call(null, c);'],
+    ['bind', 'thin.bind(null, c)();'],
+    ['an array', 'const f = (ls: Line[]) => ls.forEach((l) => thin(l)); const cs = [c]; f(cs);'],
+    ['another collection', 'const f = (ls: Iterable<Line>) => { for (const l of ls) thin(l); }; f(new Set([c]));'],
+    ['a field of an object', 'const f = (o: { l: Line }) => thin(o.l); const o = { l: c }; f(o);'],
+    ['a record', 'const o = { a: c }; const all: Record<string, Line> = o; thin(all.a!);'],
+    ['a pattern', 'const o = { c }; const { c: l }: { c: Line } = o; thin(l);'],
+    ['the result of a function', 'const g = () => c; const f: () => Line = g; thin(f());'],
+    ['a promise', 'void Promise.resolve(c).then(thin);'],
+  ])('refuses a browser object inside another value: %s', async (_, body) => {
+    expect((await started('Line', body.replaceAll('Given', 'Line'))).messages).toEqual([]);
+    const type = 'CanvasRenderingContext2D';
+    const { verified, messages } = await started(type, body.replaceAll('Given', type));
+    expect(verified).toContain('thin');
+    expect(messages).toContainEqual(
+      expect.stringMatching(/^thin changes lineWidth .* an object of the browser, which can/),
+    );
+  });
   test('refuses a value of an unknown type that can be a browser object', async () => {
     const unknown = (value: string) =>
       `thin changes lineWidth of its parameter, and ${value} can be an object of the browser, because TypeScript does not know its type. Store it in a const with a type first`;
     expect((await started('unknown', 'thin(c as Line);')).messages).toEqual([unknown('c')]);
+    const size = '{ canvas: { width: number } }';
+    expect((await started('unknown', `widen(c as ${size});`)).messages).toEqual([
+      expect.stringMatching(/^widen changes canvas.width .* c can be an object of the browser/),
+    ]);
     expect((await started('any', 'thin(c);')).messages).toEqual([unknown('c')]);
     // Nothing changes the value here.
     expect(
@@ -837,7 +932,183 @@ describe('a function that changes an object of a type of the project', () => {
       'function read(l: Line, k: number = l.lineWidth): number { return k; } read(c);',
       'function read(o: { canvas: { width: number } }): number { return o.canvas.width; } read(c);',
       'function read<T extends Line>(l: T): number { return l.lineWidth; } read(c);',
+      '[c].forEach(width);',
+      '[c].map((one) => one.lineWidth);',
+      'const l: Line = { lineWidth: c.lineWidth }; thin(l);',
     ])
       expect((await started('CanvasRenderingContext2D', body)).messages).toEqual([]);
   });
+});
+
+describe('a DOM object that can be null', () => {
+  const kids = `/** @ensures result >= 0 */
+    export function kids(e: HTMLElement): number { return e.childElementCount; }\n`;
+  const there = `/** @ensures result === (e !== null) */
+    export function there(e: HTMLElement | null): boolean { return !!e; }\n`;
+  const f = (claim: string, body: string, type = 'number') =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement | null): ${type} { ${body} }`;
+  test.each([
+    ['the issue', f('e !== null || !result', "return e !== null && e.hasAttribute('label');", 'boolean')],
+    ['a test without a comparison', f('result >= 0', 'if (!e) return 0; return e.childElementCount;')],
+    ['a call after a test', kids + f('e !== null || result === 0', 'return e ? kids(e) : 0;')],
+    ['a call with null', there + f('result === (e !== null)', 'return there(e);', 'boolean')],
+    ['a write', f('e !== null || !result', 'if (e === null) return false; e.hidden = true; return !!e;', 'boolean')],
+  ])('proves %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+  test.each([
+    ['a read without a test', f('true', 'return e!.childElementCount;')],
+    ['a call without a test', kids + f('true', 'return kids(e!);')],
+    ['that it is there', f('e !== null', 'return 0;')],
+    ['that a called function gets an object', there + f('result', 'return there(e);', 'boolean')],
+    [
+      'that a field is there',
+      `${there.replace('HTMLElement', 'Element')}/** @ensures result */
+      export function f(e: HTMLElement): boolean { return there(e.firstElementChild); }`,
+    ],
+  ])('does not prove %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages).toHaveLength(1);
+  });
+});
+
+describe('Element.matches', () => {
+  const f = (claim: string, body: string) =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement, s: string): boolean { ${body} }`;
+  const same = (change: string) =>
+    f('result', `const old = e.matches('.x'); ${change} return old === e.matches('.x');`);
+  const hide = `/** @ensures true */\nexport function hide(e: HTMLElement): void { e.className = 'x'; }\n`;
+  test.each([
+    ['the issue', f("result === e.matches('button')", "return e.matches('button');")],
+    ['two calls', same('')],
+    [
+      'a call of another function',
+      `${f(`result === e.matches('#a.b, [c="1.5"]')`, `return e.matches('#a.b, [c="1.5"]');`)}
+      /** @ensures result === e.matches('#a.b, [c="1.5"]') */
+      export function g(e: HTMLElement): boolean { return f(e, ''); }`,
+    ],
+    ['a selector that can be invalid', f('true', 'try { return e.matches(s); } catch { return false; }')],
+  ])('proves %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(messages).toEqual([]);
+    expect(verified).toContain('f');
+  });
+  test.each([
+    ['two calls with a write between them', same("e.className = 'x';")],
+    ['two calls with a call that writes between them', hide + same('hide(e);')],
+    ['two calls with a variable', f('result', 'return e.matches(s) === e.matches(s);')],
+    ['two calls with a state', f('result', "return e.matches(':hover') === e.matches(':hover');")],
+    [
+      'that an invalid selector does not throw',
+      f('result', "try { e.matches('['); return true; } catch { return false; }"),
+    ],
+    ['that two selectors agree', f('result', "return e.matches('a') === e.matches('b');")],
+    [
+      'the answer from before a write',
+      f("result === e.matches('.x')", "const old = e.matches('.x'); e.id = s; return old;"),
+    ],
+  ])('does not prove %s', async (_, source) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+  });
+  test('a contract cannot ask about a state', async () => {
+    const source = f("result === e.matches(':hover')", "return e.matches(':hover');");
+    expect(await run(source, false, 'ts')).toEqual({
+      verified: [],
+      messages: [expect.stringContaining('A contract can call matches only with')],
+    });
+  });
+});
+
+describe('getBoundingClientRect', () => {
+  const f = (claim: string, body: string, type = 'boolean') =>
+    `/** @ensures ${claim} */\nexport function f(e: HTMLElement): ${type} { ${body} }`;
+  const rect = 'const r = e.getBoundingClientRect();';
+  test.each([
+    ['the issue', f('result === 0 || result !== 0', 'return e.getBoundingClientRect().left;', 'number')],
+    ['a const after a write', f('result', `${rect} e.hidden = true; return Object.is(r.left, r.left);`)],
+  ])('proves %s', async (_, source) => {
+    expect(await run(source, false, 'ts')).toEqual({ verified: ['f'], messages: [] });
+  });
+  const again = 'Object.is(e.getBoundingClientRect().left, ';
+  test.each([
+    ['two calls', f('result', `return ${again}e.getBoundingClientRect().left);`), 'Postcondition failed'],
+    ['a const and a call', f('result', `${rect} return ${again}r.left);`), 'Postcondition failed'],
+    ['a width', f('result >= 0', 'return e.getBoundingClientRect().width;', 'number'), 'Postcondition failed'],
+    ['a value after a write', f('result', `${rect} const x = r.x; r.x = 5; return r.x === x;`), 'is read-only here'],
+    [
+      'a value after a call that writes',
+      `/** @ensures true */\nexport function set(r: DOMRect): void { r.x = 5; }
+      ${f('result', `${rect} const x = r.x; set(r); return r.x === x;`)}`,
+      'which the contract of r does not have',
+    ],
+  ])('does not prove %s', async (_, source, message) => {
+    const { verified, messages } = await run(source, false, 'ts');
+    expect(verified).not.toContain('f');
+    expect(messages.join()).toContain(message);
+  });
+});
+
+describe('an array of elements in a field', () => {
+  const f = (claim: string, body: string, type = 'boolean') =>
+    `/** @ensures ${claim} */
+    export function f(l: { items: Array<HTMLElement | null> }, n: number): ${type} { ${body} }`;
+  test('has a length', async () => {
+    expect(await run(f('result === (n >= l.items.length)', 'return n >= l.items.length;'), false, 'ts')).toEqual({
+      verified: ['f'],
+      messages: [],
+    });
+  });
+  test.each([
+    ['a length that is not zero', f('result', 'return l.items.length > 0;')],
+    ['an element', f('result', 'return l.items[0] === null;')],
+    [
+      'the length after a push',
+      f('result === old(l.items.length)', 'l.items.push(null); return l.items.length;', 'number'),
+    ],
+    [
+      'the length after a store',
+      f('result', 'const old = l.items.length; l.items[old] = null; return l.items.length === old;'),
+    ],
+  ])('does not prove %s', async (_, source) => {
+    expect((await run(source, false, 'ts')).verified).toEqual([]);
+  });
+});
+
+describe('a timer', () => {
+  test.each([false, true])('stops without a change of the program (isolated: %s)', async (isolated) => {
+    const f = (claim: string) =>
+      js([n], `ensures ${claim}`, 'clearTimeout(n); clearInterval(n); return n;', 'f', 'number');
+    expect(await run(f('Object.is(result, n)'), isolated)).toEqual({ verified: ['f'], messages: [] });
+    expect((await run(f('result === 0'), isolated)).verified).toEqual([]);
+  });
+  test('can be missing', async () => {
+    const source = `/** @ensures true */\nexport function f(id: number | undefined): void { clearTimeout(id); }`;
+    expect(await run(source, false, 'ts')).toEqual({ verified: ['f'], messages: [] });
+  });
+  test('stops before a write to its owner', async () => {
+    const stop = (value: number) => `/** @ensures timer.id === ${value} */
+      export function stop(timer: { id: number }): void { clearTimeout(timer.id); timer.id = -1; }`;
+    expect(await run(stop(-1), false, 'ts')).toEqual({ verified: ['stop'], messages: [] });
+    expect((await run(stop(0), false, 'ts')).verified).toEqual([]);
+  });
+  test.each([
+    ['an object', 'clearTimeout(timer as unknown as number);', ''],
+    ['a function of the file', 'clearTimeout(timer);', 'function clearTimeout(t: { id: number }): void { t.id = 7; }'],
+  ])('does not take %s', async (_, body, own) => {
+    const source = `${own}\n/** @ensures timer.id === old(timer.id) */
+      export function f(timer: { id: number }): void { ${body} }`;
+    expect((await run(source, false, 'ts')).verified).not.toContain('f');
+  });
+  test.each(["import { clearTimeout } from './timers.js';", 'const clearTimeout = make();'])(
+    'is not another function with its name in isolated mode: %s',
+    async (own) => {
+      const source = `${own}\n${js([n], 'ensures true', 'clearTimeout(n);')}`;
+      expect((await run(source, true)).verified).toEqual([]);
+    },
+  );
 });

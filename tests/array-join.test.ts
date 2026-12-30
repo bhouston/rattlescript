@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
@@ -123,3 +123,90 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
+
+test('the text of an array in a template or String', async () => {
+  const xs = 'xs: readonly number[]';
+  await check([
+    ['shape', xs, 'return `shape (${xs})`;', 'result.length > 0', [[2, 3]]],
+    ['start', xs, "return 'at ' + String(xs);", "result.startsWith('at ')", [[NaN]]],
+    ['none', 'xs: readonly boolean[]', "return xs.length > 0 ? '' : `${xs}`;", "result === ''", [[]]],
+    [
+      'two',
+      'xs: readonly string[]',
+      "return xs.length === 2 ? `${xs}` : '';",
+      "xs.length !== 2 || result === xs[0] + ',' + xs[1]",
+      [['a', 'b']],
+    ],
+    ['same', xs, 'return `a ${xs}`;', 'result === `a ${xs}`', [[1.5, -0]]],
+    ['big', 'xs: bigint[]', 'return `${xs}!`;', "result !== ''", [[1n]]],
+    ['wrongEmpty', xs, 'return `${xs}`;', 'result.length > 0', [[]]],
+    ['wrongText', xs, 'return `${xs}`;', "result === ''", [[1]]],
+    [
+      'wrongTwo',
+      'xs: readonly string[]',
+      'return `${xs}`;',
+      'xs.length !== 2 || result === xs[0] + xs[1]',
+      [['a', 'b']],
+    ],
+  ]);
+  const changed = `/** @requires xs.length > 0
+ * @ensures result */
+export function f(xs: number[]): boolean { const ys = [...xs]; const text = \`\${ys}\`; ys[0] = 7; return text === \`\${ys}\`; }
+/** @requires xs.length === ys.length
+ * @ensures result */
+export function g(xs: readonly number[], ys: readonly number[]): boolean { return \`\${xs}\` === \`\${ys}\`; }`;
+  expect((await verify([write(changed)])).verified).toEqual([]);
+});
+
+test.each([
+  ['p.other = () => 1;', undefined],
+  ['p.join = () => 1;', 'may be replaced: code that is not checked writes to join or toString'],
+  ['p.toString = () => 1;', 'may be replaced: code that is not checked writes to join or toString'],
+  ['Array.prototype.join = () => "x";', 'may be replaced by code that is not checked, at'],
+  ['Array.prototype.toString = () => "x";', 'may be replaced by code that is not checked, at'],
+  ["Object.defineProperty(Array.prototype, 'join', { value: () => 'x' });", 'may be replaced by code that'],
+  ["Object.assign(Array.prototype, { toString: () => 'x' });", 'may be replaced by code that'],
+])('the text of an array and code with %s', async (patch, message) => {
+  const f = (name: string, body: string) => `/** @requires xs.length === 0
+ * @ensures result === '' */
+export function ${name}(xs: readonly string[]): string { return ${body}; }\n`;
+  const install = `export const install = (p: any) => { ${patch} };\n`;
+  const own = write(install + f('f', '`${xs}`') + f('g', 'String(xs)'));
+  const other = write(install);
+  const imports = write(`export * from './${basename(other, '.ts')}.js';\n` + f('f', '`${xs}`') + f('g', 'String(xs)'));
+  for (const file of [own, imports]) {
+    const { verified, diagnostics } = await verify([file]);
+    expect(verified).toEqual(message ? [] : ['f', 'g']);
+    expect(diagnostics.map((d) => d.message).join('\n')).toContain(message ?? '');
+  }
+});
+
+test('the text of an array in a method and code that writes to join or toString', async () => {
+  const source = (name: string) => `export const install = (p: any) => { p.${name} = () => 'x'; };
+export class C {
+  n: number = 0;
+  constructor() {}
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  text(xs: readonly string[]): string { return \`\${xs}\`; }
+}\n`;
+  for (const name of ['other', 'join', 'toString'])
+    expect((await verify([write(source(name))])).verified).toEqual(name === 'other' ? ['C.text'] : []);
+  const js = (name: string) => `export function install(p) { p.${name} = () => 'x'; }
+/** @param {readonly string[]} xs
+ * @returns {string}
+ * @requires xs.length === 0
+ * @ensures result === '' */
+export function f(xs) { return \`\${xs}\`; }\n`;
+  for (const name of ['other', 'join', 'toString'])
+    expect((await verify([write(js(name), 'js')], { isolated: true })).verified).toEqual(name === 'other' ? ['f'] : []);
+});
+
+test.each(['readonly { a: number }[]', 'readonly (number | null)[]', 'any[]'])(
+  'the text of %s is unsupported',
+  async (type) => {
+    const report = await verify([write(`export function f(xs: ${type}): string { return \`\${xs}\`; }`)]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toMatch(/^The text of an array needs/);
+  },
+);

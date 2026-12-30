@@ -35,8 +35,8 @@ export type ModuleWrites = {
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
   foreign: Map<string, ts.Expression[]>;
-  /** The rest of `properties`, which a class gives its own objects. */
-  own: Set<string>;
+  /** The rest of `properties`, which a class gives its own objects, with whether only constructors and initializers do. */
+  own: Map<string, boolean>;
   /** The objects that get a value under a key which only the run knows, and each text that can be the key `prototype`. */
   computed: ts.Expression[];
   /** The objects that get members whose names the code does not write, as in `Object.assign(object, source)`. */
@@ -68,11 +68,12 @@ export const changes = ({ key, accessors }: ClassChange, member: string, kind: k
     : key === member && (accessors || kind === 'redefined');
 
 // Global values of ES2022. Projections and the solver give several of them a
-// fixed meaning, and a file copied without its imports would find them all.
+// fixed meaning, and a file copied without its imports would find them all. `escape` and
+// `unescape` are not here: nothing gives them a meaning, so a call of the built-in is refused.
 export const intrinsics = new Set(
   (
     'globalThis console Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent encodeURI ' +
-    'encodeURIComponent escape unescape Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
+    'encodeURIComponent Object Function Boolean Symbol Error AggregateError EvalError RangeError ' +
     'ReferenceError SyntaxError TypeError URIError Number BigInt Math Date String RegExp Array Int8Array Uint8Array ' +
     'Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float32Array ' +
     'Float64Array Map Set WeakMap WeakSet WeakRef FinalizationRegistry ArrayBuffer SharedArrayBuffer DataView Atomics ' +
@@ -117,7 +118,9 @@ export function instanceClass(node: ts.Expression) {
   if (unwrap(node).kind !== ts.SyntaxKind.ThisKeyword) return;
   let member: ts.Node = node;
   while (ts.isArrowFunction(member) || !(ts.isFunctionLike(member) || ts.isClassElement(member))) {
-    if (ts.isSourceFile(member)) return;
+    // In the calculated name of a member and in a decorator, `this` is that of the code around the class.
+    const outside = ts.isDecorator(member) || (ts.isComputedPropertyName(member) && ts.isClassElement(member.parent));
+    if (outside || ts.isSourceFile(member)) return;
     member = member.parent;
   }
   return ts.isClassElement(member) && ts.isClassLike(member.parent) ? member.parent : undefined;
@@ -689,7 +692,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     moduleBindings: new Set(),
     properties: new Set(),
     foreign: new Map(),
-    own: new Set(),
+    own: new Map(),
     computed: [],
     unnamed: [],
     stores: new Map(),
@@ -719,7 +722,12 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     writes.properties.add(key);
     if (value) put(writes.stores, key, value);
     // A function can run a method of a class with itself as `this`.
-    if (ownInstance(object) && key !== 'prototype') writes.own.add(key);
+    if (ownInstance(object) && key !== 'prototype') {
+      // The object in a constructor or an initializer is a new one.
+      const member = ts.findAncestor(object, ts.isClassElement)!;
+      const isNew = ts.isConstructorDeclaration(member) || ts.isPropertyDeclaration(member);
+      writes.own.set(key, isNew && writes.own.get(key) !== false);
+    }
     // As in `const modes = {}; modes.add = [1, 1]`. This object is no instance of a class. If a cast or a prototype
     // makes it one, a call of the member throws and gives no wrong result. A function there still counts.
     else if (isPlainValue(value) && key !== 'prototype' && isNewObject(object)) put(writes.added, key, object);

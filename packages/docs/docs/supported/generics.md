@@ -38,6 +38,7 @@ export function firstPositive(xs: readonly number[]): number {
 - **Same value.** A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Arrays.** `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. An array parameter can also have elements such as `T | null`, as in `xs: readonly (T | null)[]`.
 - **Constraints.** A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints say which of `null`, `undefined` and numbers are impossible, and which [fields](#fields-of-a-type-parameter) a function can read. This holds in class methods too, also for a type parameter with the name of a class.
+- **An object that holds a `T`.** A parameter can have a type such as `Feature<T> | T`. Its value can be anything, like one of the type `unknown`: the function can compare it and test it with `typeof`, but not read its fields or use it as a `T`.
 - **Calls.** Each `T` must be one scalar type, a nullable scalar type, a [union of scalar types](values.md#unions-of-scalar-types), `unknown`, a type parameter of the caller or an [object with scalar fields](#objects-for-a-type-parameter).
 
 **Limits.**
@@ -45,6 +46,7 @@ export function firstPositive(xs: readonly number[]): number {
 - Operators, conditions, templates, `typeof` and methods of a `T` are unsupported, because their result depends on the type.
 - `xs.find(...)` returns `T | undefined`. If `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
+- `return text.trim() as T` works in a top-level function with `T extends string` and the result type `T`. The cast says only that the result is a string, although TypeScript gives `f('abc')` the type `'abc'`. So call the function by its name, with a call that has the type `string`, as in `f<string>('abc')`. Other casts to a type parameter are unsupported.
 - Unsupported are `T` in a record, a local `Map` or `Set`, mutable local arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages. `.vts` has one [generic callback](../vts/callbacks.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 ## Fields of a type parameter

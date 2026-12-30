@@ -22,6 +22,7 @@ import {
   type Location,
   type Param,
   type ProofDiagnostic,
+  type Shape,
 } from '@verifyscript/ir';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
@@ -80,6 +81,8 @@ import type { CompileOptions, CompileReport, Evidence, Options, Output } from '.
 interface Collectors {
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
+  /** Verified top-level functions in their checked representation, for proof export. */
+  verifiedFunctions?: Fn[];
   clauses?: ClauseInventory;
   tape?: ProofTape;
   pass?: ProofPass;
@@ -336,6 +339,12 @@ function typeErrors(program: ts.Program, source: ts.SourceFile) {
   );
 }
 
+// Errors for a declaration whose type is `any` because nobody wrote one. TypeScript gives it the same type without strict
+// mode. Codes for other uses, as a missing key or an untyped package, are not here.
+const untyped = new Set([
+  7005, 7006, 7008, 7010, 7011, 7013, 7018, 7019, 7020, 7022, 7023, 7024, 7031, 7032, 7033, 7034, 7051,
+]);
+
 // A required parameter after an optional one, and a `@param` whose name no parameter has. JavaScript runs such code.
 const onlyTypes = new Set([1016, 8024]);
 
@@ -389,6 +398,7 @@ function checkTypes(
     annotationErrors,
     parsedSource,
     unmodeled: rejected,
+    files: named,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -457,7 +467,10 @@ function checkTypes(
       sources.push(source);
       continue;
     }
-    const errors = typeErrors(program, source);
+    // Nobody asked to check a file that only an import names. Its code without types counts as if it said `any`.
+    const errors = typeErrors(program, source).filter(
+      ({ code }) => projected || named.includes(file) || !untyped.has(code),
+    );
     const owners = errors.map((error) => (projected ? ownersOf(source, error.start!) : undefined));
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
     const missing = (i: number) => !!owners[i]?.some(importsHelper);
@@ -513,6 +526,8 @@ interface GroupResult {
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
+  /** The members of built-ins that other code may replace, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -581,6 +596,7 @@ async function checkGroup(
   let replacedMembers: GroupResult['replacedMembers'] = new Map();
   let overriders: GroupResult['overriders'] = new Map();
   let builtinWrites: BuiltinWrite[] = [];
+  let replacedNames: GroupResult['replacedNames'] = new Map();
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:
@@ -604,6 +620,7 @@ async function checkGroup(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames,
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
@@ -629,6 +646,7 @@ async function checkGroup(
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
       browserArguments,
+      (file) => !!parsedSource(file)?.replacesText,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -636,7 +654,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses, replacedMembers, overriders, builtinWrites } = found);
+      ({ patchedClasses, replacedMembers, overriders, builtinWrites, replacedNames } = found);
     }
     return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
@@ -648,7 +666,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses, replacedMembers, overriders, builtinWrites } = lowered);
+  ({ patchedClasses, replacedMembers, overriders, builtinWrites, replacedNames } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const lowerings = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -858,6 +876,7 @@ async function checkGroup(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames,
     unmodeled,
     goals,
   };
@@ -1232,30 +1251,47 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
     const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    // An object parameter stands for one input for each of its fields.
+    const flat = fn.records?.every(
+      ({ sort, nil, array }) => !nil && !array && typeof sort !== 'string' && sort.every(isScalarField),
+    );
+    const inputs = parameters.flatMap(({ name }) => {
+      const record = fn.records?.find((found) => found.name === name.getText());
+      return record ? (record.sort as Shape).map((field) => `${record.name}.${field.name}`) : [name.getText()];
+    });
     if (
       other ||
+      flat === false ||
       signature.nativeQueuePush ||
       signature.uncallable ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(({ sort, set, when }) => !isScalar(isArray(sort) ? elementSort(sort) : sort) || set || when) ||
-      fn.params.length !== parameters.length ||
-      fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
+      fn.params.length !== inputs.length ||
+      fn.params.some((param, i) => param.name !== inputs[i]) ||
+      parameters.some((param) => param.dotDotDotToken)
     )
-      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too or a readonly array of them`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too, a readonly array of them or an object with such fields that the function does not change`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
 }
 
+/** Whether a field of an object is always there and holds a scalar. */
+const isScalarField = (field: Shape[number]) =>
+  typeof field.sort === 'string' &&
+  isScalar(field.sort) &&
+  Object.keys(field).every((key) => ['name', 'sort', 'refinement'].includes(key));
+
 /**
- * What a function has that takes only scalars and arrays of scalars, and returns a scalar. Such a function cannot reach the
- * objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
+ * What a function has that takes only scalars, arrays of scalars and objects that it reads, and returns a scalar. Such a
+ * function cannot change the objects of its caller, and `checkArrayReads` makes sure that it only reads an array.
  */
 const scalarParts = new Set<string>([
   'name',
   'loc',
   'params',
+  'records',
   'sort',
   'requires',
   'ensures',
@@ -1292,6 +1328,8 @@ function classInputs(
   /** The classes in other files that override a member, in the same way. */
   overriders: ReadonlyMap<string, readonly Overrider[]>,
   builtinWrites: BuiltinWrite[],
+  /** The members of built-ins that other code may replace, for each file of the run. */
+  replacedNames: ReadonlyMap<string, GroupResult['replacedNames']>,
   mayBe: MayBe,
   linked: LinkedFunctions,
 ) {
@@ -1409,6 +1447,7 @@ function classInputs(
       indirectStores: indirectStores(program),
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
+      replacedNames: (file) => replacedNames.get(resolve(written(resolve(file)))),
       mayWrite: (file, cls, key, kind) => {
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
@@ -1767,6 +1806,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
     new Map(checked.groups.flatMap((group) => [...group.overriders])),
     checked.groups.flatMap((group) => group.builtinWrites),
+    new Map(checked.groups.flatMap((group) => group.files.map((file) => [resolve(file), group.replacedNames]))),
     checked.mayBe,
     linkedFunctions(checked),
   );
@@ -1814,6 +1854,9 @@ export async function analyze(
       column: 1,
       message: 'No functions with a contract to verify',
     });
+  if (collectors.verifiedFunctions && !diagnostics.length)
+    for (const group of checked.groups)
+      for (const name of group.verified) collectors.verifiedFunctions.push(group.signatures.get(name)!.fn);
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {

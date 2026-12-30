@@ -63,7 +63,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `Date`                                    | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
 | Zod schemas                               | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
 | Effect 3 schemas                          | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
-| `as` casts                                | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
+| `as` casts                                | Partial     | On a value of type `unknown` or `any`, to a [list of literals](supported/values.md#literal-types), and `as const`                                                     |
 | Enums                                     | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 
 ### Arrays and collections
@@ -143,7 +143,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 - **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
 - **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
-A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
+A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file, except [a missing type in an imported file](supported/files.md#imports-and-exports). The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
 |                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                                                                                |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

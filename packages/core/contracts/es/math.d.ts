@@ -31,6 +31,7 @@ interface Math {
   /**
    * @requires x >= 0
    * @ensures (x < 1 || result >= 0) && (x > 1 || result <= 0)
+   * @ensures x !== 0 || result < -Float64.MAX_VALUE
    * @ensures x === 0 || x > Float64.MAX_VALUE || (-1000 < result && result < 1000)
    */
   log(x: float64): float64;
@@ -38,6 +39,7 @@ interface Math {
   /**
    * @requires x >= 0
    * @ensures (x < 1 || result >= 0) && (x > 1 || result <= 0)
+   * @ensures x !== 0 || result < -Float64.MAX_VALUE
    * @ensures x === 0 || x > Float64.MAX_VALUE || (-1100 < result && result < 1100)
    */
   log2(x: float64): float64;
@@ -45,6 +47,7 @@ interface Math {
   /**
    * @requires x >= 0
    * @ensures (x < 1 || result >= 0) && (x > 1 || result <= 0)
+   * @ensures x !== 0 || result < -Float64.MAX_VALUE
    * @ensures x === 0 || x > Float64.MAX_VALUE || (-400 < result && result < 400)
    */
   log10(x: float64): float64;
@@ -58,6 +61,8 @@ interface Math {
   /**
    * @ensures x !== 0 || result === 0
    * @ensures !(-Float64.MAX_VALUE <= x && x <= Float64.MAX_VALUE) || (-Float64.MAX_VALUE <= result && result <= Float64.MAX_VALUE)
+   * @ensures !(0 <= x && x <= 1.57) || result >= 0
+   * @ensures !(-1.57 <= x && x <= 0) || result <= 0
    */
   tan(x: float64): float64;
 
@@ -101,6 +106,7 @@ interface Math {
    * @ensures y !== 0 || result === 1
    * @ensures y !== 1 || result === x
    * @ensures x !== 1 || result === 1
+   * @ensures y !== 2 || result >= 0
    * @ensures x < 0 || (x === 0 && y < 0) || result >= 0
    * @ensures x !== 0 || y <= 0 || result === 0
    * @ensures x < 0 || x > 1 || y < 0 || result <= 1
@@ -166,6 +172,7 @@ interface Math {
   /**
    * @requires x >= -1
    * @ensures (x < 0 || result >= 0) && (x > 0 || result <= 0)
+   * @ensures x !== -1 || result < -Float64.MAX_VALUE
    * @ensures x === -1 || x > Float64.MAX_VALUE || (-1000 < result && result < 1000)
    */
   log1p(x: float64): float64;

@@ -401,6 +401,17 @@ export class Heap {
     return { sort: 'field', read, unset };
   }
 
+  /** Give each element of an array from an index on the one at another index. */
+  move(map: FieldMap, array: ObjectTerm, from: Arith, source: (index: Arith) => Arith): FieldMap {
+    const read = this.memo((other) => {
+      if (this.apart(other, array)) return map.read(other);
+      const index = other.key!.z as Arith;
+      const moved = map.read({ ...other, key: { sort: 'number', z: source(index) } });
+      return this.host.select(other.z.eq(array.z).and(index.ge(from)), moved, map.read(other));
+    });
+    return { sort: 'field', read, unset: map.unset };
+  }
+
   /** `apart` has the distinct pairs of each side, whose value is used only if that side is taken. */
   merge(test: Bool, yes: FieldMap, no: FieldMap, apart: Apart = {}): FieldMap {
     const decided = (pairs?: readonly string[]) => apart.exact && pairs?.every((pair) => this.distinct.includes(pair));

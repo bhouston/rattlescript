@@ -329,7 +329,7 @@ test('counterexamples print escaped JS string literals', async () => {
 test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
-  ['s.replace(/a|b/, "c")', 'Unsupported regular expression /a|b/: alternatives'],
+  ['s.replace(/(ab|c)/, "c")', 'Unsupported regular expression /(ab|c)/: a group'],
   ['s.length.toString(1)', 'Expected a number and a literal radix from 2 to 36 for toString'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s.trim?.()', 'Optional chaining on a method is unsupported'],
@@ -635,3 +635,40 @@ test('containing both parts does not imply containing their concatenation', asyn
   export function join(s:string,a:string,b:string):string {return s;}`);
   expect((await verify([file])).diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test('constructor.name of a primitive value is the name of its built-in constructor', async () => {
+  const report = await check(`
+/** @ensures result === 'String' */
+export function text(x: string): string { return x.constructor.name; }
+/** @ensures result === 'BigInt' */
+export function big(x: bigint): string { return x.constructor.name; }
+/** @ensures result === 'Boolean' */
+export function flag(x: boolean): string { return x.constructor.name; }
+/** @ensures result === 'got Number' */
+export function number(x: number): string { return \`got \${x.constructor.name}\`; }
+/** @ensures result === 'String' */
+export function guarded(x: string | null): string { return x === null ? 'String' : x.constructor.name; }
+/** @ensures result === 'Number' */
+export function wrong(x: string): string { return x.constructor.name; }
+/** @ensures result === 'String' */
+export function either(x: string | number): string { return x.constructor.name; }
+/** @ensures result === 'String' */
+export function absent(x: string | undefined): string | undefined { return x?.constructor.name; }
+/** @ensures result === 'Date' */
+export function date(x: Date): string { return x.constructor.name; }
+`);
+  expect(report.verified).toEqual(['text', 'big', 'flag', 'number', 'guarded']);
+  expect(report.messages).toHaveLength(4);
+  expect(report.messages).toContain('Postcondition failed');
+});
+
+test.each(["Object.defineProperty(String, 'name', { value: 'x' });", 'String.prototype.constructor = Map;'])(
+  'a changed constructor has no known name: %s',
+  async (change) => {
+    const code =
+      "/** @ensures result === 'String' */\nexport function f(x: string): string { return x.constructor.name; }\n";
+    const report = await check(code + change);
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join()).toContain('constructor may be replaced');
+  },
+);

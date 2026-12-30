@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { arrowBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
-import { isNative } from './syntax.js';
+import { isNative, commentReturnType, commentType } from './syntax.js';
 
 const { Never, Undefined, Void } = ts.TypeFlags;
 
@@ -17,12 +17,7 @@ export interface Given {
 
 /** The type that a parameter or a function states itself. TypeScript reads one in a comment only in JavaScript. */
 const stated = (node: ts.ParameterDeclaration | ts.SignatureDeclaration): ts.TypeNode | undefined =>
-  node.type ??
-  (node.flags & ts.NodeFlags.JavaScriptFile
-    ? ts.isParameter(node)
-      ? ts.getJSDocType(node)
-      : ts.getJSDocReturnType(node)
-    : undefined);
+  node.type ?? (ts.isParameter(node) ? commentType(node) : commentReturnType(node));
 
 /** The type that `F<int>` gives the type parameter `T` of `F`. */
 function argument(node: ts.TypeNode, type: ts.TypeNode, checker: ts.TypeChecker) {
@@ -37,7 +32,7 @@ function argument(node: ts.TypeNode, type: ts.TypeNode, checker: ts.TypeChecker)
 export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | undefined {
   const d = fn.parent;
   if (!ts.isArrowFunction(fn) || !inertArrowBinding(d) || arrowBinding(d) || isNative(d.getSourceFile())) return;
-  const type = d.type ?? (d.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocType(d) : undefined);
+  const type = d.type ?? commentType(d);
   if (!type) return;
   const refuse = (problem: string): Given => ({ params: [], result: undefined, type, problem });
   const whole = checker.getTypeFromTypeNode(type);
@@ -82,13 +77,11 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
 
 /** The type of a parameter, also from the type of the constant that holds the function. */
 export const parameterType = (param: ts.ParameterDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined =>
-  stated(param) ??
-  constantType(param.parent, checker)?.params[param.parent.parameters.indexOf(param)] ??
-  ts.getJSDocType(param);
+  stated(param) ?? constantType(param.parent, checker)?.params[param.parent.parameters.indexOf(param)];
 
 /** The type of the result of a function, also from the type of the constant that holds it. */
 export const resultType = (node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined =>
-  stated(node) ?? constantType(node, checker)?.result ?? ts.getJSDocReturnType(node);
+  stated(node) ?? constantType(node, checker)?.result;
 
 /** The type that callers can rely on, where TypeScript could infer a narrower one from the body. */
 export function returnType(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.Type {

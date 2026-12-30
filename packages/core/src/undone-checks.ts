@@ -6,6 +6,7 @@ import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -27,6 +28,8 @@ interface Context {
   /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
   wrong?: WrongField | undefined;
 }
+/** The name of any element of an array in a path of members. */
+export const element = '[]';
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
 
@@ -66,12 +69,14 @@ function sources(
   seen = new Set<ts.Node>(),
   /** Whether to follow the left side of `??` and `||` too, which gives no null but can have another type. */
   left = false,
+  /** Gets the sources that are an array, of which the value is an element. */
+  arrays = new Set<ts.Expression>(),
 ): ts.Expression[] {
   if (seen.has(value)) return [];
   seen.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left));
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left, arrays));
   // A cast is trusted.
-  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
+  if (ts.isParenthesizedExpression(value) && !commentType(value)) return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
   // The left side of these gives no null.
   if (ts.isBinaryExpression(value) && ['??', '||', '??=', '||='].includes(value.operatorToken.getText()))
@@ -83,7 +88,7 @@ function sources(
     return [',', '='].includes(operator) ? inner(value.right) : [];
   }
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
-  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
+  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !commentType(variable))
     return [value, ...inner(variable.initializer)];
   // `const [n] = [q.n]`
   if (variable && ts.isBindingElement(variable) && ts.isArrayBindingPattern(variable.parent)) {
@@ -91,9 +96,32 @@ function sources(
     const item = list && ts.isArrayLiteralExpression(list) && list.elements[variable.parent.elements.indexOf(variable)];
     if (item && !variable.initializer) return [value, ...inner(item)];
   }
+  const array = heldArray(value, checker);
+  if (array) {
+    const found = inner(array);
+    for (const list of found) arrays.add(list);
+    return [value, ...found];
+  }
   // `const o = { n: q.n }; o.n`
   const property = literalProperty(value, checker);
   return property ? [value, ...inner(property)] : [value];
+}
+
+/** The array of which an expression reads an element: `xs[i]`, or `n` after `const [n] = xs` or in `for (const n of xs)`. */
+function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
+  const access = ts.isNonNullExpression(value) ? value.expression : value;
+  if (ts.isElementAccessExpression(access)) {
+    const { expression: list, argumentExpression: index } = access;
+    if (ts.isNumericLiteral(index) && items(list, checker)) return;
+    return checker.getTypeAtLocation(list).getNumberIndexType() ? list : undefined;
+  }
+  const d = ts.isIdentifier(access) && nameSymbol(access, checker)?.valueDeclaration;
+  if (!d || !(ts.isVariableDeclaration(d) || ts.isBindingElement(d)) || d.initializer) return;
+  if (ts.isBindingElement(d) && !ts.isArrayBindingPattern(d.parent)) return;
+  const variable = ts.isBindingElement(d) ? d.parent.parent : d;
+  if (!ts.isVariableDeclaration(variable)) return;
+  const loop = variable.parent.parent;
+  return ts.isBindingElement(d) ? variable.initializer : ts.isForOfStatement(loop) ? loop.expression : undefined;
 }
 
 // Operators that can give one of their values, or a text that contains it.
@@ -122,7 +150,7 @@ function results(
   // `??` replaces an object that is missing, but nothing in it.
   const within = (...values: ts.Expression[]) => as({ defined: false, awaited: false }, ...values);
   // A cast is trusted.
-  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && ts.getJSDocType(value))) return [];
+  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && commentType(value))) return [];
   if (wrapper(value)) return inner(value.expression);
   if (ts.isAwaitExpression(value)) return as({ defined, awaited: true }, value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
@@ -214,7 +242,7 @@ function plainValue(
     }
   };
   // A cast is trusted.
-  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return among(value.expression);
+  if (ts.isParenthesizedExpression(value) && !commentType(value)) return among(value.expression);
   // The type of `test ? NaN : new Box()` is only Box.
   if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
   if (ts.isBinaryExpression(value) && passing.has(value.operatorToken.getText()))
@@ -323,10 +351,11 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
 /** Why a value can be undefined because it comes from a field without a value. */
 function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
   const { checker, passed } = context;
-  for (const read of sources(value, checker, seen, !!context.wrong)) {
-    if (ts.isObjectLiteralExpression(read))
-      for (const item of contents(read)) {
-        const nested = unsetSource(item, context, seen);
+  const arrays = new Set<ts.Expression>();
+  for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
+    if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
+      for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
+        const nested = unsetSource(ts.isSpreadElement(item) ? item.expression : item, context, seen);
         if (nested) return nested;
       }
     const access = ts.isNonNullExpression(read) ? read.expression : read;
@@ -346,7 +375,10 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
     }
     const found =
       (name && passed.values.get(name)) ||
-      (field && (context.wrong ? wrongRead(read, [], context.wrong, checker) : unsetField(field, read, context)));
+      (field &&
+        (context.wrong
+          ? wrongRead(read, arrays.has(read) ? [element] : [], context.wrong, checker)
+          : unsetField(field, read, context)));
     if (found) return found;
   }
 }
@@ -358,12 +390,14 @@ function wrongRead(
   wrong: WrongField,
   checker: ts.TypeChecker,
 ): string | undefined {
-  for (const read of sources(value, checker, new Set(), true)) {
+  const arrays = new Set<ts.Expression>();
+  for (const read of sources(value, checker, new Set(), true, arrays)) {
     const { symbol, object } = fieldRead(read, checker) ?? {};
+    const from = arrays.has(read) ? [element, ...path] : path;
     const found =
       symbol &&
-      (wrong(symbol, path) ??
-        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...path], wrong, checker)));
+      (wrong(symbol, from) ??
+        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...from], wrong, checker)));
     if (found) return found;
   }
 }
@@ -420,7 +454,7 @@ export function unsetNames(
       const fn = node.arguments?.[0];
       const first = fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters[0];
       if (first && !first.initializer && ts.isIdentifier(first.name))
-        for (const item of items(call.expression, checker) ?? [])
+        for (const item of items(call.expression, checker) ?? [call.expression])
           add(checker.getSymbolAtLocation(first.name), unsetSource(item, context));
     }
     const args = node.arguments?.flatMap((arg) =>
@@ -637,7 +671,7 @@ export function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
 
 /** Whether TypeScript reports that a function with a declared result can end without a `return`. */
 function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
-  const type = fn.type ?? ts.getJSDocReturnType(fn);
+  const type = fn.type ?? commentReturnType(fn);
   if (!type || !(fn.flags & ts.NodeFlags.HasImplicitReturn)) return false;
   return typeErrors(fn.getSourceFile(), checker).some(
     ({ code, start }) => (code === 2355 || code === 2366) && type.pos <= start! && start! <= type.end,

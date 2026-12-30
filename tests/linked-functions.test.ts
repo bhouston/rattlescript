@@ -45,11 +45,26 @@ export function contains<T extends string>(xs: readonly T[], x: T): boolean { re
 export function fill(xs: number[]): void { xs[0] = 1; }
 /** @ensures result === (s ?? 'z') */
 export function orZ(s: string | null | undefined): string { return s ?? 'z'; }
+export interface P { x: number }
+/** @ensures Object.is(result, p.x) */
+export function getX(p: P): number { return p.x; }
+/** @ensures result === (a.x < b.x) */
+export function less(a: P, b: P): boolean { return a.x < b.x; }
+/** @ensures Object.is(result, p.x + n) */
+export function shifted(p: P, n: number): number { return p.x + n; }
+/** @requires p.x > 0
+ * @ensures result > 0 */
+export function strict(p: P): number { return p.x; }
+/** @ensures p.x === 1 */
+export function setX(p: P): void { p.x = 1; }
+/** @trusted
+ * @ensures result === 1 */
+export function hidden(p: P): number { p.x = 1; return 1; }
 export const least = (n: number): number => (n > 1 ? n : 1);
 `,
 );
 const names =
-  'clamp, { isDefined, has, positive as above, wrong, sets, check, second, later, count, measure, least, size, total, contains, fill, orZ }';
+  'clamp, { isDefined, has, positive as above, wrong, sets, check, second, later, count, measure, least, size, total, contains, fill, orZ, getX, less, shifted, strict, setX, hidden, type P }';
 let id = 0;
 function write(body: string) {
   const file = join(dir, `case${++id}.ts`);
@@ -62,6 +77,7 @@ function two(): number { return 2; }
 export class A {
   n = 0;
   items: number[] = [];
+  get twice(): number { return 2 * this.n; }
   ${body}
 }`,
   );
@@ -110,11 +126,26 @@ test.each([
   ],
   ['a function with null', "result === 'z'", "result === ''", '', 'string', 'orZ(null)'],
   ['a function with undefined', "result === 'z'", "result === ''", '', 'string', 'orZ(undefined)'],
+  ['a function with an object', 'Object.is(result, p.x)', 'result > 0', 'p: P', 'number', 'getX(p)'],
+  ['a function with two objects', 'result === (a.x < b.x)', 'result', 'a: P, b: P', 'boolean', 'less(a, b)'],
   ['a function that calls others', 'result >= 1', 'result >= 2', '', 'number', 'measure()'],
 ])('a method can call %s', async (_, claim, wrong, params, type, call) => {
   const text = (ensures: string) => `/** @ensures ${ensures} */ f(${params}): ${type} { return ${call}; }`;
   expect(await run(text(claim))).toEqual(proved);
   expect(await run(text(wrong))).toEqual(refuted);
+});
+
+test('a function gets the values that an object has at the call', async () => {
+  const f = (ensures: string, body: string) =>
+    run(`own: P = { x: 0 };\n/** @ensures ${ensures} */ f(p: P): number { ${body} }`);
+  expect(await f('result === 7', 'this.own.x = 7; return getX(this.own);')).toEqual(proved);
+  expect(await f('Object.is(result, old(this.own.x))', 'this.own.x = 7; return getX(this.own);')).toEqual(refuted);
+  // The two objects can be one.
+  expect(await f('Object.is(result, old(p.x))', 'this.own.x = 7; return getX(p);')).toEqual(refuted);
+  expect(await f('result > 0', 'return strict(p);')).toEqual({
+    ok: false,
+    messages: ['Precondition failed calling strict'],
+  });
 });
 
 test('a call proves the precondition, and a throw must keep the invariant', async () => {
@@ -142,6 +173,9 @@ test.each([
   ['has(this); return 1;', 'An object cannot be an argument for a type parameter here'],
   // The write could change an array of the object.
   ['const xs = [v]; fill(xs); return 1;', 'A method can call fill only if its result is a number'],
+  ['const p: P = { x: v }; setX(p); return p.x;', 'A method can call setX only if its result is a number'],
+  ['const p: P = { x: v }; hidden(p); return p.x;', 'hidden'],
+  ['return shifted({ x: v }, this.f(v));', 'Store the result in a const, and pass that to shifted'],
   ['return size(this.items);', 'Expected the name of a float64[] array'],
 ])('refuses %s', async (body, message) => {
   const { ok, messages } = await run(`/** @ensures result === result */ f(v: number): number { ${body} }`);
