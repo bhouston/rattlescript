@@ -26,7 +26,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
-import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
   elementSort,
@@ -127,7 +127,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { instantiation } from './lower-calls.js';
+import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
@@ -3071,7 +3071,8 @@ function lowerWith(
 
     /**
      * A call of a function that the ordinary pass has verified. The JavaScript form of a TypeScript file does not lead to
-     * it. Only scalars go to the function and come back, so it cannot change an object of the method.
+     * it. Only scalars and arrays of scalars that it reads go to the function, and only a scalar comes back, so it cannot
+     * change an object of the method.
      */
     function linkedCall(
       lowering: Lowering,
@@ -3090,12 +3091,26 @@ function lowerWith(
       if (given.length > fn.params.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
       const loc = location(node);
       const inputs = fn.params.map((param) => param.name);
+      // Elsewhere in a method, null stands for an object.
+      for (const arg of given) {
+        const isNull = arg.kind === ts.SyntaxKind.NullKeyword;
+        if (isNull || isUndefined(arg)) lowering.updates.set(arg, nothing(isNull ? null : undefined, location(arg)));
+      }
       const { types, lowered: known, sortOf } = instantiation(lowering, node, fn, inputs, -1, 0, scope, mode);
       if (Object.values(types ?? {}).some((sort) => recordFields(sort)))
         fail(node, 'An object cannot be an argument of ' + callee.text + ' here');
-      const args = fn.params.map((param, i) => {
-        const sort = sortOf(param.sort) as Sort;
+      const args = fn.params.map((param, i): Expr => {
+        const sort = sortOf(param.sort) as Sort | ArraySort;
         const arg = given[i];
+        if (isArray(sort)) {
+          // An array parameter of the method or a local array. No code here can write to it through a field.
+          if (!arg || arrayArgument(lowering, arg, scope) !== sort)
+            return fail(
+              arg ?? node,
+              `Expected the name of a ${sort} array, which is a parameter with a readonly type or a local const`,
+            );
+          return { kind: 'var', name: lowering.irName(arg), loc: location(arg) };
+        }
         const value = arg ? (known.get(arg) ?? lowering.expression(arg, scope, mode)) : nothing(undefined, loc);
         const absent = value.sort === 'unknown' || sortParts(value.sort).undefined;
         if (absent && found.parameters[i]!.initializer)

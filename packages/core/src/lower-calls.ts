@@ -345,7 +345,7 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
 }
 
 /** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
-function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
+export function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
   const sort = lowering.isName(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
   if (!isCollection(sort)) return sort;
   const { key, value } = collectionParts(sort);
