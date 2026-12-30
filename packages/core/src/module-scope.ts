@@ -594,7 +594,7 @@ export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, cons
   const [base, exponent] = powerOperands(node, checker) ?? [];
   if (!base || !exponent || integer(base, checker, constants) !== 2) return;
   const known = integer(exponent, checker, constants);
-  return known === undefined || (known >= 0 && known <= 1023) ? exponent : undefined;
+  return known === undefined || (known >= -1074 && known <= 1023) ? exponent : undefined;
 }
 
 /** Say which power in an initializer has no known value. */
