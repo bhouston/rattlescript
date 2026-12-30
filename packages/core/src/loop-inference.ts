@@ -11,7 +11,7 @@ import {
   type Param,
   type Sort,
   type Stmt,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { fixedStep, linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;

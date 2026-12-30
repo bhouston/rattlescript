@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Expr, ExternalCall, Location, Param, Sort } from './ir.js';
+import type { Expr, ExternalCall, Location, Param, Sort } from '@verifyscript/ir';
 import type { Library } from './library.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';

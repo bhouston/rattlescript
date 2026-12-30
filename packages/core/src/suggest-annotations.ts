@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { declarationFile, implementationFile } from './extensions.js';
-import { byPlace, type Diagnostic, type Location } from './ir.js';
+import { byPlace, type Diagnostic, type Location } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import { inspectProperties, type PropertySuggester, type PropertySuggestion } from './properties.js';
 import type { Options } from './verify.js';

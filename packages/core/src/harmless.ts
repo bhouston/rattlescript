@@ -3,7 +3,7 @@ import { isClause } from './contract-expression.js';
 import { anything } from './declared-sorts.js';
 import { changedParameter } from './field-types.js';
 import { isFunctionValue, strip, type Inner } from './inner-functions.js';
-import { declaredName, needsProof, sortParts, type Fn, type Sort } from './ir.js';
+import { declaredName, needsProof, sortParts, type Fn, type Sort } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { isScalar } from './local-functions.js';
 import { marker, type Lowering, type Signature } from './lowering.js';

@@ -5,8 +5,16 @@
 // that is `expanded`. Every other function keeps its record parameters, which are values that nothing changes.
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
-import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from './ir.js';
-import { declaredName, elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
+import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isCollection,
+  isNullable,
+  sortParts,
+  numericRefinement,
+} from '@verifyscript/ir';
 import {
   convert,
   declaredFunction,
@@ -22,7 +30,6 @@ import { arrayFields, declareArray, readArray, writeArray } from './object-array
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { parameterType } from './signature-types.js';
 import { reading, recordShape, refuseKey } from './records.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {

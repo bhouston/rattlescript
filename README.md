@@ -161,10 +161,11 @@ VerifyScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/r
 
 ## Packages and contributing
 
-| Package                                                         | Use it to                                                | Guide                                                |
-| --------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
-| [`verifyscript`](packages/cli)                                  | Check files and build `.vts` modules in a terminal or CI | [CLI reference](https://verifyscript.org/docs/cli)   |
-| [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                 | [API guide](https://verifyscript.org/docs/api)       |
-| [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                         | [Editor setup](https://verifyscript.org/docs/editor) |
+| Package                                                         | Use it to                                                                    | Guide                                                |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [`verifyscript`](packages/cli)                                  | Check files and build `.vts` modules in a terminal or CI                     | [CLI reference](https://verifyscript.org/docs/cli)   |
+| [`@verifyscript/core`](packages/core)                           | Call `verify` and `compile` from Node.js                                     | [API guide](https://verifyscript.org/docs/api)       |
+| [`@verifyscript/typescript-plugin`](packages/typescript-plugin) | See failed contracts as you edit                                             | [Editor setup](https://verifyscript.org/docs/editor) |
+| [`@verifyscript/ir`](packages/ir)                               | Build on the intermediate language and its engine. Any release can change it | [Overview](https://verifyscript.org/docs/internals)  |
 
 Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and the [internals](packages/docs/docs/internals/index.md) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/verifyscript/issues/new/choose) you need are useful too.

@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { replayCounterexample } from '../packages/core/src/replay.js';
-import { renderInputs } from '../packages/core/src/replay-arrays.js';
+import { renderInputs } from '../packages/ir/src/replay-arrays.js';
 import { expect, test } from 'vitest';
 import { shrinkReplay } from '../packages/core/src/replay-shrink.js';
-import type { ReplayInput, ReplayRecord } from '../packages/core/src/replay-arrays.js';
+import type { ReplayInput, ReplayRecord } from '../packages/ir/src/replay-arrays.js';
 
 const confirmed = { status: 'confirmed', actual: 'false' } as const;
 const passed = { status: 'not-reproduced', actual: 'true' } as const;

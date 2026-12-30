@@ -5,7 +5,7 @@ sidebar_label: The pipeline in code
 
 # The pipeline in code
 
-This page follows one function through [packages/core/src](https://github.com/bhouston/verifyscript/tree/main/packages/core/src), from source text to diagnostic, for people about to read or change the verifier. Read the [overview](index.md) first for the ideas behind it.
+This page follows one function from source text to diagnostic, for people about to read or change the verifier. Read the [overview](index.md) first for the ideas behind it. Steps 1 to 3 and 6 are in [packages/core](https://github.com/bhouston/verifyscript/tree/main/packages/core/src). Steps 4 and 5 are in [packages/ir](https://github.com/bhouston/verifyscript/tree/main/packages/ir/src), which core depends on and which imports nothing from core.
 
 Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/pipeline.ts). The entry points in [verify.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verify.ts) all call it, and so do replay, contract suggestions and loop proofs. `analyze` only connects the stages:
 
@@ -82,7 +82,7 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 ## 3. Lower to the intermediate representation
 
-`lower` in [frontend.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/module-scope.ts)). Then `lowerBody` translates each body to the language in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/ir.ts). For `clamp`, abbreviated:
+`lower` in [frontend.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) collects every function signature and follows the imports that each function uses (`importUse` in [module-scope.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/module-scope.ts)). Then `lowerBody` translates each body to the language in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). For `clamp`, abbreviated:
 
 ```text
 name:     clamp
@@ -99,13 +99,15 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
-**Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
+**Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
 
 **Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
 
 ## 4. Execute symbolically
 
-`solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/engine.ts) orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:
+`solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it.
+
+`solve` then orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:
 
 | Query                       | Question for Z3                                                       | Answer  |
 | --------------------------- | --------------------------------------------------------------------- | ------- |
@@ -147,7 +149,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 ## 5. Ask Z3
 
-`Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.
+`Execution.build` returns a `Problem`: the assumptions and queries in order, with what is needed to explain a failure. `Answering.check` in [answer.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/answer.ts) sends the queries in that order and stops at the first one that fails, so each function produces at most one solver diagnostic per run.
 
 | Answer to a violation | Meaning                                                             |
 | --------------------- | ------------------------------------------------------------------- |
@@ -155,15 +157,15 @@ The solver does not connect a suffix with the slice of the same length. For a st
 | `sat`                 | The model is a counterexample. `display` prints its values          |
 | `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
 
-**Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
+**Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
-A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
+A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
-A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and, in a goal with a quotient of two integers, whether integers are equal. Such a quotient is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
+A goal of a function with a costly operation, such as a square root, is first tried with each predicate as an independent Boolean (`booleanContradiction` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). This does not expand the operations, so it can only establish a proof. It keeps comparisons of integers with literals and, in a goal with a quotient of two integers, whether integers are equal. Such a quotient is 0 there if the dividend is, 1 if the two are equal and not 0, and unknown otherwise. If this attempt fails, the engine looks for a counterexample with each integer argument set to 1, where such a quotient needs no rounding.
 
 A call can return its `number` argument unchanged on some paths, as `implies(low <= x && x <= high, result === x)` says. If the argument is a known integer, `sameInteger` in the engine keeps that integer for those paths, also through a sum with another integer. `Problem.rounded` lists what the bits of the float64 say on the other paths. A query about such a value is first tried on integers alone: each entry of `rounded` becomes a free constant, and every other fact about a float64 is left out. This can only establish a proof.
 
@@ -187,7 +189,7 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 ## Methods and classes
 
-**Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
+**Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
@@ -199,11 +201,11 @@ Locations of methods carry a marked file name (`methodFile` in `extensions.ts`),
 
 VerifyScript has no verified backend and no proof that its translation is correct. A bug in any of these can produce a wrong "verified":
 
-- **Translation to formulas.** The TypeScript parser and type checker, the contract syntax, the lowering of functions and methods, and the engine, including its models of numbers, strings, regular expressions and arrays.
+- **Translation to formulas.** The TypeScript parser and type checker, the contract syntax, the lowering of functions and methods, and the engine, including its models of numbers, strings, regular expressions and arrays. The validator finds malformed output of the lowering, but not a well-formed translation with the wrong meaning.
 - **Checks of other code.** The modules that look for code that could break a contract from outside, such as a replaced method or a wrong value in a field.
-- **Z3.** With `--require-certificates`, [certificates.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
+- **Z3.** With `--require-certificates`, [certificates.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
 - **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For a parse or decoder, it assumes the installed library enforces the rules read by its schema provider.
-- **Proof reuse.** A verification session trusts the comparison in [incremental.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/incremental.ts) when it reuses a result.
+- **Proof reuse.** A verification session trusts the comparison in [incremental.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/incremental.ts) when it reuses a result.
 - **Output and runtime.** For `vsc build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.
 - **Callers.** Unchecked code must pass values that meet the declared types and preconditions.
 

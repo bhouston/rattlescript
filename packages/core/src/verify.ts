@@ -5,68 +5,43 @@ import { inspectProperties, type PropertySuggester } from './properties.js';
 export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, PropertySuggestion } from './properties.js';
 export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { Assumptions, NumericAssumptions } from './assumptions.js';
-import { ProofTape, type LinearProof } from './certificates.js';
-export type { LinearProof, LinearProofStep, LinearProofGoal, DerivationStep } from './certificates.js';
-import { ProofPass } from './incremental.js';
+import {
+  type GoalEvidence,
+  type ContractStrength,
+  type Review,
+  type ReviewCase,
+  type ProofDiagnostic,
+  type Report,
+  type ContractSummary,
+  type QueryTiming,
+  ProofTape,
+  type LinearProof,
+  ProofPass,
+} from '@verifyscript/ir';
+import type { Assumptions } from './assumptions.js';
 import { basename, resolve } from 'node:path';
 import type ts from 'typescript';
 import { declarationFile, javascriptFile } from './extensions.js';
 import { analyze } from './pipeline.js';
-import type { GoalEvidence } from './answer.js';
-import type { ContractStrength, Review, ReviewCase } from './review.js';
-import type { Location, ProofDiagnostic, Report } from './ir.js';
-export type { GoalEvidence } from './answer.js';
+export type {
+  ContractStrength,
+  ContractSummary,
+  DerivationStep,
+  Diagnostic,
+  GoalEvidence,
+  LinearProof,
+  LinearProofGoal,
+  LinearProofStep,
+  QueryTiming,
+  Report,
+  ReviewCase,
+} from '@verifyscript/ir';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
   /** Queries in verification order. Several paths can lead to the same source position. */
   goals: GoalEvidence[];
 };
 export type { Assumptions } from './assumptions.js';
-export type { ContractStrength, ReviewCase } from './review.js';
-export type { Diagnostic, Report } from './ir.js';
-
-/** One attempt to resolve a proof query, reported through Options.onQuery. */
-export interface QueryTiming extends Location {
-  /** Function under analysis. */
-  functionName: string;
-  /** Query number shared by attempts for the same goal. */
-  goal: number;
-  /** Whether the query tests feasibility or a proof obligation. */
-  category: 'feasibility' | 'obligation';
-  /** Description of the condition being checked. */
-  message: string;
-  /** Procedure used for this attempt. */
-  strategy: 'boolean' | 'sample' | 'solver' | 'retry' | 'simplify';
-  /** Deterministic limit in Z3 resource units. */
-  resourceLimit: number;
-  /** Z3 resource units used. Includes the work of other checks running in this process. */
-  resources: number;
-  /** Limit of processor time in milliseconds, a backstop for a solver that hangs. */
-  timeoutMs: number;
-  /** Elapsed time in milliseconds. */
-  elapsedMs: number;
-  /** Result of this attempt, which may be followed by another strategy. */
-  outcome: string;
-}
-
-/** Source clauses for a successful check. Counts are independent of solver queries and return paths. */
-export interface ContractSummary extends Location, NumericAssumptions {
-  /** Display name, qualified for isolated methods. */
-  name: string;
-  /** Explicit requires clauses, excluding parameter refinements. */
-  preconditions: number;
-  /** Explicit ensures clauses, including literal true. */
-  postconditions: number;
-  /** How many postconditions consist of literal true. */
-  trivialPostconditions: number;
-  /** Return type predicates checked separately from explicit clauses. */
-  returnRefinements: number;
-  /** Applicable built-in obligations passed. */
-  safetyChecksPassed: true;
-  /** Whether the strict policy applies to this declaration. */
-  requiresPostcondition: boolean;
-}
 
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {

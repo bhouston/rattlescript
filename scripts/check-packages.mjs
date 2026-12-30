@@ -19,18 +19,23 @@ const manifest = (name) =>
   );
 try {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  const tarballs = ['core', 'cli', 'typescript-plugin'].map((name) => {
+  const [irTarball, coreTarball, ...tarballs] = ['ir', 'core', 'cli', 'typescript-plugin'].map((name) => {
     const folder = resolve('packages', name);
     run('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
     const { name: packageName, version } = JSON.parse(readFileSync(join(folder, 'package.json')));
     return join(cwd, packageName.replace(/^@/, '').replace('/', '-') + '-' + version + '.tgz');
   });
   // Install outside the workspace so missing files and undeclared dependencies surface.
-  const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
-  install(tarballs[0]);
+  const install = (...files) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', ...files]);
+  // The version of the intermediate language that core depends on is not in the registry yet.
+  install(irTarball, coreTarball);
   // The Node contracts need @types/node. Copy it, since npm deletes through a link.
   cpSync('node_modules/@types/node', join(cwd, 'node_modules/@types/node'), { recursive: true, dereference: true });
   const core = manifest('core');
+  const ir = manifest('ir');
+  assert.equal(ir.version, core.version);
+  assert.equal(core.dependencies['@verifyscript/ir'], core.version);
+  assert.ok(!ir.dependencies.typescript);
   copyFileSync('examples/sample.js', join(cwd, 'sample.js'));
   run(process.execPath, [
     resolve('node_modules/typescript/bin/tsc'),
@@ -61,7 +66,7 @@ try {
     assert.equal(result.outputs.length, 1);
   `,
   ]);
-  install(tarballs[1]);
+  install(tarballs[0]);
   const cli = manifest('cli');
   assert.equal(cli.version, core.version);
   assert.equal(cli.dependencies['@verifyscript/core'], core.version);
@@ -109,11 +114,11 @@ function edges(): boolean {
   const [failure] = wrong.diagnostics;
   assert.deepEqual([failure.line, failure.message], [11, 'Precondition failed calling bounded']);
   assert.ok(Math.abs(failure.counterexample.x) < 3 && Math.abs(failure.counterexample.x / 0.5) > 3);
-  install(tarballs[2]);
+  install(tarballs[1]);
   const plugin = manifest('typescript-plugin');
   assert.equal(plugin.version, core.version);
   assert.equal(plugin.dependencies['@verifyscript/core'], core.version);
-  for (const pkg of [core, cli, plugin]) assert.equal(pkg.type, 'module');
+  for (const pkg of [ir, core, cli, plugin]) assert.equal(pkg.type, 'module');
 
   // Check public declarations from a strict ESM consumer, with no workspace paths or skipLibCheck.
   writeFileSync(
@@ -141,7 +146,7 @@ function edges(): boolean {
   );
   writeFileSync(join(cwd, 'id.ts'), '/** @ensures result > 0n */\nexport function id(x: bigint) {\n  return x;\n}\n');
   run(process.execPath, [fileURLToPath(new URL('check-editor.mjs', import.meta.url)), join(cwd, 'id.ts')]);
-  console.log('Verified the three packed packages at version ' + core.version);
+  console.log('Verified the four packed packages at version ' + core.version);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

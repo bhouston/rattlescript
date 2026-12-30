@@ -22,7 +22,7 @@ pnpm vsc check examples/failing/clamp.ts
 
 The second command reports `Postcondition failed` with a counterexample and exits with an error.
 
-`pnpm vsc` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
+`pnpm vsc` runs the CLI from source but uses the built packages, so run `pnpm build` again after editing `packages/core` or `packages/ir`. Most tests import both from source. While you work, run only the files that cover your change, by name:
 
 ```sh
 pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
@@ -53,7 +53,7 @@ Improving the message for unsupported syntax is a good way in. It touches one li
 
 To choose your own, write a function you would like to check, run `pnpm vsc check` on it and look for a message that does not tell you what to do next.
 
-Before a larger change, read [The pipeline in code](packages/docs/docs/internals/pipeline.md), which follows one function from source text to diagnostic. [Change the verifier](packages/docs/docs/internals/changing-the-verifier.md) lists the places to edit for a new syntax form, contract pack or diagnostic, and the [source map](packages/docs/docs/internals/source-map.md) says what each module does. A new file in `packages/core/src` needs an entry there. [PLAN.md](PLAN.md) lists what is planned.
+Before a larger change, read [The pipeline in code](packages/docs/docs/internals/pipeline.md), which follows one function from source text to diagnostic. [Change the verifier](packages/docs/docs/internals/changing-the-verifier.md) lists the places to edit for a new syntax form, contract pack or diagnostic, and the [source map](packages/docs/docs/internals/source-map.md) says what each module does. A new file in `packages/core/src` or `packages/ir/src` needs an entry there. [PLAN.md](PLAN.md) lists what is planned.
 
 ## Open a pull request
 
@@ -73,7 +73,7 @@ Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
 Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts). CI does not measure coverage. To measure it on GitHub, run `gh workflow run coverage.yml`. On `main`, the [coverage workflow](.github/workflows/coverage.yml) also updates the badge in the README. Add `--ref <branch>` to measure a branch.
 
-Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
+Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
 What to test depends on the change:
 
@@ -95,7 +95,7 @@ The Pages workflow publishes the site from each published GitHub release tag. Se
 
 You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
 
-Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
+Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in the intermediate language, core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
 The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
 

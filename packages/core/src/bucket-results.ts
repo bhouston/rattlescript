@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import type { Expr, Shape, Stmt } from './ir.js';
+import type { Expr, Shape, Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { executable, isUndefined, type Lowering } from './lowering.js';
 import { fail, location } from './unsupported.js';

@@ -2,7 +2,7 @@ import { declaredNames, entryDeclaration } from './entry-value.js';
 import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
-import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import type { LoweredMethod } from './method-lowering.js';
 
 interface Token {

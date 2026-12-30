@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import * as markers from '../packages/core/src/annotations.js';
-import { contexts, getContext } from '../packages/core/src/engine.js';
+import { contexts, getContext } from '../packages/ir/src/engine.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
-import { sharedContext } from './shared-context.js';
+import { sharedContext } from '../packages/ir/tests/shared-context.js';
 
 // Compare the meaning of every built-in operation with Node. Each case pins the
 // inputs, evaluates the body in Node, then asks for two proofs: that the result

@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic } from '@verifyscript/ir';
 import { parse, type Parsed } from './syntax.js';
 
 // Give TypeScript one virtual source per native file, including dependencies.

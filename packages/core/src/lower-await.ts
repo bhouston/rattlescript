@@ -20,7 +20,7 @@ import {
   type Location,
   type Param,
   type Stmt,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';

@@ -42,7 +42,7 @@ import { classStandIns, standInForClass, sourceProgram } from './class-types.js'
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses, type Overrider } from './patches.js';
 import { location } from './unsupported.js';
-import type { Diagnostic, Location } from './ir.js';
+import type { Diagnostic, Location } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
 import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';

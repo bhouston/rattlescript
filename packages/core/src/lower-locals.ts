@@ -1,9 +1,17 @@
 import ts from 'typescript';
 import { innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
-import { numericRefinement } from './numeric-refinement.js';
+import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
+import {
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+  numericRefinement,
+} from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';

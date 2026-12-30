@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { hasDate, isDate } from './declared-sorts.js';
-import { setters } from './dates.js';
-import type { Expr, Stmt } from './ir.js';
+import type { Expr, Stmt } from '@verifyscript/ir';
+import { setters } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './library.js';
 import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';

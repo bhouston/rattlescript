@@ -1,8 +1,18 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
-import { elementSort, arrayOf, collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Scalar, Shape, Sort, Stmt } from './ir.js';
+import type { Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
+import {
+  elementSort,
+  arrayOf,
+  collectionParts,
+  isCollection,
+  isNullable,
+  nullable,
+  sortParts,
+  resultArrays,
+  leaves,
+} from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { search } from './lower-arrays.js';
 import { firstField, inside, mapUses, read } from './lower-records.js';
@@ -17,7 +27,6 @@ import {
   type Lowering,
   type Mode,
 } from './lowering.js';
-import { resultArrays, leaves } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';

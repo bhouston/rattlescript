@@ -1,7 +1,7 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
-import { arrayName, arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
-import type { Expr, Scalar, Sort, Stmt } from './ir.js';
+import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
+import { arrayName, arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from '@verifyscript/ir';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { setUses } from './lower-arrays.js';

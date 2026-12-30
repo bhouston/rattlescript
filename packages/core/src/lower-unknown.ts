@@ -1,14 +1,13 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
 import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt } from './ir.js';
+import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { regexOf } from './module-scope.js';
 import { assignments } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
-import { tags } from './terms.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 

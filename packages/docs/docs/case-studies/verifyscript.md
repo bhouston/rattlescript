@@ -26,7 +26,7 @@ expect(run()).toMatchObject({
 
 ## How it was integrated
 
-The contracts cover arithmetic and reporting helpers, [contract parsing and trigonometry](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-es.js). The normalized clause must occur in the original text and cannot be longer. Only `atan2` takes two arguments among the modeled trigonometric functions. When we deliberately made it unary, the checker returned `method = "atan2"` as a counterexample.
+The contracts cover arithmetic and reporting helpers, [contract parsing](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-es.js) and [trigonometry](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/verified-math.js). The normalized clause must occur in the original text and cannot be longer. Only `atan2` takes two arguments among the modeled trigonometric functions. When we deliberately made it unary, the checker returned `method = "atan2"` as a counterexample.
 
 The [runtime helper contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-runtime.ts) check the conditions on normal return from assertions, integer bounds on capacities, the existence of an array element reaching a threshold and the two extrema of an empty array.
 

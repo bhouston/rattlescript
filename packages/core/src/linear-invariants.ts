@@ -1,4 +1,4 @@
-import { arrayName, children, mapChildren, sourceNames, statements, type Expr, type Stmt } from './ir.js';
+import { arrayName, children, mapChildren, sourceNames, statements, type Expr, type Stmt } from '@verifyscript/ir';
 
 type Scope = Map<string, unknown>;
 

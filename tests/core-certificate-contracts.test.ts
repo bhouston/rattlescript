@@ -3,15 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verify, verifyWithEvidence } from '@verifyscript/core';
 import { expect, test } from 'vitest';
-import { checkWitness } from '../packages/core/src/certificates.js';
+import { checkWitness } from '../packages/ir/src/certificates.js';
 import {
   fitsCoefficient,
   fitsConjunction,
   pivotMagnitude,
   strictOffset,
-} from '../packages/core/src/verified-certificates.js';
+} from '../packages/ir/src/verified-certificates.js';
 
-const file = 'packages/core/src/verified-certificates.js';
+const file = 'packages/ir/src/verified-certificates.js';
 const options = { numericMode: 'safe-integer' as const, approvedContracts: [], requireCertificates: true };
 
 test('the certificate arithmetic has checked proofs without runtime assumptions', async () => {

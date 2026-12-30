@@ -1,6 +1,4 @@
-import type { ExternalMethod } from './external.js';
 import type { TypeArguments } from './generics.js';
-import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
 // 'object' is a reference or null. Only method-lowering.ts produces it.
@@ -198,6 +196,39 @@ export interface Param {
   class?: string;
   /** The null object stands for this value of a parameter of a method. */
   nullable?: 'null' | 'undefined';
+}
+/** A declaration the verifier relied on without checking its implementation. */
+export interface TrustedDeclaration extends Location {
+  /** The package that a library function comes from, with its version if known. Absent for a contract pack and for `@trusted`. */
+  package?: string;
+  /** Qualified name of the declaration in its pack or module. */
+  name: string;
+  /** Declaration text captured from the pack, the package or the file. */
+  declaration: string;
+}
+export interface Range {
+  min: number;
+  max: number;
+}
+export interface ReadMethod extends Range {
+  width: number;
+  encoding?: 'le' | 'be' | 'view';
+  lengthField?: 'byteLength';
+  littleEndian?: boolean;
+}
+export interface ExternalMethod {
+  name: string;
+  params: { name: string; sort: Sort; optional?: boolean }[];
+  fields: Set<string>;
+  float64: boolean;
+  /** Only a value that no pack declares is an array. Its length is then the one argument. */
+  sort: Sort | ArraySort | 'void';
+  requires: Expr[];
+  ensures: Expr[];
+  /** Whether the call can throw for a permitted input, as `safeParse` does if the function of a `.refine` throws. */
+  throws?: true;
+  /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
+  declaration?: TrustedDeclaration;
 }
 export interface ExternalCall {
   kind: 'external';
@@ -667,6 +698,11 @@ export const declaredName = (name: string) => name.split(' ')[0]!;
 export const needsProof = (name: string) =>
   `Nothing proves what a call of ${name} needs in a function that this call passes. There, call only functions that did verify, without @requires and with parameters of type unknown, any, number, bigint, boolean or string. A parameter that is not unknown or any takes only a constant such as 1 or 'a', or a number, bigint, boolean or string of the code around that function`;
 
+export const testFirst = "Test its type first, as in typeof x === 'number'";
+export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+export const numberOnly =
+  'Conversion to number requires a number, boolean, null or undefined in a contract or a callback';
+
 /** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
 export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
   if (!methodNames) return name;
@@ -867,3 +903,6 @@ export interface Report {
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];
 }
+
+/** The methods of a `math` expression that compare a value with an error budget. */
+export const errorChecks = ['withinAbsolute', 'withinRelative', 'withinUlps', 'withinMidpoint'];

@@ -10,14 +10,11 @@ import {
   type Query,
   type Simpler,
 } from './answer.js';
-import type { ClauseGoal } from './clause-coverage.js';
-import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
 import { LoopLimits } from './loop-limits.js';
-import { contractStrength, reviewFunction, type Review } from './review.js';
-import type { ContractSummary } from './verify.js';
+import { contractStrength, reviewFunction, type ContractSummary, type Review } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
@@ -83,10 +80,10 @@ import {
   valueAt,
   type Coll,
 } from './collections.js';
-import { resultArrays } from './records.js';
+import { resultArrays } from './shapes.js';
+import { validate } from './validate.js';
 import { conversions, converts } from './conversions.js';
-import { numberOnly, testFirst, textOnly } from './scalar.js';
-import type { Settings } from './settings.js';
+import type { ClauseGoal, EngineSettings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
@@ -97,6 +94,9 @@ import {
   collectionParts,
   declaredName,
   needsProof,
+  numberOnly,
+  testFirst,
+  textOnly,
   displayName,
   elementSort,
   expressions,
@@ -116,6 +116,7 @@ import {
   withIndexes,
   statements,
   resultField,
+  errorChecks,
 } from './ir.js';
 import type {
   ArraySort,
@@ -831,7 +832,7 @@ class Execution {
   constructor(
     private ctx: Context,
     private functions: Fn[],
-    private options: Partial<Settings>,
+    private options: Partial<EngineSettings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
     /** Those that can throw without a conversion. */
@@ -6128,7 +6129,7 @@ export function solve(...args: Parameters<typeof solveAlone>): Promise<ProofRepo
 
 async function solveAlone(
   functions: Fn[],
-  options: Partial<Settings> = {},
+  options: Partial<EngineSettings> = {},
   {
     pass,
     review,
@@ -6149,6 +6150,13 @@ async function solveAlone(
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
+  const malformed = validate(functions);
+  if (malformed.size) {
+    report.diagnostics.push(...malformed.values());
+    // Their callers have no proof either.
+    unsupported = new Set([...(unsupported ?? []), ...[...malformed.keys()].map((fn) => fn.name)]);
+    functions = functions.filter((fn) => !malformed.has(fn));
+  }
   const { calls, usesWords, widen } = wordRequirements(functions);
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
@@ -6171,7 +6179,7 @@ async function solveAlone(
   let used = false;
   const execute = async (
     fn: Fn,
-    settings: Partial<Settings>,
+    settings: Partial<EngineSettings>,
     houdini?: boolean,
     items?: ProofGoal[],
     proof?: ProofTape,
@@ -6359,7 +6367,8 @@ async function solveAlone(
           if (pass) inputs.push(proofs.get(target)!);
         }
         for (const name of fn.relies ?? []) {
-          const target = functions.find((other) => other.name === name)!;
+          const target = functions.find((other) => other.name === name);
+          if (!target) throw new Unsupported(fn.loc, 'Unverified callee ' + shown(name));
           if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
           if (throws.has(name))
             throw new Unsupported(
@@ -6397,6 +6406,13 @@ async function solveAlone(
               wide.map(([, version]) => version),
             );
             widen(wide);
+            const [problem] = [
+              ...validate(
+                wide.map(([version]) => version),
+                functions,
+              ).values(),
+            ];
+            if (problem) return { ...problem, kind: 'other' };
             goals.clear();
             return each(widened);
           }

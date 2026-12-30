@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
 import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
-import { nullable, type Expr, type Stmt } from './ir.js';
+import { nullable, type Expr, type Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { isMatchAll, matchAllPattern } from './lower-strings.js';
 import { convert, executable, nothing, type Lowering } from './lowering.js';

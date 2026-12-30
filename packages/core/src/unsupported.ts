@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Location } from './ir.js';
+import type { Location } from '@verifyscript/ir';
 
 // Files that hold the text of another one with contracts inserted. Their locations are those of the original.
 const inserted = new WeakMap<ts.SourceFile, (offset: number) => Location>();

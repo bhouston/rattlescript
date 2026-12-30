@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Fn } from '../packages/core/src/ir.js';
+import type { Fn } from '../packages/ir/src/ir.js';
 import { knownNumericType } from '../packages/core/src/jsdoc-numeric.js';
 import { compile, verify, type CompileOptions } from '../packages/core/src/verify.js';
 

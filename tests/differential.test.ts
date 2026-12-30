@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import * as frontend from '../packages/core/src/frontend.js';
-import type { Expr, Fn, Stmt } from '../packages/core/src/ir.js';
+import type { Expr, Fn, Stmt } from '../packages/ir/src/ir.js';
 import { compile } from '../packages/core/src/verify.js';
 
 // Independent executable semantics for the small numeric subset exercised below.

@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { solve } from '../packages/core/src/engine.js';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { solve } from '../src/engine.js';
+import type { Expr, Fn } from '../src/ir.js';
 import { sharedContext } from './shared-context.js';
 
 const loc = { file: 'input.ts', line: 2, column: 3 };
@@ -22,41 +22,56 @@ function fn(expr: Expr, overrides: Partial<Fn> = {}): Fn {
   };
 }
 
+/** What `validate` says about a function that it refuses. */
+const malformed = (message: string, name = 'example') =>
+  `VerifyScript produced malformed code for ${name}: ${message}. This is a bug in VerifyScript, so nothing is proved. Please report it at https://github.com/bhouston/verifyscript/issues`;
+
 // Exercise the solver boundary independently of the frontend's own type checks.
-test.each<[Expr, string]>([
+test.each<[Expr, string, Partial<Fn>?]>([
   [{ kind: 'literal', value: 2 ** 53, loc }, 'Expected a safe integer literal'],
   [{ kind: 'convert', target: 'number', operand: bool, loc }, 'Expected a numeric conversion'],
-  [variable, 'Unknown variable x'],
-  [{ kind: 'length', name: 'x', loc }, 'Expected array parameter'],
-  [{ kind: 'conditional', test: zero, yes: zero, else: zero, loc }, 'Expected a boolean'],
+  [variable, malformed('Unknown variable x')],
+  [{ kind: 'length', name: 'x', loc }, malformed('Unknown array x')],
+  [
+    { kind: 'conditional', test: zero, yes: zero, else: zero, loc },
+    malformed('Expected boolean for a condition, got number'),
+  ],
   [{ kind: 'conditional', test: bool, yes: zero, else: bool, loc }, 'Mismatched branch types'],
   [
     { kind: 'quantifier', op: 'forall', name: 'i', lower: zero, upper: float, body: bool, loc },
-    'Expected safe integer bounds',
+    malformed('Expected number for a bound, got float64'),
   ],
   [{ kind: 'unary', op: '+', operand: float, loc }, 'Expected numeric negation'],
   [{ kind: 'unary', op: '~', operand: bool, loc }, 'Unsupported unary operation ~'],
   [{ kind: 'binary', op: '|', left: zero, right: bool, loc }, 'Bitwise operators require numbers'],
-  [{ kind: 'unary', op: '-', operand: bool, loc }, 'Unsupported unary operation -'],
+  [{ kind: 'unary', op: '-', operand: bool, loc }, 'Unsupported unary operation -', { sort: 'boolean' }],
   [{ kind: 'binary', op: '+', left: zero, right: float, loc }, 'Mismatched operand types'],
-  [{ kind: 'binary', op: '+', left: bool, right: bool, loc }, 'Expected integers'],
+  [{ kind: 'binary', op: '+', left: bool, right: bool, loc }, 'Expected integers', { sort: 'boolean' }],
   [{ kind: 'binary', op: '/', left: zero, right: zero, loc }, 'Expected bigint division'],
-  [{ kind: 'fresh', values: [], sort: 'number[]', loc }, 'Expected a local array statement'],
+  [
+    { kind: 'fresh', values: [], sort: 'number[]', loc },
+    'Expected a local array statement',
+    { arrayResult: 'number[]' },
+  ],
   [{ kind: 'binary', op: '**', left: zero, right: zero, loc }, 'Unsupported operator **'],
-  [{ kind: 'binary', op: '**', left: float, right: float, loc }, 'Unsupported floating-point operation **'],
-  [{ kind: 'math', method: 'max', args: [float, zero], loc }, 'Expected binary64 operands'],
+  [
+    { kind: 'binary', op: '**', left: float, right: float, loc },
+    'Unsupported floating-point operation **',
+    { sort: 'float64' },
+  ],
+  [{ kind: 'math', method: 'max', args: [float, zero], loc }, 'Expected binary64 operands', { sort: 'float64' }],
   [{ kind: 'math', method: 'max', args: [zero, float], loc }, 'Expected safe integers'],
-  [{ kind: 'math', method: 'exp', args: [float], loc }, 'Unsupported float64 Math.exp'],
+  [{ kind: 'math', method: 'exp', args: [float], loc }, 'Unsupported float64 Math.exp', { sort: 'float64' }],
   [{ kind: 'math', method: 'exp', args: [zero], loc }, 'Unknown Math intrinsic'],
-  [{ kind: 'increase', operand: zero, loc }, 'Expected bigint callback input'],
+  [{ kind: 'increase', operand: zero, loc }, malformed('Expected bigint for the input of a callback, got number')],
   [{ kind: 'call', name: 'missing', args: [], loc }, 'Unknown function missing'],
   [
     { kind: 'read', name: 'x', method: 'get', offset: zero, spec: { width: 1, min: 0, max: 255 }, loc },
-    'Expected numeric offset and length',
+    malformed('Unknown variable x.length'),
   ],
-  [bool, 'Incorrect return type'],
-])('rejects invalid expressions with their location: %s', async (expr, message) => {
-  expect(await solve([fn(expr)])).toEqual({ verified: [], diagnostics: [{ ...loc, message }] });
+  [bool, malformed('Expected number for the result, got boolean')],
+])('rejects invalid expressions with their location: %s', async (expr, message, overrides) => {
+  expect(await solve([fn(expr, overrides)])).toEqual({ verified: [], diagnostics: [{ ...loc, message }] });
 });
 
 test.each<[Partial<Fn>, string]>([
@@ -72,8 +87,8 @@ test.each<[Partial<Fn>, string]>([
 });
 
 test.each<[Expr[], string]>([
-  [[], 'Incorrect argument count'],
-  [[bool], 'Incorrect argument type for x'],
+  [[], malformed('Incorrect argument count for identity')],
+  [[bool], malformed('Expected number for x of identity, got boolean')],
 ])('does not admit calls outside a verified signature: %s', async (args, message) => {
   const identity = fn(variable, { name: 'identity', params: [{ name: 'x', sort: 'number' }] });
   const caller = fn({ kind: 'call', name: 'identity', args, loc });
@@ -95,7 +110,7 @@ test('rejects a scalar supplied to an array parameter', async () => {
   const caller = fn({ kind: 'call', name: 'size', args: [zero], loc });
   expect(await solve([size, caller])).toEqual({
     verified: ['size'],
-    diagnostics: [{ ...loc, message: 'Incorrect array argument' }],
+    diagnostics: [{ ...loc, message: malformed('Expected number[] for xs of size, got number') }],
   });
 });
 
@@ -115,7 +130,10 @@ test('distinguishes bigint array values from numeric indices', async () => {
     { kind: 'index', name: 'xs', index: { kind: 'literal', value: 0n, loc }, loc },
     { params, sort: 'bigint' },
   );
-  expect(await solve([bad])).toEqual({ verified: [], diagnostics: [{ ...loc, message: 'Expected number index' }] });
+  expect(await solve([bad])).toEqual({
+    verified: [],
+    diagnostics: [{ ...loc, message: malformed('Expected number for an index, got bigint') }],
+  });
 });
 
 test('rejects a symbolic error tolerance even when all operands have binary64 type', async () => {
@@ -145,7 +163,7 @@ test('external commands require receiver fields and cannot supply expression val
   };
   expect(await solve([fn(command)])).toEqual({
     verified: [],
-    diagnostics: [{ ...loc, message: 'Unknown receiver field value' }],
+    diagnostics: [{ ...loc, message: malformed('Unknown receiver field counter.value') }],
   });
   const candidate = fn(command, { params: [{ name: 'counter.value', sort: 'number' }] });
   expect(await solve([candidate])).toEqual({
@@ -400,7 +418,7 @@ test('rejects loop bodies that change the sort of the decreasing measure', async
   });
   expect(await solve([candidate])).toEqual({
     verified: [],
-    diagnostics: [{ ...loc, message: 'Inconsistent loop measure' }],
+    diagnostics: [{ ...loc, message: malformed('Expected number for x, got boolean') }],
   });
 });
 

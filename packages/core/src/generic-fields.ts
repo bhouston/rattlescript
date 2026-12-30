@@ -1,7 +1,9 @@
 import ts from 'typescript';
 import { scalarAnnotation, scalarSort, type Policy } from './declared-sorts.js';
-import { recordFields, recordSort, type TypeArguments } from './generics.js';
 import {
+  recordFields,
+  recordSort,
+  type TypeArguments,
   declaredName,
   excluded,
   identities,
@@ -13,7 +15,7 @@ import {
   type Shape,
   type Sort,
   type Stmt,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { executable, narrowTo, type Lowering, type Mode } from './lowering.js';

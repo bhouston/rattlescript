@@ -3,6 +3,7 @@ import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy
 import { canRunFirst } from './evaluation-order.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
+import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
   arrayOf,
@@ -17,8 +18,11 @@ import {
   resultField,
   sortParts,
   statements,
-} from './ir.js';
-import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from './ir.js';
+  fieldArrays,
+  inputsOf,
+  leaves,
+  objectLeaves,
+} from '@verifyscript/ir';
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -74,12 +78,8 @@ import {
 } from './lowering.js';
 import {
   elementFields,
-  fieldArrays,
-  inputsOf,
   isObject,
-  leaves,
   maybeOf,
-  objectLeaves,
   objectShape,
   padding,
   pairShape,

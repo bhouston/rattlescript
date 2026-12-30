@@ -20,7 +20,7 @@ import { Methods, reserved, stable, isStaticMember, type Overridable } from './m
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
-import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf } from './scopes.js';

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { resourceLimits } from '../packages/core/src/solver-limits.js';
+import { resourceLimits } from '../packages/ir/src/solver-limits.js';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-isolated-numeric-'));

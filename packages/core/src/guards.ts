@@ -1,7 +1,5 @@
-import { errorChecks } from './error-budget.js';
-import { basename } from 'node:path';
-import ts from 'typescript';
 import {
+  errorChecks,
   arrayName,
   children,
   declaredName,
@@ -26,8 +24,11 @@ import {
   type Param,
   type Shape,
   type When,
-} from './ir.js';
-import { collectionFields, isPair, maybeOf } from './records.js';
+  isPair,
+} from '@verifyscript/ir';
+import { basename } from 'node:path';
+import ts from 'typescript';
+import { collectionFields, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import { isDate, nilOf } from './declared-sorts.js';

@@ -3,19 +3,50 @@ import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
 import { checkArrayReads, namesInput, returnsInput } from './array-reads.js';
-import type { Wider } from './incremental.js';
-import { numericRefinement, predicate } from './numeric-refinement.js';
-import { suggestIntegers } from './number-types.js';
-import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
+import type {
+  Wider,
+  CallbackContract,
+  Diagnostic,
+  Expr,
+  Fn,
+  Location,
+  Nullable,
+  Param,
+  Shape,
+  Sort,
+  Stmt,
+  TrustedDeclaration,
+} from '@verifyscript/ir';
 import {
-  packageElements,
+  numericRefinement,
+  predicate,
+  suggestIntegers,
   arrayInputs,
   arraysOf,
   holdsArray,
   inputsOf,
   objectLeaves,
-  arrayUnion,
   whenThere,
+  arrayOf,
+  children,
+  declaredName,
+  elementSort,
+  expressions,
+  isArray,
+  isCollection,
+  isGeneric,
+  isMixed,
+  isNullable,
+  presenceOf,
+  arrayIn,
+  nullable,
+  sortParts,
+  statements,
+} from '@verifyscript/ir';
+import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
+import {
+  packageElements,
+  arrayUnion,
   classFieldTypes,
   packageRecord,
   pairShape,
@@ -261,24 +292,6 @@ import {
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
-import {
-  arrayOf,
-  children,
-  declaredName,
-  elementSort,
-  expressions,
-  isArray,
-  isCollection,
-  isGeneric,
-  isMixed,
-  isNullable,
-  presenceOf,
-  arrayIn,
-  nullable,
-  sortParts,
-  statements,
-} from './ir.js';
-import type { CallbackContract, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -327,7 +340,6 @@ import {
   unreadCode,
   unreached,
 } from './contract-expression.js';
-import type { TrustedDeclaration } from './assumptions.js';
 
 /** Whether code has a clause of a contract. */
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>

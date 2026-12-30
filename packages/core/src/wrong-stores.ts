@@ -14,7 +14,7 @@ import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js
 import { derivedClasses, mayDerive, unseenBase } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { hiddenIn, typeErrors, unsetField, unsetNames } from './undone-checks.js';
-import type { Location } from './ir.js';
+import type { Location } from '@verifyscript/ir';
 
 /**
  * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an

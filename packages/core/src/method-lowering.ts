@@ -1,3 +1,4 @@
+import { validLoopCount, validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
@@ -23,6 +24,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
+import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
   nullable as nullableSort,
@@ -34,8 +36,12 @@ import {
   isHidden,
   isNullable,
   sortParts,
-} from './ir.js';
-import type { Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from './ir.js';
+  whenThere,
+  fieldArrays,
+  leaves,
+  numericRefinement,
+  numericSort,
+} from '@verifyscript/ir';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -91,18 +97,16 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { whenThere, fieldArrays, jsdocFields, leaves, maybeOf, members } from './records.js';
+import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
-import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { validLoopCount, validMatrixIndex } from './verified-es.js';
 
 type Declared = ObjectType & {
   sort: Sort;

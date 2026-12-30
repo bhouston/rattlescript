@@ -1,7 +1,7 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { arrayType, changedCollection } from './declared-sorts.js';
-import type { TrustedDeclaration } from './assumptions.js';
+import type { TrustedDeclaration } from '@verifyscript/ir';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign

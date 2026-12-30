@@ -8,7 +8,7 @@ import { unnamed } from './record-results.js';
 import { compoundOperator } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
-import { isArray, isCollection, type Stmt } from './ir.js';
+import { isArray, isCollection, type Stmt } from '@verifyscript/ir';
 import { location } from './unsupported.js';
 import { isCaptured } from './var-scope.js';
 

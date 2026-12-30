@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { arrayValue } from './lower-arrays.js';
 import { contract, executable, type Lowering } from './lowering.js';
 import type { Scope } from './loop-inference.js';
-import { elementSort, isArray, type ArraySort, type Expr, type Stmt } from './ir.js';
+import { elementSort, isArray, type ArraySort, type Expr, type Stmt } from '@verifyscript/ir';
 import { fail, location } from './unsupported.js';
 
 // A nested result is represented by its vector of row lengths. Never

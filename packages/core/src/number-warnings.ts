@@ -8,7 +8,7 @@ import { javascriptFile } from './extensions.js';
 import { statesContract } from './frontend.js';
 import { marker } from './lowering.js';
 import { location } from './unsupported.js';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic } from '@verifyscript/ir';
 
 const anyNumber = 'if it can be any number';
 

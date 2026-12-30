@@ -4,12 +4,20 @@ import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort 
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
-import { integerDomain } from './numeric-refinement.js';
+import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from '@verifyscript/ir';
+import {
+  integerDomain,
+  byPlace,
+  declaredName,
+  isArray,
+  isCollection,
+  isGeneric,
+  mapChildren,
+  sortParts,
+} from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
-import { byPlace, declaredName, isArray, isCollection, isGeneric, mapChildren, sortParts } from './ir.js';
-import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter, typedResult } from './lower-arrays.js';

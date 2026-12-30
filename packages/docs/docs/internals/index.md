@@ -48,7 +48,7 @@ export function clamp(x, low, high) {
 
 ## The intermediate language
 
-The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/ir.ts). It has no text syntax and is never written to disk. Without source positions, `clamp` is this value:
+The intermediate language, or IR, is a set of TypeScript types in [ir.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). It has no text syntax and is never written to disk. It is part of the package [`@verifyscript/ir`](source-map.md#packages), together with the engine that checks it. That package knows nothing of TypeScript syntax, JSDoc or `.vts`. Without source positions, `clamp` is this value:
 
 ```js
 {
@@ -92,6 +92,8 @@ Three properties matter more than the list:
 - **Contracts and code share one expression language.** `low <= result` in a contract and `x < low` in the body are the same kind of node and get their meaning from the same code.
 - **JavaScript stays visible.** Rounding, `NaN`, signed zeros, UTF-16 strings, `null` and `undefined` are part of the language, because a proof about ideal numbers would say little about a program with floats.
 - **What does not fit is an error.** Lowering accepts a fixed set of syntax. Anything else gets a diagnostic at its source position and no proof.
+
+The engine also checks its input. A validator reads each function first, and one that is malformed gets no proof. See [step 4 of the pipeline](pipeline.md#4-execute-symbolically).
 
 Many forms disappear during lowering. A counted `for`, a `for...of` and a `do` loop all become a `while`, so only one kind of loop needs a proof rule.
 

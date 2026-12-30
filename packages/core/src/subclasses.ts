@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Expr } from './ir.js';
+import type { Expr } from '@verifyscript/ir';
 import type { ClassRef, Methods } from './methods.js';
 
 type Invariant = { class: string; expr: Expr };

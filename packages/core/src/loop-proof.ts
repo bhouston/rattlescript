@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { singleExpression, tagExpression } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
-import type { Diagnostic, Location, Report } from './ir.js';
+import type { Diagnostic, Location, Report } from '@verifyscript/ir';
 import { analyze } from './pipeline.js';
 import { location } from './unsupported.js';
 import type { Options } from './verify.js';

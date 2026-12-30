@@ -2,11 +2,11 @@ import { verifyWithEvidence } from '@verifyscript/core';
 import { expect, test } from 'vitest';
 import { canShrink, smallerMagnitude, validBudget } from '../packages/cli/src/verified-exploration.js';
 
-import { nextState, validSeed } from '../packages/core/src/verified-sampling.js';
+import { nextState, validSeed } from '../packages/ir/src/verified-sampling.js';
 
 test('sampling and alias exploration prove their contracts using ES intrinsics', async () => {
   const report = await verifyWithEvidence(
-    ['packages/cli/src/verified-exploration.js', 'packages/core/src/verified-sampling.js'],
+    ['packages/cli/src/verified-exploration.js', 'packages/ir/src/verified-sampling.js'],
     {
       approvedContracts: ['es'],
       numericMode: 'mixed',

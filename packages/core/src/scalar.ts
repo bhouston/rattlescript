@@ -1,10 +1,9 @@
 import ts from 'typescript';
 import { assignmentUnsupported, commaUnsupported } from './unsupported-styles.js';
-import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
+import type { Expr, Kind, Location, Scalar, Sort } from '@verifyscript/ir';
+import { isGeneric, isNullable, nullable, sortParts, declareInt, wholeType, testFirst } from '@verifyscript/ir';
 import type { ClassRef } from './methods.js';
 import type { MapType } from './lower-maps.js';
-import { declareInt, wholeType } from './number-types.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -112,7 +111,6 @@ export function convert(
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
 const compareFirst = 'Compare it with null or undefined first';
-export const testFirst = "Test its type first, as in typeof x === 'number'";
 /** Some operators run code of an object, and the others depend on the type. */
 export const untested = (operation: string) =>
   `${operation} is unsupported on a value of type unknown or any, or of a union such as string | number. ${testFirst}`;
@@ -334,9 +332,6 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
   return { loc, kind: 'string', method: 'String', args: [operand] };
 }
 
-export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
-export const numberOnly =
-  'Conversion to number requires a number, boolean, null or undefined in a contract or a callback';
 /** The text of a value that has one of these kinds. */
 function anyText(operand: Expr, kinds: Kind[]): Expr {
   const { loc } = operand;

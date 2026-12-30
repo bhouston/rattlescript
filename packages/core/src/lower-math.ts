@@ -1,8 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { trigArity } from './float64.js';
-import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Sort } from './ir.js';
+import type { Expr, Sort } from '@verifyscript/ir';
+import { trigArity, isGeneric, isNullable, nullable, sortParts } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';

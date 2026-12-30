@@ -1,5 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 export default defineConfig({
+  // Tests import core from source, so core has to import this package from source too.
+  resolve: { alias: { '@verifyscript/ir': fileURLToPath(new URL('packages/ir/src/index.ts', import.meta.url)) } },
   test: {
     environment: 'node',
     // The solver has limits of its own. This one is for a hang, and CI is a few times slower than a desktop.
@@ -11,7 +14,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       thresholds: { statements: 99, branches: 98, functions: 99, lines: 99 },
-      include: ['packages/{cli,core}/src/**/*.{js,ts}'],
+      include: ['packages/{cli,core,ir}/src/**/*.{js,ts}'],
       reporter: ['text', 'json', 'json-summary', 'html', 'lcov'],
     },
   },

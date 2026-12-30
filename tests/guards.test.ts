@@ -1,7 +1,7 @@
 import { node } from './platforms.js';
 import { guardExports } from '../packages/core/src/guards.js';
 import { lower } from '../packages/core/src/frontend.js';
-import type { Diagnostic, Expr, Fn } from '../packages/core/src/ir.js';
+import type { Diagnostic, Expr, Fn } from '../packages/ir/src/ir.js';
 import { parse } from '../packages/core/src/syntax.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

@@ -4,7 +4,7 @@ Notes for people who work on VerifyScript itself. The [documentation site](https
 
 ## The pipeline
 
-The [parser](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/syntax.ts) lowers native clauses to typed annotations. The [frontend](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/ir.ts). The [engine](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
+The [parser](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/syntax.ts) lowers native clauses to typed annotations. The [frontend](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/frontend.ts) uses the TypeScript compiler API in strict mode and lowers supported code to a small [intermediate representation](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/ir.ts). The [engine](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) follows branches symbolically and asks Z3, running in WebAssembly, whether any permitted input violates a proof obligation.
 
 ## How VerifyScript checks its own arithmetic
 

@@ -1,16 +1,22 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
 import { declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
-import { errorChecks } from './error-budget.js';
-import { canRunFirst } from './evaluation-order.js';
-import { parameterCall } from './function-parameters.js';
-import { builtIn } from './extensions.js';
-import { harmless } from './harmless.js';
-import { isFunctionValue } from './inner-functions.js';
-import { functionArgument, isScalar } from './local-functions.js';
-import { collectionFields, holdsArray, inputsOf, parameterKey } from './records.js';
-import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
+  type ArraySort,
+  type Expr,
+  type Fn,
+  type Nullable,
+  type Param,
+  type Scalar,
+  type Shape,
+  type Sort,
+  errorChecks,
+  holdsArray,
+  inputsOf,
+  instantiateSort,
+  NullableElements,
+  recordFields,
+  type TypeArguments,
   arrayOf,
   byPlace,
   children,
@@ -27,8 +33,14 @@ import {
   presenceOf,
   arrayIn,
   sortParts,
-} from './ir.js';
-import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
+} from '@verifyscript/ir';
+import { canRunFirst } from './evaluation-order.js';
+import { parameterCall } from './function-parameters.js';
+import { builtIn } from './extensions.js';
+import { harmless } from './harmless.js';
+import { isFunctionValue } from './inner-functions.js';
+import { functionArgument, isScalar } from './local-functions.js';
+import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';

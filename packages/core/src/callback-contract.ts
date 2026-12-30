@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { tagExpression, trustedBody } from './contract-expression.js';
-import type { CallbackContract, Expr } from './ir.js';
+import type { CallbackContract, Expr } from '@verifyscript/ir';
 import { scalar, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 

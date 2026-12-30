@@ -22,7 +22,15 @@ import {
   type Sort,
   type Stmt,
   type When,
-} from './ir.js';
+  arraysOf,
+  fieldArrays,
+  inputsOf,
+  isPair,
+  leaves,
+  objectLeaves,
+  whenThere,
+  numericRefinement,
+} from '@verifyscript/ir';
 import { bindDefault, isObject, scalarDefault } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -37,24 +45,9 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import {
-  arraysOf,
-  fieldArrays,
-  inputsOf,
-  isPair,
-  leaves,
-  missingField,
-  mixedElement,
-  objectLeaves,
-  maybeOf,
-  padding,
-  propertyKey,
-  refuseKey,
-  whenThere,
-} from './records.js';
+import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
-import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
 import { arrayKeys, literalKey } from './read-keys.js';

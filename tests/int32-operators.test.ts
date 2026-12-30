@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { init } from 'z3-solver';
-import { floating } from '../packages/core/src/float64.js';
-import { equalsSource, fromBits, selectWord, toFloat, toWord } from '../packages/core/src/int32.js';
+import { floating } from '../packages/ir/src/float64.js';
+import { equalsSource, fromBits, selectWord, toFloat, toWord } from '../packages/ir/src/int32.js';
 import {
   generateLinearProof,
   verify,

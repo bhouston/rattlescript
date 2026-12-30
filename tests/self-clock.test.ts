@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { verify } from '@verifyscript/core';
-import { queryDuration, sampleClock, supportDeadline } from '../packages/core/src/verified-clock.js';
+import { queryDuration, sampleClock, supportDeadline } from '../packages/ir/src/verified-clock.js';
 
 test('the real Node clock satisfies the sample contract and keeps its receiver', () => {
   const start = sampleClock(performance);

@@ -1,29 +1,18 @@
 import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { dependencies } from './engine.js';
+import {
+  dependencies,
+  declaredName,
+  isArray,
+  type Location,
+  type NumericAssumptions,
+  type TrustedDeclaration,
+} from '@verifyscript/ir';
 import { sourceOfMethod } from './extensions.js';
 import type { CheckedSignature, Signature } from './lowering.js';
-import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 import { tagValues } from './tagged-unions.js';
-
-/** A declaration the verifier relied on without checking its implementation. */
-export interface TrustedDeclaration extends Location {
-  /** The package that a library function comes from, with its version if known. Absent for a contract pack and for `@trusted`. */
-  package?: string;
-  /** Qualified name of the declaration in its pack or module. */
-  name: string;
-  /** Declaration text captured from the pack, the package or the file. */
-  declaration: string;
-}
-
-export interface NumericAssumptions {
-  /** Effective numeric policy for this function. */
-  numericMode: 'mixed' | 'float64' | 'safe-integer';
-  /** Interpretation of an unqualified number in this function. */
-  defaultNumber: 'float64' | 'safe-integer';
-}
 
 export function numericAssumptions(policy: Signature['policy']): NumericAssumptions {
   return {

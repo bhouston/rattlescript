@@ -13,8 +13,9 @@ import {
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
-import { instantiateSort } from './generics.js';
+import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  instantiateSort,
   arrayOf,
   elementSort,
   isArray,
@@ -24,9 +25,8 @@ import {
   nullable,
   sortParts,
   statements,
-} from './ir.js';
+} from '@verifyscript/ir';
 import { unsupportedMethod } from './array-reads.js';
-import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { resolveSymbol } from './module-scope.js';
