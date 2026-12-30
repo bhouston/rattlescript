@@ -783,3 +783,27 @@ export function f(it, x) { ${body} }`,
     ]);
   });
 });
+
+test('a counting loop without clauses is checked in the default mode (#1916)', async () => {
+  const path = join(directory, 'counting.js');
+  const fn = (name: string, body: string, claim: string, more = '') => `/** ${more}
+ * @returns {number}
+ * @ensures ${claim}
+ */
+export function ${name}(${more && 'x'}) { ${body} }
+`;
+  const three = 'let i = 0; while (i < 3) i++; return i;';
+  writeFileSync(
+    path,
+    fn('three', three, 'result === 3') +
+      fn('wrong', three, 'result === 4') +
+      fn('after', 'let i = 0; do { i++; } while (i < 3); return i;', 'result === 3') +
+      fn('nested', 'let n = 0; for (let i = 0; i < 3; i++) n++; return n;', 'result === 3') +
+      // The other numbers are still floating-point.
+      fn('sum', 'let i = 0; while (i < 3) i++; return x + i / 2;', 'Object.is(result, x + 1.5)', '@param {number} x') +
+      fn('whole', 'let i = 0; while (i < 3) i++; return x;', 'Number.isInteger(result)', '@param {number} x'),
+  );
+  const { verified, diagnostics } = await verify([path], { isolated: true });
+  expect(verified).toEqual(['three', 'after', 'nested', 'sum']);
+  expect(diagnostics.map(({ message }) => message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});

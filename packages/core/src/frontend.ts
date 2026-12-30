@@ -2374,6 +2374,26 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
   if (element === checker.getBigIntType()) return arrayOf('bigint');
 }
 
+/** Whether a function has a loop without a `decreases` clause, so that an integer has to count its steps. */
+function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
+      const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
+      const measured = lines.some(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'decreases',
+      );
+      if (!measured) return true;
+    }
+    return !!ts.forEachChild(node, visit);
+  };
+  const { body } = fn as ts.FunctionLikeDeclaration;
+  return !!body && visit(body);
+}
+
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2391,7 +2411,7 @@ export function lower(
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
   // so a top-level function with a readonly array or a library object needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
-  // With 'results', a function that returns an object with an array needs it too.
+  // With 'results', a function that returns an object with an array needs it too, and one with a loop to count.
   forceMixed: boolean | 'arrays' | 'results' = false,
   allNames = functionNames(Array.isArray(source) ? source : [source]),
   // The sources are projections of isolated mode.
@@ -2950,7 +2970,8 @@ export function lower(
                   }) ||
                     array(resultType(node, checker)) ||
                     !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
-                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
+                    (forceMixed === 'results' &&
+                      (givesArrays(node, checker) || givesNamedObject(node, checker) || infersLoops(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
