@@ -14,7 +14,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { element, hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -244,6 +244,27 @@ export function wrongStores(
       );
       if (found) return own ? found : mismatch(part, wanted);
     }
+  };
+  /**
+   * Whether a cast picks some types of a union, as in `flat as number[]` for an array of numbers or of points. TypeScript
+   * accepts it, and the code can have tested the value in a way that its type does not show.
+   */
+  const choosesPart = (value: ts.Expression | undefined) => {
+    let node = value;
+    while (node && ts.isParenthesizedExpression(node) && !ts.getJSDocType(node)) node = node.expression;
+    if (!node || !(ts.isAssertionExpression(node) || ts.isParenthesizedExpression(node))) return false;
+    // Another cast in it, such as one to unknown, can hide the type of the value.
+    let operand = node.expression;
+    while (ts.isParenthesizedExpression(operand) && !ts.getJSDocType(operand)) operand = operand.expression;
+    if (operand !== unwrap(operand)) return false;
+    const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
+    const same = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) && checker.isTypeAssignableTo(b, a);
+    const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    return (
+      given!.length > 1 &&
+      chosen!.every((part) => !(part.flags & ts.TypeFlags.Any) && given!.some((other) => same(part, other))) &&
+      given!.every((part) => !isNil(part) || chosen!.some((other) => same(part, other)))
+    );
   };
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
@@ -516,15 +537,16 @@ export function wrongStores(
     given: Parameters<WrongStore>[0],
     key: string | undefined,
     isStatic: boolean,
-    /** For a copy, the members that it reads from the object in the field. Only the types of the stores count then. */
-    path?: readonly string[],
+    /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
+    from?: readonly string[],
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
     literal?: ts.Type,
-    /** The types that the walk through such members has seen. With a `path`, each step can need the same type again. */
+    /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
   ): string | undefined => {
-    const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
-    const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
+    const path = from?.filter((step) => step !== element);
+    const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
+    const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
     if (!source) return;
     const cls = literal
       ? undefined
@@ -580,6 +602,7 @@ export function wrongStores(
           if (through.isClass() || !outside.maySame(through, checker.getTypeAtLocation(cls))) continue;
         }
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
+        if (from?.[0] === element && choosesPart(placeValue(store))) continue;
         const misfits = (found.misfits ??= find(source));
         // The declared type of the base constructor can hide the actual base from TypeScript.
         // Compare a subclass initializer with the field that the checked method reads.
@@ -647,7 +670,7 @@ export function wrongStores(
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
-        const found = judge(given, member, false, path?.slice(1), type, path ? undefined : seen);
+        const found = judge(given, member, false, from?.slice(from.indexOf(member) + 1), type, path ? undefined : seen);
         // The name of the member alone does not tell whose field it is.
         if (found) return found.replace(/^Field /, `Field ${key}.`);
       }
@@ -678,17 +701,24 @@ export function wrongStores(
       return (given.length ? given : givenTo(node)).map((one) => ({ store, ...one }));
     });
     const copied = copiedValues(sources, checker);
+    const fields = new Map<string, ts.Symbol[]>();
+    for (const cls of sources.flatMap(({ statements }) => statements.filter(ts.isClassDeclaration))) {
+      const ctor = cls.name && checker.getSymbolAtLocation(cls.name);
+      for (const type of [checker.getTypeAtLocation(cls), ...(ctor ? [checker.getTypeOfSymbol(ctor)] : [])])
+        for (const field of checker.getPropertiesOfType(type))
+          fields.set(field.name, [...(fields.get(field.name) ?? []), field]);
+    }
     let before: number;
     do {
       before = copies.size;
       const known = new Map<string, Map<ts.Node, string | undefined>>();
-      const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path: readonly string[]) => {
+      const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path?: readonly string[]) => {
         const cls = d && ts.findAncestor(d, ts.isClassLike);
         if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
         // A field, and not a method or a member of an object in it.
         const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
         if (!field) return;
-        const at = path.join('.');
+        const at = path?.join('.') ?? '.';
         const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
         known.set(at, found);
         const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
@@ -697,7 +727,11 @@ export function wrongStores(
       };
       const context = { checker, unset: () => undefined, wrong };
       const names = unsetNames(sources, checker, context.unset, wrong);
-      const copy = copied(wrong);
+      const named = new Map<string, boolean>();
+      const copy = copied(wrong, (name) => {
+        if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => wrong(field)));
+        return named.get(name)!;
+      });
       for (const { store, value, from } of stores) {
         const message = copies.has(store.node)
           ? undefined

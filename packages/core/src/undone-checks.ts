@@ -28,6 +28,8 @@ interface Context {
   /** If this is given, the search is for the copies of values of another type, and not for fields without a value. */
   wrong?: WrongField | undefined;
 }
+/** The name of any element of an array in a path of members. */
+export const element = '[]';
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
 
@@ -67,10 +69,12 @@ function sources(
   seen = new Set<ts.Node>(),
   /** Whether to follow the left side of `??` and `||` too, which gives no null but can have another type. */
   left = false,
+  /** Gets the sources that are an array, of which the value is an element. */
+  arrays = new Set<ts.Expression>(),
 ): ts.Expression[] {
   if (seen.has(value)) return [];
   seen.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left));
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left, arrays));
   // A cast is trusted.
   if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
@@ -93,7 +97,11 @@ function sources(
     if (item && !variable.initializer) return [value, ...inner(item)];
   }
   const array = heldArray(value, checker);
-  if (array) return [value, ...inner(array)];
+  if (array) {
+    const found = inner(array);
+    for (const list of found) arrays.add(list);
+    return [value, ...found];
+  }
   // `const o = { n: q.n }; o.n`
   const property = literalProperty(value, checker);
   return property ? [value, ...inner(property)] : [value];
@@ -343,7 +351,8 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
 /** Why a value can be undefined because it comes from a field without a value. */
 function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.Node>()): string | undefined {
   const { checker, passed } = context;
-  for (const read of sources(value, checker, seen, !!context.wrong)) {
+  const arrays = new Set<ts.Expression>();
+  for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
         const nested = unsetSource(ts.isSpreadElement(item) ? item.expression : item, context, seen);
@@ -366,7 +375,10 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
     }
     const found =
       (name && passed.values.get(name)) ||
-      (field && (context.wrong ? wrongRead(read, [], context.wrong, checker) : unsetField(field, read, context)));
+      (field &&
+        (context.wrong
+          ? wrongRead(read, arrays.has(read) ? [element] : [], context.wrong, checker)
+          : unsetField(field, read, context)));
     if (found) return found;
   }
 }
@@ -378,14 +390,16 @@ function wrongRead(
   wrong: WrongField,
   checker: ts.TypeChecker,
 ): string | undefined {
-  for (const read of sources(value, checker, new Set(), true)) {
+  const arrays = new Set<ts.Expression>();
+  for (const read of sources(value, checker, new Set(), true, arrays)) {
     const { symbol, object } = fieldRead(read, checker) ?? {};
     // The length of an array is a number, whatever its elements are.
     if (symbol?.declarations?.some((d) => platformFile(d.getSourceFile()))) continue;
+    const from = arrays.has(read) ? [element, ...path] : path;
     const found =
       symbol &&
-      (wrong(symbol, path) ??
-        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...path], wrong, checker)));
+      (wrong(symbol, from) ??
+        (object && ts.isExpression(object) && wrongRead(object, [symbol.name, ...from], wrong, checker)));
     if (found) return found;
   }
 }

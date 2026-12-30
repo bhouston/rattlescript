@@ -3,6 +3,7 @@ import { modifies } from './field-types.js';
 import { platformFile } from './library.js';
 import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
+import { element } from './undone-checks.js';
 
 // Where a value comes from: through variables, parameters, patterns, arrays, spreads and the results of calls.
 
@@ -99,6 +100,15 @@ function returned({ body }: Code): ts.Expression[] {
   return found;
 }
 
+const receiverOf = (node: ts.CallExpression | ts.NewExpression) => {
+  const callee = unwrap(node.expression);
+  return isAccess(callee) ? [callee.expression] : [];
+};
+
+const spreadOf = (arg: ts.Expression) => (ts.isSpreadElement(arg) ? arg.expression : arg);
+
+const declaredInPlatform = (symbol: ts.Symbol) => !!symbol.declarations?.some((d) => platformFile(d.getSourceFile()));
+
 /** Finds out why a value can be a copy of one in a field that some code gives a value of another type. */
 export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeChecker) {
   const flows = new Map<ts.Declaration, Flow[]>();
@@ -145,19 +155,17 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       ...inner.flatMap((value) => functionsOf(value, visited)),
     ];
   };
+  const declarations = new Map<ts.Node, ts.SignatureDeclaration | ts.JSDocSignature | undefined>();
   /** The functions that a call runs, or its declaration if it is one of the platform. */
   const calledBy = (node: ts.CallExpression | ts.NewExpression) => {
-    const declared = checker.getResolvedSignature(node)?.declaration;
+    const declared = declarations.has(node) ? declarations.get(node) : checker.getResolvedSignature(node)?.declaration;
+    declarations.set(node, declared);
     const library = declared && platformFile(declared.getSourceFile()) ? declared : undefined;
     const own = hasBody(declared) ? [declared] : [];
     return { declared, library, code: library ? [] : [...new Set([...own, ...functionsOf(node.expression)])] };
   };
-  const receiverOf = (node: ts.CallExpression | ts.NewExpression) => {
-    const callee = unwrap(node.expression);
-    return isAccess(callee) ? [callee.expression] : [];
-  };
-  const spreadOf = (arg: ts.Expression) => (ts.isSpreadElement(arg) ? arg.expression : arg);
 
+  const calls: (ts.CallExpression | ts.NewExpression)[] = [];
   const collect = (node: ts.Node): void => {
     ts.forEachChild(node, collect);
     if (ts.isIdentifier(node) || isAccess(node)) {
@@ -166,7 +174,9 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       const root = values.length ? rootOf(node, checker) : undefined;
       if (root) for (const value of values) add(root.d, value, root.at);
     }
-    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) calls.push(node);
+  };
+  const pass = (node: ts.CallExpression | ts.NewExpression) => {
     const args = [...(node.arguments ?? [])];
     const { library, code } = calledBy(node);
     for (const { parameters } of code)
@@ -196,16 +206,16 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
             for (const value of values) if (value !== arg) add(p, { value, from: [] });
     }
   };
+  files.forEach(collect);
   let before: number;
   // A function that a parameter holds is known only after the calls that pass it.
   do {
     before = count;
-    files.forEach(collect);
+    calls.forEach(pass);
   } while (count > before);
 
   /** A read of a value, or of what a path of members reads from it. */
   type Read = readonly [value: ts.Expression | ts.BindingPattern, path: readonly string[]];
-  const declaredInPlatform = (symbol: ts.Symbol) => !!symbol.declarations?.some((d) => platformFile(d.getSourceFile()));
   const typeOf = (node: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(node));
   const nothing =
     ts.TypeFlags.StringLike |
@@ -217,13 +227,14 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     ts.TypeFlags.Undefined |
     ts.TypeFlags.Null;
   /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
-  const depthOf = (type: ts.Type, name: string): number => {
-    if (type.isUnion()) return Math.max(...type.types.map((part) => depthOf(part, name)));
+  const depthOf = (type: ts.Type, name: string, level = 0): number => {
+    if (type.isUnion()) return Math.max(...type.types.map((part) => depthOf(part, name, level)));
     if (type.flags & nothing) return 0;
-    // ponytail: a type that contains itself has no longest path, so this follows five members.
-    if (checker.getPropertyOfType(type, name)) return 5;
-    const element = type.getNumberIndexType() ?? type.getStringIndexType();
-    if (element) return depthOf(element, name);
+    const member = checker.getPropertyOfType(type, name);
+    // ponytail: a type that contains itself has no longest path, so this follows four members, and two of a package.
+    if (member) return member.declarations?.some((d) => !d.getSourceFile().isDeclarationFile) ? 4 : 2;
+    const inside = type.getNumberIndexType() ?? type.getStringIndexType();
+    if (inside) return level < 5 ? depthOf(inside, name, level + 1) : 0;
     const own = !!type.symbol?.declarations?.some((d) => !platformFile(d.getSourceFile()));
     // ponytail: the type any and a Map can have each member, so this follows two there.
     return own && checker.getPropertiesOfType(type).length ? 0 : 2;
@@ -236,6 +247,9 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       .filter((member) => !declaredInPlatform(member))
       .map(({ name }): Read => [value, [name, ...path]]),
   ];
+  /** Whether a name is only a key of a dictionary, and no member of its type. */
+  const inDictionary = (type: ts.Type, name: string) =>
+    !checker.getPropertyOfType(type, name) && !!type.getStringIndexType();
   /** What a declaration gives the variable of a name, and what other code does. */
   const givenToVariable = (d: ts.Declaration, path: readonly string[]): Read[] => {
     const own = (flows.get(d) ?? [])
@@ -253,9 +267,8 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     if (ts.isParameter(d)) return ts.isIdentifier(d.name) ? own : [...own, [d.name, path]];
     const isMember = ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken;
     const name = isMember ? memberKey((d.propertyName ?? d.name) as ts.PropertyName) : undefined;
-    // A key of a dictionary is not a member of its type.
-    const member = name !== undefined && checker.getPropertyOfType(typeOf(d.parent), name) ? name : undefined;
-    return [...own, ...givenToVariable(d.parent.parent, member === undefined ? path : [member, ...path])];
+    const isNamed = name !== undefined && !inDictionary(typeOf(d.parent), name);
+    return [...own, ...givenToVariable(d.parent.parent, isNamed ? [name, ...path] : path)];
   };
   /** The places that a read can get its value from. */
   const sourcesOf = (node: ts.Node, path: readonly string[]): Read[] => {
@@ -274,7 +287,7 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       const [name, ...rest] = path;
       const found: Read[] = [];
       // The last property with a name replaces the ones before it.
-      for (const p of [...node.properties].reverse()) {
+      for (const p of node.properties.toReversed()) {
         if (ts.isSpreadAssignment(p)) {
           found.push([p.expression, path]);
           continue;
@@ -307,19 +320,18 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     }
     if (!isAccess(node)) return [];
     const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+    const isElement = ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression);
+    if (isElement || key === undefined || inDictionary(typeOf(node.expression), key))
+      return anyMember(node.expression, path);
     const symbol = ts.isPropertyAccessExpression(node)
       ? checker.getSymbolAtLocation(node.name)
-      : ts.isStringLiteralLike(node.argumentExpression)
-        ? checker.getPropertyOfType(typeOf(node.expression), key!)
-        : undefined;
-    // An element and a key of a dictionary are not members of the type.
-    if (key === undefined || !symbol) return anyMember(node.expression, path);
+      : checker.getPropertyOfType(typeOf(node.expression), key);
     // The length of an array is a number, whatever its elements are.
-    if (declaredInPlatform(symbol)) return [];
-    const getters = symbol.declarations?.filter(
+    if (symbol && declaredInPlatform(symbol)) return [];
+    const getters = symbol?.declarations?.filter(
       (d): d is ts.GetAccessorDeclaration & Code => ts.isGetAccessor(d) && hasBody(d),
     );
-    const added = symbol.valueDeclaration ? (flows.get(symbol.valueDeclaration) ?? []) : [];
+    const added = symbol?.valueDeclaration ? (flows.get(symbol.valueDeclaration) ?? []) : [];
     return [
       [node.expression, [key, ...path]],
       ...added.map(({ value, from }): Read => [value, [...from, ...path]]),
@@ -327,32 +339,60 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     ];
   };
 
-  return (wrong: WrongField) => {
+  return (
+    wrong: WrongField,
+    /** Whether a class has a field of a name that some code gives a value of another type, also in an object in it. */
+    hasWrong: (name: string) => boolean,
+  ) => {
+    const harmless = new Set<ts.Node>();
+    /** Whether a value can come from such a field, whatever the objects are. This is fast, and seldom true. */
+    const canCopy = (value: ts.Expression, from: readonly string[]) => {
+      if (from.some(hasWrong)) return true;
+      const nodes = new Set<ts.Node>([value]);
+      for (const given of nodes) {
+        const node = ts.isExpression(given) ? unwrap(given) : given;
+        if (harmless.has(node)) continue;
+        for (const [next, path] of sourcesOf(node, [])) {
+          if (path.some(hasWrong)) return true;
+          nodes.add(next);
+        }
+      }
+      for (const node of nodes) harmless.add(node);
+      return false;
+    };
     /** The reads without a copy, for the same fields with a wrong value. */
     const clean = new Set<string>();
     /** Why a member that a path reads from an object of a class can have a value of another type. */
-    const inObject = (node: ts.Node, path: readonly string[]) => {
+    const inObject = (node: ts.Node, path: readonly string[], one: boolean) => {
       let type = path.length ? typeOf(node) : undefined;
       for (const [i, name] of path.entries()) {
         // The path has no name for an element of an array.
-        for (; type && !checker.getPropertyOfType(type, name);) type = type.getNumberIndexType();
+        // ponytail: an array can contain itself, so this looks in five.
+        for (let depth = 0; type && depth < 5 && !checker.getPropertyOfType(type, name); depth++)
+          type = type.getNumberIndexType();
         if (!type) return;
-        const symbol = checker.getPropertyOfType(type, name)!;
-        const found = wrong(symbol, path.slice(i + 1));
-        if (found) return found;
+        const symbol = checker.getPropertyOfType(type, name);
+        if (!symbol) return;
         type = checker.getNonNullableType(checker.getTypeOfSymbol(symbol));
+        const rest = path.slice(i + 1);
+        const found = wrong(symbol, one && !rest.length && type.getNumberIndexType() ? [element] : rest);
+        if (found) return found;
       }
     };
     return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
+      if (!canCopy(value, from)) return;
       const reads: Read[] = [[value, from]];
+      /** Whether the value is no array, so that a copy of it from an array is an element. */
+      const type = typeOf(value);
+      const one = !from.length && !(type.flags & ts.TypeFlags.Any) && !type.getNumberIndexType();
       const visited = new Set<string>();
       for (const [given, path] of reads) {
         const node = ts.isExpression(given) ? unwrap(given) : given;
-        const id = [idOf(node), ...path].join();
+        const id = [one, idOf(node), ...path].join();
         if (visited.has(id) || clean.has(id)) continue;
         visited.add(id);
         if (path.length && path.length > depthOf(typeOf(node), path[0]!)) continue;
-        const found = inObject(node, path);
+        const found = inObject(node, path, one);
         if (found) return found;
         reads.push(...sourcesOf(node, path));
       }

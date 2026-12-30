@@ -5,7 +5,7 @@ description: Write and check contracts on JavaScript or TypeScript functions wit
 
 # VerifyScript
 
-VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. If the project does not depend on `verifyscript`, install it as a development dependency with the project's package manager, as in `npm install --save-dev verifyscript`, and add a `verify` script that runs `vsc check` to `package.json`. Do not install it globally. Run the other `vsc` commands below with `npx`.
+VerifyScript statically checks contracts in JSDoc comments and reports an input that breaks them. It handles a subset of JavaScript and TypeScript. If the project does not depend on `verifyscript`, install it as a development dependency with the project's package manager, as in `npm install --save-dev verifyscript`, and follow the [project configuration guide](https://verifyscript.org/docs/config). Prefer `verify.config.ts` with `export default { project: './tsconfig.json' }` or `verify.config.js` with `export default { files: ['src/**/*.js'], isolated: true }`. Adjust the scope to the project. Preserve existing settings. Review configs and imports before running them, or use `--no-config` for untrusted code. Add a `verify` script that runs `vsc` in the config directory, or `vsc check` if bare `vsc` selects an exporter. Do not install it globally. Run the other `vsc` commands below with `npx`.
 
 ```js
 /**
