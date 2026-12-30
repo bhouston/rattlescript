@@ -172,6 +172,16 @@ test('fields, constants and methods agree with the DOM types of TypeScript', () 
       const result = ['void', 'boolean', 'string'].includes(spec.sort) ? spec.sort : 'number';
       lines.push(`export const v${count++} = (x: ${type}): ${result} => x.${name}(${args.join(', ')});`);
     }
+    for (const [name, { get, set }] of lib.accessors) {
+      const plain = (sort: string) => (['boolean', 'string'].includes(sort) ? sort : 'number');
+      if (get) lines.push(`export const v${count++} = (x: ${type}): ${plain(get.sort)} => x.${name};`);
+      // The field is writable, and its type has values of the declared one.
+      if (set)
+        lines.push(
+          `export const v${count++} = (x: ${type}): void => { x.${name} = x.${name}; };`,
+          `export const v${count++}: [Extract<${type}['${name}'], ${plain(set.params[0]!.sort)}>] extends [never] ? never : true = true;`,
+        );
+    }
   }
   const file = join(dir, 'types.ts');
   writeFileSync(file, lines.join('\n'));
@@ -414,6 +424,139 @@ test('no method in the pack changes a modeled field', () => {
   }
 });
 
+describe('a field that code can set', () => {
+  let id = 0;
+  const run = async (claim: string, body: string, type = 'void', rest = '') => {
+    const file = join(dir, `set${++id}.ts`);
+    writeFileSync(
+      file,
+      `/** @ensures ${claim} */
+export function f(ctx: CanvasRenderingContext2D, other: CanvasRenderingContext2D, n: number): ${type} { ${body} }
+${rest}`,
+    );
+    const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  test.each([
+    ['true', 'ctx.lineWidth = 1;', 'void'],
+    ['true', 'ctx.lineWidth = NaN; ctx.lineWidth = -0; ctx.lineWidth = n / 0;', 'void'],
+    [
+      'true',
+      "if (n > 2) ctx.fillStyle = 'red'; else ctx.filter = 'none'; for (let i = 0; i < 3; i++) ctx.lineWidth = i;",
+      'void',
+    ],
+    ['0 <= result && result <= 1', 'ctx.globalAlpha *= 0.5; ctx.globalAlpha = 7; return ctx.globalAlpha;', 'number'],
+    ['result', "ctx.font += ' serif'; const font = ctx.font; ctx.font = 'x'; return font === font;", 'boolean'],
+    ['result === ctx.canvas.width', 'ctx.lineWidth = 3; return ctx.canvas.width;', 'number'],
+  ])('proves %s after %s', async (claim, body, type) => {
+    expect(await run(claim, body, type)).toEqual({ verified: ['f'], messages: [] });
+  });
+  test.each([
+    ['a number that was set', 'result === 1', 'ctx.lineWidth = 1; return ctx.lineWidth;', 'number'],
+    [
+      'a flag that was set',
+      'result === false',
+      'ctx.imageSmoothingEnabled = false; return ctx.imageSmoothingEnabled;',
+      'boolean',
+    ],
+    ['a string that was set', "result === 'butt'", "ctx.lineCap = 'butt'; return ctx.lineCap;", 'string'],
+    [
+      'an old value after a write to another name',
+      'result',
+      'const old = ctx.lineWidth; other.lineWidth = 2; return old === ctx.lineWidth;',
+      'boolean',
+    ],
+    ['a second read', 'result', 'return ctx.lineWidth === ctx.lineWidth;', 'boolean'],
+    ['code after a write', 'result === 4', 'ctx.lineWidth = 3; return n;', 'number'],
+  ])('knows nothing about %s', async (_, claim, body, type) => {
+    expect(await run(claim, body, type)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  });
+  test.each([
+    [
+      'ctx.lineWidth === 1',
+      'ctx.lineWidth = 1;',
+      'The value of ctx.lineWidth is unknown in a contract, because the object can ignore or change what code writes',
+    ],
+    [
+      'true',
+      'ctx.canvas.width = 5;',
+      'A proof takes ctx.canvas.width as fixed during a call, so a checked function cannot set it',
+    ],
+    ['true', 'ctx.lineWidth++;', 'Write ctx.lineWidth = ... with the new value'],
+    ['true', "ctx.fillStyle += 'x';", 'The contract of ctx.fillStyle does not say what a read gives'],
+  ])('rejects with %s: %s', async (claim, body, message) => {
+    expect(await run(claim, body)).toEqual({ verified: [], messages: [message] });
+  });
+  test('checks JavaScript, with and without isolated mode', async () => {
+    const file = join(dir, 'set.js');
+    writeFileSync(
+      file,
+      `/** @param {CanvasRenderingContext2D} context @returns {void}
+ * @ensures true */
+export function thin(context) { context.lineWidth = 1; }
+/** @param {CanvasRenderingContext2D} context @returns {number}
+ * @ensures result === 1 */
+export function wrong(context) { context.lineWidth = 1; return context.lineWidth; }`,
+    );
+    for (const isolated of [false, true]) {
+      const { verified, diagnostics } = await verify([file], { compilerOptions: dom, isolated });
+      expect(verified).toEqual(['thin']);
+      expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+    }
+  });
+  // `any` keeps each second function out of the subset, so only its writes count.
+  test.each([
+    ['an assignment', 'o.lineWidth += 1;', ['f']],
+    ['a definition', "Object.defineProperty(o, 'lineWidth', { value: 1 });", []],
+    ['a deletion', 'delete o.lineWidth;', []],
+  ])('%s in code that is not checked', async (_, body, verified) => {
+    const report = await run('true', 'ctx.lineWidth = 1;', 'void', `export function g(o: any) { ${body} }`);
+    expect(report.verified).toEqual(verified);
+    expect(report.messages.includes('lineWidth may be replaced: code that is not checked writes to this name')).toBe(
+      !verified.length,
+    );
+  });
+  test.each([
+    ['width', 'result >= 0', 'return ctx.canvas.width;'],
+    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;'],
+  ])('an assignment to %s, which has facts, still counts', async (name, claim, body) => {
+    expect((await run(claim, body, 'number')).verified).toEqual(['f']);
+    const report = await run(claim, body, 'number', `export function g(o: any) { o.${name} = 5; o.x = 1; }`);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain(`${name} may be replaced: code that is not checked writes to this name`);
+  });
+  test('uses the contracts of get and set in a local file', async () => {
+    const pack = join(dir, 'heater.d.ts');
+    writeFileSync(
+      pack,
+      `interface Heater {
+  readonly limit: float64;
+  /** @ensures 0 <= result && result <= 100 */
+  get power(): float64;
+  /** @requires value >= 0 */
+  set power(value: float64);
+  get heat(): float64;
+}`,
+    );
+    const file = join(dir, 'heater.ts');
+    writeFileSync(
+      file,
+      `/** @ensures 0 <= result && result <= 200 */
+export function good(h: Heater): number { h.power = 5; return h.power + h.power; }
+/** @ensures true */
+export function negative(h: Heater): void { h.power = -1; }
+/** @ensures result === 5 */
+export function same(h: Heater): number { h.power = 5; return h.power; }`,
+    );
+    const { verified, diagnostics } = await verify([file, pack], { compilerOptions: dom });
+    expect(verified).toEqual(['good']);
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      'Precondition failed calling Heater.power',
+      'Postcondition failed',
+    ]);
+  });
+});
+
 test.each(['checked', 'classList.length'])('%s read before an await proves nothing after it', async (field) => {
   const body = `{ const before = e.${field}; await null; return before === e.${field}; }`;
   const file = join(dir, 'async.ts');
@@ -461,8 +604,8 @@ test('boolean fields have either value, and those that can change during a call 
   `);
   expect(report.verified).toEqual(['counts', 'kept']);
   expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
-    ...Array(2).fill('Expected a declared library field'),
-    ...Array(3).fill('Postcondition failed'),
+    'Expected a declared library field',
+    ...Array(4).fill('Postcondition failed'),
   ]);
   // Neither the Web IDL type nor the specification makes these stable booleans.
   const omitted = [

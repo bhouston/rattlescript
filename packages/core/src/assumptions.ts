@@ -89,7 +89,10 @@ export function declarationIndex(sources: ts.SourceFile[]) {
         const name = node.name.text + '.' + (indexed ? '[index]' : (member.name as ts.Identifier).text);
         const { line, character } = source.getLineAndCharacterOfPosition(member.getStart(source));
         const tag = indexed ? elements?.getText(source).trim() : undefined;
-        const declaration = (tag ? tag + '\n' : '') + member.getFullText(source).trim();
+        const text = (tag ? tag + '\n' : '') + member.getFullText(source).trim();
+        // A field with both `get` and `set` has two declarations.
+        const other = ts.isAccessor(member) && index.get(name);
+        const declaration = other ? other.declaration + '\n' + text : text;
         index.set(name, { name, file: source.fileName, line: line + 1, column: character + 1, declaration });
       }
     }

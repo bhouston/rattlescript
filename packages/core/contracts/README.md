@@ -8,7 +8,8 @@ read behavior you declare. It cannot check that the host honors them.
 A bundled pack does not change the types of your program. Where TypeScript's own
 library declares the same field, your code keeps that type. The pack only says
 what a checked function can rely on. Code that assigns `element.textContent` has
-no type error, but a checked function cannot contain such an assignment.
+no type error, but a checked function can only assign to the fields that a pack
+declares with [`set`](#declare-a-field-that-code-can-set).
 
 Install the CLI with `npm install --save-dev verifyscript` and run it from a
 `package.json` script or with `npx vsc`. The `node` pack also needs
@@ -234,3 +235,20 @@ The verifier reports a counterexample when it finds one.
 Review packs as trusted code. Supply objects with stable fields, stable contents, ordinary
 side-effect-free reads, and no detached or changing backing storage. A
 proxy, overridden method, or inaccurate declaration can invalidate a proof.
+
+### Declare a field that code can set
+
+Use `get` and `set` for a field that code can write or that can change during a call.
+
+```ts
+interface Heater {
+  /** @ensures 0 <= result && result <= 100 */
+  get power(): float64;
+  /** @requires value >= 0 */
+  set power(value: float64);
+}
+```
+
+Each read has a value of its own, so `heater.power` can differ from the last value that code set. The `@ensures` of `get`
+must hold for every read. A contract of a function cannot read such a field. Leave out `get` or `set` to allow only one of the
+two. The verifier assumes that a write changes no `readonly` field of any object.

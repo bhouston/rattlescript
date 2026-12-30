@@ -38,7 +38,12 @@ function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[], opt
   targets.push(optional ? { kind: 'binary', op: '||', left: omitted, right: expr, loc } : expr);
 }
 
-export function externalMethod(name: string, member: ts.MethodSignature, lib: Library, reject: Reject): ExternalMethod {
+export function externalMethod(
+  name: string,
+  member: ts.MethodSignature | ts.AccessorDeclaration,
+  lib: Library,
+  reject: Reject,
+): ExternalMethod {
   if (member.typeParameters || member.modifiers) reject(member, 'Expected a simple method signature');
   const tags = ts.getJSDocTags(member);
   const modes = tags.filter((tag) => tag.tagName.text === 'float64');
@@ -47,7 +52,10 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
   const types = [member.type, ...member.parameters.map((p) => p.type)].map((t) => primitive(t, modes.length === 1));
   const float64 = modes.length === 1 || types.some((t) => t === 'float64' || t === 'float32');
   const mixed = types.includes('number') && float64;
-  const sort = member.type?.kind === ts.SyntaxKind.VoidKeyword ? 'void' : primitive(member.type, modes.length === 1);
+  const sort =
+    ts.isSetAccessor(member) || member.type?.kind === ts.SyntaxKind.VoidKeyword
+      ? 'void'
+      : primitive(member.type, modes.length === 1);
   if (!sort) return reject(member, 'Expected a scalar or void return type');
   const scope = new Map<string, Sort>();
   const params = member.parameters.map((p) => {
