@@ -251,12 +251,27 @@ The checker models a collection as the set of keys present, a value for each key
 
 **Limits.**
 
-- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. Object keys are rejected because they compare by identity.
+- Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, and in a function they can include `null` and `undefined`. A readonly parameter of a checked top-level function can also use a range such as `uint8`. For maps from objects to objects, see [object keys](#object-keys).
 - `get` returns `undefined` for a missing key. [Compare it](../supported/values.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it.
 - The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known. Engine limits on the number of entries are outside the model.
 - A local cannot be aliased, reassigned, or created from an iterable. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - `for...of` and spreads read the entries of a [local](#visit-a-local-map-or-set), of a [`Set` parameter](#read-a-set-parameter) and of a [`Map` parameter](#read-a-map-parameter). `forEach` is rejected.
 - A parameter of a class method must be a `ReadonlyMap` or a `ReadonlySet` with keys that are not `null` or `undefined`, and `get` needs `??` or `!` there.
+
+### Object keys
+
+A synchronous top-level function can use `has` and `get` on a required `Map`, `ReadonlyMap` or `WeakMap` parameter whose keys and values are objects. Two objects with equal fields can be different keys. A miss returns `undefined`, so a copier can fall back to the original object.
+
+```ts
+type Node = { readonly a: number };
+
+/** @ensures copies.has(value) || result === value */
+export function copyOf(value: Node, copies: ReadonlyMap<Node, Node>): Node {
+  return copies.get(value) ?? value;
+}
+```
+
+In JavaScript, use `@param {object} value`, `@param {WeakMap<object, object>} copies` and `@returns {object}`. The checker supports identity comparisons and reads of required readonly scalar fields on named objects. It rejects writes to the map, iteration, checked export guards and calls to these functions from other checked functions.
 
 ### Visit a local Map or Set
 

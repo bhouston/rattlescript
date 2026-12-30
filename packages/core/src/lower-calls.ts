@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { contextField, contextValue } from './callback-context.js';
-import { declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
+import { hasIdentityMap, declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
 import {
   type ArraySort,
   type Expr,
@@ -590,6 +590,7 @@ export function functionCall(
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
+  if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
   if (target.fn.records && collectionFields(target.fn.records))
     fail(
       node,
