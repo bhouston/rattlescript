@@ -342,6 +342,7 @@ export function toCount(value: any): number {
 ```
 
 - **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
+- **Fields of a global.** After `typeof navigator !== 'undefined'`, code can read `navigator.hardwareConcurrency` and the other scalar fields that the [DOM contracts](../contracts.md) give `navigator`, `screen`, `location`, `history`, `performance` and `document`. Each read can give another value, so read a field into a `const` to use it twice. A contract cannot read one.
 - **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Comparisons.** Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.

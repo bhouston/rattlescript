@@ -1,7 +1,14 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Expr, ExternalCall, Location, Param, Sort } from '@verifyscript/ir';
-import { type Library, packFile } from './library.js';
+import {
+  type Expr,
+  type ExternalCall,
+  type Location,
+  type Param,
+  type Sort,
+  numericRefinement,
+} from '@verifyscript/ir';
+import { type Library, packFile, platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
@@ -179,6 +186,59 @@ export function objectRead(
   if (object.objects.has(key)) whole(lowering, node);
   if (!object.fields.has(key)) return fail(node, 'Expected a declared library field');
   return fieldValue(lowering, loc, [accessed, key]);
+}
+
+/**
+ * A field of a global object that the pack declares as a field of `Window`, as `navigator.hardwareConcurrency`. The pack
+ * leaves out those that can throw, such as `localStorage`. Other code can run between two calls, so unlike a field of a
+ * parameter, each read gives a value of its own.
+ */
+export function globalRead(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+  const { checker, libs, mixed } = lowering;
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !platformGlobal(node.expression, checker))
+    return;
+  const name = node.expression.text;
+  const object = libs.get('Window')?.objects.get(name);
+  const field = object && !object.nullable && libs.get(object.type)!.fields.get(node.name.text);
+  if (!field)
+    return fail(
+      node,
+      `${name} is a global object, and no contract describes ${node.getText()}. Pass the value as a parameter`,
+    );
+  const { sort, range, refinement, nullable } = field;
+  if (nullable) fail(node, `${node.getText()} can be null. Pass the value as a parameter`);
+  if (lowering.proofContext(mode) || mode.quantified)
+    fail(node, `The value of ${node.getText()} can change, so only executable code can read it. Read it into a const`);
+  if (sort.startsWith('float') && !mixed) fail(node, 'Floating library fields require mixed mode');
+  const loc = location(node);
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  const bound = (op: '<=' | '>=', value: number): Expr => ({
+    kind: 'binary',
+    op,
+    left: result,
+    right: { kind: 'literal', value, loc },
+    loc,
+  });
+  const domain = refinement && numericRefinement(refinement, 'result', loc, false);
+  return {
+    sort,
+    expr: {
+      kind: 'external',
+      loc,
+      receiver: name,
+      args: [],
+      spec: {
+        name: `${object.type}.${node.name.text}`,
+        params: [],
+        fields: new Set(),
+        float64: sort.startsWith('float'),
+        sort,
+        requires: [{ kind: 'test', test: 'defined', of: name, loc }],
+        asks: [`${name} does not exist everywhere. Test typeof ${name} !== 'undefined' first`],
+        ensures: [...(range ? [bound('>=', range.min), bound('<=', range.max)] : []), ...(domain ? [domain] : [])],
+      },
+    },
+  };
 }
 
 // A call of a library method: one with a contract, or a modeled read such as `view.getInt8(i)`.

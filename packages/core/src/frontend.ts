@@ -135,6 +135,7 @@ import {
   methodCall,
   objectRead,
   external,
+  globalRead,
   fieldPath,
   fieldValue,
   libraryInputs,
@@ -976,6 +977,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
     if (!sort && ts.isIdentifier(node.expression)) missingBinding(lowering, node.expression);
     refuseOpaque(node, sort);
+    const global = !sort && globalRead(lowering, node, mode);
+    if (global) return global;
     const owner = !sort && resolveSymbol(node.expression, checker)?.valueDeclaration;
     if (owner && ts.isClassDeclaration(owner))
       fail(node, `${node.getText()} is a static member of a class, whose value is unknown here`);

@@ -233,6 +233,8 @@ export interface ExternalMethod {
   /** Only a value that no pack declares is an array. Its length is then the one argument. */
   sort: Sort | ArraySort | 'void';
   requires: Expr[];
+  /** What to report instead for a failed precondition with the same index. */
+  asks?: string[];
   ensures: Expr[];
   /** Whether the call can throw for a permitted input, as `safeParse` does if the function of a `.refine` throws. */
   throws?: true;
