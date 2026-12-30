@@ -165,10 +165,7 @@ test.each([
     's.v can be read only if s.kind is "a"',
   ],
   ['(c: Clash): bigint { return wide(c as any as { kind: "a" | "b"; v?: bigint }); }', 'Expected a record parameter'],
-  [
-    '(c: { kind: "a" | "b"; v: any }): bigint { return noB(c); }',
-    'The argument needs the field v, with the type of the parameter, if kind is "a"',
-  ],
+  ['(c: { kind: "a" | "b"; v: any }): bigint { return noB(c); }', 'c.v can be something other than bigint'],
 ])('needs a proof of the tag in f%s', async (text, message) => {
   const { verified, messages } = await check(`
 function noB(c: { kind: 'a'; v: bigint } | { kind: 'b' }): bigint { return c.kind === 'a' ? c.v : 0n; }

@@ -402,3 +402,44 @@ export function missing(m: ReadonlyMap<string, bigint>, k: string): bigint {
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Map key may be missing']);
   expect(report.verified).toEqual(['key', 'present', 'absent', 'local']);
 });
+
+test.each<[string, string, string]>([
+  ['type Counts = ReadonlyMap<string, number>;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Own = (ReadonlyMap<string, number>);\ntype Counts = Own;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Counts = Map<string, number>;', 'Counts', 'counts.get(name) ?? 0'],
+  ['type Counts = ReadonlyMap<string, number>;', '{ readonly by: Counts }', 'counts.by.get(name) ?? 0'],
+  ['type Counts = ReadonlyMap<string, number>;', 'Counts | undefined', 'counts?.get(name) ?? 0'],
+  ['type Names = ReadonlySet<string>;', 'Names', 'counts.has(name) ? 1 : 0'],
+])('an alias names a Map or a Set: %s %s', async (alias, type, value) => {
+  const has = type.startsWith('{')
+    ? 'counts.by.has(name)'
+    : type.includes('|')
+      ? '(counts !== undefined && counts.has(name))'
+      : 'counts.has(name)';
+  const source = (claim: string) =>
+    `${alias}\n/** @ensures ${claim} */\nexport function countOf(counts: ${type}, name: string): number { return ${value}; }`;
+  const good = await check(source(`${has} || result === 0`));
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['countOf']);
+  const wrong = await check(source(`!${has} || result === 0`));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+test('an alias of a Map hides neither a change nor the range of the values', async () => {
+  const report = await check(`import type { int, uint8 } from '@verifyscript/core';
+type Counts = Map<string, number>;
+type Bytes = ReadonlyMap<string, uint8>;
+/** @trusted
+ * @ensures true */
+export function fill(counts: Counts): void { counts.set('a', 1); }
+/** @ensures result <= 255 */
+export function byte(bytes: Bytes, name: string): number { return bytes.get(name) ?? 0; }
+/** @ensures true */
+export function wide(counts: ReadonlyMap<string, int>): number { return byte(counts, 'a'); }`);
+  expect(report.verified).toEqual(['byte']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('it can change the Map counts'),
+    expect.stringContaining('Precondition failed calling byte'),
+  ]);
+});
