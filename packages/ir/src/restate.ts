@@ -206,7 +206,10 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
     if (!isDouble(a) || !a.eqIdentity(second.arg(0)) || !b.eqIdentity(second.arg(1)) || a.eqIdentity(b)) return;
     const [left, right] = [wholeOf(a), wholeOf(b)];
     if (left && right) return where(left.z.eq(right.z), left, right);
-    if (fp.constant(a) !== undefined || fp.constant(b) !== undefined || (!finite(a) && !finite(b))) return;
+    const [x, value] = [fp.constant(a), fp.constant(b)];
+    // Z3 replaces a term that is equal to a literal. Only 0 is `===` to another value, and NaN to none.
+    if (x !== undefined || value !== undefined) return x || value ? (visit(a.eq(b)) as Bool) : undefined;
+    if (!finite(a) && !finite(b)) return;
     return (visit(a.eq(b)) as Bool).or((visit(a.isZero()) as Bool).and(visit(b.isZero()) as Bool));
   }
 

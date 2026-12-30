@@ -61,6 +61,19 @@ test('the sign of a difference and of a square root is an order', async () => {
     }
 }, 60_000);
 
+test('a value that is `===` to a literal is that literal', async () => {
+  for (const literal of doubles)
+    for (const formula of [fp.compare('===', x, float(literal))!, fp.compare('===', float(literal), x)!]) {
+      const changed = restate(ctx, [formula])?.formulas[0];
+      expect(!!changed, String(literal)).toBe(literal !== 0);
+      if (changed) {
+        expect(changed.sexpr()).not.toMatch(/leq|geq/);
+        const rows = doubles.map((a): Values => [[x, float(a)]]);
+        await agree(rows.map((row) => [formula, row, changed, row]));
+      }
+    }
+}, 60_000);
+
 test('another rounding mode keeps its difference', () => {
   expect(restate(ctx, [x.sub(ctx.FloatRM.RTP(), y).lt(0)])).toBeUndefined();
 });

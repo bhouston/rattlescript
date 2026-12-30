@@ -49,6 +49,13 @@ const cases: [name: string, source: string, wrong: [from: string, to: string]][]
     ['result === 0', 'result === 1'],
   ],
   [
+    'a claim for one value of an argument',
+    `export function rest(xs: readonly float64[], a: float64): readonly float64[]
+  ensures implies(xs.length === 3 && a === -1.5, result.length === 1);
+{ return xs.slice(a); }`,
+    ['result.length === 1', 'result.length === 2'],
+  ],
+  [
     'an integer that is not a fraction',
     `export function fraction(x: int | null): int
   requires x === null || !(x <= 0.25 && x >= 0.25);
