@@ -567,7 +567,7 @@ test.each([
   ['return xs.indexOf(xs[0], 1);', 'A start position is unsupported'],
   ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
   ['let a = xs[0]; a ??= xs[1]; return a.id;', 'Unsupported statement'],
-  ['let zs = xs.slice(1); return zs.length;', 'Array locals must be const'],
+  ['let zs = xs.slice(1); zs = xs.slice(); return zs.length;', 'Array locals must be const'],
   ['let { id } = xs[0]; return id;', 'Names for the fields of an object must be const'],
   ['const u = us[0]; return (u as { readonly kind: "a"; readonly n: uint8 }).n;', 'Unsupported expression'],
   ['const u = us[0]; return "n" in u ? u.n : 0;', 'The operator in is supported only for a lookup table'],

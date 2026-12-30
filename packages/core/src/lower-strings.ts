@@ -1,3 +1,4 @@
+import { checkArrayBinding } from './var-scope.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
@@ -131,7 +132,7 @@ export function splitLocal(
 ): Stmt[] | undefined {
   const split = splitOf(lowering.checker, d.name as ts.Identifier);
   if (!split) return;
-  if (!(d.parent.flags & ts.NodeFlags.Const)) fail(d, 'Array locals must be const');
+  checkArrayBinding(d);
   separatorOf(lowering, split);
   const { expression: source } = split.expression as ts.PropertyAccessExpression;
   const expr = lowering.expected(source, scope, executable, 'string');

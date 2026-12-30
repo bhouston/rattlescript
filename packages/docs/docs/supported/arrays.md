@@ -6,6 +6,11 @@ sidebar_label: Arrays and collections
 # Arrays and collections
 
 This page lists which array methods, `Map` and `Set` operations and lookup tables a checked function can use.
+
+A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
+
+Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
+
 In a top-level TypeScript or JSDoc function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Use unrefined element types. Returning an array parameter preserves its identity and its updates in the caller.
 
 To append with `target.push(value)` or `target[target.length] = value`, prove `target.length < 4294967295` first. At the maximum length, `push` throws and assigning at that index creates an ordinary property. The checker assumes extensible dense arrays with writable lengths, ordinary data properties and the standard `push` method.

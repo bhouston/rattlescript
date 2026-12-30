@@ -1,3 +1,4 @@
+import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
@@ -1188,8 +1189,8 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     }
   }
   if (!value) return;
-  if (!fixed)
-    fail(d, value.path.array ? 'Array locals must be const' : 'Names for the fields of an object must be const');
+  if (value.path.array) checkArrayBinding(d);
+  else if (!fixed) fail(d, 'Names for the fields of an object must be const');
   if (changes) {
     const { elements } = init as ts.ArrayLiteralExpression;
     for (const e of elements)

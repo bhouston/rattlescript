@@ -658,7 +658,7 @@ test.each([
   ['return xs.indexOf({ a: 1, b: 2 });', 'Expected an object of an array here'],
   ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
-  ['let ys = xs.slice(1); return ys.length;', 'Array locals must be const'],
+  ['let ys = xs.slice(1); ys = xs.slice(); return ys.length;', 'Array locals must be const'],
   ['const ys = xs.slice(1); ys.push(xs[0]); return ys.length;', 'push is supported only on a local array'],
   ['const ys = xs.slice(1); ys.pop(); return ys.length;', 'Array method pop is unsupported on an array of objects'],
   ['const ys = xs.slice(1); ys[0] = xs[0]; return ys.length;', 'is changed here'],

@@ -50,7 +50,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
-import { localDeclaration } from './var-scope.js';
+import { checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
@@ -178,7 +178,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
-      if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+      checkArrayBinding(d);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
       return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
