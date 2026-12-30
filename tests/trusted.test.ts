@@ -1012,7 +1012,7 @@ export function one(k: 1 | 2): number { return k; }
 export function id(k: number): number { return k; }
 /** @ensures result === 5 */
 export function wrong(k: number): number { return k; }
-export function lies(x: unknown): x is number { return true; }
+export function isNum(x: unknown): x is number { return typeof x === 'number'; }
 export function asserts(x: unknown): asserts x is number {}
 /** @trusted
  * @ensures true */
@@ -1037,13 +1037,13 @@ export function forever(k: number): number { return forever(k); }
     ['run((x: unknown, y: number = w) => id(y))', needs('id')],
     ['run((x: any) => { const y: number | undefined = x; return id(y ?? 0); })', needs('id')],
     ['run((x: number) => id(x))', needs('id')],
-    ['run((x: unknown) => lies(x) ? id(x) : 0)', needs('id')],
+    ['run((x: unknown) => isNum(x) ? id(x) : 0)', needs('id')],
     ['run((x: unknown) => { asserts(x); return id(x); })', needs('id')],
     ['run(() => id(id(n)))', needs('id')],
     ['run((x: any) => id(x ? n : 1))', needs('id')],
-    ['run(() => lies(s) ? id(s) : 0)', needs('id')],
-    ['run(() => lies(w) ? id(w) : 0)', 'w can be something other than number'],
-    ['run(() => lies(u) ? id(u) : 0)', 'u can be undefined'],
+    ['run(() => isNum(s) ? id(s) : 0)', needs('id')],
+    ['run(() => isNum(w) ? id(w) : 0)', 'w can be something other than number'],
+    ['run(() => isNum(u) ? id(u) : 0)', 'u can be undefined'],
     ['run(() => trustNum(n))', needs('trustNum') + '. There, call a trusted function only if'],
     ['run((x: number) => -x)', 'It does more in -x'],
     ['run(() => m)', 'because it comes from a destructured parameter. Store it in a const before the call'],

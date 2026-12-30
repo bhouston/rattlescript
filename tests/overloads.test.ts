@@ -118,12 +118,17 @@ test.each([
     `function g(x: string): string;\nfunction g(x: number): number;\n/** @ensures true */\nfunction g(x: any): any { return x; }\nexport function f(s: string): string { return g(s); }`,
     ['The implementation of g can return a value that the overload excludes. Exclude it in a postcondition'],
   ],
-  [
-    `${two('x is number')}function g(x: unknown, k?: number): boolean { return true; }\nexport function f(x: unknown): number { return g(x) ? x : 0; }`,
-    ['x can be something other than number'],
-  ],
 ])('%s', async (text, messages) => {
   expect(await check(text)).toEqual({ verified: ['g'], messages });
+});
+
+test('a wrong type predicate of an overload', async () => {
+  const text = `${two('x is number')}function g(x: unknown, k?: number): boolean { return true; }
+export function f(x: unknown): number { return g(x) ? x : 0; }`;
+  expect(await check(text)).toEqual({
+    verified: [],
+    messages: ['Return type invariant failed: x is number', 'Unverified callee g'],
+  });
 });
 
 const callee = 'Only direct calls to verified functions are supported';
