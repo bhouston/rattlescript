@@ -358,7 +358,7 @@ function isOwnMember({ expression }: Access) {
 }
 
 // A data descriptor written out in full cannot run code on a read.
-function dataDescriptor(node: ts.Expression | undefined) {
+export function dataDescriptor(node: ts.Expression | undefined) {
   return (
     !!node &&
     ts.isObjectLiteralExpression(node) &&
