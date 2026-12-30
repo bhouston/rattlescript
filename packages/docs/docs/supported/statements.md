@@ -106,13 +106,33 @@ export function truncate(s: string, n: int): string {
 - The report names the functions that may throw, because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them.
 - A function is on the list if it contains a `throw`, takes a [promise](async.md), or calls a function on the list or a [function of a package](../contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
 - A call that throws ends the caller too. After the call, the caller knows the postconditions of the callee.
-- A function can throw `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds.
-- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`.
+- A function can throw a new `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError` with at most a message. `throw Error(message)` without `new` is the same. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds.
+- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`. It needs `new`.
+- A standard error can get fields before it is thrown, as in the next example. In JavaScript, give the local a type such as `/** @type {Error & { code?: number }} */` on the line before it.
+
+```ts
+import { ensures } from '@verifyscript/core';
+
+interface CodedError extends Error {
+  code: number;
+}
+
+export function check(x: number): number {
+  ensures((result: number) => result >= 0);
+  if (!(x >= 0)) {
+    const e = new RangeError('negative') as CodedError;
+    e.code = 7;
+    throw e;
+  }
+  return x;
+}
+```
 
 **Limits.**
 
 - Some permitted input must return. If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
-- Constructors, fields, options such as `{ cause }` and other thrown values are rejected.
+- An error class with a constructor or fields, options such as `{ cause }` and other thrown values are rejected.
+- An error in a local can only get fields with plain names and be thrown by the same function. Nothing can read it, copy it or pass it on.
 - A possible prototype change in the project can replace the base constructor of an error subclass, so it prevents this check.
 - Contracts, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
 - A call while the module loads can throw a `ReferenceError` if the function reads a constant before its declaration runs. [The report can miss this error](../verification.md#what-a-passing-check-means).

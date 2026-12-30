@@ -273,7 +273,8 @@ const only = 'Throw a new standard error with at most a message, as in throw new
 test.each([
   [`throw 'n';`, only],
   [`throw n;`, only],
-  [`throw Error('n');`, only],
+  [`throw String('n');`, only],
+  [`throw Error('n', { cause: n });`, only],
   [`throw new Error('n', { cause: n });`, only],
   [`throw new Error(...['n']);`, only],
   [`throw new AggregateError([], 'n');`, only],
@@ -288,6 +289,109 @@ test.each([
   const { verified, messages } = await check(`export function f(n: int): int { if (n < 0) { ${body} } return 1; }`);
   expect(verified).toEqual([]);
   expect(messages[0]).toMatch(message);
+});
+
+test('a standard error without new is the same as one with it', async () => {
+  const source = (limit: number) => `/** @param {number} n
+ * @returns {number}
+ * @ensures result >= ${limit} */
+export function check(n) {
+  if (!(n >= 0)) throw RangeError('negative ' + n);
+  return n;
+}`;
+  for (const isolated of [false, true]) {
+    expect(await check(source(0), { isolated }, '.js')).toEqual({
+      verified: ['check'],
+      mayThrow: ['check'],
+      messages: [],
+    });
+    expect(await check(source(1), { isolated }, '.js')).toMatchObject({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+    // A class of the module needs new.
+    const own = 'class RangeError extends Error {}\n' + source(0);
+    expect((await check(own, { isolated }, '.js')).verified).toEqual([]);
+  }
+});
+
+const coded = 'interface Coded extends Error { code: number }\n';
+test('an error in a local can get fields before it is thrown', async () => {
+  const report = await check(`${positive}${coded}
+    export function f(x: number): number {
+      ensures((r: number) => r >= 0);
+      if (!(x >= 0)) { const e = new Error(\`bad \${x}\`) as Coded; e.code = 7; throw e; }
+      return x;
+    }
+    export function wrong(x: number): number {
+      ensures((r: number) => r === 5);
+      const e = Error('n') as Coded;
+      if (x > 0) { e.code = 7; throw e; }
+      return 6;
+    }
+    export function value(xs: readonly number[]): number {
+      const e: Partial<Coded> = new Error('n');
+      e.code = xs[0];
+      if (xs.length > 0) throw e;
+      return 1;
+    }
+    export class Counter {
+      /** @ensures result >= 0 */
+      next(x: number): number {
+        if (!(x >= 0)) { const e = new Error('n') as Coded; e.code = 7; throw e; }
+        return x;
+      }
+    }`);
+  expect(report).toMatchObject({
+    verified: ['positive', 'guard', 'f', 'Counter.next'],
+    messages: ['Postcondition failed', 'Array index out of bounds'],
+  });
+});
+
+test('the creation of an error in a local can reach the catch', async () => {
+  const source = (before: string, after: string) => `${coded}export function f(): int {
+    ensures((r: int) => r === 1);
+    let n: int = 0;
+    try { ${before} const e = new Error('n') as Coded; ${after} e.code = 5; throw e; } catch { return n; }
+  }`;
+  expect((await check(source('n = 1;', ''))).verified).toEqual(['f']);
+  expect(await check(source('', 'n = 1;'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('an error in a local in JavaScript', async () => {
+  const source = `/** @param {number} x
+ * @returns {number}
+ * @ensures result >= 0 */
+export function f(x) {
+  if (!(x >= 0)) {
+    /** @type {Error & { code?: number }} */
+    const e = new TypeError('n');
+    e.name = 'InputError';
+    e.code = 7;
+    throw e;
+  }
+  return x;
+}`;
+  for (const isolated of [false, true])
+    expect(await check(source, { isolated }, '.js')).toEqual({ verified: ['f'], mayThrow: ['f'], messages: [] });
+});
+
+test.each([
+  'e.code = 7; return e.code;',
+  'const g = e; if (x > 1) throw e; return 7;',
+  '(e as any).__proto__ = null; if (x > 1) throw e; return 7;',
+  'const h = () => { throw e; }; if (x > 1) h(); return 7;',
+  'e.code += 1; if (x > 1) throw e; return 7;',
+  'if (e instanceof Error) throw e; return 7;',
+  "e['code'] = 1; if (x > 1) throw e; return 7;",
+])('an error in a local has no other use: %s', async (body) => {
+  const { verified, messages } = await check(
+    `${coded}export function f(x: number): number { const e = new Error('n') as Coded; ${body} }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([
+    'The only uses of an error in a local are throw e and a write of a field, as in e.code = 1',
+  ]);
 });
 
 test('a class of the module is not a standard error', async () => {

@@ -1350,16 +1350,25 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
   const error = node.expression;
   const thrownAgain = ts.isIdentifier(error) && checker.getSymbolAtLocation(error)?.valueDeclaration;
-  if (thrownAgain && ts.isCatchClause(thrownAgain.parent)) return { loc: location(node), kind: 'throw', values: [] };
-  const [message, ...others] = (ts.isNewExpression(error) && error.arguments) || [];
+  if ((thrownAgain && ts.isCatchClause(thrownAgain.parent)) || errorLocal(lowering, error))
+    return { loc: location(node), kind: 'throw', values: [] };
+  // A standard error without `new` gives the same object. `inheritedError` accepts only a class with `new`.
+  const created = ts.isNewExpression(error) || ts.isCallExpression(error) ? error : undefined;
+  const [message, ...others] = created?.arguments ?? [];
   if (
-    !ts.isNewExpression(error) ||
-    !ts.isIdentifier(error.expression) ||
-    !(standardError(error.expression, checker) || inheritedError(error.expression, checker)) ||
+    !created ||
+    !ts.isIdentifier(created.expression) ||
+    !(standardError(created.expression, checker) || inheritedError(created.expression, checker)) ||
     others.length ||
     (message && ts.isSpreadElement(message))
   )
     return fail(error, 'Throw a new standard error with at most a message, as in throw new RangeError(message)');
+  return { loc: location(node), kind: 'throw', values: message ? messageParts(lowering, message, scope) : [] };
+}
+
+/** The values that the message of an error evaluates. */
+function messageParts(lowering: Lowering, message: ts.Expression, scope: Scope): Expr[] {
+  const { checker } = lowering;
   // Every primitive converts to text without an error, so the parts of a message need no conversion.
   const parts = (part: ts.Expression): Expr[] => {
     if (ts.isParenthesizedExpression(part)) return parts(part.expression);
@@ -1376,7 +1385,66 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
     if (sort !== 'unknown') return [expr];
     return [{ kind: 'coerce', to: 'string', operand: expr, loc: expr.loc }];
   };
-  return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
+  return parts(message);
+}
+
+/** The local of the function that an expression names, if it holds a new standard error. */
+function errorLocal({ checker, declaration }: Lowering, node: ts.Expression) {
+  const d = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+  const inside = (part: ts.Node) => ts.findAncestor(part.parent, ts.isFunctionLike) === declaration;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !inside(d) || !inside(node)) return;
+  if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.BlockScoped)) return;
+  const made = unwrap(d.initializer);
+  if (!(ts.isNewExpression(made) || ts.isCallExpression(made)) || !standardError(made.expression, checker)) return;
+  const [message, ...others] = made.arguments ?? [];
+  return others.length || (message && ts.isSpreadElement(message)) ? undefined : { name: d.name, message };
+}
+
+/** The write of a field, as in `e.code = 7`, that is a statement of its own. */
+function fieldWrite(node: ts.Node) {
+  const write = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression) ? node.expression : undefined;
+  return write?.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(write.left) &&
+    write.left.name.text !== '__proto__'
+    ? { object: write.left.expression, value: write.right }
+    : undefined;
+}
+
+/**
+ * `const e = new Error(message);` and `e.code = 7;`, if the function only throws the error. Nothing reads the object,
+ * and a `catch` knows nothing about it, so only the values that it gets are evaluated.
+ */
+function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
+  const { checker, declaration } = lowering;
+  const loc = location(node);
+  const evaluated = (values: Expr[]): Stmt[] =>
+    values.map((expr, i) => ({ loc, kind: 'const', name: `#error:${node.pos}:${i}`, expr, calls: true }));
+  const write = fieldWrite(node);
+  if (write)
+    return errorLocal(lowering, write.object)
+      ? evaluated([expression(lowering, write.value, scope, executable, {}).expr])
+      : undefined;
+  const [d, ...others] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
+  const error = d && !others.length && ts.isIdentifier(d.name) && errorLocal(lowering, d.name);
+  if (!error) return;
+  const used = mention(
+    declaration,
+    error.name,
+    checker,
+    (id) =>
+      id !== error.name &&
+      !(
+        errorLocal(lowering, id) &&
+        (ts.isThrowStatement(id.parent) || fieldWrite(id.parent.parent?.parent)?.object === id)
+      ),
+  );
+  if (used)
+    fail(
+      used,
+      `The only uses of an error in a local are throw ${used.text} and a write of a field, as in ${used.text}.code = 1`,
+    );
+  const { message } = error;
+  return evaluated(message ? messageParts(lowering, message, scope) : [{ kind: 'literal', value: true, loc }]);
 }
 
 /** Whether a function uses the time value of a Date. */
@@ -1515,6 +1583,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  const error = errorStatement(lowering, node, scope);
+  if (error) return error;
   if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
   if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);

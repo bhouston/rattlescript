@@ -564,7 +564,7 @@ test.each([
     `try { return n; } catch { throw 'n'; }`,
     'Throw a new standard error with at most a message, as in throw new RangeError(message)',
   ],
-  [`const e = new Error('n'); throw e;`, 'Unsupported expression: NewExpression'],
+  [`const e = new Error('n'); throw e;`, 'Every path throws, so there is no result to check'],
   [`const m = mustBePositive(n); return n;`, 'Void functions cannot be used as values'],
   [`mustBePositive?.(n); return n;`, 'Unsupported statement: ExpressionStatement'],
   [`Math.abs(n); return n;`, 'Unsupported statement: ExpressionStatement'],
