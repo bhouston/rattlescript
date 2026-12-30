@@ -450,8 +450,13 @@ const readsLength = (e: Expr): boolean =>
 /** Whether a clause can say something about the length of a string. */
 const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
-/** The number that a literal gives, as an integer or a float64. */
-const numberLiteral = (e: Expr) => (e.kind === 'literal' && typeof e.value === 'number' ? e.value : floatingLiteral(e));
+/** The number that a literal gives, as an integer or a float64. It can have a minus sign. */
+function numberLiteral(e: Expr): number | undefined {
+  if (e.kind === 'literal') return typeof e.value === 'number' ? e.value : undefined;
+  if (e.kind === 'convert') return numberLiteral(e.operand);
+  const value = e.kind === 'unary' && e.op === '-' ? numberLiteral(e.operand) : undefined;
+  return value === undefined ? undefined : -value;
+}
 
 /** Whether this is a sum, a difference or a product with a literal, which stays linear for the solver. */
 const isLinear = (e: Expr): e is Expr & { kind: 'binary' } =>
@@ -3756,6 +3761,12 @@ class Execution {
     }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
+    // ToInt32 cuts off the fraction, and gives 0 for a division by zero.
+    if (a.sort === 'float64' && a.quotient) {
+      const { dividend, divisor } = a.quotient;
+      const { z } = integerQuotient(this.ctx, 'trunc', dividend, divisor);
+      return this.bitwise(e, { sort: 'number', z: this.ctx.If(divisor.z.eq(0), 0, z) }, b, path);
+    }
     const literal = e.right.kind === 'literal' && !e.right.floating ? Number(e.right.value) : NaN;
     // `x & -(2 ** k)` clears the lowest k bits.
     const mask = e.op === '&' && b.sort === 'number' ? literalInteger(b.z) : undefined;
@@ -4456,6 +4467,11 @@ class Execution {
               this.relaxFacts.push(path.and(a.z.isZero()).and(nonzero).implies(q.isZero()));
             }
           }
+          const order = result && e.op === '-' && !this.quantifierDepth ? fp.quotientOrder(result.z) : [];
+          if (result && order.length) {
+            this.relaxed.push([result.z, this.ctx.Float.const('#order' + result.z.id(), this.ctx.Float.sort64())]);
+            this.relaxFacts.push(...order);
+          }
           if (result && e.op === '/' && a.integer && b.integer) {
             // The largest finite quotient of two safe integers has magnitude
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
@@ -4478,14 +4494,16 @@ class Execution {
           }
           if (result)
             result.word = arithmeticWord(e.op, a, b, result.z, this.quantifierDepth ? undefined : this.relaxed);
-          const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
+          // A scaled integer is a binary64 value too, so one sum of two such values rounds only once.
+          const [first, second] = [leftPart ?? fp.scaledPart(a), rightPart ?? fp.scaledPart(b)];
+          const [x, y] = [first ?? a.sum, second ?? b.sum];
           if (result && this.wholeMeasure && (e.op === '+' || e.op === '-')) {
             const [left, right] = [leftPart, rightPart].map((part) => part && { z: part.z, limit: 2 ** 53 });
             result.rounded = fp.roundSum(e.op, left ?? a.rounded, right ?? b.rounded);
           }
           if (result && x && y && (e.op === '+' || e.op === '-')) {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
-            if (nonnegative || (leftPart && rightPart))
+            if (nonnegative || (first && second))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
           }
           if (result && (e.op === '+' || e.op === '-') && !!leftPart !== !!rightPart) {
@@ -4502,8 +4520,16 @@ class Execution {
               if (partly) result.partly = true;
             }
           }
-          if (result)
-            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits: fp.resultBits(e.op, a, b) };
+          if (result) {
+            const integral = ['+', '-', '*'].includes(e.op) && fp.isIntegral(a) && fp.isIntegral(b);
+            return {
+              ...result,
+              ...quotient,
+              scaledUnit: fp.scaleUnit(e.op, a, b),
+              bits: fp.resultBits(e.op, a, b),
+              integral,
+            };
+          }
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (a.sort === 'object' && b.sort === 'object' && this.heap) {
@@ -4697,6 +4723,13 @@ class Execution {
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
+            // Whether a sum of rounded values is whole depends only on its size. Only a proof uses this.
+            if (value.integral && !value.bits && !this.quantifierDepth && /^is(Safe)?Integer$/.test(e.method)) {
+              const { relaxed, facts, size } = fp.sizeFacts(value.z);
+              const most = e.method === 'isInteger' ? Number.MAX_VALUE : Number.MAX_SAFE_INTEGER;
+              if (size) this.relaxed.push([test, size.abs().le(most)], ...relaxed);
+              this.relaxFacts.push(...facts);
+            }
             if (e.method === 'isInteger' || e.method === 'isSafeInteger')
               this.loopLimits.whole(e.method, value.z, test);
             return bool(test);
@@ -4819,6 +4852,7 @@ class Execution {
           const result: fp.FloatTerm = {
             ...fp.floating(value),
             scaledUnit: fp.roundUnit(e.method as 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', terms[0]),
+            integral: true,
           };
           if (e.method === 'floor') result.floorOf = args[0];
           if (e.method === 'round') result.roundedFrom = args[0];

@@ -84,7 +84,8 @@ test('fork manifests, reports, index and homepage agree', () => {
     }
     return total;
   };
-  const [forks, users] = index.split('## Projects that use VerifyScript').map(count);
+  // The part about recent projects is checked too, but the totals leave it out.
+  const [forks, users] = index.split(/^## (?:Projects that use VerifyScript|Recent projects)$/m).map(count);
   const manifests = Object.keys(projects).filter((repo) => projects[repo].proofs);
   expect(checked).toHaveLength(manifests.length);
   expect(new Set(checked)).toEqual(new Set(manifests));
