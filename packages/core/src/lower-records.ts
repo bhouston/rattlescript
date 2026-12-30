@@ -1832,7 +1832,10 @@ function someObject(nil: Presence, node: ts.Node): Expr {
   const loc = location(node);
   if (nil !== 'unknown') return convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, nil, node);
   const result: Expr = { kind: 'var', name: 'result', loc };
-  const ensures = [predicate('Object', result, nil)!];
+  const ensures = [predicate('object', result, nil)!];
+  // Any other expression with such a type can give a function that has the fields.
+  if (ts.isObjectLiteralExpression(node))
+    ensures.push({ kind: 'test', test: 'typeof', of: 'object', operand: result, loc });
   const spec = { name: '', params: [], fields: new Set<string>(), float64: true, sort: nil, requires: [], ensures };
   return { kind: 'external', receiver: '', spec, args: [], loc };
 }

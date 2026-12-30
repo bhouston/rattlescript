@@ -1077,7 +1077,7 @@ test('rejects a default, a wait and an array argument for a scalar or an array',
 const held = `type Opt = { readonly min: number; readonly max?: number };
 /** @ensures typeof o !== 'number' || Object.is(result, o)
  * @ensures typeof o === 'number' || Object.is(result, o.min) */
-export function min(o: Opt | number): number { return typeof o === 'object' ? o.min : o; }
+export function min(o: Opt | number): number { return typeof o === 'number' ? o : o.min; }
 /** @ensures n === 0 ? result === false : result !== false && Object.is(result.x, n) */
 export function point(n: number): { x: number } | false { return n === 0 ? false : { x: n }; }
 /** @ensures true */
@@ -1088,7 +1088,11 @@ test.each([
   ['o: Opt | number', 'return (o as Opt).min;', 'true', false],
   ['o: Opt | number', "return typeof o === 'object' ? o.min : 0;", 'result === 0', false],
   ['o: Opt | number', "return typeof o === 'object' ? o.max! : 0;", 'true', false],
-  ['o: Opt | number', 'return 0;', "typeof o === 'number' || typeof o === 'object'", true],
+  // A function or a class can have the fields too.
+  ['o: Opt | number', 'return 0;', "typeof o === 'number' || typeof o === 'object'", false],
+  ['o: Opt | number', 'return 0;', "typeof o === 'number' || typeof o === 'object' || typeof o === 'function'", true],
+  ['o: Opt | number', "return typeof o === 'object' ? o.min : o;", 'true', false],
+  ['o: Opt', 'return min(o);', 'true', true],
   ['o: Opt | number', 'return 0;', "typeof o === 'number'", false],
   ['o: Opt | number', 'return 0;', "typeof o === 'object'", false],
   [
@@ -1153,6 +1157,21 @@ export function f(x: ${type}): boolean { return typeof x !== 'string'; }
 export function g(n: number): ${type} { return 1 as never; }`);
   expect(verified).toEqual([]);
   expect(messages.length).toBeGreaterThan(0);
+});
+
+test('an object beside a scalar can be a function', async () => {
+  const { verified } = await check(`type L = { min: number };
+/** @ensures typeof result === 'object' */
+export function pass(k: L): L | number { return k; }
+/** @ensures typeof result === 'object' */
+export function fresh(n: number): L | number { return { min: n }; }
+/** @requires typeof o !== 'function' */
+export function read(o: L | number): number { return typeof o === 'object' ? o.min : o; }
+/** @requires typeof o === 'object' */
+export function only(o: L | number): number { return 0; }
+export function calls(k: L): number { return only(k); }
+export function literal(n: number): number { return only({ min: n }) + read({ min: n }); }`);
+  expect(verified).toEqual(['fresh', 'read', 'only', 'literal']);
 });
 
 test('unsupported places for a scalar or an object', async () => {
