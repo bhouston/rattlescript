@@ -4,16 +4,17 @@ title: Case studies
 
 # Case studies
 
-We found **131 bugs in 33 of 42 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **156 bugs in 35 of 44 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **97 bugs affecting 280 functions in 22 of 29 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **122 bugs affecting 317 functions in 24 of 31 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                               |
 | ----------------------------------------- | ---: | -----------------: | ----------------------------------------------------------------------------------------------------------- |
+| [Turf](turf.md)                           |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.        |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                      |
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                     |
 | [Moment.js](moment.md)                    |   11 |                 15 | Turkish showed the 40th day as `NaN`, and 24 locales rejected 24-hour times with a day period.              |
@@ -21,6 +22,7 @@ We found **97 bugs affecting 280 functions in 22 of 29 projects** that are teste
 | [Simple Statistics](simple-statistics.md) |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.               |
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.       |
 | [PixiJS](pixijs.md)                       |    5 |                  7 | A matrix multiplied by itself was wrong and query strings changed asset formats.                            |
+| [Leaflet](leaflet.md)                     |    4 |                 10 | A duration of 0 still animated the map, and the center of a polygon on one line was off.                    |
 | [Color.js](colorjs.md)                    |    3 |                  6 | Small numbers lost digits, sign copying mishandled zero and binary search overflowed at large offsets.      |
 | [es-toolkit](es-toolkit.md)               |    3 |                  6 | Averages of large numbers were infinite and a string index deleted the wrong property.                      |
 | [Fuse.js](fuse.md)                        |    3 |                  4 | Highlighted ranges were shifted after characters such as `İ`, and an invalid weight turned off all weights. |
