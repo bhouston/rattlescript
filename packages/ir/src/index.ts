@@ -17,7 +17,7 @@ export {
   type LinearProofStep,
   ProofTape,
 } from './certificates.js';
-export { setters } from './dates.js';
+export { parts, setters } from './dates.js';
 export { dependencies, mayThrow, solve } from './engine.js';
 export { type GenerationOptions, findCounterexample } from './generated-inputs.js';
 export { NullableElements, type TypeArguments, instantiateSort, recordFields, recordSort } from './generics.js';

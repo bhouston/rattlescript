@@ -31,6 +31,8 @@ export const setters: { [name: string]: (keyof typeof maxArgument)[] } = {
   Seconds: ['other', 'other'],
   Milliseconds: ['other'],
 };
+/** The arguments of `new Date(year, month, ...)`. */
+export const parts: (keyof typeof maxArgument)[] = ['year', 'month', 'other', 'other', 'other', 'other', 'other'];
 const clock = ['Hours', 'Minutes', 'Seconds', 'Milliseconds'];
 /** The first and the last value of a getter, where the solver should calculate with each one. */
 export const values: { [name: string]: [number, number] } = {
@@ -125,6 +127,18 @@ export function setClock(name: string, time: Arith, args: Arith[]): Arith | unde
   const last = units[at + args.length - 1]!;
   const kept = last === 1 ? start : start.add(time.mod(last));
   return args.reduce((sum, x, i) => sum.add(x.mul(units[at + i]!)), kept);
+}
+
+/** The local time that `new Date(year, month, ...)` asks for. A year from 0 to 99 is one of the 20th century. */
+export function timeOfParts([year, month, date, ...rest]: Arith[]): Arith {
+  const { ctx } = year!;
+  const from = {
+    year: ctx.If(year!.ge(0).and(year!.le(99)), year!.add(1900), year!),
+    month: ctx.Int.val(0),
+    date: ctx.Int.val(1),
+  };
+  const { time } = setCalendar('FullYear', ctx.Int.val(0), [from.year, month!, date ?? from.date], from);
+  return rest.length ? setClock('Hours', time, rest)! : time;
 }
 
 /** The date that another setter asks for, with a month from 0 to 11, and its time. */

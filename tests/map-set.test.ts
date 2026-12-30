@@ -328,7 +328,7 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
       'supports only size, has, get',
     ],
     ['export function f(): int { const s = new Set(); return s.size; }', 'Annotate the element type'],
-    ['export function f(): int { const d = new Date(); return 0; }', 'new Date is supported only with one argument'],
+    ['export function f(): int { const d = new Date(); return 0; }', 'new Date needs one argument'],
     ['export function f(m: globalThis.ReadonlyMap<string, int>): int { return m.size; }', 'without an alias'],
     [
       'export function f(m: ReadonlyMap<string, int>, k: string): int { return m?.get(k) ?? 0; }',

@@ -171,8 +171,9 @@ test.each([
   ['x: number', 'const e = new Date(x); e.setHours(0, undefined); return 1;', 'undefined'],
   ['x: number', 'const e = new Date(x); e.setDate(...([1] as [number])); return 1;', 'Expected one argument'],
   ['x: number', 'return maybe(new Date(x));', only],
-  ['', 'return +new Date();', 'new Date is supported only with one argument'],
-  ['', 'return +new Date(2020, 1);', 'new Date is supported only with one argument'],
+  ['', 'return +new Date();', 'new Date needs one argument'],
+  ['x: [number, number]', 'return +new Date(...x);', 'new Date needs one argument'],
+  ['x: string', 'return +new Date(2020, x as never);', 'Expected float64'],
   ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],
@@ -332,6 +333,79 @@ test('no proof excludes what the host does in a time zone', async () => {
   const source = cases.map(([, time, call], i) => {
     return `/** @ensures +x !== ${time} || result !== ${results[i]} */
 export function f${i}(x: Date): number { ${body(call)} }`;
+  });
+  const { verified, messages } = await check(source.join('\n'));
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(cases.map(() => 'Postcondition failed'));
+});
+
+// The local time of the arguments is known, and the offset from UTC is at most 26 hours.
+const zone = 26 * 3_600_000;
+test.each([
+  ['', '2020, 0', `Math.abs(result - ${Date.UTC(2020, 0)}) <= ${zone}`, `result === ${Date.UTC(2020, 0)}`],
+  ['', '2020, 14, 0', `Math.abs(result - ${Date.UTC(2020, 14, 0)}) <= ${zone}`, `result > ${Date.UTC(2020, 14, 0)}`],
+  ['', '2020, 1, 30, -1, 90, 61, 7', 'result % 1000 === 7', 'result % 60000 === 1007'],
+  // A year from 0 to 99 is one of the 20th century, after the fraction is cut off.
+  ['', '99.9, 0', `Math.abs(result - ${Date.UTC(1999, 0)}) <= ${zone}`, 'result < 0'],
+  ['', '-0.5, 0', `Math.abs(result - ${Date.UTC(1900, 0)}) <= ${zone}`, 'result < -3e12'],
+  ['', '100, 0', 'result < -5e13', 'result > -3e12'],
+  ['', '-1, 0', 'result < -6e13', 'result > -3e12'],
+  // The month can still move the year out of that range.
+  ['', '99, 12', `Math.abs(result - ${Date.UTC(2000, 0)}) <= ${zone}`, `result < ${Date.UTC(1999, 11)}`],
+  ['', '2020, NaN', 'Number.isNaN(result)', 'result === 0'],
+  ['', '2020, 0, 1, Infinity', 'Number.isNaN(result)', 'result === 0'],
+  ['', '275761, 0', 'Number.isNaN(result)', '!Number.isNaN(result)'],
+  ['y: number, m: number', 'y, m', 'Number.isNaN(result) || Number.isInteger(result)', '!Number.isNaN(result)'],
+])('f(%s) { return +new Date(%s); } ensures %s, not %s', async (params, args, good, bad) => {
+  const claim = (test: string) => f(params, `return +new Date(${args});`, test);
+  expect((await check(claim(good))).messages).toEqual([]);
+  expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a date from its parts is valid in each time zone', async () => {
+  const source = (year: string) => `/**
+ * @param {int} year
+ * @param {int} month
+ * @returns {Date}
+ * @requires ${year} && 1 <= month && month <= 12
+ * @ensures !Number.isNaN(result.getTime())
+ */
+export function firstDay(year, month) {
+  return new Date(year, month - 1, 1);
+}`;
+  const run = async (year: string, isolated: boolean) => {
+    const path = join(root, 'first-day.js');
+    writeFileSync(path, source(year));
+    return (await verify([path], { isolated })).diagnostics.map((d) => d.message);
+  };
+  for (const isolated of [false, true]) {
+    expect(await run('1980 <= year && year <= 2107', isolated)).toEqual([]);
+    expect(await run('1980 <= year', isolated)).toEqual(['Postcondition failed']);
+  }
+});
+
+test('no proof excludes what the host makes of the parts of a date', async () => {
+  const cases = [
+    // Midnight is skipped, 23:30 is repeated, a whole day is skipped, and old zones have an offset with seconds.
+    ['America/Sao_Paulo', '2017, 9, 15'],
+    ['America/Sao_Paulo', '2017, 1, 18, 23, 30'],
+    ['Pacific/Apia', '2011, 11, 30, 12'],
+    ['Europe/Amsterdam', '1, 0, 1'],
+    ['Asia/Manila', '1800, 0, 1'],
+    ['America/Juneau', '1800, 0, 1'],
+    ['UTC', '0, 0, 1'],
+    ['Asia/Kolkata', '2024, 1, 29.9, 5, 30'],
+  ] as const;
+  const results = cases.map(([TZ, args]) =>
+    Number(
+      execFileSync(process.execPath, ['-e', `console.log(+new Date(${args}))`], { env: { TZ }, encoding: 'utf8' }),
+    ),
+  );
+  expect(results[0]).toBe(Date.UTC(2017, 9, 15, 3));
+  expect(results[6]).toBe(Date.UTC(1900, 0));
+  const source = cases.map(([, args], i) => {
+    return `/** @ensures result !== ${results[i]} */
+export function f${i}(): number { return +new Date(${args}); }`;
   });
   const { verified, messages } = await check(source.join('\n'));
   expect(verified).toEqual([]);
