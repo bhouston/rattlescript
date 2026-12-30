@@ -19,6 +19,7 @@ async function check(source: string, extension?: string) {
 
 const types = `import { forall } from '@verifyscript/core';
 type Text = Record<string, string>;
+type Sides = { [key in 'a' | 'b']: string };
 type License = { name: string; url?: string } & { [key: \`x-\${string}\`]: unknown };
 interface Link { rel: string; [key: string]: unknown }
 interface Page { title: string; attrs: { [key: string]: string } }
@@ -37,6 +38,13 @@ describe('reads of a literal key', () => {
     ["{ a = 'x' }: Text", 'return a;', 'result === a'],
     ['r: Readonly<Text>', "return r.a ?? '';", 'r.a === undefined || result === r.a'],
     ["r: Record<'a' | 'b', string>", 'return r.a;', 'result === r.a'],
+    ["r: { [key in 'a' | 'b']: string }", 'return r.a;', 'result === r.a'],
+    ['r: Sides', 'return r.a;', 'result === r.a'],
+    ['r: { readonly s: Sides }', 'return r.s.b;', 'result === r.s.b'],
+    ['{ a }: Sides', 'return a;', 'result === a'],
+    ['r: Partial<Sides>', "return r.a ?? 'x';", "r.a !== undefined || result === 'x'"],
+    ["r: { [key in 'a']?: string }", "return r.a ?? 'x';", "r.a !== undefined || result === 'x'"],
+    ['r: { [key in string]: string }', "return r.a ?? 'x';", "r.a !== undefined || result === 'x'"],
     ['l: Link', 'return l.rel;', 'result === l.rel'],
     ['l: Link', "return typeof l.b === 'string' ? l.b : '';", "typeof l.b === 'string' || result === ''"],
     ['p: Page', 'return p.attrs.id ?? p.title;', 'p.attrs.id !== undefined || result === p.title'],
@@ -77,6 +85,9 @@ describe('reads of a literal key', () => {
     ["r: Partial<Pick<Record<'a' | 'b', string>, 'a'>>", 'return r.a!;', 'r.a can be undefined'],
     ["r: Readonly<Partial<Record<'a', string>>>", 'return r.a!;', 'r.a can be undefined'],
     ["r: Omit<Text, 'b'>", 'return r.a;', 'r.a can be undefined'],
+    ["r: { [key in 'a']?: string }", 'return r.a!;', 'r.a can be undefined'],
+    ['r: { [key in string]: string }', 'return r.a;', 'r.a can be undefined'],
+    ["r: { [key in 'a']: string | undefined }", 'return r.a!;', 'r.a can be undefined'],
     ["r: Required<Record<'a', string | undefined>>", 'return r.a!;', 'can be undefined'],
     ['r: Text', "return typeof r.a === 'string' ? r.b : '';", 'r.b can be undefined'],
     ['r: Text', "const a = r.a; if (typeof a === 'string') return a; return a;", 'a can be undefined'],
