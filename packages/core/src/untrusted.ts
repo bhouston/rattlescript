@@ -1153,7 +1153,7 @@ function objectsOf(cls: ts.Node, checker: ts.TypeChecker) {
 
 /**
  * The classes with a checked method that code can run with another object as `this`: it reads the method without a call,
- * uses an object of the class as a prototype, or casts one to `any` or `unknown`.
+ * uses an object of the class as a prototype, or casts one to `any` or `unknown` or gives it to a variable of such a type.
  */
 function lentClasses(
   classes: readonly ts.ClassDeclaration[],
@@ -1185,6 +1185,10 @@ function lentClasses(
       if (ts.isAssertionExpression(node)) {
         if (checker.getTypeAtLocation(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
           find(({ isObject }) => isObject(node.expression));
+      } else if (ts.isVariableDeclaration(node)) {
+        const { type, initializer: value } = node;
+        if (type && value && checker.getTypeFromTypeNode(type).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+          find(({ isObject }) => isObject(value));
       } else if (ts.isCallExpression(node)) {
         if (callsObject(node, checker)) find(({ isObject }) => node.arguments.some(isObject));
       } else if (ts.isElementAccessExpression(node)) {
@@ -1257,8 +1261,12 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
   });
   const { isObject, mayBe } = objectsOf(cls, checker);
   // A record is an object of the class only after a cast, and `lentClasses` finds those.
-  const holds = (object: ts.Expression) =>
-    isObject(object) || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), checker.getTypeAtLocation(object));
+  const holds = (object: ts.Expression) => {
+    const type = checker.getTypeAtLocation(object);
+    // An object of a type parameter can be of any class that the constraint allows.
+    const allowed = checker.getBaseConstraintOfType(type) ?? type;
+    return isObject(object) || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), allowed);
+  };
   for (const file of files) {
     let writes: ReturnType<typeof namedWrites>;
     try {
@@ -1741,6 +1749,9 @@ export function untrustedStatements(
             checked.delete(cls);
           }
       }
+      // An object that all code shares can now hold the value, for all code that names it.
+      for (const statement of changes ? (named.get(part) ?? []) : [])
+        if (!wrongValues.has(statement) && sharesObject(statement, checker)) wrongValues.set(statement, origin);
       const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
       const name = reads && node && node !== part ? (node as ts.ClassElement).name : undefined;
       if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);
