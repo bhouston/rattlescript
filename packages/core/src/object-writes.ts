@@ -12,6 +12,7 @@ import {
   isArray,
   isCollection,
   isNullable,
+  isPair,
   sortParts,
   numericRefinement,
 } from '@verifyscript/ir';
@@ -39,7 +40,7 @@ import { arrayFields, declareArray, readArray, writeArray } from './object-array
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
-import { reading, recordShape, refuseKey } from './records.js';
+import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
@@ -65,7 +66,8 @@ type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 function keyOf(node: Access): string {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isStringLiteral(node.argumentExpression)) return node.argumentExpression.text;
+  if (ts.isStringLiteral(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression))
+    return node.argumentExpression.text;
   return fail(node, 'Use a literal field name for an object that can change, as in a.x or a["x"]');
 }
 
@@ -207,8 +209,9 @@ function calleeOf(node: ts.Node, checker: ts.TypeChecker): Callable | undefined 
   return found?.length === 1 ? found[0] : undefined;
 }
 
-/** Whether a value of the type is an object that a function could change through a field. */
+/** Whether a value of the type is an object that a function could change through a field, or a tuple with such elements. */
 function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (checker.isTupleType(type)) return true;
   return (
     !!(type.flags & ts.TypeFlags.Object) &&
     !checker.isArrayLikeType(type) &&
@@ -320,7 +323,9 @@ export function objectChangers(
           !!target &&
           (ts.isPropertyAccessExpression(target) ||
             (ts.isElementAccessExpression(target) &&
-              (ts.isStringLiteral(target.argumentExpression) || scalarArray(target.expression, checker)))) &&
+              (ts.isStringLiteral(target.argumentExpression) ||
+                ts.isNumericLiteral(target.argumentExpression) ||
+                scalarArray(target.expression, checker)))) &&
           fromParameter(target.expression, fn, checker)
         );
       }),
@@ -515,6 +520,15 @@ export class ObjectWrites {
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
       }
+    // Another name for the same array could change its elements or its length. No function can write a field `length`.
+    const shapes = [...known.values()].map((x) => (x as Reference).shape);
+    if (shapes.some(isPair) && (async || arrayParams.size || shapes.some(hasArrays)))
+      fail(
+        node,
+        async
+          ? 'Other code can change the length of an array during an await. Pass the elements of the tuple'
+          : 'A tuple can be the same array as another parameter or a field. Pass its elements, or change them in a function without other arrays',
+      );
     const signature = checker.getSignatureFromDeclaration(node);
     if (!signature) return fail(node, 'Missing function signature');
     const declared = checker.getReturnTypeOfSignature(signature);
@@ -593,6 +607,11 @@ export class ObjectWrites {
   /** The fields of an object parameter. */
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
+    const pair = pairShape(annotation, this.checker, { ...policy, changes: true });
+    if (pair) {
+      this.oneType(at, pair);
+      return pair;
+    }
     const shape = recordShape(
       annotation,
       this.checker,
@@ -747,6 +766,8 @@ export class ObjectWrites {
       const dense = (value.object as Reference).dense;
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       const key = keyOf(node);
+      if (isPair(shape) && key === 'length')
+        return { sort: 'number', expr: { kind: 'literal', value: shape.length, loc: location(node) } };
       const field = this.field(shape, key, node);
       if (field.shape && !field.dense) this.refuseClass(node, checker.getTypeAtLocation(node));
       return {

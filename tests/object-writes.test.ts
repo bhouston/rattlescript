@@ -493,6 +493,60 @@ export async function f(out: { total: number }, m: ReadonlyMap<string, number>, 
   expect(messages(report)).toEqual([expect.stringContaining('a ReadonlyMap or')]);
 });
 
+// A tuple is an object with the fields 0, 1 and so on (#1867).
+test('a function assigns to an element of a tuple', async () => {
+  const source = `/** @ensures range[0] === 0
+ * @ensures Object.is(range[1], old(range[1])) */
+export function reset(range: [number, number]): void { range[0] = 0; }
+/** @requires a !== b
+ * @ensures a[0] === 0 && b[0] === 1 */
+export function apart(a: [number, number], b: [number, number]): void { a[0] = 0; b[0] = 1; }
+/** @ensures r[0] === 1 */
+export function outer(r: [number, number]): void { reset(r); r[0] += 1; }`;
+  expect(await verify([save(source)])).toEqual({
+    verified: ['reset', 'apart', 'outer'],
+    diagnostics: [],
+  });
+  const [a, b] = [
+    [5, 6],
+    [7, 8],
+  ];
+  const { apart, outer } = await load(source);
+  apart(a, b);
+  outer(b);
+  expect([a, b]).toEqual([
+    [0, 6],
+    [1, 8],
+  ]);
+  const mixed = `/** @ensures range[0] === 1n && range[1] === 'x' && result === 2 */
+export function mixed(range: [bigint, string]): number { range[0] = 1n; range[1] = 'x'; return range.length; }`;
+  expect(await verify([save(mixed)])).toEqual({ verified: ['mixed'], diagnostics: [] });
+  const js = `/** @param {[number, number]} range
+ * @returns {void}
+ * @ensures range[0] === 0 */
+export function clear(range) { range[0] = 0; }`;
+  expect(await verify([save(js, 'js')], { isolated: true })).toEqual({ verified: ['clear'], diagnostics: [] });
+});
+test.each([
+  ['a: [number, number]', 'a[0] = 0;', 'a[1] === 0', 'Postcondition failed'],
+  // Two parameters can be the same array.
+  ['a: [number, number], b: [number, number]', 'a[0] = 0; b[0] = 1;', 'a[0] === 0', 'Postcondition failed'],
+  ['a: [string, string], b: readonly [string, string]', "a[0] = 'q';", 'b[0] === old(b[0])', 'Postcondition failed'],
+  ['a: [number, number], xs: readonly number[]', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { xs: number[] }', 'a[0] = 1;', 'true', 'can be the same array as another parameter'],
+  ['a: [number, number], o: { length: number }', 'a[0] = 1; o.length = 0;', 'true', 'length'],
+  ['a: [number, number]', 'a[0] = 1; a.push(3);', 'true', ''],
+  ['a: [number, number]', 'a[0] = 1; a.length = 2;', 'true', ''],
+  ['a: [number, number], i: number', 'a[i] = 1;', 'true', 'is changed here'],
+  ['a: [number, number]', '[a[0], a[1]] = [a[1], a[0]];', 'true', 'separately'],
+  ['o: { r: [number, number] }', 'o.r[0] = 1;', 'true', ''],
+])('a write to a tuple proves no more: (%s) { %s } %s', async (params, body, claim, message) => {
+  const report = await verify([save(`/** @ensures ${claim} */\nexport function f(${params}): void { ${body} }`)]);
+  expect(report.verified).toEqual([]);
+  expect(messages(report).join('\n')).toContain(message);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],
