@@ -126,7 +126,9 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
             (importedArray(value, checker) ||
-              (ts.isArrayLiteralExpression(value) && value.elements.every((e) => closed(e, checker, constants))))),
+              (!isNative(d.getSourceFile()) &&
+                ts.isArrayLiteralExpression(value) &&
+                value.elements.every((e) => closed(e, checker, constants))))),
         (value) => inexactPower(value, checker, constants),
       );
 }
