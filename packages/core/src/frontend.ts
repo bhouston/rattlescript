@@ -168,6 +168,7 @@ import {
   changedRecord,
   checkDefaults,
   hasElement,
+  memberTest,
   objectAnd,
   missingBinding,
   ofRecord,
@@ -836,6 +837,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
+  const asksMember = memberTest(lowering, node, scope, mode);
+  if (asksMember) return asksMember;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
