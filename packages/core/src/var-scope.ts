@@ -258,8 +258,11 @@ function calculatesNumber(given: ts.Expression, own: ts.Node, seen: readonly ts.
   const recurse = (child: ts.Expression) => calculatesNumber(child, own, seen);
   if (ts.isNumericLiteral(node)) return true;
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
-    // A bigint stays one, except that unary plus throws.
-    return node.operator === ts.SyntaxKind.PlusToken || recurse(node.operand);
+    // A bigint stays one, except that unary plus throws. `!` gives a boolean.
+    return (
+      node.operator === ts.SyntaxKind.PlusToken ||
+      (node.operator !== ts.SyntaxKind.ExclamationToken && recurse(node.operand))
+    );
   if (ts.isConditionalExpression(node)) return recurse(node.whenTrue) && recurse(node.whenFalse);
   if (ts.isBinaryExpression(node)) {
     const operator = node.operatorToken.getText();
@@ -291,20 +294,24 @@ const writesOf = (name: ts.Identifier) =>
     .get(name.text)!
     .filter((use) => assigned(use) && bindingsOf(use).includes(name));
 
-/** The assignment, `++` or `--` of a name that code writes. */
-function storeOf(use: ts.Identifier): ts.Node {
+/**
+ * The assignment, `++` or `--` that gives a name its value. Undefined in a pattern, where the value comes from another
+ * object. There, `count = 5` is only a default.
+ */
+function storeOf(use: ts.Identifier) {
   let node: ts.Node = use;
   while (wrapper(node.parent)) node = node.parent;
-  return node.parent;
+  const { parent } = node;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) return parent;
+  return ts.isBinaryExpression(parent) && !assigned(parent) ? parent : undefined;
 }
 
 /** Whether a variable with a number still holds one after code that `assigned` finds. */
 function keepsNumber(use: ts.Identifier, own: ts.Node): boolean {
-  const parent = storeOf(use);
-  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) return true;
-  if (!ts.isBinaryExpression(parent)) return false;
+  const store = storeOf(use);
+  if (!store || !ts.isBinaryExpression(store)) return !!store;
   return (
-    !['=', '+=', '&&=', '||=', '??='].includes(parent.operatorToken.getText()) || calculatesNumber(parent.right, own)
+    !['=', '+=', '&&=', '||=', '??='].includes(store.operatorToken.getText()) || calculatesNumber(store.right, own)
   );
 }
 
@@ -353,16 +360,13 @@ export function countedRange(d: ts.VariableDeclaration & { name: ts.Identifier }
   if (!add(d.initializer!)) return;
   for (const use of writesOf(d.name)) {
     const store = storeOf(use);
-    if (ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store))
+    if (!store) return;
+    if (!ts.isBinaryExpression(store))
       values.push(store.operator === ts.SyntaxKind.PlusPlusToken ? 2 ** 53 : -(2 ** 53));
-    else if (
-      !ts.isBinaryExpression(store) ||
-      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-      !add(store.right)
-    )
-      return;
+    else if (store.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !add(store.right)) return;
   }
-  return values.every(Number.isFinite) ? [Math.min(...values), Math.max(...values)] : undefined;
+  // Beyond 2 ** 53, adding 1 can round to a number that is 2 greater.
+  return values.every((value) => Math.abs(value) <= 2 ** 53) ? [Math.min(...values), Math.max(...values)] : undefined;
 }
 
 /** A projection has no type checker to resolve imports or hoisting.

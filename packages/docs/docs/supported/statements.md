@@ -283,7 +283,7 @@ export function nextId(): number {
 
 Other functions can change the variable during any call or `await`. So each read gives an unknown number, also directly after a write, and two reads can differ. Read the variable into a `const` to use one value twice.
 
-- If the file only counts, with `++`, `--` and assignments of number literals, each read is between the least and the greatest value that this can give. Above, it is never negative and never `NaN`. After any other assignment, a read can also give `NaN`.
+- If the file only counts, with `++`, `--` and assignments of number literals, each read is between the least and the greatest value that this can give. Above, it is never negative and never `NaN`. After any other assignment, or with a literal beyond `2 ** 53`, a read can give any number, also `NaN`.
 - Each assignment in the file must give a number whatever its types say, because a value of type `any` could be a string. Arithmetic with literals or with the variable does, and so does a unary plus, as in `count = +value`. After `count = value`, no function can use the variable.
 - Assignments can be `=`, `++`, `--` or arithmetic, such as `+=`. The variable cannot be read in a contract, the condition or update of a loop, or a function inside the function.
 - The variable must start with such a value, and its type can only be `number` or left out. It must be in a module, and the function in the same file. Methods of a class in a TypeScript file cannot use it.
