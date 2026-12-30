@@ -190,7 +190,7 @@ export function objectResult(
 /** Why a JSDoc function cannot return a new object. */
 export const literalProblem = (node: ts.SignatureDeclaration, checker: ts.TypeChecker, policy: Policy) =>
   objectResult(node, checker, { ...policy, mixed: true }, true)
-    ? literalResult.replace(' yet', ' yet, unless the contract reads an array in it, such as result.rows.length')
+    ? 'This object result is unsupported unless the contract reads an array in it, such as result.rows.length'
     : literalResult;
 
 /** The scalars of such a result, by the paths to them. */
