@@ -18,9 +18,10 @@ export { trigArity } from './verified-math.js';
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
- * A sum or a difference of two integers of magnitude at most 2^53, or a longer nonnegative sum. If its size is at most 2^53, every
- * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
- * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
+ * A sum or a difference of two integers that are binary64 values, or a longer nonnegative sum of these. If its size is
+ * at most 2^53, every rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign,
+ * because rounding is monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the
+ * same value.
  */
 export interface Sum {
   z: Arith;
@@ -94,6 +95,8 @@ export interface FloatTerm {
   partly?: boolean;
   /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
   bits?: number | undefined;
+  /** The value is a whole number of any size, an infinity or NaN. */
+  integral?: boolean;
   /** The low 32 bits, for arithmetic with the result of a 32-bit operator. Builds no Z3 term before the first call. */
   word?: (() => WordParts | undefined) | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
@@ -172,11 +175,93 @@ export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | und
   return bits <= 1000 ? bits : undefined;
 }
 
+/**
+ * Whether a value is a whole number, an infinity or NaN. A sum, a difference and a product of such values is one too, as
+ * for `resultBits`.
+ */
+export const isIntegral = (x: FloatTerm): boolean => !!x.integral || bitsOf(x) !== undefined;
+
+/**
+ * How large a sum or a difference of rounded quotients can be, as in `Math.ceil(a / k) - Math.floor(b / k) + 1`, and each
+ * of these terms with a free value for it. A bound of the exact result is a power of two or the dividend, which rounding
+ * does not go past. `size` is the free value of the whole sum. Other sums get no facts. A term can use another one
+ * twice, as `x + x` does, so a walk without a limit can take exponential time.
+ */
+export function sizeFacts(z: FP): { relaxed: [FP, FP][]; facts: Bool[]; size?: FP } {
+  const { ctx } = z;
+  const isA = (x: FP, ...kinds: Op[]) => ctx.isApp(x) && kinds.includes(x.decl().kind());
+  const isSum = (x: FP) => isA(x, Op.Z3_OP_FPA_ADD, Op.Z3_OP_FPA_SUB);
+  const parts = (x: FP) => x.children().slice(1) as FP[];
+  const fits = (x: FP, depth: number): boolean =>
+    isSum(x)
+      ? depth > 0 && parts(x).every((part) => fits(part, depth - 1))
+      : isA(x, Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) || constant(x) !== undefined;
+  // One rounded value is easy for the solver without this.
+  if (!isSum(z) || !fits(z, 4)) return { relaxed: [], facts: [] };
+  const relaxed: [FP, FP][] = [];
+  const facts: Bool[] = [];
+  const free = (x: FP) => {
+    const value = ctx.Float.const('#size' + x.id(), ctx.Float.sort64());
+    relaxed.push([x, value]);
+    return value;
+  };
+  /** If each operand is at most 2^32 or 2^53, the result is at most twice that for each sum inside. */
+  const bound = (operands: FP[], inner: number, x: FP, sums: number) => {
+    for (const bits of [32, 53]) {
+      const small = operands.map((operand) => operand.abs().le(2 ** (bits + inner)));
+      facts.push(ctx.And(...small).implies(x.abs().le(2 ** (bits + sums))));
+    }
+  };
+  /** Returns how many sums are inside each other. */
+  const visit = (x: FP): number => {
+    if (isSum(x)) {
+      const inner = Math.max(...parts(x).map(visit));
+      bound(parts(x), inner, x, inner + 1);
+      free(x);
+      return inner + 1;
+    }
+    if (!isA(x, Op.Z3_OP_FPA_ROUND_TO_INTEGRAL)) return 0;
+    const [from] = parts(x) as [FP];
+    if (isA(from, Op.Z3_OP_FPA_DIV)) {
+      const [a, b] = parts(from) as [FP, FP];
+      facts.push(b.abs().ge(1).and(a.abs().le(Number.MAX_VALUE)).implies(from.abs().le(a.abs())));
+      free(from);
+    }
+    bound([from], 0, x, 0);
+    free(x);
+    return 0;
+  };
+  visit(z);
+  return { relaxed, facts, size: relaxed.at(-1)![1] };
+}
+
+/**
+ * The sign of `a / k - b / k` for a constant k of at least 1. Rounding keeps the order of the quotients, and they are
+ * finite if `a` and `b` are.
+ */
+export function quotientOrder(z: FP): Bool[] {
+  const { ctx } = z;
+  const isA = (x: FP, kind: Op) => ctx.isApp(x) && x.decl().kind() === kind;
+  if (!isA(z, Op.Z3_OP_FPA_SUB)) return [];
+  const [p, q] = [z.arg(1) as FP, z.arg(2) as FP];
+  if (!isA(p, Op.Z3_OP_FPA_DIV) || !isA(q, Op.Z3_OP_FPA_DIV)) return [];
+  const [a, b] = [p.arg(1) as FP, q.arg(1) as FP];
+  const divisor = constant(p.arg(2) as FP);
+  if (divisor === undefined || !(divisor >= 1 && divisor < Infinity) || divisor !== constant(q.arg(2) as FP)) return [];
+  const finite = a.abs().le(Number.MAX_VALUE).and(b.abs().le(Number.MAX_VALUE));
+  return [finite.and(b.le(a)).implies(z.ge(0)), finite.and(a.le(b)).implies(z.le(0))];
+}
+
 /** An exact integer of magnitude at most 2^53 as a sum of one part. */
 export function part(z: Arith): Sum {
   const { ctx } = z;
   const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
   return { z, nonnegative: length || (ctx.isIntVal(z) && z.value() >= 0n) };
+}
+
+/** The exact integer of a safe integer times a power of two, which can be larger than 2^53. */
+export function scaledPart({ scaled }: FloatTerm): Sum | undefined {
+  return scaled && scaled.exponent >= 0 ? part(scaled.base.z.mul(2n ** BigInt(scaled.exponent))) : undefined;
 }
 
 export function floating(z: FP): FloatTerm {

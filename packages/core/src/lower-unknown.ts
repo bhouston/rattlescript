@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
-import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
+import { allKinds, castResult, isAny, knownSort, literalValues, plain, reliedOn } from './declared-sorts.js';
+import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -208,6 +208,27 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     const asks = (side: ts.Expression) => ts.isTypeOfExpression(side) || !!kept(side);
     const [question, answer] = asks(left) ? [left, right] : [right, left];
     if (!asks(question)) return;
+    if (asks(answer)) {
+      const [first, second] = [question, answer].map((side) => {
+        const value =
+          kept(side) ?? tested(lowering, 'typeof', inner((side as ts.TypeOfExpression).expression), scope, mode);
+        return { name: lowering.freshCallbackBinding(), value };
+      }) as [{ name: string; value: Expr }, { name: string; value: Expr }];
+      const is = (name: string, of: string) => test('typeof', of, { kind: 'var', name, loc }).expr;
+      // typeof null is 'object'.
+      const body = tags
+        .filter((tag) => tag !== 'null')
+        .map((tag): Expr => ({ kind: 'binary', op: '&&', left: is(first.name, tag), right: is(second.name, tag), loc }))
+        .reduce((all, one) => ({ kind: 'binary', op: '||', left: all, right: one, loc }));
+      const same: Expr = {
+        kind: 'binding',
+        ...first,
+        body: { kind: 'binding', ...second, body, loc },
+        loc,
+      };
+      const differs = node.operatorToken.getText()[0] === '!';
+      return { sort: 'boolean', expr: differs ? { kind: 'unary', op: '!', operand: same, loc } : same };
+    }
     if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
     const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
     if (
@@ -294,13 +315,22 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;
     const type = checker.getTypeAtLocation(node);
+    if (value.sort === 'string' && castResult(node, checker)) return value;
     // After a test, `x as number` states what the checker knows already.
     const same = value.sort === knownSort(type);
     if (value.sort !== 'unknown' && !same) fail(node, 'as is supported only on a value of type unknown or any');
-    if (!plain(type, true))
-      fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
-    return same ? value : known(lowering, node, value);
+    const own = same ? value : known(lowering, node, value);
+    if (plain(type, true)) return own;
+    const { base, ...nil } = sortParts(own.sort);
+    const name = lowering.freshCallbackBinding();
+    const values = base && !nil.null && !nil.undefined && literalValues(type);
+    const expr = values && predicate(values, { kind: 'var', name, loc }, base);
+    // A contract or a callback has no place for the proof.
+    if (!expr || lowering.proofContext(mode) || mode.inContract || mode.inCallback || mode.quantified)
+      return fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
+    const check = { expr, message: `The value can be something other than ${values.replaceAll('|', ' or ')}` };
+    return { ...own, expr: { kind: 'binding', name, value: own.expr, check, body: { kind: 'var', name, loc }, loc } };
   }
 }
 const typeofHint =
-  "typeof is supported only in a comparison with one of its results, as in typeof x === 'number' or typeof x !== 'undefined'. A local without a declared type can keep it for such comparisons, except in an array callback";
+  "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y. A local without a declared type can keep it for such comparisons, except in an array callback";

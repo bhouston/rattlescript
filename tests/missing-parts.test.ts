@@ -119,7 +119,7 @@ test('rejects wrong contracts and parts that can be missing', async () => {
   }
 });
 
-test('a class method has no undefined values, so the part must be present', async () => {
+test('a class method checks that a part is present', async () => {
   const method = (body: string) => `export class C {
   /** @ensures result.length >= 0 */
   f(s: string): string { ${body} }
@@ -130,7 +130,9 @@ test('a class method has no undefined values, so the part must be present', asyn
   for (const body of ["const p = s.split('='); return p.length > 1 ? p[1] : '';", "return s === '' ? s : s.at(-1)!;"])
     expect((await check(method(body))).verified, body).toEqual(['C.f']);
   expect((await check(method('return s.at(-1)!;'))).messages).toEqual([missing('s.at(-1)')]);
-  const report = await check(method("const p = s.split('=')[1]; if (!p) return ''; return p;"));
+  const tested = await check(method("const p = s.split('=')[1]; if (!p) return ''; return p;"));
+  expect(tested).toEqual({ verified: ['C.f'], messages: [] });
+  const report = await check(method("const p = s.split('=')[1]; return p;"));
   expect(report).toEqual({ verified: [], messages: [missing("s.split('=')[1]")] });
 });
 

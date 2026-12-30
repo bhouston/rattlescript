@@ -104,12 +104,14 @@ test('reports array assumptions and per-function modes including isolated scope'
 });
 
 test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
-  const result = await verifyWithAssumptions(['examples/platform/pixel.vts', 'examples/platform/draw.vts'], {
+  const words = join(dir, 'words.vts');
+  writeFileSync(words, 'export function first(words: Int16Array): int requires words.length > 0; { return words[0]; }');
+  const result = await verifyWithAssumptions([words, 'examples/platform/draw.vts'], {
     compilerOptions: dom,
   });
   expect(result.diagnostics).toEqual([]);
   const keys = result.assumptions.flatMap((a) => a.trusted.map((t) => t.name));
-  expect(keys).toContain('Uint8Array.[index]');
+  expect(keys).toContain('Int16Array.[index]');
   expect(keys).toContain('WebGLRenderingContext.drawArrays');
   expect(keys).not.toContain('WebGLRenderingContext.clear');
 });
