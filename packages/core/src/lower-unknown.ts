@@ -201,8 +201,17 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       ts.isIdentifier(value) &&
       Object.hasOwn(lowering.fn.functions ?? {}, value.text)
     ) {
+      // Promises and streams also use function entries to model fresh
+      // values on each read. That says nothing about their typeof.
+      const entry = lowering.fn.functions![value.text]!;
       const param = checker.getSymbolAtLocation(value)?.valueDeclaration;
-      if (param && ts.isParameter(param) && param.parent === lowering.declaration)
+      if (
+        !entry.promise &&
+        !entry.asyncIterable &&
+        param &&
+        ts.isParameter(param) &&
+        param.parent === lowering.declaration
+      )
         return {
           sort: 'boolean',
           expr: {

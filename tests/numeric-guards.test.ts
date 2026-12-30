@@ -124,3 +124,12 @@ test('skip the decrement on the other arm', async () => {
 export function skipped(t:number):number { return t > 0 ? t : --t; }`),
   ).toEqual({ verified: ['skipped'], messages: [] });
 });
+
+test.each(['Promise<number>', 'AsyncIterable<number>'])('does not prove that %s is a callback', async (type) => {
+  const report = await check(`/** @ensures result */
+export async function f(p: ${type}): Promise<boolean> {
+  return typeof p === 'function';
+}`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages.length).toBeGreaterThan(0);
+});
