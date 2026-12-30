@@ -2,7 +2,7 @@ import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
-import { derivedClasses } from './patches.js';
+import { changesInstanceof, derivedClasses, instanceofChanged, returnedBefore, returnsGiven } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   bindingName,
@@ -745,6 +745,30 @@ const declaresData = (type: ClassRef, key: string) => {
   return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
 };
 
+/** Whether a field belongs to an object of the browser, which can ignore or change what code writes to it. */
+export const browserField = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  return !!name && browserProperty(name, key);
+};
+
+let attributes: Set<string> | undefined;
+/** Whether some interface of the browser has a property of this name that code can write. */
+export function browserAttribute(key: string) {
+  browserInterfaces('');
+  attributes ??= new Set(
+    [...browser!.values()]
+      .flatMap((nodes) => nodes.flatMap(({ members }) => [...members]))
+      .flatMap((m) =>
+        (ts.isPropertySignature(m) && !m.modifiers) || ts.isAccessor(m) ? (memberKey(m.name) ?? []) : [],
+      ),
+  );
+  return attributes.has(key);
+}
+
+/** Whether an object without a declared class is in a field of a browser object, so it is one too. */
+export const heldByBrowser = (field?: { owner?: ClassRef; key: string; browser?: true }) =>
+  !!field && (!!field.browser || (!!field.owner && browserField(field.owner, field.key)));
+
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.
@@ -1220,6 +1244,10 @@ export class Methods {
           ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
           : 'Expected a class with one constructor and no base class: ' + type.name,
       );
+    if (returnsGiven(cls))
+      throw new Error(
+        `The constructor of ${type.name} can return an object that exists already, so new ${type.name}(...) is unsupported in checked code`,
+      );
     if (hasBase(cls)) superCall(found);
     const key = 'constructor';
     if (
@@ -1332,8 +1360,16 @@ export class Methods {
       const name = cls.name?.text ?? 'class';
       if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
       const constructor = cls.members.find(ts.isConstructorDeclaration);
-      if (constructor?.body && !returnsInstance(cls, constructor))
-        throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+      if (constructor?.body && !returnsInstance(cls, constructor)) {
+        if (!returnsGiven(cls))
+          throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+        if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));
+        // `new Child(x)` gives `x`, which is no `Child`.
+        if (cls !== givenCls)
+          throw new Error(
+            `The constructor of ${name} can return another object, so an instance of ${givenCls.name?.text ?? 'a class'} may not be one`,
+          );
+      }
       yield cls;
       seen.add(cls);
       const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -2127,6 +2163,27 @@ export class Methods {
       );
   }
 
+  /** Whether an object can be one of the browser with this property, although its type is no class or is not known. */
+  hidesBrowser(type: ClassRef | undefined, key: string) {
+    const find = this.checked?.browserObject;
+    if (!find || !browserAttribute(key)) return false;
+    const cls = type && this.classDeclaration(type);
+    return (
+      (!cls || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) && find(type?.file, type?.name, key)
+    );
+  }
+
+  /** Whether some code stores a browser object with the property `name` in a field, whose own type can hide that. */
+  storesBrowser({ owner, key }: { owner?: ClassRef; key: string }, name: string) {
+    const values = this.stored(owner, key).filter((value) => value !== 'unseen');
+    return values
+      .flatMap((value) => this.origins(value).flatMap(({ types }) => types ?? []))
+      .some((type) => {
+        const ref = typeof type !== 'string' && namedType(type);
+        return !!ref && browserField(ref, name);
+      });
+  }
+
   // Every value that a class and its base classes give the field `key`, and
   // every value that their files or a checked file store under that name.
   private stored(type: ClassRef | undefined, key: string): Stored[] {
@@ -2340,7 +2397,9 @@ export class Methods {
 
   private newClass({ expression }: ts.NewExpression) {
     const type = ts.isIdentifier(expression) && { file: expression.getSourceFile(), name: expression.text };
-    return type && this.classDeclaration(type) ? type : undefined;
+    const cls = type && this.classDeclaration(type);
+    // Another object can hold the one that the constructor returns.
+    return cls && !returnsGiven(cls) ? type : undefined;
   }
 
   /** Refuse a field of a generic class if some code gives it a value of another type. */
@@ -3006,7 +3065,12 @@ export class Methods {
     const type = ts.getJSDocType(parent) ?? parent.type;
     if (type) {
       // A default takes the place of undefined.
-      const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
+      const past = returnedBefore(node)?.name?.text;
+      const types = unionMembers(type).filter(
+        (member) =>
+          (member !== 'undefined' || !parent.initializer) &&
+          !(past && typeof member !== 'string' && ts.isTypeReferenceNode(member) && member.getText() === past),
+      );
       return [ts.isVariableDeclaration(parent) ? typed(type) : { types }];
     }
     rejectLostValueType(name);

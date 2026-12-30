@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
-import { nameOf } from './patches.js';
+import { nameOf, returnsGiven } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -868,11 +868,12 @@ function walk(
     }
     // The declaration of an interface with the name of the class can come first.
     const d = written ?? property.valueDeclaration;
-    if (!d || !isClassField(d) || property.flags & ts.SymbolFlags.Optional) continue;
+    // In JavaScript, a statement `this.x;` with a type declares the field, and gives it no value.
+    if (!d || !(isClassField(d) || isAccess(d)) || property.flags & ts.SymbolFlags.Optional) continue;
     // A base class that is not in the chain is trusted to set its fields, and so is one without a source.
     const owner = ts.findAncestor(d, ts.isClassLike)!;
     if (!chain.includes(owner) || ambient(owner)) continue;
-    const given = ts.isBinaryExpression(d) ? ts.getJSDocType(d) : (d.type ?? ts.getJSDocType(d));
+    const given = (ts.isBinaryExpression(d) || isAccess(d) ? undefined : d.type) ?? ts.getJSDocType(d);
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
     const key = fieldName(property);
@@ -1621,7 +1622,7 @@ function walk(
       const field = !hasContractTag(m) && returned(m);
       if (field) read(node, field);
       else run({ code: m, self: true }, []);
-    } else read(node, key);
+    } else if (!ts.isExpressionStatement(node.parent)) read(node, key); // Nothing uses the value of a statement `this.x;`.
   }
 
   /** The field that a getter only returns. */
@@ -2305,7 +2306,10 @@ function walk(
       }
     } else if (ts.isReturnStatement(node)) {
       next(node.expression);
-      exits.push(set);
+      const code = node.expression && self && thisOf(node);
+      // The new object of a constructor that returns another one is lost.
+      const lost = code && ts.isConstructorDeclaration(code) && code.parent === cls && returnsGiven(cls);
+      if (!lost) exits.push(set);
       set = undefined;
     } else if (ts.isThrowStatement(node)) {
       next(node.expression);

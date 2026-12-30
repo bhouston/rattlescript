@@ -47,6 +47,8 @@ export function externalMethod(
   member: ts.MethodSignature | ts.AccessorDeclaration,
   lib: Library,
   reject: Reject,
+  /** For a setter, the type that a read of the field gives. */
+  read?: ts.TypeNode,
 ): ExternalMethod {
   if (member.typeParameters || member.modifiers) reject(member, 'Expected a simple method signature');
   const tags = ts.getJSDocTags(member);
@@ -80,7 +82,9 @@ export function externalMethod(
     if (tag.tagName.text === 'float64') continue;
     const kind = tag.tagName.text;
     if (kind !== 'requires' && kind !== 'ensures') return reject(tag, 'Expected @requires or @ensures');
-    if (kind === 'ensures' && sort === 'void') reject(tag, 'Void methods only support @requires');
+    const after = kind === 'ensures' && ts.isSetAccessor(member) ? primitive(read, false) : undefined;
+    if (kind === 'ensures' && sort === 'void' && !after)
+      reject(tag, ts.isSetAccessor(member) ? 'Expected get for the same field' : 'Void methods only support @requires');
     const text = typeof tag.comment === 'string' ? tag.comment.trim().replace(/;$/, '') : '';
     if (!text || /[;\r\n\u2028\u2029]|\/[/*]/u.test(text)) reject(tag, 'Expected one expression after @' + kind);
     const ast = ts.createSourceFile('predicate.ts', expandLimits(text), ts.ScriptTarget.ES2022, true);
@@ -117,6 +121,9 @@ export function externalMethod(
         if (type && type !== 'void')
           return { sort: type, expr: { kind: 'var', name: key, loc, ...(guard && { guard }) } };
       }
+      // The field itself, after the write.
+      if (after && node.getText() === 'this.' + member.name.getText())
+        return { sort: after, expr: { kind: 'var', name: 'result', loc } };
       if (
         ts.isPropertyAccessExpression(node) &&
         !node.questionDotToken &&
@@ -134,6 +141,12 @@ export function externalMethod(
         const text = expression(node.expression);
         if (text.sort === 'string')
           return { sort: 'number', expr: { kind: 'string', method: 'length', args: [text.expr], loc } };
+      }
+      // Some browsers keep only a float32.
+      if (ts.isCallExpression(node) && node.expression.getText() === 'Math.fround' && node.arguments.length === 1) {
+        const x = expression(node.arguments[0]!);
+        if (x.sort === 'float64')
+          return { sort: 'float64', expr: { kind: 'math', method: 'fround', args: [x.expr], loc } };
       }
       return reject(tag, 'Unsupported expression in @' + kind + ': ' + node.getText());
     }
