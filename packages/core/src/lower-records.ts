@@ -1467,9 +1467,9 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
       node,
       'A test whether an object has a member is unsupported in a contract, a loop condition or a callback. Compare the field with undefined',
     );
-  if (takesScalar(checker.getNonNullableType(checker.getTypeAtLocation(object)), checker))
+  if (takesScalar(checker.getNonNullableType(checker.getTypeAtLocation(object!)), checker))
     fail(
-      object,
+      object!,
       'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
     );
   if (!ts.isStringLiteralLike(key!)) return fail(key!, 'Name the member with a text, as in "min" in options');
