@@ -121,11 +121,11 @@ const comparison = [
   [
     'Help with writing contracts',
     [
-      ['Infers loop invariants', 'Partial', 'No', 'Partial', 'No', 'No', 'Yes', 'No'],
+      ['Infers loop invariants', 'Yes', 'No', 'Partial', 'No', 'No', 'Yes', 'No'],
       ['Separate loop proof files', 'Yes', 'No', 'No', 'No', 'No', 'No', 'No'],
       ['Suggests pre- and postconditions', 'Yes', 'No', 'Yes', 'No', 'No', 'No', 'No'],
       ['Reads Zod and Effect 3 schemas', 'Partial', 'No', 'Yes', 'No', 'No', 'No', 'No'],
-      ['Handwritten lemmas', 'Partial', 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
+      ['Handwritten lemmas', 'Yes', 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
     ],
   ],
   [
@@ -149,15 +149,13 @@ const comparison = [
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const limitations = {
   'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
-  'Infers loop invariants': issue(997, 'Exact array sums'),
   'Reads Zod and Effect 3 schemas': ['Zod transforms', '/docs/contracts#what-is-rejected'],
-  'Handwritten lemmas': issue(993, 'Lemmas in methods'),
-  'null and undefined': issue(1413, 'Optional browser callbacks'),
-  'Arrays of objects': issue(598, 'Nested array reads'),
+  'null and undefined': ['Nullable promises', '/docs/supported/async#promises-and-await'],
+  'Arrays of objects': issue(598, 'Element writes'),
   'Generic functions': ['Methods on type parameters', '/docs/supported/generics#values-of-a-type-parameter'],
   'Closures and function parameters': issue(491, 'Writes to captured variables'),
-  Classes: issue(1424, 'Unrelated methods with the same name'),
-  await: issue(1406, 'Nested async generators'),
+  Classes: ['Overridden getters with writes', '/docs/classes/inheritance#override-a-method'],
+  await: ['Loop conditions', '/docs/supported/async#promises-and-await'],
 };
 
 const verifiedExamples = {
@@ -171,16 +169,16 @@ const verifiedExamples = {
   JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
   'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
   'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
-  'Infers loop invariants': ['Binary search', '/docs/loop-invariants#binary-search'],
+  'Infers loop invariants': ['Exact array sums', '/docs/vts/loops#sum-an-array-in-order'],
   'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
-  'Handwritten lemmas': ['JSDoc lemmas', '/docs/jsdoc#state-and-use-a-lemma'],
-  'null and undefined': ['Nullable array elements', '/docs/supported/values#missing-elements-and-fields'],
+  'Handwritten lemmas': ['Import a lemma', '/docs/jsdoc#use-native-proofs-without-a-runtime-import'],
+  'null and undefined': ['Optional callbacks', '/docs/supported/values#properties-of-a-global-object'],
   'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
   'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
   'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
   'Writes to object parameters': ['Array outputs', '/docs/supported/arrays'],
   Classes: ['Error subclasses', '/docs/classes/inheritance#subclasses'],
-  await: ['Local promises', '/docs/supported/async#promises-and-await'],
+  await: ['Async generators', '/docs/supported/async#async-generators'],
 };
 
 // A different shape for each answer, so the table does not depend on colour alone.
@@ -374,14 +372,9 @@ export default function Home() {
             documentation and source. Each partial VerifyScript rating links to a remaining limitation.
           </p>
           <p>
-            VerifyScript can check{' '}
-            <Link to="/docs/supported/async#bounded-async-iteration">bounded async iteration</Link>, relate{' '}
-            <Link to="/docs/supported/dates#read-a-date">UTC getters</Link> to known timestamps and prove the exact
-            digits of{' '}
-            <Link to="/docs/strings#convert-integers-to-strings">
-              <code>toFixed</code>
-            </Link>{' '}
-            for constant inputs and precision.
+            For example, VerifyScript can <Link to="/docs/vts/loops#sum-an-array-in-order">infer the running sum</Link>{' '}
+            of a floating-point array and prove that a forward loop agrees with <code>reduce</code>. Order matters.
+            Adding <code>[1e20, -1e20, 1]</code> gives 1, while adding the same numbers in reverse gives 0.
           </p>
           <p>
             Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
