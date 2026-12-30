@@ -28,7 +28,6 @@ import {
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
-import { listText } from './lower-arrays.js';
 import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { namesOf } from './scopes.js';
@@ -564,7 +563,14 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   })).expr;
 }
 
-export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+/** An expression with a text. `list` gives the text of an array, and undefined for anything else. */
+export function text(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  list: (node: ts.Expression) => Expr | undefined,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -573,8 +579,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     let expr: Expr = { kind: 'literal', loc, value: node.head.text };
     for (const span of node.templateSpans) {
       const part =
-        listText(lowering, span.expression, scope, mode) ??
-        toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
+        list(span.expression) ?? toText(lowering.expression(span.expression, scope, mode), span.expression, fail);
       expr = { kind: 'binary', op: '+', loc, left: expr, right: part };
       expr = { kind: 'binary', op: '+', loc, left: expr, right: { kind: 'literal', loc, value: span.literal.text } };
     }
@@ -603,8 +608,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
-    const list = listText(lowering, arg!, scope, mode);
-    if (list) return { sort: 'string', expr: list };
+    const listed = list(arg!);
+    if (listed) return { sort: 'string', expr: listed };
     const value = lowering.expression(arg!, scope, mode);
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
