@@ -820,3 +820,23 @@ test.each([true, false])('keeps float64 on inline record fields, isolated: %s', 
   const wrong = code('').replace('result <= 0 || result > 0 || Number.isNaN(result)', 'result === 1');
   expect((await check(wrong, isolated)).messages).toContain('Postcondition failed');
 });
+
+test.each([
+  ['{ v: number; kids: Tree[] }', '{ v: 1, kids: [] }', 'this.t.kids[0]!'],
+  ['{ v: number; next?: Tree }', '{ v: 1 }', 'this.t.next!'],
+  ['{ v: number; b: B };\ntype B = { a?: Tree }', '{ v: 1, b: { a: undefined } }', 'this.t.b.a!'],
+  ['{ v: number; json: Json };\ntype Json = string | Json[]', "{ v: 1, json: '' }", 'this.t'],
+  ['{ v: number; d?: Deep<number> };\ntype Deep<T> = { x?: T; next?: Deep<T[]> }', '{ v: 1, d: undefined }', 'this.t'],
+])('follows the recursive type %s', async (shape, value, object) => {
+  const code = (store: string) => `type Tree = ${shape};
+export class C {
+  t: Tree = ${value};
+  store(): void { ${store} }
+  /** @ensures result === true */
+  f(): boolean { return typeof this.t.v === 'number'; }
+}`;
+  expect(await check(code(''), false, 'ts')).toEqual({ verified: ['C.f'], messages: [] });
+  const { verified, messages } = await check(code(`(${object} as any).v = 'a';`), false, 'ts');
+  expect(verified).toEqual([]);
+  expect(messages.join()).toMatch(/Field t\S*\.v is given a value of another type/);
+});

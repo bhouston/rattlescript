@@ -1093,10 +1093,13 @@ function lowerWith(
     if (from) {
       methods.through(from.owner, from.key, key);
       const known = container(from);
+      const length = key === 'length' && !!from.owner && methods.arrayField(from.owner, from.key);
+      // The length of an array is not the getter of any class.
+      if (length && !known) return lengthField;
       if (methods.accessor(known, key))
         fail(node, `Accessor ${known!.name}.${key} cannot be read from the field ${from.key}`);
       if (known) methods.checkStores(known, key);
-      if (key === 'length' && from.owner && methods.arrayField(from.owner, from.key)) return lengthField;
+      if (length) return lengthField;
       if (stated === 'owner')
         return {
           sort: 'object',
