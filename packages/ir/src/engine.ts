@@ -5268,6 +5268,15 @@ class Execution {
         // Every read relies on the declared type, and the lowering compares only the classes of a write.
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value!.loc, path);
+        if (stmt.moved) {
+          const { from, offset, reversed } = stmt.moved;
+          const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
+          env.set(
+            key,
+            this.heap!.move(map, object, first, (index) => (reversed ? z.sub(index) : z.add(index))),
+          );
+          continue;
+        }
         env.set(key, this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])

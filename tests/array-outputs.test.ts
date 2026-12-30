@@ -42,3 +42,47 @@ export function caller(out:number[],a:number[]):boolean{const b=copy(out,a);retu
   expect(await check(source)).toEqual({ verified: ['copy', 'caller'], messages: [] });
   expect((await check(source.replace('return out;', 'return a;'))).messages.join()).toContain('Postcondition failed');
 });
+
+const change = (statement: string, requires: string, ensures: string) => `/** @requires ${requires}
+ * @ensures ${ensures} */
+export function change(xs: string[], ys: string[]): void { ${statement} }`;
+
+test.each([
+  ['xs.reverse();', 'xs.length === 2', 'xs[0] === old(xs[1]) && xs[1] === old(xs[0]) && xs.length === 2'],
+  ['xs.reverse(); xs.reverse();', 'xs.length === 3', 'xs[0] === old(xs[0]) && xs[1] === old(xs[1])'],
+  ['xs.splice(0, 1);', 'xs.length > 1', 'xs.length === old(xs.length) - 1 && xs[0] === old(xs[1])'],
+  ['xs.splice(1, 1);', 'xs.length === 3', 'xs.length === 2 && xs[0] === old(xs[0]) && xs[1] === old(xs[2])'],
+  ["xs.splice(1, 0, 'a', 'b');", 'xs.length === 2', "xs.length === 4 && xs[1] === 'a' && xs[3] === old(xs[1])"],
+  ["xs.splice(-9, 1, 'z');", 'xs.length === 2', "xs.length === 2 && xs[0] === 'z' && xs[1] === old(xs[1])"],
+  ["xs.splice(9, 5, 'z');", 'xs.length === 2', "xs.length === 3 && xs[2] === 'z'"],
+  ['xs.splice(-2);', 'xs.length === 3', 'xs.length === 1 && xs[0] === old(xs[0])'],
+  ['xs.splice(1, -3);', 'xs.length === 2', 'xs.length === 2 && xs[1] === old(xs[1])'],
+])('%s moves the elements', async (statement, requires, ensures) => {
+  expect(await check(change(statement, requires, ensures))).toEqual({ verified: ['change'], messages: [] });
+  expect(await check(change(statement, requires, `!(${ensures})`))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('reverse and splice also change another name of the array', async () => {
+  const [requires, ensures] = ['xs.length === 2 && ys.length === 2', 'ys[0] === old(ys[0])'];
+  for (const statement of ['xs.reverse();', 'xs.splice(0, 0, xs[1]!);']) {
+    expect((await check(change(statement, requires, ensures))).messages).toEqual(['Postcondition failed']);
+    expect((await check(change(statement, requires + ' && !Object.is(xs, ys)', ensures))).verified).toEqual(['change']);
+  }
+});
+
+test('reverse and splice have limits', async () => {
+  for (const [statement, message] of [
+    ['return xs.reverse().length;', 'Array parameter xs is changed here'],
+    ['const removed = xs.splice(0, 1); return removed.length;', 'Array parameter xs is changed here'],
+    ['xs.splice(0, 0, ...xs); return 0;', 'Give splice each element as an argument of its own'],
+    ["xs.splice(0, 0, 'a'); return 0;", 'uint32'],
+    ['xs.splice(0, 1); return xs[0]!.length;', 'out of bounds'],
+  ] as const) {
+    const { verified, messages } = await check(`export function change(xs: string[]): number { ${statement} }`);
+    expect(verified, statement).toEqual([]);
+    expect(messages.join(), statement).toContain(message);
+  }
+});
