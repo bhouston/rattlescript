@@ -96,6 +96,9 @@ export function isArrayTest(node: ts.Node, checker: ts.TypeChecker): node is ts.
 const ofLanguage = (symbol: ts.Symbol | undefined) =>
   !!symbol?.declarations?.some((d) => builtIn(d) && /^lib\.es/.test(basename(d.getSourceFile().fileName)));
 
+const primitives =
+  ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike;
+
 /** Whether an expression names a method that a built-in value always has, such as `xs.indexOf` or `Array.isArray`. */
 function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !ts.isIdentifier(node.expression)) return false;
@@ -109,7 +112,7 @@ function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
   // The declared type, because a call can end what a test showed about a variable.
   const type = checker.getTypeOfSymbolAtLocation(owner, declaration);
   return (type.isUnion() ? type.types : [type]).every((part) => {
-    if (!global && !(part.flags & ts.TypeFlags.Primitive) && !checker.isArrayLikeType(part)) return false;
+    if (!global && !(part.flags & primitives) && !checker.isArrayLikeType(part)) return false;
     const method = checker.getPropertyOfType(checker.getApparentType(part), node.name.text);
     return (
       ofLanguage(method) &&
