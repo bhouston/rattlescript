@@ -56,21 +56,22 @@ export function swap(xs, i, j) {
 
 `Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
 
-## Spread into Math.max
+## Spread into Math.min and Math.max
 
-In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
+In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
 
 ```ts
-/**
- * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
- * @ensures result >= 0
- */
-function maximum(xs: readonly number[]): number {
-  return Math.max(0, ...xs);
+/** @ensures values.every((value) => Number.isNaN(result) || result <= value) */
+export function smallest(values: readonly number[]): number {
+  return Math.min(...values);
 }
 ```
 
-The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
+- The result is one of the arguments, and none of them is less, or greater for `Math.max`. `-0` counts as less than `0`.
+- If an argument is NaN, so is the result. Require `values.every((value) => !Number.isNaN(value))` to rule that out.
+- Without another argument, an empty array gives `Infinity` for `Math.min` and `-Infinity` for `Math.max`. So a function with an integer result needs a proof that the array is not empty, or a fixed argument, as in `Math.max(0, ...xs)`.
+- An argument after the spread cannot call a function. If the spread calls one, as in `...xs.map(f)`, only a literal number can follow it. In a contract, say what holds for all elements instead, as above.
+- A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
 ## Collect match lengths
 
@@ -86,7 +87,7 @@ function longest(s: string): number {
 }
 ```
 
-The input bound leaves room for the initial zero. The verifier tracks the first three lengths precisely and uses bounds for later matches.
+The verifier tracks the first three lengths precisely and uses bounds for later matches.
 
 ## Element reads
 

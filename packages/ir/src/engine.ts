@@ -38,6 +38,7 @@ import {
   minusZero,
   reference,
   safe,
+  difference,
   slicePosition,
   stringIn,
   stringLiteral,
@@ -500,6 +501,27 @@ function reads(e: Expr): boolean {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
+/** A number as any number. */
+const floatOf = (term: Numeric): fp.FloatTerm =>
+  term.sort === 'float64' ? term : { ...fp.floating(fp.promote(term.z, term.negativeZero)), integer: term };
+/** Whether `Math.min`, or `Math.max`, can give `a` where `b` is another argument. */
+function precedes(min: boolean, a: Numeric, b: Numeric): Bool {
+  if (a.sort !== 'float64' || b.sort !== 'float64') {
+    const [x, y] = [a, b] as [IntegerTerm, IntegerTerm];
+    const zeros = x.z.eq(0).and(y.z.eq(0));
+    const signs = min ? minusZero(y).implies(minusZero(x)) : minusZero(x).implies(minusZero(y));
+    return (min ? x.z.le(y.z) : x.z.ge(y.z)).and(zeros.implies(signs));
+  }
+  const zeros = a.z.isZero().and(b.z.isZero());
+  const signs = min ? b.z.isNegative().implies(a.z.isNegative()) : a.z.isNegative().implies(b.z.isNegative());
+  const order = (min ? a.z.le(b.z) : a.z.ge(b.z)).and(zeros.implies(signs));
+  return fp.classify('isNaN', a).or(fp.classify('isNaN', b).not().and(order));
+}
+/** The same value, where NaN is one and -0 and 0 are two. */
+const identical = (a: Numeric, b: Numeric): Bool =>
+  a.sort === 'float64' || b.sort === 'float64'
+    ? (a.z as FP).eq(b.z as FP)
+    : a.z.eq(b.z).and(minusZero(a).eq(minusZero(b)));
 /** The value of the term of a literal, which can have a minus sign. */
 function literalInteger(z: Arith): number | undefined {
   if (z.ctx.isIntVal(z)) return Number(z.value());
@@ -2760,6 +2782,41 @@ class Execution {
     return parts;
   }
 
+  /**
+   * `Math.min` or `Math.max` of the fixed arguments and all elements of an array of any length. The result is one of
+   * them, and none comes before it. It is NaN if one of them is, and -0 is less than 0. All these facts hold for every
+   * array, so they need no path.
+   */
+  private extreme(min: boolean, array: ArrayValue, fixed: Term[], loc: Location): Term {
+    const { ctx } = this;
+    const float = array.sort === 'float64' || fixed[0]?.sort === 'float64';
+    const item = (i: Arith) => {
+      const term = array.read(i);
+      if (term.sort !== 'number' && term.sort !== 'float64') throw new Unsupported(loc, 'Expected numeric elements');
+      return float ? floatOf(term) : term;
+    };
+    const infinite = fp.floating(ctx.Float.val(min ? Infinity : -Infinity, ctx.Float.sort64()));
+    // The extreme of no integers is infinite, so it stays apart from them.
+    const others = float && !fixed.length ? [infinite] : (fixed as Numeric[]);
+    const id = this.fresh++;
+    const result = this.symbol(float ? 'float64' : 'number', 'extreme' + id) as Numeric;
+    const at = ctx.Int.const('extremeAt' + id);
+    const index = ctx.Int.const('bound' + this.fresh++);
+    const within = (i: Arith) => i.ge(0).and(i.lt(array.length));
+    const holds = (i: Arith) => within(i).implies(precedes(min, result, item(i)));
+    const facts = ctx.And(
+      ...others.map((other) => precedes(min, result, other)),
+      ctx.ForAll([index], holds(index)),
+      ...Array.from({ length: 9 }, (_, i) => holds(ctx.Int.val(i))),
+      ctx.Or(...others.map((other) => identical(result, other)), within(at).and(identical(result, item(at)))),
+    );
+    const some = array.length.gt(0);
+    this.queries.push({ assume: others.length ? facts : some.implies(facts) });
+    if (others.length) return result;
+    const value = select<Term>(ctx, some, floatOf(result), infinite, loc) as fp.FloatTerm;
+    return { ...value, partly: true, guardedSum: { guard: some, z: result.z as Arith } };
+  }
+
   private filter(e: Extract<Expr, { kind: 'iterate' }>, env: Env, path: Bool): ArrayValue {
     const { body, ...visit } = this.callback(e, env, path);
     const test = predicate(body, e.body.loc);
@@ -4714,25 +4771,14 @@ class Execution {
         }
         if (e.spread) {
           const array = this.arrayValue(e.spread, env, path);
-          const remaining = 9 - terms.length;
-          this.queries.push({
-            loc: e.spread.loc,
-            message: 'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
-            formula: path.and(array.length.gt(remaining)),
-          });
-          // Repeating the first input has no effect, even for NaN and signed zeros.
-          // Guard every symbolic slot with the length and reuse the ordinary max fold.
-          const seed = terms[0]!;
-          for (let i = 0; i < remaining; ++i) {
-            const item = array.read(this.ctx.Int.val(i));
-            if (item.sort !== 'number' && item.sort !== 'float64')
-              throw new Unsupported(loc, 'Expected numeric elements');
-            const value =
-              seed.sort === 'float64' && item.sort === 'number'
-                ? fp.floating(fp.promote(item.z, item.negativeZero))
-                : item;
-            terms.push(select<Term>(this.ctx, array.length.gt(i), value, seed, loc));
-          }
+          const size = difference(array.length, this.ctx.Int.val(0), new Map());
+          if (size === undefined || size > 32) return this.extreme(e.method === 'min', array, terms, loc);
+          for (let i = 0; i < Number(size); i++) terms.push(array.read(this.ctx.Int.val(i)) as Term);
+          const best = e.method === 'min' ? Infinity : -Infinity;
+          if (!terms.length) return fp.floating(this.ctx.Float.val(best, this.ctx.Float.sort64()));
+          // Without a fixed argument, the result can be infinite, so its sort is that of any number.
+          const float = !e.args.length || terms[0]!.sort === 'float64';
+          if (float) terms.forEach((term, i) => (terms[i] = floatOf(term as Numeric)));
         }
         if (terms[0]?.sort === 'float64') {
           const args = terms.map((term) => {
@@ -7064,6 +7110,7 @@ function escaping(body: Stmt[]): Stmt[] {
 const intrinsicCanThrow = (e: Expr): boolean =>
   // JavaScript engines may throw RangeError for a long argument list, even for a valid array.
   (e.kind === 'join' && !!e.spreadArgs) ||
+  (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
   (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
 
