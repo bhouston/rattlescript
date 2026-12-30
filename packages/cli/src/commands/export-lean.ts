@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, relative, resolve, sep } from 'node:path';
 import { generateLeanProof } from '@verifyscript/core';
+import { exportFile } from '../cli-shared.js';
 import { defineCommand } from 'yargs-file-commands';
 
 function portable(file: string) {
@@ -11,7 +12,7 @@ function portable(file: string) {
 }
 
 export const command = defineCommand({
-  command: 'export-lean <file>',
+  command: 'export-lean [file]',
   describe: 'Verify one bigint function and print a standalone Lean 4 proof script',
   builder: (parser) =>
     parser
@@ -38,9 +39,10 @@ export const command = defineCommand({
           describe: 'Comma-separated decimal integers satisfying the preconditions (default all zeros)',
         },
       } as const),
-  async handler({ file, package: pkg, sourcePath, patch, witness }) {
+  async handler({ file: pattern, package: pkg, sourcePath, patch, witness }) {
     if (pkg !== undefined && !/^(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(pkg))
       throw new Error('Expected --package name@version with an exact version');
+    const file = exportFile(pattern);
     const input = portable(file);
     const path = sourcePath ?? input;
     const patchPath = patch && portable(patch);
