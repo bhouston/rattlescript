@@ -1,0 +1,72 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, expect, afterAll } from 'vitest';
+
+const dir = mkdtempSync(join(tmpdir(), 'generated-contract-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+function run(file: string, ...flags: string[]) {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', 'packages/cli/src/cli.ts', 'test', join(dir, file), '--inputs', '12', '--seed', '77', ...flags],
+    { encoding: 'utf8' },
+  );
+  expect(stderr).toBe('');
+  return { status, stdout };
+}
+test.each(['js', 'ts'])('real %s import, then fixed helper', (ext) => {
+  const file = 'highest.' + ext;
+  const helper = join(dir, 'floor.' + ext);
+  writeFileSync(helper, 'export function largest(values){return Math.max(0,...values)}');
+  writeFileSync(
+    join(dir, file),
+    `import {largest} from './floor.${ext}';
+/** @param {readonly number[]} scores
+ * @requires scores.length > 0
+ * @requires scores.every(score => -100 <= score && score <= 100)
+ * @ensures scores.includes(result) */
+export function highest(scores${ext === 'ts' ? ':readonly number[]' : ''}){return largest(scores)}`,
+  );
+  const failure = run(file);
+  expect(failure.status).toBe(1);
+  expect(failure.stdout).toMatch(/-1.*@ensures scores.includes\(result\).*result = 0.*seed 77/);
+  writeFileSync(helper, 'export function largest(values){return Math.max(...values)}');
+  expect(run(file)).toMatchObject({ status: 0, stdout: expect.stringContaining('no failure in 12 inputs') });
+});
+test('preserve old arguments, deterministic samples, unsupported types and impossible guards', () => {
+  writeFileSync(
+    join(dir, 'values.ts'),
+    `type Point={x:number};
+ /** @ensures p.x === old(p.x) + 1 || Number.isNaN(p.x) */
+ export function update(p:Point,flag:boolean,n:bigint,s:string,kind:'one'|'two',opt?:number){p.x++;return flag}
+ /** @ensures result */
+ export function callback(f:()=>boolean){return f()}
+ /** @requires n > 3 && n < 1
+  * @ensures result */
+ export function impossible(n:number){return true}
+ /** @ensures unknownClause(n) */
+ export function unsupported(n:number){return n}
+ `,
+  );
+  const result = run('values.ts', '--json');
+  expect(result).toEqual(run('values.ts', '--json'));
+  expect(JSON.parse(result.stdout)).toMatchObject({ seed: 77, summary: { tested: 1, skipped: 3, failed: 0 } });
+  expect(result.stdout).toContain('too few');
+  expect(result.stdout).toContain('unsupported parameter type');
+  expect(result.stdout).toContain('unsupported contract call');
+});
+test('a thrown error and a timeout include their inputs', () => {
+  writeFileSync(
+    join(dir, 'bad.ts'),
+    `/** @ensures result */
+ export function throws(n:number){throw new Error('oops')}
+ /** @ensures result */
+ export function hangs(n:number){while(true){}}
+ `,
+  );
+  const result = run('bad.ts', '--timeout', '1500');
+  expect(result.status).toBe(1);
+  expect(result.stdout).toMatch(/threw \[ 0 \].*oops/);
+  expect(result.stdout).toContain('timeout [ 0 ]');
+});

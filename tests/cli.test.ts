@@ -38,6 +38,7 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'vsc explore-aliases',
     'vsc replay',
     'vsc suggest',
+    'vsc test',
   ]);
   for (const name of ['check', 'build']) {
     const command = commands['vsc ' + name];

@@ -2,7 +2,22 @@
 sidebar_label: Generated inputs
 ---
 
-# Generate inputs with dependent fields
+# Test a contract with generated inputs
+
+Run `vsc test bill.ts` on the example below. **Use only trusted files.** The command imports the module and executes the contracts, the exported functions and their dependencies with your permissions in a separate Node process. The timeout limits execution time. It provides no sandbox.
+
+```sh
+vsc test bill.ts --seed 114 --inputs 100
+vsc test bill.ts --json --timeout 5000
+```
+
+The command reads JSDoc preconditions and postconditions without checking the function body or following imports. It samples primitive types, literal unions, optional arguments, arrays and plain records. It tries boundary values and repeated or shared inputs, discards calls that fail a precondition and checks each postcondition against the result. Use `old(xs.length)` to refer to the length before the call. Keep clauses self-contained. The worker has the parameters, `result`, `old` and JavaScript globals in scope. Node must be able to import the file directly, including any TypeScript dependencies.
+
+A failure prints the input, failed clause, result and seed. The command tries smaller inputs before reporting a failed clause. It exits with code 1 for a failure, exception or timeout. It flags a possible wrong proof if the checker proves a failing function. A run that finds no failure reports the number of inputs tried. Skipped functions and their reasons appear separately. Use `--json` for individual observations. Reuse the seed and input count for a deterministic input sequence.
+
+The defaults are 100 accepted inputs, seed 114 and 5000 milliseconds per function including module loading and shrinking. For custom generators, use `findCounterexample` as shown below. Only testing and replay execute user code. Running `vsc check` leaves the module unloaded.
+
+## Generate inputs with dependent fields
 
 An order contains a list of items and the index of the item to bill. The index must be valid for that particular list. Here the function always bills the first item.
 

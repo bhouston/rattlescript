@@ -16,6 +16,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 | `checkProgram` maps results to the original file | 6           |
 | `emitOutputs`, only for a build                  | 6           |
 
+The explicit `vsc test` command starts outside this pipeline. In the CLI, `test-plan.ts` reads parameter types and JSDoc clauses from syntax. A separate Node process runs `test-worker.ts` to generate, execute and reduce calls. The CLI can consult `verify` after a failure to flag a possible wrong proof. No test observation is evidence for a proof.
+
 The example is `clamp.js`. The author forgot the case `x > high`.
 
 ```js title="clamp.js"

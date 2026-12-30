@@ -255,6 +255,9 @@ importers:
       '@verifyscript/core':
         specifier: workspace:*
         version: link:../core
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
       yargs:
         specifier: ^18.0.0
         version: 18.2.1
