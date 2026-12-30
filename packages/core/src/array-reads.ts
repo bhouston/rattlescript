@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { basename } from 'node:path';
-import { arrayType } from './declared-sorts.js';
+import { arrayKinds, arrayType } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { unwrapped } from './field-types.js';
 import type { Fn } from '@verifyscript/ir';
@@ -18,7 +18,7 @@ function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   return array && !array.readonly ? array.element : undefined;
 }
 
-// Lowering models all but the last two and explains how to replace those. It models at and toSorted only for objects.
+// Lowering models all but the last two and explains how to replace those. It models at only for objects.
 const reads = new Set([
   'every',
   'some',
@@ -99,6 +99,19 @@ const ofLanguage = (symbol: ts.Symbol | undefined) =>
 const primitives =
   ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike;
 
+/**
+ * Whether a variable has its first value wherever code reads it. The declaration of a local has to stand before the read
+ * in the same block. A function declaration can run before the code above it, and so can another case of a `switch`.
+ */
+function hasRun(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
+  if (!declaration.initializer) return false;
+  const statement = declaration.parent.parent;
+  const block = ts.isVariableStatement(statement) ? statement.parent : statement;
+  if (ts.isSourceFile(block)) return true;
+  if (ts.isCaseOrDefaultClause(block) || read.pos < declaration.end) return false;
+  return ts.findAncestor(read, (node) => node === block || ts.isFunctionDeclaration(node)) === block;
+}
+
 /** Whether an expression names a method that a built-in value always has, such as `xs.indexOf` or `Array.isArray`. */
 function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !ts.isIdentifier(node.expression)) return false;
@@ -107,7 +120,7 @@ function builtInMethod(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!declaration) return false;
   const global = platformGlobal(node.expression, checker) && ofLanguage(owner);
   // A variable without a first value can be undefined, whatever its type says.
-  const set = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer;
+  const set = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && hasRun(declaration, node);
   if (!global && !set && !ts.isParameter(declaration)) return false;
   // The declared type, because a call can end what a test showed about a variable.
   const type = checker.getTypeOfSymbolAtLocation(owner, declaration);
@@ -247,9 +260,12 @@ export function checkArrayReads(
       }
       // `Array` alone in a comment has elements of type any.
       const text = element.getText().replace(/^Array$/, 'any');
+      const own = arrayKinds(element, checker)
+        ? 'each array in its type as readonly'
+        : `it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`;
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare ${own}`,
       );
     };
     visit(declaration.body!);
