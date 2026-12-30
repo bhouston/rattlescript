@@ -618,3 +618,34 @@ test('a class is checked beside code that cannot give its objects a wrong value'
   const { verified } = await check({ 'a.ts': loader(start) + vec + read + other + use });
   expect(verified).toEqual(['Loader.stop', 'Vec.clear']);
 });
+
+test.each<[string, string, boolean, Options['compilerOptions']?]>([
+  ['a string in the field', "(l: L): void { l.n = 'x'; }", false],
+  ['a string in the field, without null checks', "(l: L): void { l.n = 'x'; }", false, { strictNullChecks: false }],
+  ['undefined in the field', '(l: L, x?: number): void { l.n = x; }', false],
+  ['undefined in a variable', '(l: L, x?: string): void { const s: string = x; l.n = s ? 1 : 0; }', false],
+  // The option says that null can stand anywhere, and no proof covers that.
+  [
+    'undefined in a variable, without null checks',
+    '(l: L, x?: string): void { const s: string = x; l.n = s ? 1 : 0; }',
+    true,
+    { strict: false },
+  ],
+  ['undefined in the field, without null checks', '(l: L, x?: number): void { l.n = x; }', false, { strict: false }],
+  ['a read through undefined', '(l: L, x?: L): void { l.n = x.n; }', true],
+  [
+    'a string in an array, without null checks',
+    "(l: L, o: { n: number }[]): void { o.push({ n: 'x' }); l.n = o[0].n; }",
+    false,
+    { strictNullChecks: false },
+  ],
+  ['an implicit any', '(l: L, x): void { l.n = x; }', true],
+])(
+  'a run for contracts treats an error beside a class by what it can do: %s',
+  async (_, code, holds, compilerOptions) => {
+    const cls = `export class L { n: number = 0;\n${badField}\n}\n`;
+    const options = { contractsOnly: true, compilerOptions };
+    const { verified } = await check({ 'a.ts': `${cls}export function put${code}\n` }, options);
+    expect(verified).toEqual(holds ? ['L.bad'] : []);
+  },
+);

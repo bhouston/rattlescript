@@ -88,9 +88,10 @@ export const suppresses = (source: ts.SourceFile) =>
   directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
 // A read through null or undefined throws, or gives a scalar of the declared type. An implicit `any` is an `any` as if the
-// code had written it. No other error is known to leave every value with its declared type.
+// code had written it, and a field without a value is one with a `!`. No other error is known to leave every value with
+// its declared type.
 export const keepsTypes = (code: number) =>
-  [2531, 2532, 2533, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
+  [2531, 2532, 2533, 2564, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
 
 /**
  * The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error. With
@@ -1001,7 +1002,8 @@ function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean)
     target.expression.kind === ts.SyntaxKind.ThisKeyword &&
     scalarType(checker.getTypeAtLocation(target.name)) &&
     !!symbolAt(target.name, checker)?.declarations?.every((d) => d.parent === cls);
-  if (member && ts.isPropertyDeclaration(node) && !scalarType(checker.getTypeAtLocation(node.name))) return true;
+  if (member && ts.isPropertyDeclaration(node) && node.initializer && !scalarType(checker.getTypeAtLocation(node.name)))
+    return true;
   visitAll(
     node,
     (n) => {

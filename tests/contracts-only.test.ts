@@ -10,17 +10,24 @@ const root = mkdtempSync(join(tmpdir(), 'verifyscript-contracts-only-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
 
-function project(files: Record<string, string>) {
+function project(files: Record<string, string>, options: object = {}) {
   const dir = join(root, String(++id));
   mkdirSync(dir);
-  const compilerOptions = { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', allowJs: true, types: [] };
+  const compilerOptions = {
+    target: 'es2022',
+    module: 'esnext',
+    moduleResolution: 'bundler',
+    allowJs: true,
+    types: [],
+    ...options,
+  };
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['*'] }));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   return dir;
 }
 
-async function check(files: Record<string, string>, contractsOnly = true) {
-  const dir = project(files);
+async function check(files: Record<string, string>, contractsOnly = true, options: object = {}) {
+  const dir = project(files, options);
   const { files: paths, compilerOptions } = loadProject([], { project: dir });
   const report = await verify(paths, { compilerOptions, contractsOnly });
   return {
@@ -233,13 +240,13 @@ test.each<[string, Record<string, string>, string, string]>([
       'b.ts': load('Counter') + "export function g(c: Counter): void {\n  // @ts-ignore\n  c.count = 'x';\n}\n",
     },
     'Counter.get',
-    'given a value of another type',
+    'in code that Counter uses',
   ],
   [
     'a field, with a type error that nothing hides',
     { 'a.ts': plain, 'b.ts': load('Counter') + "export function g(c: Counter): void { c.count = 'x'; }\n" },
     'Counter.get',
-    'given a value of another type',
+    'b.ts:4 Counter uses code with a type error. TS2322',
   ],
   [
     'a field, against an invariant',
@@ -1052,7 +1059,9 @@ test.each([
 }
 ${code.replace('VALUE', valid ? '1' : 'null').replace('TYPE', valid ? 'number' : 'string')}
 `;
-  const wrong = await check({ 'a.ts': source(false) });
+  expect((await check({ 'a.ts': source(false) })).verified).not.toContain('Box.read');
+  // Without null checks, the project has no type error here that could stop the class.
+  const wrong = await check({ 'a.ts': source(false) }, true, { strictNullChecks: false });
   expect(wrong.verified).not.toContain('Box.read');
   expect(wrong.problems).toContainEqual(contains('Field n is given a value of another type'));
   expect((await check({ 'a.ts': source(true) })).verified).toEqual(['Box.read']);
@@ -1176,7 +1185,8 @@ export function upload(batch: UboBatch, sync: (data: Float32Array) => void): voi
   const buffer = new Buffer({ data: batch.data });
   sync(buffer.data);
 }`;
-  const report = await check({ 'pixi.ts': source });
+  // The setting of PixiJS.
+  const report = await check({ 'pixi.ts': source }, true, { strictNullChecks: false });
   expect(report.problems).toEqual([]);
   expect(report.verified).toEqual(['Transform.get.rotation', 'UboBatch.clear']);
 });

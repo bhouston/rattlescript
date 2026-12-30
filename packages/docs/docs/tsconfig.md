@@ -238,6 +238,11 @@ A store in a field of `this` with a number, a string or a boolean, as in `start`
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
+`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, with these exceptions:
+
+- A read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049) and an implicit `any` (TS7xxx) leave the classes that the code can reach alone. The read throws, or gives a value of the declared type.
+- In a project that turns `strictNullChecks` off, so does every error that `tsc` does not report there. No proof covers code that puts `null` or `undefined` in place of another value in such a project.
+
 **What else a comment stops**
 
 - A class, if a class that derives from it, directly or through others, contains a hidden error.
@@ -320,7 +325,7 @@ All other options have no effect:
 
 **Details**
 
-- **`strictNullChecks`.** In a project without it, `tsc` accepts `null` for a parameter `x: number`, and no proof covers such a call. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
+- **`strictNullChecks`.** In a project without it, `tsc` accepts `null` for a parameter or a field `x: number`, and no proof covers such a call or store. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
 - **`noUncheckedIndexedAccess`.** With it, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. VerifyScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. A difference in the order of literal union members alone, such as `"lx" | "fc"` versus `"fc" | "lx"`, is not an error. In code and contracts, `list[0]` has the type of an element, and VerifyScript proves that the element exists.
 - **`target`.** As in `tsc`, `bigint` literals such as `1n` in code or contracts need ES2020 or later.
 - **`--isolated` and class checks** look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types, `exactOptionalPropertyTypes` and no other project option. With `--isolated`, import a class of the checked files by its relative path. A name from `paths` counts as a package there, and so does a package that is not installed, so an override in a subclass that uses such a name is not found.
