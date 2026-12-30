@@ -592,6 +592,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  own: () => ts.TypeChecker,
   acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
@@ -627,6 +628,7 @@ function inspectProgram(
     walked?.early ?? new Map(),
     schemaDeclarationException,
     indexed,
+    own,
   );
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
@@ -755,19 +757,18 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         .flatMap(globalValues),
     );
   const taken = globals.filter(({ text }) => limitName.test(text) || calls.has(text));
-  // The same files with the types that the project gives to a read by index. See `untrustedStatements`.
+  const { noUncheckedIndexedAccess, strictNullChecks, strict } = config.compilerOptions ?? {};
+  // The same files with an option of the project that the checks do not use.
+  const programWith = (option: ts.CompilerOptions) =>
+    ts.createProgram(
+      program.getRootFileNames(),
+      { ...options, ...option },
+      { ...rewritten.host, getSourceFile: (path) => program.getSourceFile(path) },
+    );
+  // The types that the project gives to a read by index. See `untrustedStatements`.
   const indexed =
-    !config.projected && config.compilerOptions?.noUncheckedIndexedAccess
-      ? ts
-          .createProgram(
-            program.getRootFileNames(),
-            { ...options, noUncheckedIndexedAccess: true },
-            {
-              ...rewritten.host,
-              getSourceFile: (path) => program.getSourceFile(path),
-            },
-          )
-          .getTypeChecker()
+    !config.projected && noUncheckedIndexedAccess
+      ? programWith({ noUncheckedIndexedAccess }).getTypeChecker()
       : undefined;
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
@@ -778,6 +779,10 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
+    // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
+    (strictNullChecks ?? strict) === false
+      ? () => programWith({ strictNullChecks: false }).getTypeChecker()
+      : () => checker,
     () => request.acceptErrors?.(program, files),
   );
   if (problems.length)
