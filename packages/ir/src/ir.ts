@@ -285,6 +285,7 @@ export type Expr = { loc: Location } & (
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  // The setter `Parts` gives the time value of `new Date(year, month, ...)`, whatever the operand is.
   // `made` is a new object with that time value.
   | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }

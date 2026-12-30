@@ -177,7 +177,9 @@ import {
   maxField,
   maxOffset,
   maxTime,
+  parts,
   setters,
+  timeOfParts,
   utcLiteral,
   values,
   type Civil,
@@ -1656,13 +1658,13 @@ class Execution {
     };
   }
 
-  /** The time value of a Date that the function makes, after a setter. */
+  /** The time value of a Date that the function makes, after a setter or from its parts in local time. */
   private setDate(e: Extract<Expr, { of: 'get' | 'set' }>, date: fp.Whole, env: Env, path: Bool): fp.FloatTerm {
     const { ctx } = this;
     const utc = e.name.startsWith('UTC');
     const name = utc ? e.name.slice(3) : e.name;
     const args = e.args.map((arg, i) =>
-      this.dateArgument(this.expr(arg, env, path) as fp.FloatTerm, maxArgument[setters[name]![i]!]),
+      this.dateArgument(this.expr(arg, env, path) as fp.FloatTerm, maxArgument[(setters[name] ?? parts)[i]!]),
     );
     // The host uses the offset before a change for a local time that the change skips or repeats. So a local setter is
     // one in UTC between two offsets, which can differ.
@@ -1671,7 +1673,7 @@ class Execution {
     const revives = name === 'FullYear';
     const from = revives ? ctx.If(date.valid, local, ctx.Int.val(0)) : local;
     const integers = args.map(({ z }) => z);
-    const clock = setClock(name, from, integers);
+    const clock = name === 'Parts' ? timeOfParts(integers) : setClock(name, from, integers);
     const calendar = clock ? undefined : setCalendar(name, from, integers, this.civil(from));
     const made = clock ?? calendar!.time;
     const time = utc ? made : made.sub(this.offset());
