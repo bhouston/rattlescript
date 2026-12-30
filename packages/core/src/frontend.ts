@@ -212,6 +212,7 @@ import {
   recordResult,
   resultFields,
   returnsLiterals,
+  returnsNewObjects,
   resultPath,
   returnedArms,
   returnedMissing,
@@ -2363,6 +2364,19 @@ function arrayLikeShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
 }
 
 const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
+/** Whether a type is one object with data fields that the program declares. */
+const ownObject = (type: ts.Type, checker: ts.TypeChecker) =>
+  !!(type.flags & ts.TypeFlags.Object) &&
+  !checker.isArrayLikeType(type) &&
+  checker.getPropertiesOfType(type).length > 0 &&
+  checker
+    .getPropertiesOfType(type)
+    .every((field) => field.declarations?.every((d) => ts.isPropertySignature(d) && !builtIn(d)));
+/** Whether a caller can change a field of an object, by its type. */
+const hasWritableField = (type: ts.Type, checker: ts.TypeChecker) =>
+  checker
+    .getPropertiesOfType(type)
+    .some((field) => !field.declarations?.some((d) => ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Readonly));
 /** Infer only a plain scalar array. Tuples, refinements and type parameters need their declarations. */
 function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy) {
   if (result.aliasSymbol || !checker.isArrayType(result) || checker.isTupleType(result)) return;
@@ -3370,6 +3384,22 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
+        // A caller can change the object of a trusted function if its fields are not readonly.
+        const opaque =
+          trusts &&
+          !factory &&
+          !uncallable &&
+          !callback &&
+          !proofOnly(node) &&
+          !(float64 && !numericPolicy.mixed) &&
+          !givesPromise(node) &&
+          ownObject(result, checker) &&
+          (!inline || hasWritableField(result, checker));
+        if (opaque && !returnsNewObjects(node, result, checker))
+          fail(
+            inline ?? ts.getJSDocReturnTag(node) ?? node,
+            'Other code can have this object too and change its fields. Return a new object in place, as in return { x: p.x }, also for an object in a field',
+          );
         // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
         const newFields = returnsLiterals(node);
         const identified =
@@ -3403,7 +3433,7 @@ export function lower(
                 ? [{ name: presenceOf(''), sort: missing }]
                 : (freshFields ??
                   recordFields(
-                    identified ? undefined : inline && written,
+                    identified || opaque ? undefined : inline && written,
                     checker,
                     numericPolicy.defaultSort,
                     fail,
@@ -3422,7 +3452,7 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
-        const first = plain && !(whole || (fields && !missing) || arrayResult);
+        const first = (plain || opaque) && !(whole || (fields && !missing) || arrayResult);
         const elements = mapResult ?? (first && list ? elementsShape(list, checker, numericPolicy) : undefined);
         const recordsResult = elements
           ? { sort: elements, array: true as const }
