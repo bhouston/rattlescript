@@ -56,7 +56,7 @@ VerifyScript looks at all code of the files that it checks, also where a comment
 - A field without a declaration has to be declared if a pattern or a loop sets it, as in `[this.x] = xs`.
 - A field with `!` that the constructor does not set, as in `size!: number`, may not be copied to another field. Give it an initializer.
 - With overloads, each `return` has to fit the overload that the call uses. A function for each type avoids this.
-- `Object.assign(this, patch)` with `patch: Partial<Shape>` counts as a store of a value that can be `undefined`.
+- `Object.assign(this, patch)` with `patch: Partial<Shape>` counts as a store of a value that can be `undefined`. So does a spread, as in `this.options = { ...this.options, ...patch }`, unless a later member or a default, as in `q.size ?? 1`, replaces the value, or `exactOptionalPropertyTypes` is on.
 - A write to `Point.prototype` counts only if the code calls a method on the prototype itself.
 - With `--isolated`, VerifyScript looks only in the checked file and the files that declare its classes. For a field that holds a number, it also looks in the files that these import by a relative path, but there it finds only plain assignments such as `b.n = 'abc'`.
 - A function that reads a field of a class, as in `function area(s: Shape) { return s.width; }`, is treated like a method. Under an interface or a type such as `{ width: number }`, VerifyScript does not look for stores in every class of the same shape, so a caller outside the project must check the value that it passes.

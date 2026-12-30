@@ -4,7 +4,7 @@ import { platformFile } from './library.js';
 import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { element } from './undone-checks.js';
+import { element, lostMembers, undefinedMembers } from './undone-checks.js';
 
 // Where a value comes from: through variables, parameters, patterns, arrays, spreads and the results of calls.
 
@@ -19,6 +19,8 @@ type Flow = Given & {
   at: readonly string[];
   /** The place of an argument in the list of a rest parameter, if it is known. */
   index?: number | undefined;
+  /** Whether the code copies only the members of the value, as `Object.assign` does. */
+  members?: boolean;
 };
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
@@ -115,17 +117,27 @@ const spreadOf = (arg: ts.Expression) => (ts.isSpreadElement(arg) ? arg.expressi
 const declaredInPlatform = (symbol: ts.Symbol) => !!symbol.declarations?.some((d) => platformFile(d.getSourceFile()));
 
 /** Finds out why a value can be a copy of one in a field that some code gives a value of another type. */
-export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeChecker) {
+export function copiedValues(
+  files: readonly ts.SourceFile[],
+  checker: ts.TypeChecker,
+  /** The place of a node for a message, as in `in line 3 of a.ts`. */
+  placeOf: (node: ts.Node) => string,
+) {
   const flows = new Map<ts.Declaration, Flow[]>();
   let count = 0;
   const seen = new Set<string>();
   const ids = new Map<ts.Node, number>();
   const idOf = (node: ts.Node) => ids.get(node) ?? (ids.set(node, ids.size), ids.size - 1);
-  const add = (to: ts.Declaration | undefined, given: Given, at: readonly string[] = [], index?: number) => {
-    const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', index].join();
+  const add = (
+    to: ts.Declaration | undefined,
+    given: Given,
+    at: readonly string[] = [],
+    more: Pick<Flow, 'index' | 'members'> = {},
+  ) => {
+    const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', more.index].join();
     if (!to || !id || seen.has(id)) return;
     seen.add(id);
-    flows.set(to, [...(flows.get(to) ?? []), { ...given, at, index }]);
+    flows.set(to, [...(flows.get(to) ?? []), { ...given, at, ...more }]);
     count++;
   };
   const overrides = new Map<string, Code[]>();
@@ -190,7 +202,7 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
           // A list can give a value to each parameter from there on.
           if (j === i || (j < i && p.dotDotDotToken) || (j > i && args.slice(0, i + 1).some(ts.isSpreadElement))) {
             const isKnown = p.dotDotDotToken && !args.slice(0, i + 1).some(ts.isSpreadElement);
-            add(p, { value: spreadOf(arg), from: [] }, [], isKnown ? i - j : undefined);
+            add(p, { value: spreadOf(arg), from: [] }, [], { index: isKnown ? i - j : undefined });
           }
     if (!library) return;
     const [receiver] = receiverOf(node);
@@ -199,7 +211,9 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     const copies = name && name.text === 'assign' && receiver?.getText() === 'Object';
     const target = first !== undefined ? receiver : copies ? args[0] : undefined;
     const to = target && rootOf(target, checker);
-    if (to) for (const arg of args.slice(first ?? 1)) add(to.d, { value: spreadOf(arg), from: [] }, to.at);
+    if (to)
+      for (const arg of args.slice(first ?? 1))
+        add(to.d, { value: spreadOf(arg), from: [] }, to.at, { members: !!copies });
     // The functions that a method of an array gets run on its elements.
     const values = [...(receiver ? [receiver] : []), ...args.map(spreadOf).filter((arg) => !hasBody(unwrap(arg)))];
     for (const [i, arg] of args.entries()) {
@@ -277,6 +291,33 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
   /** Whether a name is only a key of a dictionary, and no member of its type. */
   const inDictionary = (type: ts.Type, name: string) =>
     !checker.getPropertyOfType(type, name) && !!type.getStringIndexType();
+  /** Why a path of members reads `undefined` from a value, because a copy of the members of another one can put it there. */
+  const lost = (node: ts.Expression, [name, ...rest]: readonly string[]) => {
+    if (name === undefined || rest.length) return;
+    const found = lostMembers(node, checker).get(name);
+    if (found) return `${found} ${placeOf(node)}`;
+    const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+    for (const { value, at, members } of (d && flows.get(d)) ?? []) {
+      if (!members || at.length) continue;
+      const declared = (key: string) => {
+        const member = checker.getPropertyOfType(typeOf(node), key);
+        return member && checker.getTypeOfSymbol(member);
+      };
+      const reason = undefinedMembers(value, declared, checker).find(([key]) => key === name)?.[1];
+      if (reason) return `${reason} ${placeOf(value)}`;
+    }
+  };
+  /** Whether the code between a value and the place that gets it replaces `undefined`, as in `value ?? 1` and `value + 1`. */
+  const replacesMissing = (node: ts.Node, value: ts.Node) => {
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.getText();
+      return operator === '+' || (['??', '||'].includes(operator) && value === node.left);
+    }
+    const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+    const initializer = d && (ts.isParameter(d) || ts.isBindingElement(d)) ? d.initializer : undefined;
+    // A default does not count for a later assignment to the variable.
+    return !!initializer && value !== initializer && !modifies(value.parent);
+  };
   /** What a declaration gives the variable of a name, and what other code does. */
   const givenToVariable = (d: ts.Declaration, path: readonly string[]): Read[] => {
     const own = (flows.get(d) ?? [])
@@ -368,6 +409,11 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     ];
   };
 
+  /** Whether any member can be lost. */
+  const membersLost = (node: ts.Expression) => {
+    const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+    return lostMembers(node, checker).size > 0 || !!(d && flows.get(d)?.some(({ members }) => members));
+  };
   const origins = new Map<ts.Expression, ts.Expression[]>();
   /** The expressions that give a value, on the way from its origin to a place. */
   const originsOf = (value: ts.Expression): ts.Expression[] => {
@@ -401,6 +447,7 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       for (const given of nodes) {
         const node = ts.isExpression(given) ? unwrap(given) : given;
         if (harmless.has(node)) continue;
+        if (ts.isExpression(node) && membersLost(node)) return true;
         for (const [next, path] of sourcesOf(node, [])) {
           if (path.some(hasWrong)) return true;
           nodes.add(next);
@@ -441,7 +488,7 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     };
     return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
       if (!canCopy(value, from)) return;
-      const reads: Read[] = [[value, from]];
+      const reads: { read: Read; isDefined: boolean }[] = [{ read: [value, from], isDefined: false }];
       let to: ts.Type | undefined = typeOf(value);
       for (const name of from) {
         const member: ts.Symbol | undefined = to && checker.getPropertyOfType(to, name);
@@ -450,15 +497,17 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       const goal = to && !(to.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) ? to : undefined;
       const kind = goal && checker.typeToString(goal);
       const visited = new Set<string>();
-      for (const [given, path] of reads) {
+      for (const { read, isDefined } of reads) {
+        const [given, path] = read;
         const node = ts.isExpression(given) ? unwrap(given) : given;
-        const id = [idOf(node), ...path, kind].join();
+        const id = [idOf(node), ...path, kind, isDefined].join();
         if (visited.has(id) || clean.has(id)) continue;
         visited.add(id);
         if (path.length && path.length > depthOf(typeOf(node), path[0]!)) continue;
-        const found = inObject(node, path, goal);
+        const found = inObject(node, path, goal) ?? (ts.isExpression(node) && !isDefined && lost(node, path));
         if (found) return found;
-        reads.push(...sourcesOf(node, path));
+        for (const next of sourcesOf(node, path))
+          reads.push({ read: next, isDefined: isDefined || (!path.length && replacesMissing(node, next[0])) });
       }
       for (const id of visited) clean.add(id);
     };

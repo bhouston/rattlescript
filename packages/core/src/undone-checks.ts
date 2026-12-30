@@ -63,6 +63,90 @@ const contents = (value: ts.ObjectLiteralExpression) =>
           : [],
   );
 
+/**
+ * The members of a new object that a spread or `Object.assign` can give `undefined`, although their type does not say so,
+ * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
+ */
+export function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
+  const parts = ts.isObjectLiteralExpression(object)
+    ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))
+    : ts.isCallExpression(object) && object.expression.getText() === 'Object.assign'
+      ? object.arguments
+      : [];
+  const found = new Map<string, string>();
+  if (!parts.length) return found;
+  const own = checker.getTypeAtLocation(object);
+  const place = checker.getContextualType(object) ?? own;
+  /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
+  const declared = (name: string) => {
+    const [first, second] = [place, own].map((type) => {
+      const member = checker.getPropertyOfType(checker.getNonNullableType(type), name);
+      return member && checker.getTypeOfSymbol(member);
+    });
+    return first && first.flags & ts.TypeFlags.Any ? second : first;
+  };
+  const replaced = new Set<string>();
+  for (const part of [...parts].reverse()) {
+    if (ts.isExpression(part))
+      for (const [name, reason] of undefinedMembers(part, declared, checker))
+        if (!replaced.has(name)) found.set(name, reason);
+    // A later member replaces one before it.
+    const names = ts.isExpression(part)
+      ? checker
+          .getPropertiesOfType(checker.getTypeAtLocation(part))
+          .filter(({ flags }) => !(flags & ts.SymbolFlags.Optional))
+          .map(({ name }) => name)
+      : [memberKey(part.name!) ?? []].flat();
+    for (const name of names) replaced.add(name);
+  }
+  return found;
+}
+
+/** The members of a value that can hold `undefined` although a declared type leaves it out, each with the reason. */
+export function undefinedMembers(
+  value: ts.Expression,
+  declared: (name: string) => ts.Type | undefined,
+  checker: ts.TypeChecker,
+): [string, string][] {
+  const node = unwrap(value);
+  if (ts.isConditionalExpression(node))
+    return [node.whenTrue, node.whenFalse].flatMap((one) => undefinedMembers(one, declared, checker));
+  const given = checker.getTypeAtLocation(node);
+  return (given.isUnion() ? given.types : [given]).flatMap((part) =>
+    checker.getPropertiesOfType(part).flatMap((member): [string, string][] => {
+      const { name } = member;
+      // TypeScript adds a member without a declaration to the type of a literal, for that of another branch.
+      if (!(member.flags & ts.SymbolFlags.Optional) || !member.declarations) return [];
+      const values = checker.getTypeOfSymbol(member);
+      const to = declared(name);
+      // With `exactOptionalPropertyTypes`, a member that can be left out has no `undefined` in its type.
+      if (!to || !(values.isUnion() ? values.types : [values]).includes(checker.getUndefinedType())) return [];
+      if (checker.isTypeAssignableTo(checker.getUndefinedType(), to)) return [];
+      return [[name, `${node.getText()} can have undefined in its member ${name}`]];
+    }),
+  );
+}
+
+/** Why what a path of members reads from a value can be `undefined`, or have a member that is, because of a spread. */
+export function lostMember(value: ts.Expression, path: readonly string[], checker: ts.TypeChecker): string | undefined {
+  const [name, ...rest] = path;
+  for (const read of sources(value, checker)) {
+    const members = rest.length ? undefined : lostMembers(read, checker);
+    const lost = name === undefined ? members?.values().next().value : members?.get(name);
+    if (lost) return lost;
+    const { symbol, object } = fieldRead(read, checker) ?? {};
+    const property =
+      rest.length && ts.isObjectLiteralExpression(read)
+        ? read.properties.find((p) => p.name && memberKey(p.name) === name)
+        : undefined;
+    const found =
+      property && ts.isPropertyAssignment(property)
+        ? lostMember(property.initializer, rest, checker)
+        : symbol && object && ts.isExpression(object) && lostMember(object, [symbol.name, ...path], checker);
+    if (found) return found;
+  }
+}
+
 /** The expressions that can give a value its result, also through a variable without a type. */
 function sources(
   value: ts.Expression,
@@ -354,6 +438,8 @@ function unsetSource(value: ts.Expression, context: Context, seen = new Set<ts.N
   const { checker, passed } = context;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {
+    const lost = context.wrong ? undefined : lostMember(read, [], checker);
+    if (lost) return lost;
     if (ts.isObjectLiteralExpression(read) || ts.isArrayLiteralExpression(read))
       for (const item of ts.isObjectLiteralExpression(read) ? contents(read) : read.elements) {
         const nested = unsetSource(ts.isSpreadElement(item) ? item.expression : item, context, seen);
@@ -471,6 +557,11 @@ export function unsetNames(
         if (param) callbacks.set(param, (callbacks.get(param) ?? new Set()).add(fn));
       }
       const message = unsetSource(arg, context);
+      const taker = context.wrong ? undefined : checker.getResolvedSignature(node)?.parameters[i];
+      const pattern = taker?.valueDeclaration;
+      const holder = pattern && ts.isParameter(pattern) && !ts.isIdentifier(pattern.name) ? pattern : taker;
+      for (const read of holder ? sources(arg, checker) : [])
+        for (const [name, lost] of lostMembers(read, checker)) remember(holder!, name, lost);
       // Passing a class instance to a structural parameter can hide a field declared with !.
       if (
         !message &&

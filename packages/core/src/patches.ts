@@ -505,18 +505,29 @@ export function classesIn(
     : undefined;
 }
 
+const derivations = new WeakMap<ts.TypeChecker, Map<ts.ClassLikeDeclaration, Map<ts.ClassLikeDeclaration, boolean>>>();
 /** Whether a class derives from another one. A base class that the code does not show may be any class. */
-export function mayDerive(
+export function mayDerive(cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
+  const all = derivations.get(checker) ?? new Map<ts.ClassLikeDeclaration, Map<ts.ClassLikeDeclaration, boolean>>();
+  derivations.set(checker, all);
+  const known = all.get(cls) ?? new Map<ts.ClassLikeDeclaration, boolean>();
+  all.set(cls, known);
+  const found = known.get(from) ?? reaches(cls, from, checker, []);
+  known.set(from, found);
+  return found;
+}
+
+function reaches(
   cls: ts.ClassLikeDeclaration,
   from: ts.ClassLikeDeclaration,
   checker: ts.TypeChecker,
-  above: readonly ts.Node[] = [],
+  above: readonly ts.Node[],
 ): boolean {
   const base = baseOf(cls);
   const classes = base ? classesIn(base.expression, checker) : [];
   // A class that derives from itself is an error, which TypeScript reports.
   if (!classes || above.includes(cls)) return true;
-  return classes.some((c) => c !== 'other' && (c === from || mayDerive(c, from, checker, [...above, cls])));
+  return classes.some((c) => c !== 'other' && (c === from || reaches(c, from, checker, [...above, cls])));
 }
 
 const isStaticMember = (member: ts.ClassElement) =>

@@ -14,7 +14,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { element, hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -215,6 +215,10 @@ export function wrongStores(
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
+  const whereOf = (node: ts.Node) => {
+    const place = placeOf(node.getSourceFile(), node.getStart());
+    return `in line ${place.line} of ${basename(place.file)}`;
+  };
   let names: ReturnType<typeof unsetNames> | undefined;
   const passed = () => (names ??= unsetNames([...files, ...apart], checker, unset));
   const find = (source: ts.SourceFile) => {
@@ -267,6 +271,11 @@ export function wrongStores(
       );
       if (found) return own ? found : mismatch(part, wanted);
     }
+  };
+  /** The same for a member that a spread in one of the values makes `undefined`. */
+  const lostIn = (values: readonly ts.Expression[], path: readonly string[]) => {
+    const [message] = values.flatMap((one) => lostMember(one, path, checker) ?? []);
+    return message === undefined ? undefined : { message };
   };
   /**
    * Whether a cast picks some types of a union, as in `flat as number[]` for an array of numbers or of points. TypeScript
@@ -451,7 +460,8 @@ export function wrongStores(
   /** The members of a new object that a value can be, also in an object in it, each as a path. */
   const membersOf = (type: ts.Type, depth = 2): string[][] =>
     partsOf(checker.getNonNullableType(type)).flatMap((part) => {
-      if (!depth || !(part.flags & ts.TypeFlags.Object) || !part.symbol || part.isClass()) return [];
+      const own = part.isIntersection() ? part.types : [part];
+      if (!depth || !own.every((one) => one.flags & ts.TypeFlags.Object && one.symbol && !one.isClass())) return [];
       // The members of an array and of a function are not those of a new object.
       if (part.getNumberIndexType() ?? part.getCallSignatures()[0]) return [];
       return checker
@@ -537,7 +547,7 @@ export function wrongStores(
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   let extending: ts.ClassLikeDeclaration[] | undefined;
   let traced: ReturnType<typeof copiedValues> | undefined;
-  const flows = () => (traced ??= copiedValues([...files, ...apart], checker));
+  const flows = () => (traced ??= copiedValues([...files, ...apart], checker, whereOf));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
@@ -584,10 +594,7 @@ export function wrongStores(
     return !replaced;
   };
   const isApart = new Set(apart);
-  const at = (node: ts.Node) => {
-    const place = placeOf(node.getSourceFile(), node.getStart());
-    return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
-  };
+  const at = (node: ts.Node) => `${whereOf(node)} by code that is not checked`;
   const shapes = new Map<string, { type: ts.Type; fits: (object: FieldChange['object']) => boolean } | undefined>();
   /** Whether an object may be one that the code uses as the interface or the alias of that name. */
   const shapeOf = (source: ts.SourceFile, name: string) => {
@@ -773,6 +780,7 @@ export function wrongStores(
             ? misfit
             : target &&
               (storedMismatch(store, target, from!, misfit) ??
+                lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path) ??
                 misfitOf(
                   store.node,
                   misfits.filter((one) => one.start !== store.node.getStart() && path.includes(memberAt(source, one)!)),
@@ -806,7 +814,7 @@ export function wrongStores(
         if (found) return found.replace(/^Field /, `Field ${key}.`);
       }
     // A number outside the range of its type is no value of another type.
-    if (path) return;
+    if (path || exact) return;
     const ignored = (change: FieldChange) =>
       small(change) ||
       (ts.isPropertyDeclaration(change.node) &&
