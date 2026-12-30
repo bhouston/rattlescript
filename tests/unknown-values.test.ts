@@ -352,7 +352,7 @@ test.each([
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
   ['string', 'return typeof x;', typeofOnly],
-  ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
+  ['0 | 1', 'return x as 0 | 1;', 'x can be something other than number'],
   ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
