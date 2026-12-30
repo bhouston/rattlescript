@@ -75,7 +75,12 @@ test('fork manifests, reports, index and homepage agree', () => {
       total.bugs += affected.length;
       total.functions += functions;
 
-      const repo = body.match(/github\.com\/bhouston\/([^/]+)\/tree\/verifyscript-contracts/)?.[1];
+      const repo = body
+        .match(
+          /--branch verifyscript-contracts https:\/\/github\.com\/bhouston\/(\S+)\.git|bhouston\/([^/]+)\/tree\/verifyscript-contracts/,
+        )
+        ?.slice(1)
+        .find(Boolean);
       if (!repo) continue;
       checked.push(repo);
       const project = projects[repo];

@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We found **312 bugs in 47 of 57 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **313 bugs in 48 of 58 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **278 bugs affecting 504 functions in 36 of 44 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **279 bugs affecting 505 functions in 37 of 45 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -50,6 +50,7 @@ We found **278 bugs affecting 504 functions in 36 of 44 projects** that are test
 | [D3 Array](d3-array.md)                   |    1 |                  2 | The median index selected the wrong value when observations were missing.                                                                              |
 | [lodash](lodash.md)                       |    1 |                  2 | `lastIndexOf` returned an out-of-bounds index.                                                                                                         |
 | [Recharts](recharts.md)                   |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                     |
+| [uuid](uuid.md)                           |    1 |                  1 | The browser version of `v3` returned another UUID than the Node version for names of 256 MiB and more.                                                 |
 | [Axios](axios.md)                         |    0 |                  0 | No bugs found.                                                                                                                                         |
 | [D3 Ease](d3-ease.md)                     |    0 |                  0 | No bugs found.                                                                                                                                         |
 | [decimal.js](decimaljs.md)                |    0 |                  0 | No bugs found.                                                                                                                                         |
