@@ -23,7 +23,7 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
     if (!value || others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
       return fail(node, 'new Date needs one argument, which is a number, a string or a Date, or two to seven numbers');
     if (others.length) {
-      if (mode.quantified || fn.spec)
+      if (mode.quantified || lowering.fn.spec)
         fail(node, 'new Date(year, month) is unsupported here, because each call can have another offset from UTC');
       const args = node.arguments!.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
       const zero: Expr = { kind: 'literal', value: 0, floating: true, loc };
