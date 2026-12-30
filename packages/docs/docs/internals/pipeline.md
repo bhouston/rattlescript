@@ -195,6 +195,8 @@ For an explicit `String(x)` of a binary64 value the engine selects exact decimal
 
 For `startsWith` and `endsWith`, the engine can use the count of a repeated literal at the corresponding end of a concatenation. Enough copies prove the test immediately. With fewer copies, the solver checks the whole concatenation because the next piece may complete the prefix or suffix.
 
+For an implication whose guard fixes a string to a literal, `specializeText` substitutes that value into the consequent. For a short disjunction it does this separately under each alternative and keeps all the guards. The solver can then simplify a lookup and its fallback before reasoning about replacements.
+
 The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
 
 ## 5. Ask Z3
