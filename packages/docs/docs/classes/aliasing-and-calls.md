@@ -113,7 +113,7 @@ A method can also read module constants, [lookup tables](../supported/arrays.md#
 - In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. An object or an array cannot be an argument. Pass a value for a parameter with a default.
 - In a JavaScript class, recursion is unsupported.
 - An `async` function is unsupported here, and so is a call through `import * as name`.
-- A module constant is initialized with numeric literals, `Math.PI` and arithmetic, or with a `bigint` literal. An isolated function that reads one has a single return.
+- A module constant is initialized with numeric literals, `Math.PI`, arithmetic and calls such as `Math.sqrt(2)`, or with a `bigint` literal. A call whose result ECMAScript does not fix, such as `Math.exp(1)`, is rejected.
 - A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
 
 ### Read and write fixed cells of an array field
