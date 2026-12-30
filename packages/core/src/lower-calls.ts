@@ -47,6 +47,7 @@ import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { joined, typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
+import { nestedPath, objectPath } from './lower-objects.js';
 import {
   armOf,
   checkFields,
@@ -567,6 +568,45 @@ export function unlikeEntry(lowering: Lowering, node: ts.Node, scope: Scope): ts
   return ts.forEachChild(node, (child) => unlikeEntry(lowering, child, scope));
 }
 
+/** Whether a call can pass library objects to a function. Its inputs are known once it is lowered. */
+function checkObjectCall(lowering: Lowering, node: ts.CallExpression, target: Signature) {
+  const { lower, methods, signatures } = lowering;
+  // The bytes of a DataView or a Buffer are no input of their own.
+  const reads = [...target.objects.values()].some((library) => !!library.elements || library.methods.size > 0);
+  if (reads || methods || !lower || signatures.get(target.fn.name) !== target)
+    fail(node, 'Calls to functions with library object parameters are unsupported');
+  if (target.fn.callback || target.fn.callbackContext || node.arguments.some(ts.isSpreadElement))
+    fail(node, 'Pass each library object as an argument of its own');
+  const problem = lower(target);
+  if (problem) fail(node, problem);
+}
+
+/** The fields of a library object that the called function reads, as those of the object that the caller passes. */
+function libraryArgument(lowering: Lowering, arg: ts.Expression, input: string, { fn }: Signature): Expr[] {
+  const { objects, fieldsRead, guards } = lowering;
+  const path = objectPath(lowering, arg);
+  if (!path) return fail(arg, `Expected a library object, such as a parameter, for ${input}`);
+  if (guards.get(path)?.length)
+    fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
+  return fn.params.flatMap(({ name, sort }): Expr[] => {
+    if (!name.startsWith(input + '.')) return [];
+    const flag = name.endsWith(' !== null') ? ' !== null' : '';
+    const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
+    let owner = path;
+    for (const key of keys)
+      if (objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
+      else owner += '.' + key;
+    const own = lowering.fn.params.find((p) => p.name === owner + flag);
+    if (own?.sort !== sort)
+      return fail(
+        arg,
+        `${declaredName(fn.name)} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`,
+      );
+    fieldsRead.add(owner + flag);
+    return [{ kind: 'var', name: owner + flag, loc: location(arg) }];
+  });
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -640,7 +680,7 @@ export function functionCall(
   const functionTypes = target.fn.functions ?? {};
   if (isAsync(target.declaration) && target.fn.functions)
     fail(node, 'Calls to functions with a promise parameter are unsupported');
-  if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
+  if (target.objects.size) checkObjectCall(lowering, node, target);
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
   // Record parameters are flattened into one input per field.
@@ -924,7 +964,7 @@ export function functionCall(
   const indices = new Map<ts.Expression, { name: string; value: Expr }>();
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
-    if (functionTypes[input]) return [];
+    if (functionTypes[input] || target.objects.has(input)) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
       const held = handedOver(passed);
@@ -1126,7 +1166,10 @@ export function functionCall(
     const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
-  const passed = [...args, ...unread];
+  const fields = [...target.objects.keys()].flatMap((input) =>
+    libraryArgument(lowering, node.arguments[offset + inputs.indexOf(input)]!, input, target),
+  );
+  const passed = [...args, ...unread, ...fields];
   const bindings = [...indices].map(([index, { name, value }]) => {
     lowering.updates.delete(index);
     const at = passed.reduce(

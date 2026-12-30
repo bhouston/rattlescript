@@ -62,7 +62,20 @@ A verified call must keep every modeled field unchanged. The pack leaves out met
 
 Code can still read a field that the pack leaves out if TypeScript declares it as a number, a string or a boolean, or as one of these or `null`. The proof knows only that type. Each read gives a value of its own and can throw, and a contract cannot name the field.
 
-Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`. The proof learns nothing from the write, because [the canvas ignores some values](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-linewidth) and changes others. Each read gives a value of its own, and `globalAlpha` is from 0 to 1. A contract cannot name this state. Setting any other field, such as `canvas.width`, is an error, because it can change more than that field. So is a read of `fillStyle` or `strokeStyle`, which can give a `CanvasGradient` or a `CanvasPattern`. Code can store a parameter of these types there.
+### Fields that code sets
+
+Code can set the drawing state of a canvas, such as `context.lineWidth = 2`, `context.fillStyle = 'red'` or `context.globalAlpha *= 0.5`, and a contract can name it, as in `@ensures context.lineWidth === 2`. A postcondition reads what the function leaves.
+
+- [The canvas ignores some values](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-linewidth), such as a width of 0, and some browsers round a number to float32. So the proof knows the new value of `lineWidth`, `miterLimit`, `globalAlpha`, `lineDashOffset`, `shadowBlur`, `shadowOffsetX` and `shadowOffsetY` if it is in the range that the specification keeps and has an exact float32, as 1 and 1.5 do and 0.1 does not. For a variable, state `@requires Math.fround(width) === width`.
+- It also knows `imageSmoothingEnabled` and the keywords of `lineCap`, `lineJoin`, `textAlign`, `textBaseline`, `direction` and `globalCompositeOperation`. After any other text, and for a color, a font or a filter, it knows nothing.
+- A read of `fillStyle` or `strokeStyle` is an error, because it can give a `CanvasGradient` or a `CanvasPattern`. Code can store a parameter of these types there.
+- Two parameters can be the same context, so a write to `a.lineWidth` forgets `b.lineWidth`. A call of a method without a result, such as `restore`, forgets the drawing state of every context.
+
+Code can also set any other field that TypeScript declares as writable, such as `element.hidden = true` or `canvas.width = 5`. Such a write can change more than its field, for example the layout. So the proof forgets every field of every DOM object, and also whether a field such as `firstElementChild` is null. The write can throw. The proof assumes that no code of the project runs during the write, such as a setter of a custom element. With `--isolated`, code can set only the fields that the pack declares with `set`.
+
+A function can pass a DOM object to another function with a contract. The caller then forgets what the called function can change, and knows what its postconditions say.
+
+### Fields of a global
 
 Code can also read a scalar field of a global such as `navigator` or `screen`, and one of an object in it, as in `document.children.length`, if a test such as `typeof navigator !== 'undefined'` comes first. Each read of a global gives a value of its own, so `navigator.onLine` can change between two reads.
 

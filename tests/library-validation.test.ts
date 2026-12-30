@@ -75,7 +75,12 @@ test.each([
   ['interface A { get x(): symbol }', 'Expected a scalar or void return type'],
   ['interface A { set x(value?: int) }', 'Expected one required parameter'],
   ['interface A { set x(a: int, b: int) }', 'Expected one required parameter'],
-  ['interface A {\n/** @ensures this.x === value */ set x(value: int) }', 'Void methods only support @requires'],
+  ['interface A {\n/** @ensures this.x === value */ set x(value: float64) }', 'Expected get for the same field'],
+  [
+    'interface A { get x(): int;\n/** @ensures this.x === value */ set x(value: int) }',
+    'With @ensures on set, get can only have the type float64, boolean, string or a floating alias',
+  ],
+  ['interface A {\n/** @ensures 1 > 0 */ x(): void }', 'Void methods only support @requires'],
 ])('rejects invalid contract declarations: %s', (source, reason) => {
   expect(() => load(source)).toThrow(reason);
 });

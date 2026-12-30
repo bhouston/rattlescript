@@ -5001,6 +5001,8 @@ class Execution {
       }
       if (stmt.kind === 'wait') {
         path = this.forget(stmt.names, env, path, [stmt]);
+        for (const fact of stmt.after ?? [])
+          path = path.and(predicate(this.clause(fact, env, this.ctx.Bool.val(false)), fact.loc));
         if (stmt.heap && this.heap) this.yields(env, path, stmt.loc);
         continue;
       }
@@ -5512,6 +5514,8 @@ class Execution {
             ? '. Use a loop, or compute the new value in a helper that takes only the field value'
             : ''),
       );
+    // What the clause says about the inputs at a return would be wrong for the arguments.
+    const promises = fn.ensures.filter((post) => !post.exit);
     // A result type alone, such as `-1 | 0 | 1`, says too little about the result, so callers use the body too.
     const refined = fn.ensures.length > 0 && fn.ensures.every((post) => post.refinement);
     // Measured functions keep their induction boundary.
@@ -5556,7 +5560,7 @@ class Execution {
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
       if (previous || summary || refined)
-        for (const post of fn.ensures)
+        for (const post of promises)
           starting.facts.push(
             predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
           );
@@ -5593,11 +5597,11 @@ class Execution {
         this.queries.push({ source, assume: holds.implies(domain) });
       } else result = given?.result ?? this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
-        for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+        for (const post of promises) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
       // Otherwise one that holds only under a condition, such as `implies(low <= x && x <= high, result === x)`.
       if (result.sort === 'float64' && !this.inClause && !result.integer && narrowsNumbers(this.checking)) {
         const free = result;
-        for (const post of fn.ensures)
+        for (const post of promises)
           if (result === free) result = this.sameInteger(post.expr, post.result, free, env, symbol, holds) ?? result;
       }
       // Evidence keeps a variable so that support can name the callee.
@@ -5635,7 +5639,7 @@ class Execution {
           source,
           assume: this.sized(result),
         });
-      const facts = fn.ensures.map((post) => {
+      const facts = promises.map((post) => {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
       });
@@ -5748,7 +5752,7 @@ class Execution {
         // This optional diagnostic is separate from mandatory feasibility.
         brief: this.usesDates,
       });
-    for (const post of fn.ensures) {
+    for (const post of inline ? promises : fn.ensures) {
       const common = postScope(post.result, result);
       // Dependencies were proved separately, with their own inlining depth.
       // Keep those guarantees when nested calls revert to weaker summaries.
@@ -5763,7 +5767,7 @@ class Execution {
       // on another path. Calls still receive the merged result above.
       // The same holds for the fields that each return path leaves.
       const cases: Exit[] =
-        ['float64', 'nullable', 'unknown'].includes(result.sort) || this.heap
+        ['float64', 'nullable', 'unknown'].includes(result.sort) || this.heap || post.exit
           ? exits
           : [{ ...exits[0]!, path, result }];
       for (const exit of cases) {
@@ -5773,6 +5777,7 @@ class Execution {
         for (const [name, value] of this.heap ? exit.env : [])
           if (name.startsWith('.') || !(scope.has(name) || fn.params.some((p) => p.name === name)))
             scope.set(name, value);
+        for (const name of post.exit ?? []) scope.set(name, exit.env.get(name)!);
         scope.set(post.result, exit.result);
         const known = this.equalities.length;
         const value = this.within(exit.apart, () => this.clause(post.expr, scope, exit.path));

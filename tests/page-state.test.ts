@@ -1,0 +1,323 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+import { dom } from './platforms.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'verifyscript-page-state-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+type Param = [type: string, name: string];
+const context: Param = ['CanvasRenderingContext2D', 'context'];
+const other: Param = ['CanvasRenderingContext2D', 'other'];
+const element: Param = ['HTMLElement', 'element'];
+const n: Param = ['number', 'n'];
+const flag: Param = ['boolean', 'flag'];
+
+/** A JavaScript function. The clauses are separated by semicolons. */
+const js = (params: Param[], clauses: string, body: string, name = 'f', type = 'void') =>
+  `/**
+${params.map(([sort, key]) => ` * @param {${sort}} ${key}\n`).join('')} * @returns {${type}}
+${clauses
+  .split('; ')
+  .map((clause) => ` * @${clause}\n`)
+  .join('')} */
+export function ${name}(${params.map(([, key]) => key).join(', ')}) { ${body} }
+`;
+
+let id = 0;
+async function run(source: string, isolated = false) {
+  const file = join(dir, `page${++id}.js`);
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file], { compilerOptions: dom, isolated });
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+const failed = { verified: [], messages: ['Postcondition failed'] };
+
+describe('a write to a field of an element', () => {
+  test.each([
+    ['the issue', [element], 'ensures true', 'element.hidden = true;', 'void'],
+    ['text', [element], 'ensures true', "element.textContent = 'a'; element.innerHTML = '';", 'void'],
+    ['a compound assignment', [element], 'ensures true', 'element.scrollTop += 5;', 'void'],
+    [
+      'a range after a write',
+      [element],
+      'ensures result >= 0',
+      "element.id = 'a'; return element.childElementCount;",
+      'number',
+    ],
+    ['a size', [['HTMLCanvasElement', 'canvas']], 'ensures true', 'canvas.width = 5;', 'void'],
+    [
+      'a field that does not change',
+      [element],
+      'requires element.clientWidth === 5; ensures element.clientWidth === 5',
+      '',
+      'void',
+    ],
+    [
+      'a const that only names what is written',
+      [context],
+      'ensures true',
+      'const canvas = context.canvas; canvas.width = 5; canvas.height = 6;',
+      'void',
+    ],
+  ] as [string, Param[], string, string, string][])('proves %s', async (_, params, clauses, body, type) => {
+    expect(await run(js(params, clauses, body, 'f', type))).toEqual({ verified: ['f'], messages: [] });
+  });
+  const same = 'const before = element.clientWidth; element.hidden = true; return before === element.clientWidth;';
+  test.each([
+    ['another field', [element], 'ensures result', same, 'boolean'],
+    [
+      'a field of another parameter, which can be the same element',
+      [element, ['HTMLElement', 'b']],
+      'ensures result',
+      'const before = b.clientWidth; element.hidden = true; return before === b.clientWidth;',
+      'boolean',
+    ],
+    ['the field itself', [['HTMLCanvasElement', 'canvas']], 'ensures canvas.width === 5', 'canvas.width = 5;', 'void'],
+    [
+      'a postcondition about the value at the call',
+      [element],
+      'requires element.clientWidth === 5; ensures element.clientWidth === 5',
+      'element.hidden = true;',
+      'void',
+    ],
+    [
+      'the next pass of a loop',
+      [element],
+      'ensures result === 0',
+      'let changed = 0; let last = element.clientWidth; for (let i = 0; i < 3; i++) { if (last !== element.clientWidth) changed = 1; element.hidden = i > 0; } return changed;',
+      'number',
+    ],
+    [
+      'a block that a throw leaves after the write',
+      [element],
+      'ensures result',
+      'const before = element.clientWidth; try { element.hidden = true; console.log(1); return true; } catch { return before === element.clientWidth; }',
+      'boolean',
+    ],
+  ] as [string, Param[], string, string, string][])(
+    'knows nothing about %s',
+    async (_, params, clauses, body, type) => {
+      const { verified, messages } = await run(js(params, clauses, body, 'f', type));
+      expect(verified).toEqual([]);
+      expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+    },
+  );
+  test('a child can be gone, and a const can name another one than its path', async () => {
+    const guarded = (body: string) =>
+      run(js([element], 'ensures true', `if (element.firstElementChild !== null) { ${body} }`));
+    expect(await guarded("element.firstElementChild.id = 'a';")).toEqual({ verified: ['f'], messages: [] });
+    expect(await guarded("element.innerHTML = ''; element.firstElementChild.id = 'a';")).toEqual({
+      verified: [],
+      messages: ['element.firstElementChild can be null'],
+    });
+    const { verified, messages } = await run(
+      js(
+        [context],
+        'ensures result',
+        'const canvas = context.canvas; canvas.width = 5; return canvas.height === context.canvas.height;',
+        'f',
+        'boolean',
+      ),
+    );
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([
+      'This function changes the page, and then context.canvas can be another object than canvas. Read the fields into constants before the change, or pass the object as a parameter',
+    ]);
+  });
+});
+
+describe('the drawing state of a canvas', () => {
+  test.each([
+    ['the issue', 'ensures context.lineWidth === 1', 'context.lineWidth = 1;'],
+    ['a fraction that every browser keeps', 'ensures context.lineWidth === 1.5', 'context.lineWidth = 1.5;'],
+    ['a flag', 'ensures context.imageSmoothingEnabled === false', 'context.imageSmoothingEnabled = false;'],
+    ['a keyword', "ensures context.lineCap === 'round'", "context.lineCap = 'round';"],
+    [
+      'another field of the same or another context',
+      'ensures context.lineWidth === 1',
+      'context.lineWidth = 1; other.miterLimit = 2;',
+    ],
+    ['the type after any write', 'ensures context.globalAlpha <= 1', 'context.globalAlpha *= 0.5;'],
+    [
+      'each return',
+      'ensures context.lineWidth === (flag ? 1 : 2)',
+      'if (flag) { context.lineWidth = 1; return; } context.lineWidth = 2;',
+    ],
+  ])('proves %s', async (_, clauses, body) => {
+    expect(await run(js([context, other, n, flag], clauses, body))).toEqual({ verified: ['f'], messages: [] });
+  });
+  test.each([
+    ['zero, which the context ignores', 'ensures context.lineWidth === 0', 'context.lineWidth = 0;'],
+    ['a negative width', 'ensures context.lineWidth === -1', 'context.lineWidth = -1;'],
+    ['a fraction that some browsers round', 'ensures context.lineWidth === 0.1', 'context.lineWidth = 0.1;'],
+    ['an unknown number', 'ensures context.lineWidth === n', 'context.lineWidth = n;'],
+    ['an alpha above 1', 'ensures context.globalAlpha === 2', 'context.globalAlpha = 2;'],
+    ['another keyword', "ensures context.lineCap === 'round'", "context.lineCap = 'butt';"],
+    ['a color', "ensures context.shadowColor === 'red'", "context.shadowColor = 'red'; if (n > 1) return;"],
+    ['a state that nothing set', 'ensures context.lineWidth === 1', ''],
+    ['a second name', 'ensures context.lineWidth === 1', 'context.lineWidth = 1; other.lineWidth = 2;'],
+    ['a call of a method', 'ensures context.lineWidth === 1', 'context.lineWidth = 1; other.restore();'],
+    ['a canvas with a new size', 'ensures context.lineWidth === 1', 'context.lineWidth = 1; context.canvas.width = 3;'],
+    [
+      'a loop that sets it',
+      'ensures context.lineWidth === 1',
+      'context.lineWidth = 1; for (let i = 0; i < 2; i++) context.lineWidth = 2;',
+    ],
+    ['anything false', 'ensures false', 'context.lineWidth = 1; context.lineWidth = 2; context.globalAlpha = 7;'],
+  ])('does not prove %s', async (what, clauses, body) => {
+    const { verified, messages } = await run(js([context, other, n, flag], clauses, body));
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([
+      what === 'a color'
+        ? 'The value of context.shadowColor is unknown in a contract, because the object can ignore or change what code writes'
+        : 'Postcondition failed',
+    ]);
+  });
+  test('isolated mode knows the same', async () => {
+    const source = js([context], 'ensures context.lineWidth === 1', 'context.lineWidth = 1;');
+    expect(await run(source, true)).toEqual({ verified: ['f'], messages: [] });
+    expect(await run(source.replace('= 1;', '= 0;'), true)).toEqual(failed);
+  });
+});
+
+describe('a call that passes a library object', () => {
+  const thin = js([context], 'ensures context.lineWidth === 1', 'context.lineWidth = 1;', 'thin');
+  const width = js(
+    [element],
+    'ensures result === element.clientWidth',
+    'return element.clientWidth;',
+    'width',
+    'number',
+  );
+  test.each([
+    [
+      'the issue',
+      js([context], 'ensures true', 'thin(context);', 'draw') + thin.replace('context.lineWidth === 1', 'true'),
+    ],
+    ['a guarantee about the state', thin + js([context], 'ensures context.lineWidth === 1', 'thin(context);', 'draw')],
+    [
+      'a guarantee about an argument',
+      js([context, n], 'requires n === 2; ensures context.lineWidth === n', 'context.lineWidth = 2;', 'thin') +
+        js([context], 'ensures context.lineWidth === 2', 'thin(context, 2);', 'draw'),
+    ],
+    [
+      'a requirement about the state',
+      js([context], 'requires context.lineWidth === 2; ensures true', '', 'thin') +
+        js([context], 'ensures true', 'context.lineWidth = 2; thin(context);', 'draw'),
+    ],
+    [
+      'a computed argument',
+      js([context, n], 'requires n === 2; ensures context.lineWidth === n', 'context.lineWidth = 2;', 'thin') +
+        js([context, n], 'requires n === 1; ensures context.lineWidth === n + 1', 'thin(context, n + 1);', 'draw'),
+    ],
+    [
+      'a result',
+      width + js([element], 'ensures result === element.clientWidth', 'return width(element);', 'draw', 'number'),
+    ],
+    [
+      'an object in a field',
+      js(
+        [['HTMLCanvasElement', 'canvas']],
+        'ensures result === canvas.width',
+        'return canvas.width;',
+        'width',
+        'number',
+      ) + js([context], 'ensures result === context.canvas.width', 'return width(context.canvas);', 'draw', 'number'),
+    ],
+    [
+      'a result and a change',
+      js(
+        [context],
+        'ensures result === 1 && context.lineWidth === 1',
+        'context.lineWidth = 1; return 1;',
+        'one',
+        'number',
+      ) +
+        js(
+          [context],
+          'ensures result === 1 && context.lineWidth === 1',
+          'context.lineWidth = 3; return one(context);',
+          'draw',
+          'number',
+        ),
+    ],
+  ])('proves %s', async (_, source) => {
+    const { verified, messages } = await run(source);
+    expect(messages).toEqual([]);
+    expect(verified).toHaveLength(2);
+  });
+  test.each([
+    ['another width', 'ensures context.lineWidth === 2', 'thin(context);', 'void'],
+    [
+      'a state that the called function does not mention',
+      'requires context.miterLimit === 3; ensures context.miterLimit === 3',
+      'context.miterLimit = 3; thin(context); other.restore();',
+      'void',
+    ],
+    ['a second name', 'ensures other.lineWidth === 2', 'other.lineWidth = 2; thin(context);', 'void'],
+    [
+      'a value from before the call',
+      'ensures result === context.lineWidth',
+      'const old = context.lineWidth; thin(context); return old;',
+      'number',
+    ],
+    [
+      'the start of a loop',
+      'ensures result === 0',
+      'let r = 0; for (let i = 0; i < 2; i++) { if (context.lineWidth !== 1) r = 1; thin(context); } return r;',
+      'number',
+    ],
+  ])('does not prove %s', async (_, clauses, body, type) => {
+    const { verified, messages } = await run(thin + js([context, other], clauses, body, 'draw', type));
+    expect(verified).toEqual(['thin']);
+    expect(messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+  });
+  test('a clause about a variable that also gets the result is not contradictory', async () => {
+    const next = js(
+      [context, n],
+      'requires 0 <= n && n < 9; ensures result === n + 1 && context.lineWidth === 1',
+      'context.lineWidth = 1; return n + 1;',
+      'next',
+      'number',
+    );
+    const body = 'let r = 5; r = next(context, r); return r;';
+    expect(await run(next + js([context], 'ensures result === 0', body, 'draw', 'number'))).toEqual({
+      verified: ['next'],
+      messages: ['Postcondition failed'],
+    });
+  });
+  test('a call can hide an element', async () => {
+    const hide = js([element], 'ensures true', 'element.hidden = true;', 'hide');
+    const keeps = 'requires element.clientWidth === 7; ensures element.clientWidth === 7';
+    expect(await run(hide + js([element], keeps, 'hide(element);', 'draw'))).toEqual({
+      verified: ['hide'],
+      messages: ['Postcondition failed'],
+    });
+  });
+  test.each([
+    [
+      'a requirement that does not hold',
+      js([context], 'requires context.lineWidth === 2; ensures true', '', 'thin') +
+        js([context], 'ensures true', 'thin(context);', 'draw'),
+      'Precondition failed calling thin',
+    ],
+    [
+      'a read in the same expression',
+      js([context], 'ensures result === 1', 'context.lineWidth = 1; return 1;', 'one', 'number') +
+        js([context], 'ensures true', 'return one(context) + context.lineWidth;', 'draw', 'number'),
+      'one can change the page. Store its result in a const before the statement that uses it',
+    ],
+    [
+      'recursion',
+      js([context, n], 'ensures true', 'if (n > 0) draw(context, n - 1);', 'draw'),
+      'Recursive call to draw requires decreases',
+    ],
+  ])('rejects %s', async (_, source, message) => {
+    const { verified, messages } = await run(source);
+    expect(verified).not.toContain('draw');
+    expect(messages).toEqual([message]);
+  });
+});

@@ -110,7 +110,8 @@ class Validator {
     for (const { contract } of fn.callbackObligations ?? []) this.contract(contract);
     // Nothing runs the body of a trusted function, unless it says which fields a call can change.
     const end = fn.trusted && !fn.expanded ? scope : this.block(fn.body, scope);
-    for (const { result, expr } of fn.ensures) {
+    for (const { result, expr, exit = [] } of fn.ensures) {
+      for (const name of exit) this.named(scope, name, expr.loc);
       // The guarantees of a method can read the snapshots at the start of its body.
       const after = new Map(fn.heap ? end : scope);
       this.results(after, result, fn);
@@ -268,7 +269,7 @@ class Validator {
         return;
       case 'wait':
         for (const name of [...s.names, ...s.kept]) this.named(scope, name, s.loc);
-        for (const e of s.facts) this.test(e, scope);
+        for (const e of [...s.facts, ...(s.after ?? [])]) this.test(e, scope);
         return;
       case 'break':
       case 'continue':

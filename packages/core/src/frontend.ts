@@ -146,6 +146,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { forgetPage } from './page-state.js';
 import { matchRead, matchReads } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
@@ -2275,6 +2276,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     ({ name, sort }) =>
       (sort !== 'string' && sort !== 'boolean') || fieldsRead.has(name) || !objects.has(name.split('.')[0]!),
   );
+  // A call passes the fields of library objects by name, after its other arguments.
+  if (objects.size) {
+    const isField = ({ name }: Param) => objects.has(name.split('.')[0]!);
+    fn.params = [...fn.params.filter((p) => !isField(p)), ...fn.params.filter(isField)];
+  }
+  forgetPage(lowering, signature);
 }
 
 /** The value of `@snapshot name = e` in the contract of a function whose calls do not run its body. */
@@ -3524,17 +3531,30 @@ export function lower(
       sources.filter(isNative).forEach(checkUse);
     });
   for (const body of writes.bodies) signatures.set(body.fn.name, body);
-  const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
+  const lowered = new Set<Signature>();
+  const underWay = new Set<Signature>();
+  const environment: Environment = {
+    signatures,
+    checker,
+    libs,
+    constants,
+    functions: names,
+    predicates,
+    projected,
+    lower(entry) {
+      if (underWay.has(entry)) return 'Recursion through a function with a library object parameter is unsupported';
+      const outer = owner;
+      if (!lowered.has(entry) && !unsupported.has(entry.fn.name) && !entry.uncallable) lowerEntry(entry);
+      owner = outer;
+      return unsupported.has(entry.fn.name)
+        ? `Cannot check the call, because ${declaredName(entry.fn.name)} is unsupported`
+        : undefined;
+    },
+  };
   const wider = new Map<Fn, () => Wider | undefined>();
-  for (const entry of signatures.values()) {
-    // An import that the function uses was already rejected.
-    if (unsupported.has(entry.fn.name)) continue;
-    // No checked code calls it, so it is code that this check does not read, like a component.
-    if (entry.uncallable) {
-      unread.add(entry.declaration.getSourceFile());
-      skipped++;
-      continue;
-    }
+  const lowerEntry = (entry: Signature) => {
+    lowered.add(entry);
+    underWay.add(entry);
     attempt(() => {
       owner = entry.fn.name;
       // In TypeScript code the type annotations decide, not the JSDoc types.
@@ -3548,6 +3568,18 @@ export function lower(
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
+    underWay.delete(entry);
+  };
+  for (const entry of signatures.values()) {
+    // An import that the function uses was already rejected, or a call needed the function before.
+    if (unsupported.has(entry.fn.name) || lowered.has(entry)) continue;
+    // No checked code calls it, so it is code that this check does not read, like a component.
+    if (entry.uncallable) {
+      unread.add(entry.declaration.getSourceFile());
+      skipped++;
+      continue;
+    }
+    lowerEntry(entry);
   }
   for (const [name, problem] of unknownTypes) {
     if (!unsupported.has(name)) diagnostics.push(problem);
@@ -3679,13 +3711,16 @@ export function lower(
   const settable = (name: string) => {
     const all = [...libs.values()];
     const found = all.flatMap((lib) => lib.accessors.get(name) ?? []);
+    const fields = all.flatMap((lib) => lib.fields.get(name) ?? []);
     return (
       found.length > 0 &&
       found.every(
         ({ get, set }) =>
           set && (!get || (!get.ensures.length && ['float64', 'string', 'boolean'].includes(get.sort as string))),
       ) &&
-      !all.some((lib) => lib.fields.has(name) || lib.objects.has(name))
+      // A proof forgets such a field where code can change it.
+      fields.every((field) => field.state) &&
+      !all.some((lib) => lib.objects.has(name))
     );
   };
   const isKept = (d: ts.Declaration) => {

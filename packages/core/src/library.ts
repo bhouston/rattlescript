@@ -22,13 +22,21 @@ export interface Library {
   file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string; nullable?: true }>;
+  fields: Map<string, LibraryField>;
   /** Fields that hold another library object, with the name of its interface. */
   objects: Map<string, { type: string; nullable?: true }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
   /** Fields with a value that code or the platform can change, declared by `get` and `set`. No proof keeps one. */
   accessors: Map<string, Accessors>;
+}
+interface LibraryField {
+  sort: Exclude<Sort, 'bigint'>;
+  range?: Range;
+  refinement?: string;
+  nullable?: true;
+  /** Code can set the field, and the contract of its setter says what a read gives then. */
+  state?: true;
 }
 interface Accessors {
   get?: ExternalMethod;
@@ -78,6 +86,10 @@ export const platformFile = (source: ts.SourceFile) =>
 const packs = resolve(dirname(contractPath('es')), '..') + sep;
 /** Whether a file is one of the packs of this package. */
 export const packFile = (source: Pick<ts.SourceFile, 'fileName'>) => resolve(source.fileName).startsWith(packs);
+
+/** The bundled pack that a file belongs to, such as `dom`. */
+export const packOf = (fileName: string) =>
+  packFile({ fileName }) ? resolve(fileName).slice(packs.length).split(sep)[0] : undefined;
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
@@ -527,7 +539,8 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
       for (const member of accessors) {
         const key = (member.name as ts.Identifier).text;
         const get = ts.isGetAccessor(member);
-        const spec = externalMethod(name + '.' + key, member, lib, reject);
+        const own = accessors.find((a) => ts.isGetAccessor(a) && a.name.getText(source) === key);
+        const spec = externalMethod(name + '.' + key, member, lib, reject, own?.type);
         if (spec.params.length !== (get ? 0 : 1) || spec.params[0]?.optional || (spec.sort === 'void') === get)
           reject(member, get ? 'Expected a type for the value that a read gives' : 'Expected one required parameter');
         const types = get ? [] : unionTypes(member.parameters[0]!.type).slice(1);
@@ -539,6 +552,22 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
           [get ? 'get' : 'set']: spec,
           ...(objects.length && { objects }),
         });
+      }
+      // The contract of a setter makes the field an input, which a write changes.
+      for (const [key, { get, set }] of lib.accessors) {
+        if (!get || !set?.ensures.length) continue;
+        const member = accessors.find((a) => ts.isGetAccessor(a) && a.name.getText(source) === key)!;
+        if (
+          ts.getJSDocTags(member).length ||
+          (get.sort !== 'string' && get.sort !== 'boolean' && get.sort !== 'float64')
+        )
+          reject(
+            member,
+            'With @ensures on set, get can only have the type float64, boolean, string or a floating alias',
+          );
+        const refinement = packType(member.type);
+        lib.fields.set(key, { sort: get.sort, ...(refinement && { refinement }), state: true });
+        lib.accessors.get(key)!.get = undefined;
       }
       if (lib.elements && (lib.fields.get('length')?.range?.min ?? -1) < 0)
         reject(node, 'Indexed reads require a nonnegative length field');

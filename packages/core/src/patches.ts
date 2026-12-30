@@ -63,8 +63,7 @@ export const webAttribute = (d: ts.Declaration) => webDeclaration(d) && !(d as t
 
 /** Whether TypeScript's own library declares a field for the DOM that is always there. */
 export const webDeclaration = (d: ts.Declaration) =>
-  ts.isPropertySignature(d) &&
-  !d.questionToken &&
+  ((ts.isPropertySignature(d) && !d.questionToken) || ts.isAccessor(d)) &&
   builtIn(d) &&
   /^lib\.(dom|webworker)\b/.test(basename(d.getSourceFile().fileName));
 
