@@ -363,7 +363,7 @@ For a lemma used only in comments, the projection keeps a named import from a re
 
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
-An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepInvariants` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads. A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself.
+An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepClasses` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads, or that a class of the run declares with a narrower type (`narrowerField` in `methods.ts`). A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself and calls `narrowerField` for each write to an object without a class.
 
 A caller runs the body of a function that changes an object, through an `expanded` copy. For a function that can call itself, that would never end, so `ObjectWrites` marks the copy as `recursive`. A call of it then checks `@requires` and the measure, gives a new value to every field that the body or its callees write, in all objects, and assumes `@ensures`. The copy names the function in `relies`, so both are in one call group and a caller is verified only if the function is.
 

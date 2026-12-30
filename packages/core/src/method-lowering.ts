@@ -1775,6 +1775,10 @@ function lowerWith(
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
           if (cls) needsValue(cls, key, node);
+      if (kind === 'write' && object?.type && object.path !== fresh && !isMade(object.path)) {
+        const problem = methods.narrowerField(node as ts.AccessExpression, key, object.type);
+        if (problem) fail(node, problem);
+      }
       if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind, type: object?.type });
     }
 
