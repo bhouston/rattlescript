@@ -2172,8 +2172,7 @@ function lowerWith(
       if (ts.isNewExpression(node)) return !!made(node);
       if (isFallback(node)) return !!optional(lowering, node.left, scope);
       // In a static method, `this` is the class.
-      if (!ts.isCallExpression(node))
-        return node.kind === ts.SyntaxKind.ThisKeyword && (isMethod || getters.size > 0);
+      if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword && (isMethod || getters.size > 0);
       const entry = entryValue(node, mode);
       if (entry) return inner(entry);
       if (!ts.isPropertyAccessExpression(node.expression)) return false;
