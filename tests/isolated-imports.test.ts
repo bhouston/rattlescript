@@ -103,7 +103,9 @@ test.each([
   ['Circular numeric import', 'const a = b; const b = a; export { a as WebGLCoordinateSystem };'],
   ['Circular numeric import', "export { System as WebGLCoordinateSystem } from './main.js';"],
   ['Mutable numeric import', 'export let WebGLCoordinateSystem = 2000;'],
-  ['Mutable numeric import', 'var system = 2000; export { system as WebGLCoordinateSystem };'],
+  ['Mutable numeric import', 'var system = 2000; export { system as WebGLCoordinateSystem }; system = 2001;'],
+  ['Mutable numeric import', 'var system = 2000; var system = 2001; export { system as WebGLCoordinateSystem };'],
+  ['Mutable numeric import', "import './other.js'; export var WebGLCoordinateSystem = 2000;"],
   ['Mutable numeric import', 'let system = 2000; export const WebGLCoordinateSystem = system;'],
   ['Expected a closed numeric import', 'export const WebGLCoordinateSystem = Number("2000");'],
   ['Expected a closed numeric import', 'export const WebGLCoordinateSystem = globalThis.system;'],
@@ -114,6 +116,18 @@ test.each([
     const result = await check({ 'constants.js': values, 'other.js': other, 'main.js': first + body });
     expect(result.verified).toEqual([]);
     expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+  }
+});
+
+test.each([
+  'var system = 2000; export { system as WebGLCoordinateSystem };',
+  'export var WebGLCoordinateSystem = 2000;',
+])('reads an imported var that nothing assigns again: %s', async (values) => {
+  for (const body of [getter, fn]) {
+    const files = (code: string) => ({ 'constants.js': values, 'main.js': first + code });
+    expect(await check(files(body))).toMatchObject({ verified: { length: 1 }, diagnostics: [] });
+    const wrong = await check(files(body.replace('result === 2000', 'result === 2001')));
+    expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   }
 });
 
