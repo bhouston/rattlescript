@@ -467,8 +467,8 @@ export class Lowering {
   /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
   readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
-  /** The IR names of the local Dates in scope, whose sort is that of their time value. */
-  readonly dates = new Set<string>();
+  /** The local Dates in scope, whose sort is that of their time value, and whether each is no Date of a subclass. */
+  readonly dates = new Map<string, boolean>();
   /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */

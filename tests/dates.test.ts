@@ -110,8 +110,9 @@ test.each([
   ['d: Date, e: Date', 'return d < e;', 'result === (d.getTime() < +e)', '!result'],
   ['d: Date, e: Date', 'return d >= e;', 'result === (+d >= +e)', 'd !== e || result'],
   ['d: Date, e: Date', 'return d === e;', '!result || Object.is(+d, +e)', '!Object.is(+d, +e) || result'],
-  // The function of date-fns. Two parses can disagree for unrestricted strings.
-  [both, before, "typeof d === 'string' || d !== e || !result", 'd !== e || !result'],
+  // The function of date-fns. Equal texts have equal times, but nothing relates two different ones.
+  [both, before, 'd !== e || !result', 'd === e || result'],
+  [both, before, 'd !== e || !result', 'd === e || !result'],
 ])('f(%s): boolean { %s } ensures %s, not %s', async (params, body, good, bad) => {
   expect((await check(f(params, body, good, 'boolean'))).messages).toEqual([]);
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
@@ -137,9 +138,77 @@ test('equal date, numeric and canonical UTC inputs cannot be ordered strictly', 
   expect((await check(f(both, before, rule, 'boolean'))).messages).toEqual([]);
 });
 
-test.each(['1970-01-01T00:00:00', '2023-02-29', '01/02/2003'])('no stable parse is assumed for %s', async (text) => {
-  const guard = f(both, before, 'implies(d === e && d === ' + JSON.stringify(text) + ', !result)', 'boolean');
-  expect((await check(guard)).messages).toEqual(['Postcondition failed']);
+test.each(['1970-01-01T00:00:00', '2023-02-29', '01/02/2003'])(
+  'the time of %s is stable, but unknown',
+  async (text) => {
+    const literal = JSON.stringify(text);
+    const guard = f(both, before, 'implies(d === e && d === ' + literal + ', !result)', 'boolean');
+    expect((await check(guard)).messages).toEqual([]);
+    for (const claim of ['Number.isNaN(result)', '!Number.isNaN(result)', 'result === 0', 'result !== 0'])
+      expect((await check(f('', `return +new Date(${literal});`, claim))).messages, claim).toEqual([
+        'Postcondition failed',
+      ]);
+  },
+);
+
+const parse =
+  '/** @ensures Object.is(result, +new Date(s)) */\nexport function parse(s: string): number { return +new Date(s); }\n';
+const local = "+new Date('2024-07-01T00:00:00')";
+
+test('a contract can say that equal dates, numbers and texts have no order', async () => {
+  const issue = (ensures: string) => `/** @ensures ${ensures} */
+export function isBefore(date: Date | number | string, other: Date | number | string): boolean {
+  return +new Date(date) < +new Date(other);
+}`;
+  expect(await check(issue('implies(date === other, !result)'))).toEqual({ verified: ['isBefore'], messages: [] });
+  expect((await check(issue('implies(date !== other, result)'))).messages).toEqual(['Postcondition failed']);
+});
+
+// Also across calls, and in a function that calculates with whole times.
+test.each([
+  ['s: string', 'return parse(s) - parse(s);', 'Number.isNaN(result) || result === 0'],
+  ['s: string', 'const d = new Date(s); return d.getTime() - +new Date(s);', 'Number.isNaN(result) || result === 0'],
+  ['s: string', 'return new Date(s).getHours() - new Date(s).getHours();', 'Number.isNaN(result) || result === 0'],
+  ['s: string', 'const d = new Date(s); return d.getDate();', 'Object.is(result, new Date(s).getDate())'],
+  ['x: number', 'return new Date(x).getTimezoneOffset();', 'Object.is(result, new Date(x).getTimezoneOffset())'],
+])('one time zone holds for a whole run: f(%s) { %s } ensures %s', async (params, body, ensures) => {
+  expect((await check(parse + f(params, body, ensures))).messages).toEqual([]);
+});
+
+test.each([
+  ['s: string, t: string', 'return parse(s) - parse(t);', 'Number.isNaN(result) || result === 0'],
+  ['s: string, t: string', 'return +new Date(s);', 's === t || !Object.is(result, +new Date(t))'],
+  ['s: string, x: number', 'return parse(s);', 'result !== +new Date(x)'],
+  // The offset is not zero, has no limit, and can change in the year. The numbers are the times in UTC and at +02:00.
+  ['', `return ${local};`, 'Number.isNaN(result) || result === 1719792000000'],
+  ['', `return ${local};`, 'Number.isNaN(result) || (1719000000000 < result && result < 1720000000000)'],
+  ['', `return ${local.replace('07', '01')};`, `${local} !== 1719784800000 || result === 1704060000000`],
+  ['x: number', 'return new Date(x).getTimezoneOffset();', 'Number.isNaN(result) || result === 0'],
+  ['x: number', 'return new Date(x).getTimezoneOffset();', 'Number.isNaN(result) || result !== 60'],
+  [
+    'd: Date, e: Date',
+    'return new Date(d).getTimezoneOffset() - new Date(e).getTimezoneOffset();',
+    'Number.isNaN(result) || result === 0',
+  ],
+  ['d: Date', 'return new Date(d).getHours() - new Date(d).getUTCHours();', 'Number.isNaN(result) || result === 0'],
+  // The Date of a parameter can be one of a subclass with a time zone of its own.
+  ['d: Date', 'return d.getHours() - new Date(d).getHours();', 'Number.isNaN(result) || result === 0'],
+  ['d: Date, e: Date', 'return d.getHours() - e.getHours();', '+d !== +e || Number.isNaN(result) || result === 0'],
+])('nothing is known of the time zone: f(%s) { %s } does not ensure %s', async (params, body, ensures) => {
+  expect((await check(parse + f(params, body, ensures))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a new Date of a call can have a time zone of its own', async () => {
+  const source = (date: string) => `/** @fresh */
+export function now(x: number): Date { return new Date(x); }
+/** @ensures Number.isNaN(result) || result === 0 */
+export function g(x: number): number {
+  const d = ${date}(x);
+  d.setTime(0);
+  return d.getHours() - new Date(0).getHours();
+}`;
+  expect((await check(source('new Date'))).messages).toEqual([]);
+  expect((await check(source('now'))).messages).toEqual(['Postcondition failed']);
 });
 
 const only =
@@ -470,20 +539,26 @@ export function f(d: Zoned): number { return d.k; }`;
   expect((await check(field('result === d.k'))).messages).toEqual(['Postcondition failed']);
 });
 
-test('a value that is not the same each time is not in a contract or a callback', async () => {
+test('a value that is not the same each time is not in a contract or a callback, but the time of a text is', async () => {
   const unrelated = /^Date.getMonth is supported only in executable code/;
-  const parsed = /^new Date\(x\) is supported here only for a number or a Date/;
+  const bound = /^Date.getMonth is unsupported in a quantifier/;
   const every = (test: string) => f('xs: readonly string[], d: Date', 'return 1;', `xs.every((x) => ${test})`);
   expect((await check(f('d: Date', 'return 1;', 'd.getMonth() > 0'))).messages[0]).toMatch(unrelated);
   expect((await check(every('d.getMonth() > 0'))).messages[0]).toMatch(unrelated);
-  expect((await check(every('+new Date(x) > 0'))).messages[0]).toMatch(parsed);
+  expect((await check(every('new Date(+x).getMonth() > 0'))).messages[0]).toMatch(bound);
+  expect((await check(every('+new Date(x) > 0'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(every('Object.is(+new Date(x), +new Date(x))'))).messages).toEqual([]);
   expect((await check(every('+new Date(d) > 0'))).messages).toEqual(['Postcondition failed']);
-  const map = (type: string) =>
-    f(`xs: readonly ${type}[]`, 'return xs.map((x) => +new Date(x));', 'true', 'readonly number[]');
-  expect((await check(map('string'))).messages[0]).toMatch(parsed);
+  const map = (type: string, ensures = 'true') =>
+    f(`xs: readonly ${type}[]`, 'return xs.map((x) => +new Date(x));', ensures, 'readonly number[]');
+  const first = (claim: string) => `xs.length < 2 || ${claim}`;
+  expect((await check(map('string', first('Object.is(result[0], +new Date(xs[0]!))')))).messages).toEqual([]);
+  expect((await check(map('string', first('Object.is(result[0], result[1])')))).messages).toEqual([
+    'Postcondition failed',
+  ]);
   expect((await check(map('number'))).messages).toEqual([]);
   const spec = (type: string) => `spec function start(x: ${type}): boolean { return +new Date(x) === 0; }`;
-  expect((await check(spec('string'), 'a.vts')).messages[0]).toMatch(parsed);
+  expect((await check(spec('string'), 'a.vts')).messages).toEqual([]);
   expect((await check(spec('number'), 'a.vts')).messages).toEqual([]);
 });
 

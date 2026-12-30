@@ -254,6 +254,8 @@ export interface ExternalCall {
   guard?: Guard;
   /** The time value of the receiver, if it is a Date. The result is NaN exactly if this is. */
   date?: Expr;
+  /** Whether this is a Date of the platform and not of a subclass, so that equal times give equal results. */
+  host?: boolean;
 }
 /**
  * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
