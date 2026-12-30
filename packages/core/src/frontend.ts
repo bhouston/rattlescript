@@ -230,6 +230,7 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
+import { byteInput } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -2993,6 +2994,7 @@ export function lower(
                       numericRows(type) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
+                      !!byteInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3147,6 +3149,13 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
+          const bytes =
+            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
+          if (bytes) {
+            const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
+            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            continue;
+          }
           const library = dated ? undefined : libraryOf(type);
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');

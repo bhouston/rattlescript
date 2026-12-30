@@ -4,9 +4,14 @@
 // Two kinds can share a buffer, so after a write to one kind the engine knows no element of the others.
 import ts from 'typescript';
 import type { Expr, HeapField, Stmt } from '@verifyscript/ir';
+import { written } from './array-reads.js';
+import { arrayType } from './declared-sorts.js';
+import { packFile, platformFile } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
+import { resolveSymbol } from './module-scope.js';
 import { convert, type Typed } from './scalar.js';
+import { parameterType } from './signature-types.js';
 import { fail, location } from './unsupported.js';
 
 /** The contract functions about views. Several say nothing without the other clauses, so none has a meaning at run time. */
@@ -71,6 +76,60 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
     // Without an index, this writes every element.
     { kind: 'write', object, field: key, value: zero, loc },
   ];
+}
+
+/** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
+function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker): ts.TypeNode[] | undefined {
+  const type = param && parameterType(param, checker);
+  if (!type || param.initializer || param.questionToken || param.dotDotDotToken) return;
+  const members = (node: ts.TypeNode): ts.TypeNode[] =>
+    ts.isParenthesizedTypeNode(node)
+      ? members(node.type)
+      : ts.isUnionTypeNode(node)
+        ? node.types.flatMap(members)
+        : [node];
+  const isBytes = (node: ts.TypeNode) => {
+    const symbol = checker.getTypeFromTypeNode(node).getSymbol();
+    return (
+      symbol?.name === 'Uint8Array' &&
+      !!symbol.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()))
+    );
+  };
+  const all = members(type);
+  const others = all.filter((member) => !isBytes(member));
+  const numbers = others.every((other) => arrayType(other, checker)?.element.kind === ts.SyntaxKind.NumberKeyword);
+  return numbers && others.length < all.length ? others : undefined;
+}
+
+/**
+ * The array that stands for a `Uint8Array` parameter, or for one that can also be an array of numbers. The function only
+ * does what gives the same for both: it reads the length and the elements, and passes the array to such a parameter of
+ * another function. Other uses need the contract of the library.
+ */
+export function byteInput(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+): { refinement?: string } | undefined {
+  const others = besideBytes(param, checker);
+  if (!others) return;
+  const symbol = checker.getSymbolAtLocation(param.name);
+  const reads = (at: ts.Node): boolean => {
+    if (ts.isShorthandPropertyAssignment(at)) return checker.getShorthandAssignmentValueSymbol(at) !== symbol;
+    if (!ts.isIdentifier(at) || at === param.name || checker.getSymbolAtLocation(at) !== symbol)
+      return !ts.forEachChild(at, (child) => !reads(child));
+    let node: ts.Expression = at;
+    while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent)) return ['length', 'every', 'some'].includes(parent.name.text);
+    if (ts.isElementAccessExpression(parent)) return parent.expression === node && !written(parent);
+    if (ts.isForOfStatement(parent)) return parent.expression === node;
+    if (!ts.isCallExpression(parent) || parent.expression === node) return false;
+    const [callee, ...more] = resolveSymbol(parent.expression, checker)?.declarations ?? [];
+    const fn = callee && ts.isVariableDeclaration(callee) ? callee.initializer : callee;
+    if (more.length || !fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn))) return false;
+    return !!besideBytes(fn.parameters[parent.arguments.indexOf(node)], checker);
+  };
+  return reads(param.parent) ? { ...(!others.length && { refinement: 'Uint8Array[]' }) } : undefined;
 }
 
 /** What the clauses of a method say about paths such as `this.array`. */
