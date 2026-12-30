@@ -10,13 +10,16 @@ import {
   type Stmt,
   nullable,
   numericRefinement,
+  sortParts,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, platformGlobal } from './library.js';
+import { type Library, packFile, platformGlobal, timerFunctions } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
-import { webAttribute, webDeclaration } from './patches.js';
+import { unwrap } from './module-writes.js';
+import { webAttribute, webDeclaration, webType } from './patches.js';
 import type { Typed } from './scalar.js';
+import { isGlobal } from './scopes.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 
@@ -152,6 +155,7 @@ export function external(
   const receiver = path ?? owner?.getText() ?? 'Number';
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
   const method = ts.isPropertyAccessExpression(access) ? access.name.text : access.getText();
+  if (object && webMethod(call, 'matches', checker)) return matchCall(lowering, call, path!, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
   if (!spec) return;
   if (owner && !object && !builtIn(checker.getSymbolAtLocation(owner)?.valueDeclaration))
@@ -173,6 +177,154 @@ export function external(
     args,
     ...(path && { guard: guardOf(lowering, path) }),
   };
+}
+
+/** Whether TypeScript's own library declares the method that is called for the DOM. */
+const webMethod = (call: ts.Expression, name: string, checker: ts.TypeChecker): call is WebCall =>
+  ts.isCallExpression(call) &&
+  !call.questionDotToken &&
+  ts.isPropertyAccessExpression(call.expression) &&
+  !call.expression.questionDotToken &&
+  call.expression.name.text === name &&
+  !!checker.getSymbolAtLocation(call.expression.name)?.declarations?.every(webType);
+type WebCall = ts.CallExpression & { expression: ts.PropertyAccessExpression };
+
+// Selectors with names, classes, IDs and attributes. Every browser accepts them, and only the page changes what they match.
+const identifier = '-?[A-Za-z_][\\w-]*';
+const compound = `(?=[^\\s,])(?:${identifier}|\\*)?(?:[.#]${identifier}|\\[${identifier}(?:[~^$*]?="[^"\\\\\\n\\r\\f]*")?\\])*`;
+const plainSelector = new RegExp(`^${compound}(?:\\s*,\\s*${compound})*$`);
+
+/** The input for whether an object matches a selector. */
+export function matchInput({ fn }: Lowering, path: string, selector: string): string {
+  const name = `${path}.matches(${JSON.stringify(selector)})`;
+  if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: 'boolean' });
+  return name;
+}
+
+/** `element.matches('button')`, which stays the same until something changes the page, like a field of the element. */
+export function selectorMatch(lowering: Lowering, node: ts.Expression): Typed | undefined {
+  if (!webMethod(node, 'matches', lowering.checker)) return;
+  const [selector] = node.arguments;
+  const path = objectPath(lowering, node.expression.expression);
+  if (!path || !selector || !ts.isStringLiteralLike(selector) || !plainSelector.test(selector.text)) return;
+  const name = matchInput(lowering, path, selector.text);
+  return { sort: 'boolean', expr: input(lowering, location(node), name, guardOf(lowering, path)) };
+}
+
+/** A call of `matches` with any other selector. It throws for an invalid one, and the state of the page can decide. */
+function matchCall(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  receiver: string,
+  scope: Scope,
+  mode: Mode,
+): ExternalCall {
+  if (lowering.proofContext(mode) || mode.quantified)
+    fail(
+      call,
+      'A contract can call matches only with a text of names, classes, IDs and attributes, such as "button, .link"',
+    );
+  const at = lowering.checker.getResolvedSignature(call)!.declaration!;
+  const name = 'Element.matches';
+  const args = call.arguments.map((arg) => lowering.expected(arg, scope, mode, 'string'));
+  return {
+    kind: 'external',
+    loc: location(call),
+    receiver,
+    args,
+    guard: guardOf(lowering, receiver),
+    spec: {
+      name,
+      params: [{ name: 'selectors', sort: 'string' }],
+      fields: new Set(),
+      float64: false,
+      sort: 'boolean',
+      requires: [],
+      ensures: [],
+      throws: true,
+      declaration: { name, declaration: at.getText(), ...location(at) },
+    },
+  };
+}
+
+/** The object whose `getBoundingClientRect()` an expression calls. */
+function measuredObject(lowering: Lowering, givenNode: ts.Expression): string | undefined {
+  const node = unwrap(givenNode);
+  return webMethod(node, 'getBoundingClientRect', lowering.checker) && lowering.libs.has('DOMRect')
+    ? objectPath(lowering, node.expression.expression)
+    : undefined;
+}
+
+/** `element.getBoundingClientRect().left`. Each call gives values of its own, because the layout can change. */
+export function measuredField(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const receiver = measuredObject(lowering, node.expression);
+  if (receiver) return freshRead(lowering, node, mode, 'DOMRect', { receiver, guard: guardOf(lowering, receiver) });
+}
+
+/** `const rect = element.getBoundingClientRect()`. Nothing else has this object, so its fields are constants. */
+export function measurement(
+  lowering: Lowering,
+  id: ts.Identifier,
+  value: ts.Expression,
+  scope: Scope,
+): Stmt[] | undefined {
+  const receiver = measuredObject(lowering, value);
+  if (!receiver) return;
+  if (!lowering.mixed) fail(value, 'Floating library fields require mixed mode');
+  const library = lowering.libs.get('DOMRect')!;
+  const path = lowering.freshCallbackBinding();
+  lowering.introduce(id, scope, false, path);
+  lowering.objects.set(path, library);
+  lowering.measured.add(path);
+  const loc = location(value);
+  const guard = guardOf(lowering, receiver);
+  return [...library.fields].map(([key, { sort }]) => ({
+    kind: 'const',
+    name: path + '.' + key,
+    loc,
+    expr: { kind: 'external', loc, receiver, guard, args: [], spec: unknownField('DOMRect.' + key, sort) },
+  }));
+}
+
+const unknownField = (name: string, sort: Sort): ExternalMethod => ({
+  name,
+  params: [],
+  fields: new Set(),
+  float64: sort.startsWith('float'),
+  sort,
+  requires: [],
+  ensures: [],
+});
+
+/** Whether an expression is the global `clearTimeout` or `clearInterval`. */
+export function stopsTimer(callee: ts.Expression, checker: ts.TypeChecker): callee is ts.Identifier {
+  if (!ts.isIdentifier(callee) || !timerFunctions.includes(callee.text)) return false;
+  // A projection and the method checker can lack the platform's globals.
+  return checker.getSymbolAtLocation(callee) ? platformGlobal(callee, checker) : isGlobal(callee);
+}
+
+/**
+ * `clearTimeout(id)` or `clearInterval(id)`. It changes nothing that the program can read now, for any scalar that
+ * converts to a number without running code.
+ */
+export function cancelTimer(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
+  const { expression: callee } = call;
+  if (!stopsTimer(callee, lowering.checker)) return;
+  const loc = location(call);
+  if (call.questionDotToken || call.arguments.length > 1) fail(call, `Call ${callee.text} with one argument`);
+  if (lowering.fn.lemma || lowering.fn.spec) fail(call, `Use ${callee.text} only in executable code`);
+  const given = call.arguments.map((arg): Stmt => {
+    const { sort, expr } = lowering.expression(arg, scope, executable);
+    const { base } = sortParts(sort);
+    if (base && !['number', 'float64', 'float32', 'string'].includes(base))
+      fail(arg, `Pass a number to ${callee.text}`);
+    return { kind: 'const', name: lowering.freshCallbackBinding(), expr, loc };
+  });
+  const name = callee.text;
+  const declaration = { ...loc, name, declaration: name + ' stops a timer without changing program values' };
+  const spec = { ...unknownField(name, 'boolean'), sort: 'void' as const, declaration };
+  return [...given, { kind: 'external', receiver: name, loc, args: [], spec }];
 }
 
 /**
@@ -252,6 +404,8 @@ export function setField(
   const call = accessorCall(lowering, left, 'set', executable, []);
   const path = call ? undefined : objectPath(lowering, left.expression);
   const writes = !!path && isPageWrite(left, checker);
+  if (writes && lowering.measured.has(path))
+    fail(left, 'The result of getBoundingClientRect is read-only here. Store the new value in a local');
   const object = (call || writes) && given ? objectPath(lowering, given) : undefined;
   if (call) {
     if (object) {

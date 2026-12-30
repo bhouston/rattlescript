@@ -139,7 +139,11 @@ import {
   methodCall,
   objectRead,
   external,
+  cancelTimer,
   globalRead,
+  measuredField,
+  selectorMatch,
+  stopsTimer,
   fieldPath,
   fieldValue,
   libraryInputs,
@@ -317,7 +321,7 @@ import {
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
-import { libraryTypes, platformFile, platformGlobal, type Libraries } from './library.js';
+import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
@@ -604,15 +608,16 @@ function takesUndefined(lowering: Lowering, node: ts.Expression): boolean {
   );
 }
 
-/** Whether a call has a meaning for undefined as its argument at a position: `Boolean(x)` or a checked function. */
+/** Whether a call has a meaning for undefined as its argument at a position: `Boolean(x)`, `clearTimeout(x)` or a checked function. */
 function takesMissing(lowering: Lowering, { expression: callee }: ts.CallExpression, at: number) {
   const target = lowering.signatureOf(callee);
   // The declaration of a package does not show whether the parameter has a default.
   if (!target || target.trusted?.package)
     return (
-      ts.isIdentifier(callee) &&
-      callee.text === 'Boolean' &&
-      builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration)
+      stopsTimer(callee, lowering.checker) ||
+      (ts.isIdentifier(callee) &&
+        callee.text === 'Boolean' &&
+        builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration))
     );
   const name = target.declaration.parameters[at]?.name.getText();
   const sort = target.fn.params.find((p) => p.name === name)?.sort;
@@ -871,6 +876,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
   if (use.condition && neverMissing(lowering, node, scope, true)) return always(true);
+  // An object is true, and only null is not.
+  const there = use.condition && objectPath(lowering, node) && presence(lowering, node);
+  if (there) return { sort: 'boolean', expr: there };
   const exists = use.condition && hasElement(lowering, node, scope, mode, true);
   if (exists) return exists;
   if (
@@ -981,6 +989,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
   }
+  const ofPage = selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
+  if (ofPage) return ofPage;
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
@@ -1625,6 +1635,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    const cancelled = cancelTimer(lowering, call, scope);
+    if (cancelled) return cancelled;
     const updated = collectionUpdate(lowering, call, scope);
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
@@ -1876,6 +1888,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
+  for (const id of objects.keys()) if (params.has(id + ' !== null')) lowering.guards.set(id, [id + ' !== null']);
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
       if (
@@ -3147,7 +3160,12 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          const library = dated ? undefined : libraryOf(type);
+          // A browser object can also be null.
+          const orNull = !(given.flags & ts.TypeFlags.Any) && nilOf(given).null && !nilOf(given).undefined;
+          const present =
+            orNull && !external && !trusted && !param.initializer ? libraryOf(presentType(type, checker)) : undefined;
+          const element = present && packOf(present.file) === 'dom' ? present : undefined;
+          const library = dated ? undefined : (element ?? libraryOf(type));
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
           if (library && isAsync(node))
@@ -3191,9 +3209,9 @@ export function lower(
                   checked,
                   trusted ? undefined : (value) => valueShape(value, checker, numericPolicy),
                 );
-          const element = !library && !shape && !trusted && arrayType(array, checker)?.element;
+          const each = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
-            element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))
+            each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : undefined;
           const elements =
@@ -3257,6 +3275,7 @@ export function lower(
             for (const field of arraysOf(id, list.sort)) params.push({ ...behind, ...field });
           } else if (library) {
             objects.set(id, library);
+            if (element) params.push({ name: id + ' !== null', sort: 'boolean' });
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
             const either = external || trusted ? undefined : arrayUnion(type, given, checker, numericPolicy);

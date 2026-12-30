@@ -23,6 +23,7 @@ This page lists which conditions, loops, locals, `switch` statements, operators 
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.vts` files.                                                                                                              |
 | Module-level `let`                  | Unsupported | A function cannot use one, except for [arrow functions](functions.md#let-arrows). Module-level constants work in the default mode.                                                                                                  |
 | `console.log` and similar calls     | Supported   | As a statement, with [scalar arguments](#console-output).                                                                                                                                                                           |
+| `clearTimeout`, `clearInterval`     | Supported   | As a statement, to [stop a timer](#timers).                                                                                                                                                                                         |
 | `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`, and as `2 ** x` or `x ** 2`.                                                                                                                                         |
 | `%` on fractions                    | Partial     | [`x % 1` and `Math.round(x) % 60`](../numbers.md#integer-division), with a safe rounded value. `%` works on `int` and `bigint`.                                                                                                     |
 | Bitwise operators                   | Partial     | [On numbers](../numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](../numbers.md#bigint-shifts-and-conversions).                                                                                          |
@@ -223,6 +224,10 @@ A statement such as `console.warn('Invalid count', count)` checks each argument.
 - Printing an object can run user code, so pass the fields you need.
 - The verifier assumes the standard host console. Output may throw and does not change program values.
 - Isolated JavaScript includes the logging declarations. In a TypeScript project, include the platform types that declare the console.
+
+## Timers
+
+A function can stop a timer with `clearTimeout(id)` or `clearInterval(id)`, as a statement. The argument is a number, a string, `null` or `undefined`. The verifier assumes the standard function of the host, which changes no value that the program can read. A timer object of Node.js is unsupported.
 
 ## Assignments as values
 

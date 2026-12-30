@@ -39,7 +39,7 @@ import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunctio
 import type { Parsed } from './syntax.js';
 import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
-import { pageObjects } from './library.js';
+import { pageObjects, timerFunctions } from './library.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
@@ -1192,7 +1192,7 @@ function project(
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
   if (!classesOnly) {
     const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
-    for (const name of pageObjects) {
+    for (const name of [...pageObjects, ...timerFunctions]) {
       const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
       if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
       const own = namesOf(source)
@@ -1201,7 +1201,7 @@ function project(
       if (own)
         return error(
           own.getStart(),
-          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has an object of this name`,
+          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
         );
       methodSources.page.add(name);
     }

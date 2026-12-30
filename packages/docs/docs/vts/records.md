@@ -376,6 +376,7 @@ export function above(order: Order, limit: number): boolean {
 - **Arrays inside elements.** Of an array inside an element, only the length can be read, as in `orders[i].items.length` and `orders.filter((order) => order.items.length > 0)` for a parameter `orders: readonly Order[]`. `orders[i].items[j]` and a loop over `orders[i].items` are rejected everywhere.
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
+- **Arrays of browser objects.** Of an array such as `items: Array<HTMLElement | null>`, only the length can be read.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
 - **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
