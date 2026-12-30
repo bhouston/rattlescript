@@ -265,8 +265,8 @@ test('mutation that could be observed through another reference is rejected', as
     ],
     ['export function g(): number { const r = [1]; return r.push(2); }', 'Call push only as a statement'],
     [
-      'export function g(xs: readonly int[]): readonly int[] { const r = xs.map((x) => x); r.push(1); return r; }',
-      'Only an array literal assigned to a local can be mutated',
+      'export function g(xs: readonly int[]): readonly int[] { const r = xs.length > 3 ? xs.slice() : [1]; r.push(1); return r; }',
+      'Only an array literal or a copy such as xs.slice() assigned to a local can be mutated',
     ],
     ['export function g(): readonly int[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
     [
@@ -276,10 +276,6 @@ test('mutation that could be observed through another reference is rejected', as
     ['export function g(): readonly int[] { const r = [1]; r.push(...[2]); return r; }', 'Spread arguments'],
     ['export function g(): readonly int[] { const r = [1]; r.pop(); return r; }', 'Unsupported array method pop'],
     ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
-    [
-      'export function g(xs: readonly int[]): readonly int[] { const r = [...xs]; r.push(1); return r; }',
-      'A local array that changes must start as an array literal without spreads',
-    ],
     ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];
   for (const [source, message] of cases) {
@@ -312,6 +308,111 @@ export function pairs(xs: number[]): number[] {
   expect((await messages(source.replace('[x, i]', '[i, x]'), 'ts'))[0]).toContain('Postcondition failed');
 });
 
+const flat = (body: string, ensures: string, requires = 'true', params = 'xs: readonly number[]', sort = 'number') =>
+  `import type { int } from '@verifyscript/core';
+/** @requires ${requires}
+ * @ensures ${ensures} */
+export function f(${params}): ${sort}[] { return ${body}; }`;
+const positive = 'xs.flatMap((x, i) => (x > 0 ? [i] : []))';
+const one = 'xs.length === 2 && xs[0] > 0 && !(xs[1] > 0)';
+
+test.each<[body: string, ensures: string, requires?: string]>([
+  [positive, 'result.every((i) => 0 <= i && i < xs.length && xs[i] > 0) && result.length <= xs.length'],
+  [positive, 'result.length === 1 && result[0] === 0', one],
+  [positive, 'result.length === 0', 'xs.length === 0'],
+  ['xs.flatMap((x, i) => (x > 0 ? [x, i] : []))', 'result.length === 2 && result[0] === xs[0] && result[1] === 0', one],
+  ['xs.flatMap((x) => (x > 5 ? [] : x > 0 ? [x] : x < -2 ? [1] : []))', 'result.every((x) => 0 < x && x <= 5)'],
+  ['xs.flatMap((x, i) => (x > 5 ? [x, i] : [i, x]))', 'result.length === 2 * xs.length', 'xs.length < 1000'],
+])('flatMap leaves out elements: %s ensures %s', async (body, ensures, requires) => {
+  expect(await check(flat(body, ensures, requires), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  expect(await messages(flat(body, `!(${ensures})`, requires), 'ts')).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['xs.map((x, i) => i)', 'result.every((i) => i < xs.length)', 'result.every((i) => i < xs.length - 1)'],
+  [
+    'xs.map((x, i) => (x > 0 ? i : 1))',
+    'result.every((x, i) => x === i || x === 1)',
+    'result.every((x, i) => x === i)',
+  ],
+  ['is.map((x) => x)', 'result.every((x, i) => x === is[i])', 'result.every((x) => !Object.is(x, -0))'],
+])('an integer in the array %s of numbers stays one', async (body, right, wrong) => {
+  const given = 'xs: readonly number[], is: readonly int[]';
+  expect(await check(flat(body, right, 'true', given), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  expect(await messages(flat(body, wrong, 'true', given), 'ts')).toEqual(['Postcondition failed']);
+});
+
+test('flatMap checks each literal only where the callback returns it', async () => {
+  const pick = 'xs.flatMap((i) => (0 <= i && i < ys.length ? [ys[i]!] : []))';
+  const given = 'xs: readonly int[], ys: readonly string[]';
+  const picked = await check(flat(pick, 'result.length <= xs.length', 'true', given, 'string'), 'ts');
+  expect(picked).toEqual({ verified: ['f'], diagnostics: [] });
+  const nullable = flat(
+    'ss.flatMap((s) => (s !== null ? [s] : []))',
+    'true',
+    'true',
+    'ss: readonly (string | null)[]',
+    'string',
+  );
+  expect(await check(nullable, 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  for (const wrong of [
+    'xs.flatMap((i) => (i < ys.length ? [ys[i]!] : []))',
+    "xs.flatMap((i) => (0 <= i && i < ys.length ? ['a'] : [ys[i]!]))",
+  ])
+    expect(await messages(flat(wrong, 'true', 'true', given, 'string'), 'ts'), wrong).toEqual([
+      'Array index out of bounds',
+    ]);
+});
+
+test.each([
+  [positive, 'result.length === xs.length', 'Postcondition failed'],
+  [positive, 'result.every((x, i) => x === i)', 'Postcondition failed'],
+  ['xs.flatMap((x) => (x <= 0 ? [] : [x]))', 'result.every((x) => x > 0)', 'Postcondition failed'],
+  ['xs.flatMap((x) => (x > 5 ? [x, 0] : []))', 'result.every((x) => x !== 0)', 'Postcondition failed'],
+  ['xs.flatMap((x) => (x > 5 ? [x] : [x, x]))', 'true', 'flatMap needs'],
+  ['xs.flatMap((x) => (x > 5 ? [...xs] : []))', 'true', 'flatMap needs'],
+  ['xs.flatMap((x) => (x > 5 ? [] : []))', 'true', 'flatMap needs'],
+  ['xs.flatMap((x) => (x > 5 ? [x, , 1] : []))', 'true', 'TS2322'],
+])('flatMap refuses %s with %s', async (body, ensures, message) => {
+  const report = await check(flat(body, ensures), 'ts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join()).toContain(message);
+});
+
+const chosen = 'xs: readonly number[], ys: readonly number[], is: readonly int[], c: boolean';
+test.each([
+  [
+    '[...xs, ...(c ? xs : [])]',
+    'result.length === (c ? 2 : 1) * xs.length && xs.every((x, i) => Object.is(result[i], x))',
+  ],
+  ['[...(c ? xs : ys), 7]', 'result.length === (c ? xs.length : ys.length) + 1 && result[result.length - 1] === 7'],
+  [
+    '[1, ...(c ? [2, 3] : [4]), 5]',
+    'c ? result.length === 5 - 1 && result[2] === 3 : result.length === 3 && result[1] === 4',
+  ],
+  ['[1, ...(c ? [] : [])]', 'result.length === 1'],
+  ['[...is, ...(c ? ys : [])]', 'result.length === is.length + (c ? ys.length : 0)'],
+  ['[...(c ? is : ys)]', 'result.length === (c ? is.length : ys.length)'],
+  ['[...(xs.length > 0 ? [xs[0]!] : [])]', 'result.length <= 1'],
+])('a spread chooses an array: %s', async (body, ensures) => {
+  expect(await check(flat(body, ensures, 'true', chosen), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  expect(await messages(flat(body, `!(${ensures})`, 'true', chosen), 'ts')).toEqual(['Postcondition failed']);
+});
+
+test('a spread checks only the array that it chooses', async () => {
+  for (const [body, ensures, message] of [
+    ['[...xs, ...(c ? xs : [])]', 'result.length === 2 * xs.length', 'Postcondition failed'],
+    ['[...(c ? xs : [])]', 'result === xs', 'Postcondition failed'],
+    ['[...(c ? [xs[0]!] : [])]', 'true', 'Array index out of bounds'],
+    ['[...(c ? [1, , 2] : [])]', 'true', 'TS2322'],
+    ["[...xs, ...(c ? ['a'] : [])]", 'true', 'TS2322'],
+  ] as const) {
+    const report = await check(flat(body, ensures, 'true', chosen), 'ts');
+    expect(report.verified, body).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message).join(), body).toContain(message);
+  }
+});
+
 test('flatMap exposes separator-free parts and permits empty parts before filtering', async () => {
   const source = `
 /** @ensures result.every(s => s.length > 0 && !s.includes('.')) */
@@ -334,4 +435,101 @@ export function write(x: string): (string | null | undefined)[] {
 }`;
   expect(await check(source, 'ts')).toMatchObject({ verified: ['write'], diagnostics: [] });
   expect((await messages(source.replace('y[0] = null', 'y[0] = x'), 'ts'))[0]).toContain('Postcondition failed');
+});
+
+const js = (sort: string, requires: string, ensures: string, body: string) =>
+  `/** @requires ${requires}\n * @ensures ${ensures} */
+export function f(xs: readonly ${sort}[]): readonly ${sort}[] { ${body} }`;
+
+test.each([
+  ['number', 'const r = xs.slice(); r[0] = 1; return r;', 'result[0] === 1 && result.length === xs.length'],
+  ['number', 'const r = [...xs]; r[0] = xs[1]; r[1] = xs[0]; return r;', 'Object.is(result[1], xs[0])'],
+  ['bigint', 'let r = xs.slice(); r[0] = 1n; return r;', 'result.every((x, i) => i === 0 || x === xs[i])'],
+  ['string', "const r = xs.map((x) => x + '!'); r.push('a'); return r;", "result[xs.length] === 'a'"],
+])('a copy of an array of %s can change: %s', async (sort, body, ensures) => {
+  const requires = 'xs.length > 1 && xs.length < 1000';
+  expect(await check(js(sort, requires, ensures, body), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  // The original does not change, and the copy is another array.
+  for (const claim of [`!(${ensures})`, 'xs[0] === result[0]', 'result === xs'])
+    expect(await messages(js(sort, requires, claim, body), 'ts')).toEqual(['Postcondition failed']);
+});
+
+test('a copy that changes keeps the bounds of its length', async () => {
+  expect(await messages(js('number', 'true', 'true', 'const r = xs.slice(); r[0] = 1; return r;'), 'ts')).toEqual([
+    'Array index out of bounds',
+  ]);
+  const choice = 'const r = xs.length > 3 ? xs : xs.slice(); r[0] = 1; return r;';
+  expect((await check(js('number', 'xs.length > 0', 'true', choice), 'ts')).verified).toEqual([]);
+});
+
+test('another name with a wider element type is no copy', async () => {
+  const code = (made: string, body: string, ensures = 'result === 1', type = 'number') =>
+    `import type { int } from '@verifyscript/core';
+type P = { v: int }; type Q = { v: number };
+/** @ensures result.length === 2 && result[0] === 1 */
+export function make(): int[] { return [1, 2]; }
+/** @requires xs.length === 2 && xs[0] === 1
+ * @ensures ${ensures} */
+export function f(xs: readonly int[]): ${type} { const a = ${made}; ${body} }`;
+  const write = 'const r: number[] = a; r[0] = 9; return a[0]!;';
+  for (const [source, extension] of [
+    ...['[1, 2]', 'xs.slice()', '[...xs]', 'xs.map((x) => x)', 'make()'].map((made) => [code(made, write), 'ts']),
+    [code('[1, 2]', write.replace('const', 'let')), 'ts'],
+    [code('[1, 2]', 'const r: number[] = a; r.push(9); return a.length;', 'result === 2'), 'ts'],
+    [code('[1, 2]', 'const r: number[] = a; r[0] = 9; return a;', 'result[0] === 1', 'number[]'), 'ts'],
+    [code('[1, 2]', 'const r: (number | null)[] = a; r.push(null); return a.length;', 'result === 2'), 'ts'],
+    [code('[{ v: 1 }]', 'const r: (Q | null)[] = a; r.push(null); return a.length;'), 'ts'],
+    [
+      `/** @ensures result === 1
+ * @returns {number} */
+export function f() {
+  const a = [1, 2];
+  /** @type {number[]} */
+  const r = a;
+  r[0] = 9;
+  return a[0];
+}`,
+      'js',
+    ],
+  ] as [string, string][]) {
+    const { verified, diagnostics } = await check(source, extension);
+    expect(verified, source).not.toContain('f');
+    expect(diagnostics.map((d) => d.message).join(), source).toContain('Only an array literal or a copy');
+  }
+  const copied = code('[1, 2]', write.replace('= a;', '= a.slice();'));
+  expect(await check(copied, 'ts')).toEqual({ verified: ['make', 'f'], diagnostics: [] });
+  const renamed = code('[1, 2]', 'const r: number[] = a; return r;', 'result[0] === 1', 'number[]');
+  expect(await check(renamed, 'ts')).toEqual({ verified: ['make', 'f'], diagnostics: [] });
+});
+
+test('a write at the end of an array that starts empty adds an element', async () => {
+  const filled = (body: string, ensures = 'result.length === xs.length') =>
+    js('number', 'true', ensures, `const r: number[] = []; ${body} return r;`);
+  const loop = 'for (let k = 0; k < xs.length; k++) r[k] = xs[k];';
+  expect(await check(filled(loop), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  expect((await messages(filled(loop, 'result.length > xs.length'), 'ts')).join()).toContain('Postcondition failed');
+  expect(await check(filled('r[0] = 1; r[0] = 2;', 'result.length === 1 && result[0] === 2'), 'ts')).toEqual({
+    verified: ['f'],
+    diagnostics: [],
+  });
+  for (const gap of ['r[1] = 1;', 'r[-1] = 1;', 'r[0] = 1; r[2] = 1;'])
+    expect(await messages(filled(gap, 'true'), 'ts')).toEqual(['Array index out of bounds']);
+  // An array that gets its elements from push keeps its length in a write.
+  expect(await messages(filled('r.push(1); r[1] = 1;', 'true'), 'ts')).toEqual(['Array index out of bounds']);
+});
+
+test('only the array that a conditional chooses runs its calls', async () => {
+  const code = (array: string, n: string) => `type P = { n: number };
+/** @requires p.n >= 0 && p.n < 100
+ * @ensures p.n === old(p.n) + 1 && result === p.n */
+export function inc(p: P): number { p.n = p.n + 1; return p.n; }
+/** @requires p.n === 0
+ * @ensures p.n === ${n} */
+export function f(p: P, c: boolean): number { const r = [5, ...(${array})]; return r.length; }`;
+  const one = 'c ? [inc(p)] : []';
+  const both = 'c ? [inc(p)] : [inc(p)]';
+  expect((await check(code(one, '(c ? 1 : 0)'), 'ts')).verified).toEqual(['inc', 'f']);
+  expect((await check(code(both, '1'), 'ts')).verified).toEqual(['inc', 'f']);
+  expect(await messages(code(one, '1'), 'ts')).toEqual(['Postcondition failed']);
+  expect(await messages(code(both, '2'), 'ts')).toEqual(['Postcondition failed']);
 });

@@ -1,6 +1,6 @@
 # Case study contracts
 
-Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
+Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
@@ -15,7 +15,7 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. With an empty argument list, the job uses the `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 

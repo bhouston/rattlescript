@@ -240,7 +240,7 @@ import {
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
-import { conversion, mathCall, numberConstant } from './lower-math.js';
+import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
@@ -337,7 +337,7 @@ import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } fr
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule } from './var-scope.js';
+import { checkVars, isModule, numberVariable } from './var-scope.js';
 import {
   isParse,
   namesType,
@@ -774,6 +774,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   // The variable can also hold null or undefined, and an assignment has the type of the value alone.
   if (updated) return isAssignment(node) ? narrowed(lowering, node, updated, mode) : updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const ofModule = moduleVariable(lowering, node, scope, mode);
+  if (ofModule) return ofModule;
   const methodThere = methodTest(node, checker);
   if (methodThere !== undefined)
     return { sort: 'boolean', expr: { kind: 'literal', value: methodThere, loc: location(node) } };
@@ -2597,6 +2599,8 @@ export function lower(
   overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
+  /** The members of built-ins that other code may replace for class methods, with whether it can replace an accessor. */
+  replacedNames: ReadonlyMap<string, boolean>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Declarations to look for in project files outside the proof groups. */
@@ -2777,7 +2781,13 @@ export function lower(
         : symbol?.valueDeclaration;
       stableArrow(node, d);
       // `typeof limit` as a type only reads the type.
-      if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
+      if (
+        d &&
+        sources.includes(d.getSourceFile()) &&
+        isModuleValue(d) &&
+        !constants.has(d) &&
+        numberVariable(d, checker) !== undefined
+      )
         if (
           !ts.findAncestor(node, ts.isTypeNode) &&
           !parse &&
@@ -3980,9 +3990,15 @@ export function lower(
     ),
   );
   for (const name of foreignNames) replaced.add(name);
-  // A method can run with another object as `this`.
+  // The names that count for class methods.
+  const inMethods = new Set(foreignNames);
+  // A method can run with another object as `this`. Other code can copy the members of a new object to a built-in one.
   for (const [file, writes] of written)
-    if ('own' in writes && !elsewhere.has(file)) for (const name of writes.own) replaced.add(name);
+    if ('own' in writes && !elsewhere.has(file))
+      for (const [name, isNew] of writes.own) {
+        replaced.add(name);
+        if (!isNew) inMethods.add(name);
+      }
   const builtinWrites = [...written.values()].flatMap((writes) =>
     writes instanceof Unsupported
       ? []
@@ -4147,12 +4163,12 @@ export function lower(
         fail(declaration, (e as Error).message);
       }
       // The source does not name the method that + and < call.
-      if ((unknown || foreignNames.has('valueOf')) && readsDate(fn))
+      if ((unknown || replaced.has('valueOf')) && readsDate(fn))
         fail(
           declaration,
           `valueOf of a Date ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to this name'}`,
         );
-      if ((unknown || listTextCalls.some((name) => foreignNames.has(name))) && readsListText(fn))
+      if ((unknown || listTextCalls.some((name) => replaced.has(name))) && readsListText(fn))
         fail(
           declaration,
           `The text of an array ${unknown ? mayReplace(unknown) : 'may be replaced: code that is not checked writes to join or toString'}`,
@@ -4234,6 +4250,10 @@ export function lower(
     replacedMembers,
     overriders,
     builtinWrites,
+    replacedNames: new Map([
+      ...[...inMethods].map((name) => [name, false] as const),
+      ...builtinWrites.flatMap(({ key, kind }) => (kind === 'redefined' ? [[key, true] as const] : [])),
+    ]),
     ...rest,
   };
 }

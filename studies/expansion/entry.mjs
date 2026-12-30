@@ -1,23 +1,23 @@
 // Prints the projects.json entry for a study branch. See CASE_STUDY_RECIPE.md.
-// node entry.mjs <repo> <clone> <owner/repo> <base> <root>[,<root>] -- <vsc check arguments>
+// node entry.mjs <repo> <clone> <owner/repo> <base> <root>[,<root>] [-- <vsc check arguments>]
+// Without arguments, vsc uses the verify.config.js of the clone.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { checkInventory, inventory } from './inventory.mjs';
 
 const split = process.argv.indexOf('--');
-const [name, directory, upstream, base, roots] = process.argv.slice(2, split);
-const args = process.argv.slice(split + 1);
-if (split === -1 || !roots || !args.length)
-  throw new Error('Usage: entry.mjs <repo> <clone> <owner/repo> <base> <root>[,<root>] -- <vsc check arguments>');
+const [name, directory, upstream, base, roots] = process.argv.slice(2, split === -1 ? undefined : split);
+const args = split === -1 ? [] : process.argv.slice(split + 1);
+if (!roots)
+  throw new Error('Usage: entry.mjs <repo> <clone> <owner/repo> <base> <root>[,<root>] [-- <vsc check arguments>]');
 const cwd = realpathSync(directory);
 const git = (...params) => execFileSync('git', params, { cwd, encoding: 'utf8' }).trim();
 if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('Commit the changes in the clone first');
 
-// VSC is the cli.js of the installed release.
-const cli = process.env.VSC;
-if (!cli) throw new Error('Set VSC to node_modules/verifyscript/dist/cli.js of the installed release');
+// The release installed in the clone. VSC names the cli.js of another one.
+const cli = process.env.VSC ?? join(cwd, 'node_modules/verifyscript/dist/cli.js');
 const { stdout, stderr } = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
   cwd,
   encoding: 'utf8',

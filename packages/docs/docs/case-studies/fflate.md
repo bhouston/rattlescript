@@ -5,17 +5,15 @@ sidebar_label: fflate
 
 # Verifying fflate with VerifyScript
 
-[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, that long blocks lose data without an error, and that dates from 2044 on come back 128 years too early.
+[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 
 ## Bugs found
 
-| Bug                                                                                                                                                                                                                                 | Affected                                                                                                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Some file names make a GZIP file unreadable.** With the name `一.txt`, `gunzipSync` and Node.js reject the file.                                                                                                                  | `gzipSync`, `gzip`, `Gzip`, `AsyncGzip`                                                                                                                                                                 |
-| **The two headers of a streamed ZIP entry differ.** Only the first one has the flag for sizes that follow the data. 7-Zip reports an error for such a file. ([known](https://github.com/101arrowz/fflate/issues/325))               | `Zip`                                                                                                                                                                                                   |
-| **Long blocks lose data without an error.** For a block of 400,000 literal bytes, the streams return 131,072 bytes. This needs a compressor that writes blocks this long. ([known](https://github.com/101arrowz/fflate/issues/302)) | `Inflate`, `Unzlib`, `Gunzip`, `Decompress`, `Unzip`, `AsyncInflate`, `AsyncUnzlib`, `AsyncGunzip`, `AsyncDecompress`, `inflateSync`, `unzlibSync`, `decompressSync`, `inflate`, `unzlib`, `decompress` |
-| **Dates from 2044 on are read 128 years too early.** A file stored with a date in 2050 comes back with a date in 1922.                                                                                                              | `unzipSync`, `unzip`, `Unzip`                                                                                                                                                                           |
-| **A finished ZIP reports that it is still finishing.** If all files are complete at `end()`, a later `add` gives the error “stream finishing” in place of “stream finished”. This needs a wrong order of calls.                     | `Zip.end`, `Zip.add`                                                                                                                                                                                    |
+| Bug                                                                                                                                                                                                             | Affected                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| **Some file names make a GZIP file unreadable.** With the name `一.txt`, `gunzipSync` and Node.js reject the file.                                                                                              | `gzipSync`, `gzip`, `Gzip`, `AsyncGzip` |
+| **Dates from 2044 on are read 128 years too early.** A file stored with a date in 2050 comes back with a date in 1922.                                                                                          | `unzipSync`, `unzip`, `Unzip`           |
+| **A finished ZIP reports that it is still finishing.** If all files are complete at `end()`, a later `add` gives the error “stream finishing” in place of “stream finished”. This needs a wrong order of calls. | `Zip.end`, `Zip.add`                    |
 
 ### Some file names make a GZIP file unreadable
 
@@ -30,34 +28,6 @@ gunzipSync(gzipSync(data, { filename: '一.txt' })); // Error: invalid block typ
 ```
 
 **The correct behavior.** The file can be read, whatever its name is.
-
-### The two headers of a streamed ZIP entry differ
-
-**The contract.** A ZIP file describes each entry in front of its data and again in the directory at the end. Both descriptions have the same flags.
-
-**The error.** VerifyScript refutes this for every size. When `Zip` writes the first header, it does not know the size yet and sets the flag 8. When it writes the directory, it knows the size, and [`zflg`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) leaves the flag out.
-
-```js
-const chunks = [];
-const zip = new Zip((err, chunk) => chunks.push(chunk));
-const file = new ZipDeflate('a.txt');
-zip.add(file);
-file.push(strToU8('hello'), true);
-zip.end();
-const bytes = Buffer.concat(chunks);
-bytes[6]; // 8, the flags in the first header
-bytes[bytes.indexOf('PK\x01\x02', 'latin1') + 8]; // 0, the flags in the directory
-```
-
-**The correct behavior.** Both values are 8.
-
-### Long blocks lose data without an error
-
-**The contract.** Every byte that the decompressor writes lies inside the output buffer.
-
-**The error.** The buffer gets room for 131,072 bytes at the start of a block and grows again only for a repeated sequence. VerifyScript refutes the contract for literal number 131,072, counted from zero. A write behind the end of a `Uint8Array` has no effect, so the bytes are lost. We used a block of 400,000 literals, which Node.js reads completely. The streams return 131,072 bytes. `inflateSync`, `unzlibSync` and `decompressSync` return 150,042 bytes, because their buffer starts with three times the size of the input.
-
-**The correct behavior.** All of them return 400,000 bytes. The upstream report names libdeflate as a compressor that writes such blocks.
 
 ### Dates from 2044 on are read 128 years too early
 
@@ -145,7 +115,7 @@ We tried every function in `src`. The contracts cover the bit readers, the symbo
 
 Of the verified functions, 34 are calculations that the branch moves out of larger functions, which now call them. They stay in `index.ts`, because the library copies its functions by name into web workers. The project's tests for compression and sizes pass before and after the changes, all 15 of them, on Node.js 24. On Node.js 26, two of them fail in the original code. We did not run the project's benchmark.
 
-Most contracts state part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as the dates before 2044. For the bugs, a contract looks at the calculation alone, and for long blocks and the finished ZIP at a small model of it. We called the original library with an input for each one.
+Most contracts state part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as the dates before 2044. For the bugs, a contract looks at the calculation alone, and for the finished ZIP at a small model of it. We called the original library with an input for each one.
 
 ## Run it yourself
 

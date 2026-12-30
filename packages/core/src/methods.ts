@@ -30,6 +30,7 @@ import {
   memberKey,
   moduleWrites,
   literalKey,
+  dataDescriptor,
   namedWrites,
   unwrap,
   reflected,
@@ -336,6 +337,31 @@ function fromAny(value: ts.Expression): boolean {
   const type = commentType(declaration) ?? declaration.type;
   return !!type && unionMembers(type).some((t) => typeof t !== 'string' && anyType(t));
 }
+
+/** A getter or a setter that code gives an object without a class, with its name and that object. */
+type ObjectAccessor = { name: ts.PropertyName; object: ts.Expression };
+const objectAccessors = new WeakMap<ts.SourceFile, ObjectAccessor[]>();
+/** The getters and setters in the object literals of a file, and those that `Object.create(null, { a: { get } })` defines. */
+export function accessorsOfObjects(file: ts.SourceFile) {
+  const cached = objectAccessors.get(file);
+  if (cached) return cached;
+  const found: ObjectAccessor[] = [];
+  visitAll(file, (node) => {
+    if (ts.isAccessor(node) && ts.isObjectLiteralExpression(node.parent))
+      found.push({ name: node.name, object: node.parent });
+    const members = reflected(node) === 'create' && (node as ts.CallExpression).arguments[1];
+    if (members && ts.isObjectLiteralExpression(members))
+      for (const p of members.properties)
+        if (p.name && !(ts.isPropertyAssignment(p) && dataDescriptor(p.initializer)))
+          found.push({ name: p.name, object: node as ts.CallExpression });
+  });
+  objectAccessors.set(file, found);
+  return found;
+}
+
+/** What to do about an accessor of an object that may be another one than the code reads. */
+export const accessorAdvice =
+  'Use a field with the value there. If that object never gets here, rename the member in one of the two places';
 
 function couldBe(name: ts.PropertyName, key: string) {
   const own = memberKey(name);
@@ -2063,6 +2089,7 @@ export class Methods {
       for (const value of this.stored(type.field.owner, type.field.key))
         if (value !== 'unseen') this.plainValue(value, key, false, type.record?.get(key));
     if (type?.record) {
+      this.accessorOfObject(type, key);
       const field = type.field;
       const range = jsdocNumericName(type.record.get(key));
       if (field && range && range !== 'float64')
@@ -2092,6 +2119,7 @@ export class Methods {
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
       const wrong = type && this.checked?.wrongStore?.(type, key);
       if (wrong) throw new Error(wrong);
+      if (type) this.accessorOfObject(type, key);
       return;
     }
     if (isMade(type) || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
@@ -2391,6 +2419,21 @@ export class Methods {
       )
         throw new Error(key + ' may be redefined as an accessor');
       visit(file);
+    }
+  }
+
+  /** Without the types of the program, each object that gets an accessor of that name can be of a type without a class. */
+  private accessorOfObject(type: ClassRef, key: string) {
+    if (this.checked?.wrongStore) return;
+    for (const file of new Set([type.file, ...this.program()])) {
+      const found =
+        accessorsOfObjects(file).find(({ name }) => couldBe(name, key))?.name ??
+        namedWrites(file).accessors.get(key)?.[0];
+      if (!found) continue;
+      const line = file.getLineAndCharacterOfPosition(found.getStart()).line + 1;
+      throw new Error(
+        `${key} may be an accessor, because an object gets one in line ${line} of ${shortName(file)}. ${accessorAdvice}`,
+      );
     }
   }
 

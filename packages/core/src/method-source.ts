@@ -5,7 +5,7 @@ import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
-import { hiddenMisfits, unsetNames } from './undone-checks.js';
+import { hiddenMisfits, lostMember, unsetNames } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
 import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
@@ -80,12 +80,8 @@ function mayFit(
   };
 }
 
-/**
- * Whether a place has, or gets, an object literal that only leaves out fields which can be undefined. The JavaScript
- * form of an interface cannot say that a field is optional. Another object can have such a field with any value, which
- * its type does not show, so its error stays.
- */
-function leavesOutUndefined(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {
+/** The value that a place has or gets, if it is an object literal or the target of a store. */
+function valueAt(source: ts.SourceFile, start: number, end: number): ts.Expression | undefined {
   const at = (node: ts.Node) => node.getStart() === start && node.end === end;
   const visit = (node: ts.Node): ts.Expression | undefined => {
     if (node.pos > start || node.end < end) return;
@@ -96,7 +92,15 @@ function leavesOutUndefined(source: ts.SourceFile, start: number, end: number, c
     if ((ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) && at(node.name)) return node.initializer;
     return ts.forEachChild(node, visit);
   };
-  const literal = visit(source);
+  return visit(source);
+}
+
+/**
+ * Whether an object literal only leaves out fields which can be undefined. The JavaScript
+ * form of an interface cannot say that a field is optional. Another object can have such a field with any value, which
+ * its type does not show, so its error stays.
+ */
+function leavesOutUndefined(literal: ts.Expression | undefined, checker: ts.TypeChecker): boolean {
   if (!literal || !ts.isObjectLiteralExpression(literal)) return false;
   const wanted = checker.getContextualType(literal);
   const type = wanted && checker.getNonNullableType(wanted);
@@ -127,8 +131,11 @@ export function misfitsOf(
   const errors = diagnostics.flatMap(({ code, start, length, messageText }) => {
     if (!misfitCodes.has(code) || start === undefined) return [];
     const end = start + length!;
-    if (leavesOutUndefined(source, start, end, checker)) return [];
-    const message = typeof messageText === 'string' ? messageText : messageText.messageText;
+    const value = valueAt(source, start, end);
+    if (leavesOutUndefined(value, checker)) return [];
+    const message =
+      (value && lostMember(value, [], checker)) ??
+      (typeof messageText === 'string' ? messageText : messageText.messageText);
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
   const hidden = hiddenMisfits(source, { checker, unset, passed }).map(
@@ -205,6 +212,8 @@ export class MethodSources {
     readonly linked?: ClassInputs['linked'],
     readonly statics?: ClassInputs['statics'],
     readonly browserObject?: ClassInputs['browserObject'],
+    /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
+    readonly replacedNames?: ClassInputs['replacedNames'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
