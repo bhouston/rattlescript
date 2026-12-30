@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {
   isArray,
   nullable,
+  normalForms,
   numberFormats,
   sortParts,
   type ArraySort,
@@ -54,6 +55,7 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   trimEnd: { args: [], required: 0, result: 'string' },
   toLowerCase: { args: [], required: 0, result: 'string' },
   toUpperCase: { args: [], required: 0, result: 'string' },
+  normalize: { args: ['string'], required: 0, result: 'string' },
 };
 
 /** The value of a string literal in the source, or of a constant that is one. */
@@ -493,6 +495,34 @@ export function matchTest(
   return { sort: 'boolean', expr: sign === '=' ? { kind: 'unary', op: '!', operand: found, loc } : found };
 }
 
+/** `JSON.stringify(x)` of a value for which it runs no other code, such as `toJSON`, and always gives a string. */
+function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  const loc = location(node);
+  const [arg, ...others] = node.arguments;
+  if (!arg || others.length || ts.isSpreadElement(arg) || node.typeArguments || node.questionDotToken)
+    return fail(node, 'Expected JSON.stringify(value) with one argument');
+  const none: Expr = { kind: 'literal', value: 'null', loc };
+  if (arg.kind === ts.SyntaxKind.NullKeyword) return { sort: 'string', expr: none };
+  const value = lowering.expression(arg, scope, mode);
+  if (value.sort === 'boolean' || value.sort === 'number') return { sort: 'string', expr: toText(value, arg, fail) };
+  if (value.sort !== 'float64' && value.sort !== 'float32')
+    return fail(
+      arg,
+      'JSON.stringify is supported only for a number, a boolean or null. An object can have a toJSON method, a bigint throws, and undefined gives undefined instead of a string',
+    );
+  // Every other number has the text of String(x), and that is "0" for both zeros.
+  return once(lowering, value, ({ expr }) => ({
+    sort: 'string',
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'math', method: 'isFinite', args: [expr], loc },
+      yes: { kind: 'string', method: 'String', args: [expr], loc },
+      else: none,
+      loc,
+    },
+  }));
+}
+
 export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
@@ -534,6 +564,10 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
     return { sort: 'string', expr: toText(value, arg!, fail) };
+  }
+  if (ts.isCallExpression(node) && node.expression.getText() === 'JSON.stringify') {
+    const json = (node.expression as ts.PropertyAccessExpression).expression;
+    if (builtIn(checker.getSymbolAtLocation(json)?.valueDeclaration)) return jsonText(lowering, node, scope, mode);
   }
   const access =
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
@@ -737,6 +771,11 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   }
   if (name.startsWith('pad') && call.arguments[1] && written(lowering, call.arguments[1])?.length !== 1)
     fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
+  if (name === 'normalize' && call.arguments[0] && !normalForms.includes(written(lowering, call.arguments[0]) ?? ''))
+    fail(
+      call.arguments[0],
+      `String method normalize needs one of the string literals ${normalForms.join(', ')} as the form. Any other text throws a RangeError`,
+    );
   const count = name === 'repeat' ? literalIndex(call.arguments[0]!, maxRepeat) : undefined;
   if (name === 'repeat' && count === undefined && written(lowering, access.expression) === undefined)
     fail(node, `repeat needs a string literal to repeat, or a literal count of at most ${maxRepeat}`);

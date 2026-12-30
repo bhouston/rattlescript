@@ -24,7 +24,7 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
-import { stableModuleVar } from './var-scope.js';
+import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -165,13 +165,14 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
   if (
     !ts.isPropertyAccessExpression(fn) ||
     !ts.isIdentifier(fn.expression) ||
-    fn.expression.text !== 'Math' ||
+    !['Math', 'Number'].includes(fn.expression.text) ||
     bindingsOf(fn.expression).length
   )
     return false;
+  // The ordinary checker knows for which functions JavaScript fixes the result, and reports a use of the others.
   return ts.isCallExpression(node)
-    ? ['max', 'min'].includes(fn.name.text) && node.arguments.every(accepts)
-    : fn.name.text === 'PI';
+    ? fn.expression.text === 'Math' && !node.questionDotToken && node.arguments.every(accepts)
+    : /^([A-Z][A-Z\d_]*|NaN)$/.test(fn.name.text);
 }
 
 // The projection drops unannotated code. Inspect every reference here,
@@ -201,6 +202,14 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
       );
     })
   );
+}
+
+/** Why a `var` of the module is no constant. */
+function changedVar(d: ts.VariableDeclaration): string | undefined {
+  const name = d.name.getText();
+  if (moduleWrites(d.getSourceFile()).globals.has(name))
+    return `The file assigns to ${name} as a property of the global object, so the top-level var ${name} is no constant`;
+  return varProblem(d);
 }
 
 // Copy numeric initializers, including the numbers of imported consts. The copies stand
@@ -242,12 +251,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt)) continue;
-    for (const d of stmt.declarationList.declarations) {
-      if (
-        !(stmt.declarationList.flags & ts.NodeFlags.Const) &&
-        !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
-      )
+    const { flags, declarations } = stmt.declarationList;
+    if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) continue;
+    for (const d of declarations) {
+      const changed = !(flags & ts.NodeFlags.BlockScoped) && changedVar(d);
+      if (changed) {
+        if (names.has(d.name.getText()) && d.initializer && constantExpression(d.initializer, earlier))
+          throw new Error(changed);
         continue;
+      }
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
@@ -271,7 +283,10 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const stmt = d.parent.parent as ts.VariableStatement;
     const value = d.initializer!;
     const closed = closedNumericExpression(value);
-    if (!closed && !bigintConstant(d) && (ts.getJSDocType(d) || ts.getJSDocSatisfiesTag(d))) continue;
+    // Copying drops a type. Only a plain number says nothing that has to be checked.
+    const type = ts.getJSDocType(d);
+    const typed = (type && type.kind !== ts.SyntaxKind.NumberKeyword) || ts.getJSDocSatisfiesTag(d);
+    if (!closed && !bigintConstant(d) && typed) continue;
     const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
     if (claim) throw new Error(claim);
     function collect(node: ts.Node) {

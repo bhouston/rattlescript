@@ -50,7 +50,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
-import { checkArrayBinding, localDeclaration } from './var-scope.js';
+import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
@@ -257,7 +257,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
 
 /** A local that starts as undefined. Each read where TypeScript leaves undefined out has to prove that it has a value. */
 function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier, scope: Scope, ghost: boolean): Stmt {
-  const { checker, policy } = lowering;
+  const { checker, policy, float64, mixed } = lowering;
   // A method has no undefined values.
   if (ghost || !lowering.nullable)
     return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
@@ -272,13 +272,29 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
       : scalarSort(checker.getBaseTypeOfLiteralType(type), d, note, checker, policy, true);
   const declare = (): never =>
     fail(d, 'Declare the type of a local that starts without a value, such as number | string');
-  const found = types.map(sortOf).reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
+  const sorts = types.map(sortOf);
+  const found = sorts.reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
   const name = lowering.introduce(id, scope, true);
-  const { base, ...nil } = sortParts(found);
-  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
-  scope.set(name, sort);
+  // An assignment to several locals looks for the name here.
   lowering.unset.add(name);
   const loc = location(d);
+  const { base, ...nil } = sortParts(found);
+  if (base && (numeric(base) || base === 'bigint') && !sorts.some(isNullable) && assignedFirst(d, id, checker)) {
+    const { floats, whole, names } = lowering.numbers;
+    // As for `let i = 0`, how the function uses the local decides whether it is an integer.
+    const open = numeric(base) && (mixed || !float64) && !numericAnnotationName(note, checker);
+    if (open) names.set(d, name);
+    const sort = !open ? base : whole.has(d) ? 'number' : floats.has(d) ? 'float64' : note ? base : 'number';
+    scope.set(name, sort);
+    // Nothing reads this value.
+    const zero: Typed =
+      sort === 'bigint'
+        ? { sort, expr: { kind: 'literal', value: 0n, loc } }
+        : { sort: 'number', expr: { kind: 'literal', value: 0, loc } };
+    return { loc, kind: 'let', name, expr: convert(zero, sort, d) };
+  }
+  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
+  scope.set(name, sort);
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 

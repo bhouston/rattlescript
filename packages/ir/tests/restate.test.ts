@@ -238,6 +238,24 @@ describe('the order of float64 values', () => {
     }
   });
 
+  test('abstract arithmetic preserves congruence, operand order, distinct operators and signed zeros', async () => {
+    const solve = async (...facts: Bool[]) => {
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...ordered(ctx, facts, true)!.formulas);
+        return await solver.check();
+      } finally {
+        solver.release();
+      }
+    };
+    const rm = ctx.FloatRM.RNE();
+    expect(await solve(x.eq(y), x.sqrt(rm).eq(y.sqrt(rm)).not())).toBe('unsat');
+    expect(await solve(x.eq(float(0)), y.eq(float(-0)), float(1).div(rm, x).eq(float(1).div(rm, y)).not())).toBe('sat');
+    expect(await solve(x.add(rm, y).eq(x.sub(rm, y)).not())).toBe('sat');
+    expect(await solve(x.div(rm, y).eq(y.div(rm, x)).not())).toBe('sat');
+    expect(ordered(ctx, [x.add(ctx.FloatRM.RTP(), y).lt(1)], true)).toBeUndefined();
+    expect(ordered(ctx, [x.lt(y)], true)).toBeUndefined();
+  });
   test('is not enough for a calculation, a function, another format or a bound float64', () => {
     const single = ctx.Float.const('single', ctx.Float.sort32());
     const sort = ctx.Float.sort64();

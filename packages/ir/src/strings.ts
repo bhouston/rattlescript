@@ -1,7 +1,7 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
-import type { StringMethod } from './ir.js';
+import { normalForms, type StringMethod } from './ir.js';
 import {
   capturePattern,
   countDelimiter,
@@ -20,6 +20,7 @@ import {
   lastPart,
   matchCount,
   matchIndex,
+  normalized,
   padding,
   partCount,
   partsTerm,
@@ -31,7 +32,7 @@ import { slicePosition, stringLiteral } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
-export type StringTerm = { sort: 'string'; z: Seq };
+export type StringTerm = { sort: 'string'; z: Seq; decimalInteger?: Arith };
 /** The most copies that `repeat` writes out, for a string that is not constant. */
 export const maxRepeat = 100;
 type Operand = StringTerm | { sort: 'number'; z: Arith };
@@ -162,7 +163,7 @@ export function stringOperation(
     return str(result);
   }
   if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
-  if (method === 'String') return str(decimal(ctx, int(0)));
+  if (method === 'String') return { sort: 'string', z: decimal(ctx, int(0)), decimalInteger: int(0) };
   const s = text(0);
   const n = s.length();
   // A prefix or suffix of the end piece also borders the concatenation.
@@ -253,6 +254,10 @@ export function stringOperation(
         const start = clamp(end).sub(t.length());
         return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
       }
+      const integer = (args[0] as StringTerm).decimalInteger;
+      const digit = constant(t);
+      if (integer && digit && /^[0-9]$/.test(digit))
+        return { sort: 'boolean', z: ctx.If(integer.lt(0), integer.neg(), integer).mod(10).eq(Number(digit)) };
       // The solver does not relate a suffix that is not a literal to the equal slice, so compare the slice itself.
       if (ctx.isConst(s) && constant(t) === undefined)
         return { sort: 'boolean', z: n.ge(t.length()).and(s.extract(n.sub(t.length()), t.length()).eq(t)) };
@@ -422,6 +427,8 @@ export function stringOperation(
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':
       return str(cased(ctx, { source: s, to: 'Upper' }, define));
+    case 'normalize':
+      return str(normalized(ctx, s, args.length > 1 ? text(1).asString() : normalForms[0]!, define));
     case 'search': {
       // §22.1.3.21: the search starts at 0 and leaves lastIndex as it was, so the g flag changes nothing.
       if (!exactMatch(regex!)) return num(matchIndex(ctx, s, regex!, define));
