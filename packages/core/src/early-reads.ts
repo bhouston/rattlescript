@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
-import { nameOf } from './patches.js';
+import { nameOf, returnsGiven } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -2305,7 +2305,10 @@ function walk(
       }
     } else if (ts.isReturnStatement(node)) {
       next(node.expression);
-      exits.push(set);
+      const code = node.expression && self && thisOf(node);
+      // The new object of a constructor that returns another one is lost.
+      const lost = code && ts.isConstructorDeclaration(code) && code.parent === cls && returnsGiven(cls);
+      if (!lost) exits.push(set);
       set = undefined;
     } else if (ts.isThrowStatement(node)) {
       next(node.expression);

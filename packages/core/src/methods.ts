@@ -2,7 +2,7 @@ import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
-import { derivedClasses } from './patches.js';
+import { changesInstanceof, derivedClasses, instanceofChanged, returnedBefore, returnsGiven } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   bindingName,
@@ -1244,6 +1244,10 @@ export class Methods {
           ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
           : 'Expected a class with one constructor and no base class: ' + type.name,
       );
+    if (returnsGiven(cls))
+      throw new Error(
+        `The constructor of ${type.name} can return an object that exists already, so new ${type.name}(...) is unsupported in checked code`,
+      );
     if (hasBase(cls)) superCall(found);
     const key = 'constructor';
     if (
@@ -1356,8 +1360,16 @@ export class Methods {
       const name = cls.name?.text ?? 'class';
       if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
       const constructor = cls.members.find(ts.isConstructorDeclaration);
-      if (constructor?.body && !returnsInstance(cls, constructor))
-        throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+      if (constructor?.body && !returnsInstance(cls, constructor)) {
+        if (!returnsGiven(cls))
+          throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+        if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));
+        // `new Child(x)` gives `x`, which is no `Child`.
+        if (cls !== givenCls)
+          throw new Error(
+            `The constructor of ${name} can return another object, so an instance of ${givenCls.name?.text ?? 'a class'} may not be one`,
+          );
+      }
       yield cls;
       seen.add(cls);
       const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -2385,7 +2397,9 @@ export class Methods {
 
   private newClass({ expression }: ts.NewExpression) {
     const type = ts.isIdentifier(expression) && { file: expression.getSourceFile(), name: expression.text };
-    return type && this.classDeclaration(type) ? type : undefined;
+    const cls = type && this.classDeclaration(type);
+    // Another object can hold the one that the constructor returns.
+    return cls && !returnsGiven(cls) ? type : undefined;
   }
 
   /** Refuse a field of a generic class if some code gives it a value of another type. */
@@ -3051,7 +3065,12 @@ export class Methods {
     const type = ts.getJSDocType(parent) ?? parent.type;
     if (type) {
       // A default takes the place of undefined.
-      const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
+      const past = returnedBefore(node)?.name?.text;
+      const types = unionMembers(type).filter(
+        (member) =>
+          (member !== 'undefined' || !parent.initializer) &&
+          !(past && typeof member !== 'string' && ts.isTypeReferenceNode(member) && member.getText() === past),
+      );
       return [ts.isVariableDeclaration(parent) ? typed(type) : { types }];
     }
     rejectLostValueType(name);
