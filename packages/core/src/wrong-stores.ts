@@ -638,7 +638,8 @@ export function wrongStores(
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
         const found = judge(given, member, false, path?.slice(1), type);
-        if (found) return found;
+        // The name of the member alone does not tell whose field it is.
+        if (found) return found.replace(/^Field /, `Field ${key}.`);
       }
     // A number outside the range of its type is no value of another type.
     if (path) return;

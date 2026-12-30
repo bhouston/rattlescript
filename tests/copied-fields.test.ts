@@ -169,7 +169,7 @@ describe('a copy of a field with a value of another type', () => {
     else {
       expect(verified).not.toContain('A.claim');
       expect(messages).toMatch(
-        /Field (total|copy|size) is given a value (in line \d+ of m\.js that can have|of) another type/,
+        /Field (total|copy|options\.size) is given a value (in line \d+ of m\.js that can have|of) another type/,
       );
     }
   });
