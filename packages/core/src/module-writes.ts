@@ -725,8 +725,13 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     const node = unwrap(givenNode);
     // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
     if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
-    if (ts.isIdentifier(node)) writes.bindings.add(node.text);
-    else if (isAccess(node)) {
+    if (ts.isIdentifier(node)) {
+      // A local variable can have the same spelling as a top-level function.
+      // Keep ambiguous writes and writes to the module binding itself.
+      const binding = bindingOf(node);
+      if (!binding || !ts.isVariableDeclaration(binding.parent) || !ts.findAncestor(binding, ts.isFunctionLike))
+        writes.bindings.add(node.text);
+    } else if (isAccess(node)) {
       const record = (key: string) => {
         if (key === '__proto__') unknownNames(node.expression, true);
         else property(key, node.expression, value);

@@ -10,6 +10,49 @@ import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { enumValue } from './refused-features.js';
 
+/** A closed return expression is safe to evaluate at a call that omits an argument.
+ * Never use a function's body in place of a trusted contract or skip a precondition. */
+function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const call = param.initializer;
+  if (
+    !call ||
+    !ts.isCallExpression(call) ||
+    call.arguments.length ||
+    call.questionDotToken ||
+    !ts.isIdentifier(call.expression) ||
+    param.type?.kind !== ts.SyntaxKind.NumberKeyword
+  )
+    return;
+  const fn = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    !ts.isSourceFile(fn.parent) ||
+    fn.parent !== param.getSourceFile() ||
+    !fn.name ||
+    moduleWrites(fn.parent).bindings.has(fn.name.text) ||
+    fn.parameters.length ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    !fn.body ||
+    fn.body.statements.length !== 1 ||
+    trustedBody(fn) ||
+    ts.getJSDocTags(fn).some((tag) => tag.tagName.text === 'requires')
+  )
+    return;
+  const statement = fn.body.statements[0]!;
+  if (!ts.isReturnStatement(statement) || !statement.expression) return;
+  const closed = (n: ts.Expression): boolean =>
+    ts.isNumericLiteral(n) ||
+    (ts.isParenthesizedExpression(n) && closed(n.expression)) ||
+    (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && closed(n.operand)) ||
+    (ts.isBinaryExpression(n) &&
+      ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
+      closed(n.left) &&
+      closed(n.right));
+  return closed(statement.expression) ? statement.expression : undefined;
+}
+
 // The isolated method checker reads JavaScript with JSDoc types. Rewrite the
 // contract classes of a TypeScript module into that form: move each type
 // annotation into JSDoc and drop TypeScript-only modifiers. Other plain classes
@@ -407,6 +450,9 @@ export function classesAsJavaScript(
           const name = param.name.getText();
           edits.push({ start, end: start, text: '\n/** @type {number} */ this.' + name + ' = ' + name + ';' });
         }
+        const helper = helperDefault(same.parameters[i]!, checker);
+        if (helper && param.initializer && ts.isCallExpression(param.initializer) && !param.initializer.typeArguments)
+          edits.push({ start: param.initializer.getStart(), end: param.initializer.end, text: helper.getText() });
         const optional = param.questionToken;
         if (optional) remove(optional);
         if (!param.type) continue;
