@@ -1,4 +1,4 @@
-import { RegExpParser, type AST } from '@eslint-community/regexpp';
+import { RegExpParser, visitRegExpAST, type AST } from '@eslint-community/regexpp';
 import { CharSet, JS } from 'refa';
 import type { Context, Re } from 'z3-solver';
 import { stringLiteral } from './terms.js';
@@ -187,25 +187,68 @@ export function replacementPattern(literal: string): string {
   return result;
 }
 
-// With both ends anchored and a fixed number of single units outside the
-// group, every successful execution has the same first capture.
-export function captureBounds(literal: string) {
-  const pattern = parsed(literal);
-  if (pattern.multiline || pattern.branches.length !== 1) return;
-  const { start, end } = pattern.branches[0]!;
-  if (!start || !end) return;
-  const source = literal.slice(1, literal.lastIndexOf('/'));
-  const { elements } = new RegExpParser().parsePattern(source).alternatives[0]!;
-  const body = elements.slice(1, -1);
-  const prefix = body.findIndex((e) => e.type === 'CapturingGroup');
-  if (
-    prefix < 0 ||
-    !body.every(
-      (e, i) => i === prefix || e.type === 'Character' || e.type === 'CharacterClass' || e.type === 'CharacterSet',
-    )
-  )
-    return;
-  return { prefix, suffix: body.length - prefix - 1 };
+/** How many units each string of a pattern has, or undefined if it depends on the string. */
+function widthOf(regex: Regex): number | undefined {
+  if (regex.kind === 'units') return 1;
+  if (regex.kind === 'repeat') {
+    const width = regex.min === regex.max ? widthOf(regex.body) : undefined;
+    return width === undefined ? undefined : width * regex.min;
+  }
+  const widths = regex.items.map(widthOf);
+  if (regex.kind === 'alt') return widths.every((width) => width === widths[0]) ? widths[0] : undefined;
+  return widths.reduce((sum, width) => (sum === undefined || width === undefined ? undefined : sum + width), 0);
+}
+
+/** The arguments of a `slice` of the input. */
+export type Place = { from: number; to?: number };
+/**
+ * Where a match and its groups are, if each match that the pattern allows has them there, or undefined. The match has
+ * the index 0. The place of a group follows from what has a fixed width between it and `^` or `$`. A group inside
+ * another element has no place, because it may not take part in the match.
+ */
+export function groupPlaces(literal: string): (Place | undefined)[] | undefined {
+  const { branches, multiline } = parsed(literal);
+  const [branch, ...others] = branches;
+  if (multiline || !branch || others.length) return;
+  const { start, end, items } = branch;
+  const groups: AST.CapturingGroup[] = [];
+  const pattern = new RegExpParser().parsePattern(literal.slice(1, literal.lastIndexOf('/')));
+  visitRegExpAST(pattern, { onCapturingGroupEnter: (group) => void groups.push(group) });
+  const elements = pattern.alternatives[0]!.elements.slice(start ? 1 : 0);
+  const widths = items.map(widthOf);
+  const sum = (some: (number | undefined)[]) =>
+    some.reduce((all, width) => (all === undefined || width === undefined ? undefined : all + width), 0);
+  const place = (first: number, count: number): Place | undefined => {
+    const before = start ? sum(widths.slice(0, first)) : undefined;
+    const width = sum(widths.slice(first, first + count));
+    const after = end ? sum(widths.slice(first + count)) : undefined;
+    // The end of the input is no negative index.
+    const from = before ?? (after !== undefined && width ? -(after + width) : undefined);
+    if (from === undefined) return;
+    if (before !== undefined && width !== undefined) return { from, to: before + width };
+    return after === undefined ? undefined : after ? { from, to: -after } : { from };
+  };
+  return [
+    place(0, items.length),
+    ...groups.map((group) => {
+      const index = elements.indexOf(group);
+      return index < 0 ? undefined : place(index, 1);
+    }),
+  ];
+}
+
+/**
+ * The first top-level alternative of a pattern, and the others. The first starts with `^`, so if it matches, its match
+ * is the first one of the pattern. Otherwise the match is that of the others.
+ */
+export function startAlternative(literal: string): [first: string, others: string] | undefined {
+  const { branches, multiline } = parsed(literal);
+  if (multiline || branches.length < 2 || !branches[0]!.start) return;
+  const at = literal.lastIndexOf('/');
+  const { end } = new RegExpParser().parsePattern(literal.slice(1, at)).alternatives[0]!;
+  const others = literal.slice(end + 2, at);
+  // An empty pattern is a comment.
+  return [literal.slice(0, end + 1) + literal.slice(at), '/' + (others || '(?:)') + literal.slice(at)];
 }
 
 /** A single capture between two one-unit delimiters, with no delimiter in the capture.

@@ -34,7 +34,9 @@ export {
   literalParts,
   capturePattern,
   replacementPattern,
-  captureBounds,
+  groupPlaces,
+  startAlternative,
+  type Place,
   parseMatch,
   parseRegex,
 } from './regex.js';

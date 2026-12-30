@@ -276,7 +276,20 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 
 ### Search and match
 
-For `const m = /^UTC([+-]\d{1,2})$/.exec(text)`, test `m` before reading `m[0]` (the whole input) or `m[1]` (the capture). This form needs anchors at both ends, one mandatory outer capture, and single-unit characters or classes outside it. A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(m[1], 10)`.
+Store the result of `s.match(/pattern/)` or `/pattern/.exec(s)` in a `const` to read its groups:
+
+```ts
+/** @ensures implies(date === '2020-01', result === '2020') */
+export function year(date: string): string {
+  const match = date.match(/^([0-9]{4})-[0-9]{2}$/);
+  return match ? match[1]! : '';
+}
+```
+
+- Use the result as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. The verifier proves that there is a match for `match[1]`.
+- A group can be read if everything between it and `^`, or between it and `$`, has a fixed width. If only one side does, the group needs a fixed width too. So all groups of `/^(\d{4})-(\d{2})$/` can be read, and none of `/^(a+)(b+)$/`.
+- An optional group, as in `/^(a)?b$/`, and a group inside another one cannot be read. Named groups, `index`, `length` and the `g` flag are unsupported.
+- A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(match[1], 10)`, as with `/^UTC([+-]\d{1,2})$/`.
 
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
 
@@ -289,8 +302,8 @@ export function path(url: string): string {
 ```
 
 - The index is exact for the patterns that [`replace`](#replace-and-split-with-a-regular-expression) takes. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
-- `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`. The array that it returns is unsupported.
-- Both ignore the `g` flag, and need a regular expression as the argument, not a string.
+- Without a name for the result, `s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`.
+- Both ignore the `g` flag here, and need a regular expression as the argument, not a string.
 
 ### Match a pattern from a caller
 
@@ -354,6 +367,11 @@ A match starts as far to the left as it can, and each quantifier takes as much a
 - With `^`, a single variable-length part followed by a required delimiter outside its character class. The rest must have fixed length. For example, `name.replace(/^@[^/]+\//, '')` strips an npm scope up to and including the first slash.
 - With `$`, a single part as in `/\/+$/`, a fixed length as in `/\.js$/`, or a first character that no later part matches, as in `/\.[^.]*$/`. With both `^` and `$`, any sequence of parts.
 
+`replace` takes two more forms:
+
+- Alternatives of which all but the last start with `^`, without the `g` flag, as in `/^0\.?0*|\./`. Each alternative is a pattern from the list above.
+- With a string literal as the replacement, any pattern whose match and groups have a [known place](#search-and-match). The replacement can use `$1` to `$9`, `$&` and `$$`. So `s.replace(/^"(.+)"$/, '$1')` removes the quotes around a text.
+
 The `i` and `s` flags work as in `test`. `split` ignores the `g` flag, and takes no `^` or `$`. Its last part needs a pattern that is one character class, as in `/[\\/]/` or `/\s+/`.
 
 With the `g` flag, `replace` and `replaceAll` change every match. The result is exact for a pattern that matches a single text, as in `s.replace(/_/g, '-')`. For other patterns it is an unknown string, of which [some facts](#computed-replacements) are known. If the replacement is a string literal without `$`, there are two more:
@@ -372,7 +390,7 @@ A contract that needs more, such as `!result.includes('--')` for this function, 
 
 ## Computed replacements
 
-The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string.
+The result of `replace` or `replaceAll` is an unknown string if the replacement contains `$` or is not a string literal, because `$&`, `$1` and other `$` patterns stand for a part of the string. The exception is a literal with `$1` or `$&` whose text has a [known place](#replace-and-split-with-a-regular-expression).
 
 ```ts
 /** @ensures result.startsWith(open) && result.endsWith(close) */
