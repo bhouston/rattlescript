@@ -37,6 +37,7 @@ import {
   isArray,
   isGeneric,
   isNullable,
+  isPair,
   nullable,
   sortParts,
   numericRefinement,
@@ -837,6 +838,7 @@ function recordField(
     array && reading?.lengths?.().has(name)
       ? length
       : ((written ? reading?.unions?.(written, { open: reading.open, budget: reading.budget }, !!names) : undefined) ??
+        (written && !reading?.all ? partPair(list, checker, policy) : undefined) ??
         shapeOf(
           written ? members(written, checker) : membersIn(member, checker),
           value,
@@ -951,6 +953,13 @@ export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker
     return scalarField(name, own, {}, { written: value, names, admit }, checker, policy);
   });
 }
+
+/**
+ * The same for an array in a field or in another array. A method, or a function that changes an object, reads none there,
+ * because another name such as `xs: number[]` could lead to it and change its elements.
+ */
+const partPair = (type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) =>
+  policy.method || policy.changes ? undefined : pairShape(type, checker, policy);
 
 const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
 
@@ -1093,7 +1102,11 @@ export function packageElements(
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const found = element && members(element, checker);
   // Any other array has scalars, or elements that `elementShape` refuses, such as a union.
-  if (!element || !found) return elementShape(type, checker, policy);
+  if (!element || !found) {
+    // Such an element can have a type that lets the function change it.
+    if (element && checker.isTupleType(checker.getNonNullableType(checker.getTypeFromTypeNode(element)))) return;
+    return elementShape(type, checker, policy);
+  }
   const shape = shapeOf(found, element, checker, policy, { open: [], budget: { left: 1000 }, all: true })!;
   const written = writableField(() => found, checker);
   if (written)
@@ -1263,13 +1276,16 @@ export const mixedElement =
   'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object';
 /** The fields of an element. An array has no input for a field with different scalar types. See `recordPath`. */
 export function elementFields(shape: Shape, element: ts.Node): Shape {
-  const known = (fields: Shape): Shape =>
-    fields.flatMap((field) => {
+  const known = (fields: Shape): Shape => {
+    const read = fields.flatMap((field) => {
       if (field.array) return [];
       if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
       const sort = known(field.sort);
       return sort.length || field.nil ? [{ ...field, sort }] : [];
     });
+    // Without one of its elements, an array would have another length.
+    return isPair(fields) && read.length < fields.length ? [] : read;
+  };
   const left = known(shape);
   // An object with only arrays has no field that an element shows.
   return left.length || !shape.length || inputsOf('', shape).some(({ sort }) => isArray(sort))
@@ -1309,7 +1325,7 @@ export function elementShape(
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
-  const shape = objectShape(present, checker, policy, also);
+  const shape = partPair(present, checker, policy) ?? objectShape(present, checker, policy, also);
   if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
   if (shape) return elementFields(shape, element);
   if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;

@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerMethod, permittedPaths, refusedOverride, type LoweredMethod } from './method-lowering.js';
@@ -14,14 +14,23 @@ import {
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
-import { tableOf, tableProblem } from './constant-tables.js';
+import { privateRows, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, reservedNames, stable, isStaticMember, type Overridable } from './methods.js';
+import {
+  classInvariants,
+  Methods,
+  reserved,
+  reservedNames,
+  stable,
+  isStaticMember,
+  type Overridable,
+} from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
+import { written } from './object-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
-import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { varProblem } from './var-scope.js';
@@ -36,6 +45,8 @@ type Piece = {
   construction?: boolean;
   /** A constant of the module, which every function sees. */
   shared?: boolean;
+  /** The helper that this import takes from another file. */
+  helper?: ts.FunctionDeclaration;
 };
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
@@ -126,7 +137,21 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
     ts.isBigIntLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword;
-  const problem = typeof table === 'string' ? table : tableProblem(d, table, literal);
+  // Native files keep their own declaration rules. Only a JavaScript
+  // projection needs to establish row privacy before dropping other functions.
+  const problem =
+    typeof table === 'string'
+      ? table
+      : tableProblem(
+          d,
+          table,
+          (value) =>
+            literal(value) ||
+            (table.kind === 'object' &&
+              ts.isArrayLiteralExpression(value) &&
+              privateRows(d) &&
+              value.elements.every(literal)),
+        );
   // The names that a projection adds contain $.
   return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
 }
@@ -258,6 +283,14 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
           throw new Error(changed);
         continue;
       }
+      const math = mathPattern(d);
+      if (math && !ts.getJSDocType(d) && !/[$\\]/.test(d.getText())) {
+        for (const entry of math.elements) {
+          const key = (entry.propertyName ?? entry.name).getText();
+          if (names.has(entry.name.getText()) && !moduleWrites(stmt.getSourceFile()).properties.has(key))
+            parts.push({ origin: entry.getStart(), text: 'const {' + entry.getText() + '} = Math;\n' });
+        }
+      }
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
@@ -314,16 +347,27 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
 // What a regular expression matches is decided by its `exec`.
 const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
+/** The name that a projection exports for a function which another projection calls. */
+const exportedAs = (name: string) => 'verifyscript$' + name;
+
+/** Whether a projection has this import for a call of a function that the other file may fail to give. */
+export const importsHelper = (node: ts.Node): node is ts.ImportDeclaration =>
+  ts.isImportDeclaration(node) && node.getText().includes(exportedAs(''));
+
+const localImport = (node: ts.ImportDeclaration | ts.JSDocImportTag) =>
+  ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('.');
+
 /** Functions that need the same object state and imported bodies as methods, including their callers. */
-function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecifier) => string | undefined) {
+function objectFunctions(source: ts.SourceFile) {
   const selected = new Set<ts.FunctionDeclaration>();
+  /** Those with an object of a class, for which there is no other path. */
+  const stateful = new Set<ts.FunctionDeclaration>();
   const callers = new Map<ts.FunctionDeclaration, ts.FunctionDeclaration[]>();
   const classes = new Set<string>();
-  const localImport = (node: ts.ImportDeclaration | ts.JSDocImportTag) =>
-    ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('.');
   function remember(node: ts.ImportDeclaration | ts.JSDocImportTag) {
     if (!localImport(node)) return;
     const names = node.importClause?.namedBindings;
+    if (node.importClause?.name) classes.add(node.importClause.name.text);
     if (names && ts.isNamedImports(names)) for (const item of names.elements) classes.add(item.name.text);
   }
   for (const stmt of [...source.statements, source.endOfFileToken]) {
@@ -332,11 +376,11 @@ function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecif
     for (const doc of stmt.getChildren(source).filter(ts.isJSDoc))
       for (const tag of doc.tags ?? []) if (ts.isJSDocImportTag(tag)) remember(tag);
   }
-  if (!classes.size) return selected;
+  if (!classes.size) return { selected, stateful };
   for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
     if (!fn.body || !fn.name || trustedBody(fn)) continue;
     function signature(node: ts.Node) {
-      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText())) selected.add(fn);
+      if (ts.isTypeReferenceNode(node) && classes.has(node.typeName.getText())) stateful.add(fn);
       ts.forEachChild(node, signature);
     }
     for (const type of [...fn.parameters.map((p) => ts.getJSDocType(p)), ts.getJSDocReturnType(fn)])
@@ -348,22 +392,17 @@ function objectFunctions(source: ts.SourceFile, imported: (item: ts.ImportSpecif
         const thrown = ts.isNewExpression(node) && ts.isThrowStatement(node.parent);
         if (target && ts.isFunctionDeclaration(target) && target.parent === source)
           callers.set(target, [...(callers.get(target) ?? []), fn]);
-        if (
-          target &&
-          !(thrown && ts.isImportSpecifier(target)) &&
-          (ts.isClassDeclaration(target) ||
-            (ts.isImportSpecifier(target) &&
-              !imported(target) &&
-              localImport(target.parent.parent.parent as ts.ImportDeclaration)))
-        )
-          selected.add(fn);
+        if (target && ts.isClassDeclaration(target)) stateful.add(fn);
+        const item = target && importsOne(target) && localImport(ts.findAncestor(target, ts.isImportDeclaration)!);
+        if (item && !thrown) (ts.isNewExpression(node) ? stateful : selected).add(fn);
       }
       ts.forEachChild(node, visit);
     }
     visit(fn);
   }
+  for (const fn of stateful) selected.add(fn);
   for (const fn of selected) for (const caller of callers.get(fn) ?? []) selected.add(caller);
-  return selected;
+  return { selected, stateful };
 }
 
 // The checker gives `xs.every(...)` its standard meaning. A file that writes a
@@ -488,6 +527,64 @@ function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identif
   return ts.forEachChild(node, (child) => (child === body ? undefined : useOf(child, test)));
 }
 
+/** Whether an expression leads to a parameter, or to a field of one, also through locals. */
+function fromParameter(node: ts.Node, seen = new Set<ts.Node>()): boolean {
+  if (wrapper(node) || isAccess(node)) return fromParameter(node.expression, seen);
+  const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
+  if (!declaration || seen.has(declaration)) return false;
+  seen.add(declaration);
+  if (ts.isParameter(declaration)) return true;
+  return ts.isVariableDeclaration(declaration) && !!declaration.initializer
+    ? fromParameter(declaration.initializer, seen)
+    : false;
+}
+
+/**
+ * Refuse a function that changes a field which the invariant of a class reads. The type of its parameter names no
+ * class, so nothing else checks that an instance of the class keeps its invariant.
+ */
+function keepInvariants(fn: CheckedFunction, methods: Methods) {
+  const changes: { node: ts.Node; key: string | undefined }[] = [];
+  const visit = (node: ts.Node): void => {
+    const target = written(node);
+    const callee = ts.isCallExpression(node) && isAccess(node.expression) ? node.expression : undefined;
+    if (target && isAccess(target) && fromParameter(target.expression)) {
+      const name = ts.isElementAccessExpression(target) ? target.argumentExpression : target.name;
+      const key =
+        ts.isPropertyAccessExpression(target) || ts.isStringLiteralLike(name)
+          ? (name as ts.Identifier).text
+          : undefined;
+      changes.push({ node: target, key });
+    }
+    // Any array can be the one in a field.
+    if (
+      callee &&
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'push' &&
+      fromParameter(callee.expression)
+    )
+      changes.push({ node: callee, key: undefined });
+    ts.forEachChild(node, visit);
+  };
+  visit(fn.body!);
+  if (!changes.length) return;
+  for (const cls of methods.withInvariants()) {
+    const reads = new Set<string>();
+    const collect = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node)) for (const key of methods.dataKeys(node.name.text)) reads.add(key);
+      ts.forEachChild(node, collect);
+    };
+    for (const { comment } of classInvariants(cls))
+      collect(ts.createSourceFile('invariant.js', String(comment), ts.ScriptTarget.ES2022, true));
+    const found = changes.find(({ key }) => key === undefined || reads.has(key));
+    if (found)
+      fail(
+        found.node,
+        `${found.node.getText()} is changed here, which can break the @invariant of ${cls.name!.text}. Move the change to a method of the class, or declare the parameter with the class`,
+      );
+  }
+}
+
 /** Leave out the statements that use one that is left out, directly or through others. */
 export function leaveCallers(
   statements: readonly ts.Statement[],
@@ -500,6 +597,18 @@ export function leaveCallers(
     return use;
   });
   if (callers.length) leaveCallers(statements, isLeft, leaveOut);
+}
+
+/** The functions outside of a function that its code calls: the names where they are declared, each with one call. */
+function calledNames(fn: ts.Node) {
+  const names = new Map<ts.Identifier, ts.CallExpression>();
+  function visit(node: ts.Node) {
+    const name = ts.isCallExpression(node) && ts.isIdentifier(node.expression) && bindingOf(node.expression);
+    if (name && !ts.findAncestor(name, (n) => n === fn)) names.set(name, node);
+    ts.forEachChild(node, visit);
+  }
+  visit(fn);
+  return names;
 }
 
 function project(
@@ -515,6 +624,8 @@ function project(
   methodSources: MethodSources,
 ): Parsed | Diagnostic {
   const methods = new Methods([source], methodSources);
+  // It only looks for helpers. What it reads is checked where the projection of that file is.
+  const helpers = new Methods([source], methodSources);
   try {
     refuseTrustedCode(source);
   } catch (e) {
@@ -594,8 +705,29 @@ function project(
       { origin: body.getStart(), text: rest },
     ];
   }
-  /** The text of a function, with the constants that it uses. */
-  function functionPieces(statement: ts.Statement, arrow: ts.ArrowFunction | undefined): Piece[] {
+  /**
+   * Import a helper so that the function checker calls it. The projection of its file exports it under a name of its
+   * own, whatever export leads to it. It is undefined if the form of the helper rules this out.
+   */
+  function contractImport(name: ts.Identifier): Pick<Piece, 'text' | 'helper'> | undefined {
+    if (!/^\w+$/.test(name.text) || !localImport(ts.findAncestor(name, ts.isImportDeclaration)!)) return;
+    let helper: ts.FunctionDeclaration;
+    try {
+      helper = helpers.helper({ file: source, name: name.text });
+    } catch {
+      return;
+    }
+    const { fileName } = helper.getSourceFile();
+    if (!helper.name || !/^\w+$/.test(helper.name.text) || !methodSources.canImport(fileName, source.fileName)) return;
+    // The function checker reads the types of a parameter from its declaration only.
+    if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? ts.getJSDocType(p))) return;
+    if (!trustedBody(helper) && objectFunctions(helper.getSourceFile()).stateful.has(helper)) return;
+    const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
+    const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
+    return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
+  }
+  /** The text of a function, with the constants and the imported helpers that it uses. */
+  function functionPieces(statement: ts.Statement, arrow?: ts.ArrowFunction): Piece[] {
     const body = trustedBody(statement);
     if (body) return trustedPieces(statement, arrow ?? (statement as ts.FunctionDeclaration), body);
     const fn = arrow ?? (statement as ts.FunctionDeclaration);
@@ -605,18 +737,14 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
+    keepInvariants(fn, methods);
     if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
-    function visit(node: ts.Node) {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const target = bindingOf(node.expression)?.parent;
-        const text = target && ts.isImportSpecifier(target) && contractImport(target);
-        if (text) bindings.push({ origin: node.getStart(), text, shared: true });
-      }
-      ts.forEachChild(node, visit);
+    for (const [name, call] of calledNames(fn)) {
+      const helper = importsOne(name.parent) && contractImport(name);
+      if (helper) bindings.push({ ...helper, origin: call.getStart(), shared: true });
     }
-    visit(fn);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
     return [...bindings, { origin, text: statement.getFullText() + '\n' }];
   }
@@ -638,50 +766,77 @@ function project(
     }
     return tags;
   }
-  const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  // Keep a call in the function checker when both files can expose its contract.
-  // Resolve only imports that a call uses. A file may have many other dependencies.
-  const exportsByModule = new Map<string, Set<string>>();
-  function contractImport(item: ts.ImportSpecifier) {
-    const stmt = item.parent.parent.parent;
-    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.attributes) return;
-    const specifier = stmt.moduleSpecifier.text;
-    let exported = exportsByModule.get(specifier);
-    if (!exported) {
-      exported = methodSources.contractExports(source, specifier);
-      exportsByModule.set(specifier, exported);
+  /** The text of a function for the function checker, if each imported helper that it calls can be one there too. */
+  function asFunction(statement: ts.FunctionDeclaration): Piece[] | undefined {
+    if (objects?.stateful.has(statement) || trustedBody(statement)) return;
+    try {
+      const pieces = functionPieces(statement);
+      const imported = [...calledNames(statement).keys()].filter((name) => importsOne(name.parent));
+      return imported.every(contractImport) ? pieces : undefined;
+    } catch {
+      return;
     }
-    const original = (item.propertyName ?? item.name).text;
-    if (!/^\w+$/.test(original) || !exported.has(original) || bindingOf(item.name) !== item.name) return;
-    const name = item.propertyName ? original + ' as ' + item.name.text : original;
-    return 'import { ' + name + ' } from ' + JSON.stringify(specifier) + ';\n';
   }
-  const objects = classesOnly ? undefined : objectFunctions(source, contractImport);
+  const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
+  const objects = classesOnly ? undefined : objectFunctions(source);
+  // The functions that the projections of other files call.
+  const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
+  // A file that only such a call leads to is checked for these functions alone.
+  const only = wanted && methodSources.onlyWanted(source.fileName) ? new Set<ts.Node>() : undefined;
+  for (const statement of only ? source.statements : [])
+    if (ts.isFunctionDeclaration(statement) && wanted!.has(statement.name?.text ?? '')) only!.add(statement);
+  for (const statement of only ?? []) for (const name of calledNames(statement).keys()) only!.add(topLevel(name));
+  /** Functions that the function checker may read instead of the method checker, and what to do if it cannot. */
+  const candidates: { statement: ts.FunctionDeclaration; pieces: Piece[]; otherwise: () => void }[] = [];
   // The members of a class with an invariant about an array, by their place.
   const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
     const arrow = boundArrow(statement)?.fn;
     const cls = ts.isClassDeclaration(statement) ? statement : undefined;
     const name = boundArrow(statement)?.name ?? (ts.isFunctionDeclaration(statement) ? statement.name : cls?.name);
-    if (name && untrusted.has(name.text)) {
+    if (name && (untrusted.has(name.text) || (only && !only.has(statement)))) {
       for (const node of [statement, ...(cls?.members ?? [])]) contracts(node);
       continue;
     }
     if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
-      if (!tags.length || classesOnly) continue;
+      if ((!tags.length && !wanted?.has(name!.text)) || classesOnly) continue;
       try {
         // The projection leaves out the other code of the file, so look for its assignments here.
         const unstable = arrow && unstableArrow(arrow.parent);
         if (unstable) fail(name!, unstable);
-        if (ts.isFunctionDeclaration(statement) && objects?.has(statement)) {
-          const jsx = findJsx(statement);
-          if (jsx) fail(jsx, jsxUnsupported);
-          checkNumericBindings(source.fileName, statement.getFullText(), [source], packTypes);
-          const result = lowerMethod(source, statement.name!.text, methodSources, direct, undefined, !float64);
-          checkNumericBindings(source.fileName, result.texts.join('\n'), [source, ...direct.sources()], packTypes);
-          lowered.push(result);
+        if (ts.isFunctionDeclaration(statement) && objects?.selected.has(statement)) {
+          const asMethod = () => {
+            const jsx = findJsx(statement);
+            if (jsx) fail(jsx, jsxUnsupported);
+            checkNumericBindings(source.fileName, statement.getFullText(), [source], packTypes);
+            const result = lowerMethod(source, statement.name!.text, methodSources, direct, undefined, !float64);
+            checkNumericBindings(source.fileName, result.texts.join('\n'), [source, ...direct.sources()], packTypes);
+            lowered.push(result);
+          };
+          // The method checker runs the bodies of helpers, which can say more than their contracts. So the function
+          // checker reads only what the method checker refuses, and what another function checked by it calls. This goes
+          // by the form of the code. A proof that fails is not tried again on the other path.
+          const first = wanted?.has(statement.name!.text) && asFunction(statement);
+          if (first) {
+            const otherwise = () => {
+              try {
+                asMethod();
+              } catch (e) {
+                leaveOut(statement, e);
+              }
+            };
+            candidates.push({ statement, pieces: first, otherwise });
+            continue;
+          }
+          try {
+            asMethod();
+          } catch (e) {
+            const pieces = asFunction(statement);
+            if (pieces) candidates.push({ statement, pieces, otherwise: () => leaveOut(statement, e) });
+            else throw e;
+          }
         } else functions.push({ statement, pieces: functionPieces(statement, arrow) });
       } catch (e) {
         leaveOut(statement, e);
@@ -794,6 +949,22 @@ function project(
       }
     }
   }
+  // A function checked on its own needs each function of the file that it calls in the projection.
+  let possible = candidates;
+  for (let before = NaN; before !== possible.length;) {
+    before = possible.length;
+    const there = new Set([...functions, ...possible].map(({ statement }) => statement));
+    possible = possible.filter(({ statement }) =>
+      [...calledNames(statement).keys()].every((name) => {
+        const callee = topLevel(name) as ts.Statement;
+        return there.has(callee) || !(ts.isFunctionDeclaration(callee) || boundArrow(callee));
+      }),
+    );
+  }
+  for (const candidate of candidates) {
+    if (possible.includes(candidate)) functions.push(candidate);
+    else candidate.otherwise();
+  }
   const isLeft = (node: ts.Node) => left.has(place(node));
   leaveCallers(
     functions.map(({ statement }) => statement),
@@ -801,6 +972,13 @@ function project(
     leaveOut,
   );
   const kept = functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces));
+  for (const { helper } of kept)
+    if (helper) methodSources.want(helper.getSourceFile().fileName, helper.name!.text, source.fileName);
+  for (const { statement } of functions) {
+    const name = ts.isFunctionDeclaration(statement) && !isLeft(statement) && statement.name?.text;
+    if (name && wanted?.has(name))
+      kept.push({ origin: statement.getStart(), text: `export { ${name} as ${exportedAs(name)} };\n` });
+  }
   // One copy of each constant, before the functions that use it.
   const shared = new Map(kept.flatMap((piece) => (piece.shared ? [[piece.text, piece] as const] : [])));
   pieces.push(...shared.values(), ...kept.filter((piece) => !piece.shared));
@@ -867,7 +1045,7 @@ function project(
               ?.every((id) => id === name),
         );
         if (!candidates.length) continue;
-        const lemmas = methodSources.contractExports(source, stmt.moduleSpecifier.text, true);
+        const lemmas = methodSources.lemmaExports(source, stmt.moduleSpecifier.text);
         for (const { name, propertyName } of candidates) {
           const original = (propertyName ?? name).text;
           if (!/^\w+$/.test(original) || !lemmas.has(original)) continue;
@@ -880,10 +1058,12 @@ function project(
       }
   }
   const input = pieces.map((p) => p.text).join('');
+  const unchanged = { text: input, bind() {}, original: (d: ProofDiagnostic) => d };
+  // A helper that another file wants needs no contract.
   const parsed: ReturnType<typeof annotate> =
     pieces.length || !(checked.length || problems.length)
-      ? annotate(input)
-      : { text: '', bind() {}, original: (d) => d };
+      ? (annotate(input) ?? (wanted && functions.length ? unchanged : undefined))
+      : unchanged;
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
   // Explain missing names whose imports the projection left out.

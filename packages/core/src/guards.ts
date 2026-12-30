@@ -24,7 +24,7 @@ import {
   type Param,
   type Shape,
   type When,
-  isPair,
+  holdsPair,
 } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
@@ -443,7 +443,9 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rows)
+    if (fn.rowInputs)
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
+    else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
   // The guard checks only named fields. An extra enumerable getter could run even if the loop ignores its value.
   for (const fn of functions)
@@ -509,7 +511,7 @@ export function guardExports(
       );
       continue;
     }
-    if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
+    if ([...(fn.records ?? []), fn.object, fn.recordResult].some((r) => r && holdsPair(r.sort))) {
       diagnostics.push(
         error(
           fn.loc,

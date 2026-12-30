@@ -8,7 +8,7 @@ import { assigned } from './untrusted.js';
 /** The contents of a table, in the order of the source. An entry of a Map or an object has a key. */
 export interface Table {
   kind: 'Set' | 'Map' | 'array' | 'object';
-  entries: { name?: string; key?: ts.Expression; value: ts.Expression }[];
+  entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string }[];
   /** Whether `Object.freeze` protects the contents, which are scalars. */
   frozen: boolean;
 }
@@ -38,8 +38,10 @@ export function frozenValue(initializer: ts.Expression) {
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
 export function tableOf(
-  { initializer }: ts.VariableDeclaration,
+  { initializer }: Pick<ts.VariableDeclaration, 'initializer'>,
   numericKey?: (key: ts.Expression) => string | undefined,
+  /** The table that an expression names, whose fields a spread copies. */
+  named?: (value: ts.Expression) => Table | undefined,
 ): Table | string | undefined {
   const value = initializer && frozenValue(initializer);
   if (!value) return;
@@ -52,30 +54,50 @@ export function tableOf(
         Set: 'List the elements in the initializer, as in new Set([10, 13])',
         Map: "List the entries in the initializer, as in new Map([['a', 1], ['b', 2]])",
         array: 'List every element in the initializer, without a spread',
-        object: 'Give each field a plain name and a value, without a spread, a computed name, a method or __proto__',
+        object:
+          'Give each field a plain name and a value, without a computed name, a method or __proto__. A spread needs the name of an earlier constant object of the file with such fields',
       }[kind];
     if (entries.length > limit) return `It has ${entries.length} entries, and the limit is ${limit}`;
     return { kind, entries, frozen: frozen && (kind === 'array' || kind === 'object') };
   };
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'split' &&
+    ts.isStringLiteralLike(node.expression.expression) &&
+    node.arguments.length === 1 &&
+    ts.isStringLiteralLike(node.arguments[0]!)
+  ) {
+    const text = node.expression.expression;
+    return found(
+      'array',
+      text.text.split(node.arguments[0].text, limit + 1).map((part) => ({ value: text, part })),
+    );
+  }
   if (ts.isArrayLiteralExpression(node))
     return found(
       'array',
       elements(node)?.map((value) => ({ value })),
     );
   if (ts.isObjectLiteralExpression(node)) {
-    const entries = node.properties.flatMap((field) => {
+    const fields = node.properties.map((field): Table['entries'] | undefined => {
+      // This copies the fields in their place, so the last one with a name counts, as in a table without a spread.
+      if (ts.isSpreadAssignment(field)) {
+        const copied = named?.(unwrap(field.expression));
+        return copied?.kind === 'object' ? copied.entries : undefined;
+      }
       // `__proto__: x` sets the prototype.
-      if (!ts.isPropertyAssignment(field)) return [];
+      if (!ts.isPropertyAssignment(field)) return;
       if (ts.isComputedPropertyName(field.name)) {
         const key = field.name.expression;
         const name = numericKey?.(key);
-        return name === undefined ? [] : [{ name, value: field.initializer }];
+        return name === undefined ? undefined : [{ name, value: field.initializer }];
       }
-      if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return [];
+      if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return;
       const { text } = field.name;
       return [{ name: ts.isNumericLiteral(field.name) ? String(Number(text)) : text, value: field.initializer }];
     });
-    return found('object', entries.length === node.properties.length ? entries : undefined);
+    return found('object', fields.includes(undefined) ? undefined : fields.flatMap((field) => field!));
   }
   if (!ts.isNewExpression(node)) return;
   const kind = globalName(node.expression);
@@ -177,6 +199,34 @@ function isLabel(id: ts.Identifier) {
   return (parent as ts.NamedDeclaration).name === id;
 }
 
+// A shallow freeze allows writes through aliases of a row. Check every use in
+// the original file, before an isolated projection can drop an alias or write.
+export function privateRows(d: ts.VariableDeclaration): boolean {
+  const file = d.getSourceFile();
+  if (
+    !ts.isIdentifier(d.name) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isExternalModule(file) ||
+    usesEval(file)
+  )
+    return false;
+  return namesOf(file)
+    .get(d.name.text)!
+    .every((id) => {
+      if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name as ts.Identifier)) return true;
+      const row = id.parent;
+      if (!ts.isElementAccessExpression(row) || row.expression !== id) return false;
+      const item = row.parent;
+      return (
+        ts.isElementAccessExpression(item) &&
+        item.expression === row &&
+        ts.isNumericLiteral(item.argumentExpression) &&
+        !assigned(outside(item)) &&
+        !ts.isDeleteExpression(outside(item).parent)
+      );
+    });
+}
+
 /** Why the contents of a table are unknown when a function runs. It reads the whole file, so pass the original. */
 export function tableProblem(
   d: ts.VariableDeclaration,
@@ -186,7 +236,17 @@ export function tableProblem(
   reason: (value: ts.Expression) => string | undefined = () => undefined,
 ): string | undefined {
   const file = d.getSourceFile();
-  const unknown = entries.flatMap(({ key, value }) => (key ? [key, value] : [value])).find((value) => !known(value));
+  const knownEntry = (value: ts.Expression) => {
+    if (kind === 'object') {
+      const inner = tableOf({ initializer: value });
+      if (typeof inner === 'object' && inner.kind === 'object' && inner.frozen)
+        return inner.entries.every((entry) => known(entry.value));
+    }
+    return known(value);
+  };
+  const unknown = entries
+    .flatMap(({ key, value }) => (key ? [key, value] : [value]))
+    .find((value) => !knownEntry(value));
   if (unknown)
     return (
       reason(unknown) ??
@@ -203,5 +263,13 @@ export function tableProblem(
     .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
   if (!use) return;
   const { line } = file.getLineAndCharacterOfPosition(use.getStart());
+  if (
+    kind === 'object' &&
+    (ts.isPropertyAccessExpression(use.parent) || ts.isElementAccessExpression(use.parent)) &&
+    ts.isBinaryExpression(use.parent.parent) &&
+    use.parent.parent.left === use.parent &&
+    use.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  )
+    return `The write to ${use.parent.getText()} in line ${line + 1} can change it. Pass ${d.name.getText()} as an object parameter to each function and use that parameter in @ensures`;
   return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own ? ', or write Object.freeze(...) around the value' : ''}`;
 }

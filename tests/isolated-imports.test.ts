@@ -387,6 +387,84 @@ export class User {
     );
 });
 
+const addSelf = `/** @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures result === x + x */
+`;
+const quadruple = `import double from './double.js';
+/** @param {number} x
+ * @returns {number}
+ * @requires x === 2
+ * @ensures result === 8 */
+export function quadruple(x) { return double(double(x)); }`;
+
+test.each([
+  ['a declaration', { 'double.js': addSelf + 'export default function double(x) { return x + x; }' }],
+  ['no name', { 'double.js': addSelf + 'export default function (x) { return x + x; }' }],
+  ['a separate export', { 'double.js': addSelf + 'function twice(x) { return x + x; }\nexport default twice;' }],
+  [
+    'a re-export',
+    {
+      'double.js': "export { twice as default } from './twice.js';",
+      'twice.js': addSelf + 'export function twice(x) { return x + x; }',
+    },
+  ],
+])('follows a default import of a helper with %s', async (_, files) => {
+  expect(await check({ ...files, 'main.js': quadruple })).toMatchObject({ verified: ['quadruple'], diagnostics: [] });
+  const wrong = await check({ ...files, 'main.js': quadruple.replace('=== 8', '=== 9') });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a parameter or a local hides a default import', async () => {
+  const main = quadruple.replace('return', 'const double = (/** @type {number} */ n) => n; return');
+  const { verified } = await check({
+    'double.js': addSelf + 'export default function (x) { return x + x; }',
+    'main.js': main,
+  });
+  expect(verified).toEqual([]);
+});
+
+test.each([
+  ['export default 2000;', undefined],
+  ['const gl = 2000; export default gl;', undefined],
+  ['const gl = 2000; export { gl as default };', undefined],
+  ['let gl = 2000; export { gl as default };', 'Mutable numeric import'],
+  ['export default 2001;', 'Postcondition failed'],
+  ['export default { gl: 2000 };', 'Expected a closed numeric import'],
+])('a default import of a constant: %s', async (values, message) => {
+  for (const body of [getter, fn]) {
+    const main = "import System from './constants.js';\n" + body;
+    const { verified, diagnostics } = await check({ 'constants.js': values, 'main.js': main });
+    expect(verified).toHaveLength(message ? 0 : 1);
+    expect(diagnostics.map((d) => d.message)).toEqual(message ? [expect.stringContaining(message)] : []);
+  }
+});
+
+test('a class can have a default import', async () => {
+  const files = {
+    'box.js': `export default class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 1;
+  }
+}`,
+    'main.js': `import Box from './box.js';
+/** @param {Box} a
+ * @param {Box} b
+ * @requires a !== b
+ * @ensures b.n === old(b.n) || Number.isNaN(b.n) */
+export function clear(a, b) { a.n = 0; }
+/** @returns {number}
+ * @ensures result === 1 */
+export function fresh() { const box = new Box(); return box.n; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['clear', 'fresh'], diagnostics: [] });
+  files['main.js'] = files['main.js'].replace(' * @requires a !== b\n', '').replace('=== 1', '=== 2');
+  expect((await check(files)).verified).toEqual([]);
+});
+
 const twice = `/** @param {number} x
  * @returns {number}
  * @requires !Number.isNaN(x)

@@ -165,6 +165,21 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
       // Other tools read near misses such as `// @require` in ordinary comments.
       const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
       if (!tag || (jsdoc && name === tag)) continue;
+      // A detached dependency note can start with @requires and a package name.
+      // Keep reporting anything that parses as an expression or sits against a declaration.
+      if (
+        !jsdoc &&
+        name === 'requires' &&
+        text.startsWith('//', start) &&
+        /^[ \t]*\r?\n[ \t]*\r?\n/.test(text.slice(end))
+      ) {
+        const note = text.slice(start + match.index + name.length + 1, end).trim();
+        if (/^[\w.-]+,\s+/.test(note)) {
+          const parsed = ts.createSourceFile('note.js', '(' + note + ')', ts.ScriptTarget.ESNext);
+          if ((parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
+            continue;
+        }
+      }
       const message =
         name === tag
           ? 'Contract tag @' + name + ' is ignored in an ordinary comment. Use a JSDoc comment that starts with /**'
@@ -620,7 +635,26 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
 function boundExpressions(source: ts.SourceFile): string | undefined {
   if (!(source.flags & ts.NodeFlags.JavaScriptFile)) return;
   let chars: string[] | undefined;
+  let defaultArrow = false;
   for (const statement of source.statements) {
+    if (
+      ts.isExportAssignment(statement) &&
+      !statement.isExportEquals &&
+      ts.isArrowFunction(statement.expression) &&
+      hasContractTag(statement) &&
+      !defaultArrow &&
+      !source.text.includes('vsArrow') &&
+      !/\\u/.test(source.text)
+    ) {
+      const start = statement.getStart();
+      const header = source.text.slice(start, statement.expression.getStart());
+      if (/^export[ \t]+default[ \t]+$/.test(header)) {
+        // Keep the original offsets and expose only the default export to importers.
+        chars ??= source.text.split('');
+        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length).split(''));
+        defaultArrow = true;
+      }
+    }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
     const list = statement.declarationList;
     const [d] = list.declarations;
@@ -670,6 +704,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
     const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
     for (let i = 0; i < arrow.length; i++) chars[start + i] = arrow[i]!;
   }
+  if (defaultArrow) chars!.push('\n;export { vsArrow as default };\n');
   return chars?.join('');
 }
 

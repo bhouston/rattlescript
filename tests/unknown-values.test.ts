@@ -247,7 +247,7 @@ const again = 'A local that keeps typeof cannot be assigned again';
 test.each([
   ["let type = typeof x; type = 'number'; return type === 'number';", again],
   ["var type = typeof x; if (y === 1) { type = 'string'; } return type === 'number';", again],
-  ["let type = typeof x; [type] = ['number']; return type === 'number';", 'Assignment only supported for let locals'],
+  ["let type = typeof x; [type] = ['number']; return type === 'number';", again],
   ["let type = typeof x; return (type = 'number') === 'number';", 'Unsupported binary operator ='],
   ["let type = typeof x; [1].map((v) => { type = 'number'; return v; }); return type === 'number';", 'Unsupported'],
   ["var type = typeof x; var type = typeof x; return type === 'number';", 'The var type is declared again'],

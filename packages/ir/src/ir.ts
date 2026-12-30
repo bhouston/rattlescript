@@ -234,6 +234,8 @@ export interface ExternalMethod {
   /** Only a value that no pack declares is an array. Its length is then the one argument. */
   sort: Sort | ArraySort | 'void';
   requires: Expr[];
+  /** What to report instead for a failed precondition with the same index. */
+  asks?: string[];
   ensures: Expr[];
   /** Whether the call can throw for a permitted input, as `safeParse` does if the function of a `.refine` throws. */
   throws?: true;
@@ -758,6 +760,8 @@ export interface FunctionType {
 export interface Fn {
   spread?: Location;
   rows?: ArraySort;
+  /** Matrix parameters whose representation exposes only the outer length. */
+  rowInputs?: string[];
   effectKey?: string;
   /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
   constrained?: true;
@@ -829,6 +833,8 @@ export interface Fn {
   preserves?: { object: Expr; field: string; path: string }[];
   // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** Verified and reported by the pass before this one. It is proved again, because the methods here call it. */
+  linked?: true;
   /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
   locals?: Fn[];
   /**
