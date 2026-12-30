@@ -152,6 +152,103 @@ function readsField(code: ts.Node, key: string, checker: ts.TypeChecker): boolea
   return found;
 }
 
+/** A function such as `reduce(items, callback, initial?)`, which gives a wrong value only without its initial value. */
+type Reducer = {
+  /** The place of the optional parameter. */
+  initial: number;
+  /** What the function takes in place of the initial value. */
+  replacements: ts.Expression[];
+  /** The place of each callback and that of its parameter which gets the current value. */
+  callbacks: { at: number; parameter: number }[];
+};
+
+/**
+ * Whether all errors of a function come from `let value = initial`, where `initial?: T` is a parameter: the function reads
+ * `value` as a `T`, or gives it a value of another type after a test `initial === undefined`.
+ */
+function reducer(node: ts.Node, errors: readonly ts.Diagnostic[], checker: ts.TypeChecker): Reducer | undefined {
+  if (!ts.isFunctionDeclaration(node) || !node.body || symbolAt(node.name ?? node, checker)?.declarations?.length !== 1)
+    return;
+  const { body } = node;
+  const refersTo = (d: ts.Declaration) => (n: ts.Node) =>
+    ts.isIdentifier(n) && n !== (d as ts.VariableDeclaration).name && symbolAt(n, checker)?.valueDeclaration === d;
+  for (const statement of body.statements)
+    for (const variable of ts.isVariableStatement(statement) ? statement.declarationList.declarations : []) {
+      const parameter = variable.initializer && symbolAt(variable.initializer, checker)?.valueDeclaration;
+      if (!parameter || !ts.isParameter(parameter) || parameter.parent !== node) continue;
+      const { type } = parameter;
+      if (!parameter.questionToken || !type || variable.type || !ts.isIdentifier(variable.name)) continue;
+      const own = checker.getTypeFromTypeNode(type);
+      if (!(own.flags & ts.TypeFlags.TypeParameter)) continue;
+      const [isValue, isInitial] = [refersTo(variable), refersTo(parameter)];
+      const unset = (test: ts.Expression): boolean =>
+        ts.isBinaryExpression(test) &&
+        (test.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+          ? unset(test.left) || unset(test.right)
+          : test.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+            isInitial(test.left) &&
+            test.right.getText() === 'undefined');
+      const found: Reducer = { initial: node.parameters.indexOf(parameter), replacements: [], callbacks: [] };
+      const explained = new Set<number>();
+      let holds = true;
+      visitAll(body, (n) => {
+        if (isInitial(n)) holds &&= !assigned(n);
+        if (!isValue(n)) return;
+        const { parent } = n;
+        if (assigned(n)) {
+          const store = ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+          const guard = ts.findAncestor(n, (at) =>
+            at === body ? 'quit' : ts.isIfStatement(at.parent) && at.parent.thenStatement === at,
+          );
+          if (!store || parent.left !== n) holds = false;
+          else if (guard && unset((guard.parent as ts.IfStatement).expression)) {
+            found.replacements.push(parent.right);
+            explained.add(n.getStart());
+          } else holds &&= checker.isTypeAssignableTo(checker.getTypeAtLocation(parent.right), own);
+        } else if (ts.isReturnStatement(parent)) explained.add(parent.getStart()).add(n.getStart());
+        else if (ts.isCallExpression(parent) && parent.expression !== n) {
+          const at = node.parameters.findIndex((p) => refersTo(p)(parent.expression));
+          found.callbacks.push({ at, parameter: parent.arguments.indexOf(n as ts.Expression) });
+          explained.add(n.getStart());
+        } else holds = false;
+      });
+      if (holds && errors.every(({ start }) => explained.has(start!))) return found;
+    }
+  return;
+}
+
+/** Whether a call of such a function gives no wrong value to the code around it, and none to its callback. */
+function harmlessCall(name: ts.Node, { initial, replacements, callbacks }: Reducer, checker: ts.TypeChecker): boolean {
+  const call = name.parent;
+  if (!ts.isCallExpression(call) || call.expression !== name || call.arguments.some(ts.isSpreadElement)) return false;
+  const given = call.arguments[initial];
+  const missing =
+    ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Instantiable;
+  const mayMiss = (type: ts.Type): boolean => (type.isUnion() ? type.types.some(mayMiss) : !!(type.flags & missing));
+  if (given) return !mayMiss(checker.getTypeAtLocation(given));
+  // Without an initial value, the current value starts as `undefined`, and the result can stay so.
+  const parameter = checker.getResolvedSignature(call)?.getParameters()[initial];
+  const type = parameter && checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(parameter, call));
+  if (!type || !ts.isExpressionStatement(call.parent)) return false;
+  if (!replacements.every((value) => checker.isTypeAssignableTo(checker.getTypeAtLocation(value), type))) return false;
+  return callbacks.every(({ at, parameter }) => {
+    const callback = call.arguments[at];
+    if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+    const current = callback.parameters[parameter];
+    if (!current) return true;
+    let tested = ts.isIdentifier(current.name);
+    visitAll(callback.body, (n) => {
+      if (!ts.isIdentifier(n) || symbolAt(n, checker)?.valueDeclaration !== current) return;
+      const inTest = (at: ts.Node): boolean =>
+        ts.isIfStatement(at.parent) &&
+        symbolAt(at.parent.expression, checker)?.valueDeclaration === current &&
+        (at === at.parent.expression || at === at.parent.thenStatement);
+      tested &&= !assigned(n) && !!ts.findAncestor(n, (at) => (at === callback ? 'quit' : inTest(at)));
+    });
+    return tested;
+  });
+}
+
 /** The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error. */
 function suppressedLines(source: ts.SourceFile): Map<number, number> {
   const lines = new Map<number, number>();
@@ -1271,6 +1368,8 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
 
 /** Whether a statement makes an object or a variable that all code of the program shares. */
 function sharesObject(node: ts.Node, checker: ts.TypeChecker): boolean {
+  // `Array` and the other objects of the language hold no values of the program.
+  if (/[\\/]lib\.es[^\\/]*\.d\.ts$/.test(node.getSourceFile().fileName)) return false;
   if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => sharesObject(d, checker));
   if (ts.isVariableDeclaration(node)) {
     const type = checker.getTypeAtLocation(node.name);
@@ -1352,6 +1451,7 @@ export function untrustedStatements(
   const wrongValues = new Map<Part, Part>();
   // The statements that give a field of this name a value of a wrong type.
   const fields = new Map<string, Set<ts.Node>>();
+  const reducers = new Map<ts.Node, Reducer>();
   let ownChecker: ts.TypeChecker | undefined;
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source)) {
@@ -1363,14 +1463,14 @@ export function untrustedStatements(
         }
       } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     }
-    const wrong = new Set<ts.Node>();
+    const wrong = new Map<ts.Node, ts.Diagnostic[]>();
     for (const error of suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : []) {
       const { start = 0 } = error;
       const node = source.statements.find((s) => s.getStart(source, true) <= start && start < s.end);
       const body = node && trustedBody(node);
       if (!node || (body && body.getStart(source) < start && start < body.end)) continue;
       const key = wrongField(node, error);
-      if (key === undefined) wrong.add(node);
+      if (key === undefined) wrong.set(node, [...(wrong.get(node) ?? []), error]);
       else fields.set(key, (fields.get(key) ?? new Set()).add(node));
     }
     const start = (statement: ts.Node) => {
@@ -1378,7 +1478,11 @@ export function untrustedStatements(
         for (const part of [node, partsOf(node).types, partsOf(node).reach])
           if (found.has(part)) wrongValues.set(part, part);
     };
-    for (const node of wrong) start(node);
+    for (const [node, errors] of wrong) {
+      start(node);
+      const found = reducer(node, errors, checker);
+      if (found) reducers.set(node, found);
+    }
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -1445,7 +1549,11 @@ export function untrustedStatements(
         unreadCode(statement),
       );
   const users = new Map<Part, Set<Part>>();
-  const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
+  // The users that a wrong value can reach, which leaves out those that only make a harmless call.
+  const carriers = new Map<Part, Set<Part>>();
+  const edge = (from: Part, to: Part, harmless = false) => {
+    for (const all of harmless ? [users] : [users, carriers]) all.set(from, (all.get(from) ?? new Set()).add(to));
+  };
   // The statements that each statement or member of a class names.
   const named = new Map<Part, Set<ts.Node>>();
   // The code that names a class only as a type. It can pass on an object of the class with a wrong value in a field.
@@ -1577,10 +1685,12 @@ export function untrustedStatements(
           const member = dependencies && ts.findAncestor(node, (n) => n.parent === user && ts.isClassElement(n));
           const owner = member ? memberPart(member) : user;
           for (const part of [user, owner]) named.set(part, (named.get(part) ?? new Set()).add(statement));
+          const called = onlyType ? undefined : reducers.get(statement);
+          const harmless = !!called && harmlessCall(node, called, checker);
           edge(reach, own.reach);
           // Keep the public type and reach edges even for a field irrelevant to this getter.
           if (!exports && !unused?.has(node)) {
-            edge(onlyType ? types : statement, owner);
+            edge(onlyType ? types : statement, owner, harmless);
             if (follows) edge(reach, owner);
             if (!onlyType && ts.isClassDeclaration(statement)) for (const part of [types, value]) edge(part, owner);
           }
@@ -1588,7 +1698,7 @@ export function untrustedStatements(
             for (const part of [statement, value]) holders.set(part, (holders.get(part) ?? new Set()).add(owner));
           if (!inTypes) return;
           edge(types, own.types);
-          if (!onlyType) for (const part of [statement, value]) edge(part, own.types);
+          if (!onlyType) for (const part of [statement, value]) edge(part, own.types, harmless);
         };
         // The type comes from a statement of this file that can have an error, or call code that has one.
         if (narrowed(node, user, checker))
@@ -1677,7 +1787,9 @@ export function untrustedStatements(
     const copies =
       stores.has(origin) &&
       (node !== part || !ts.isClassDeclaration(node) || !node.members.some((m) => memberParts.has(m)));
-    const changes = !!node && changesObjects(node, checker, node !== part, copies);
+    // The function itself only returns the wrong value or gives it to a callback, which is code of the caller.
+    const passes = !!node && !!reducers.get(node)?.callbacks.every(({ at }) => at >= 0);
+    const changes = !!node && !passes && changesObjects(node, checker, node !== part, copies);
     // Without such a change, a call such as `own.method()` can still run a method with an object of the code itself.
     if (changes || (node && lent.size && callsMethod(node))) {
       const all = reachable(part);
@@ -1706,7 +1818,7 @@ export function untrustedStatements(
         wrongValues.set(node!.parent, origin);
         readers.add(node!.parent);
       }
-      for (const user of [...(users.get(part) ?? []), ...(holders.get(part) ?? [])]) {
+      for (const user of [...(carriers.get(part) ?? []), ...(holders.get(part) ?? [])]) {
         if (wrongValues.has(user) && (reads || !readers.delete(user))) continue;
         wrongValues.delete(user);
         wrongValues.set(user, origin);

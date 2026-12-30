@@ -250,6 +250,7 @@ To keep the proofs of a class, give `build` a correct result type, for example w
 
 - Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
 - In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
+- Errors in a function such as `reduce(items, callback, initial?)` that are only about the first item, which it uses if a call gives no initial value. A call with an initial value of a known type gets no wrong value. Without one, the same holds if the current value has the type of the items, the callback reads it only in `if (previous) { … }`, and the code does not use the result.
 
 [A check of a project](#which-files-are-checked) follows hidden errors through all of its files, also those without a contract. These ways to a field are not found, so a contract of the class can be reported as verified although it is false:
 

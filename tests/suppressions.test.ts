@@ -851,3 +851,79 @@ test.each<[string, string, string, boolean]>([
   const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
   expect((await check(files, project, ['a.ts'])).verified).toEqual(verified);
 });
+
+// `reduce` gives a wrong value only if the call leaves out the initial value.
+const reduce = (
+  rest = '',
+) => `export function each(xs: string[], f: (x: string, i: number) => void): void { xs.forEach(f); }
+export function reduce<T>(xs: string[], f: (value: T, x: string) => T, initial?: T): T {
+  let value = initial;
+  each(xs, (x, i) => {
+    // @ts-ignore
+    if (i === 0 && initial === undefined) value = x;
+    // @ts-ignore
+    else value = f(value, x);
+  });
+  ${rest}
+  // @ts-ignore
+  return value;
+}
+`;
+const numbers = `export class L { n: number = 0; s: string = '';
+set(x: number): void { this.n = x; }\n/** @ensures result === true */
+bad(): boolean { return typeof this.n === 'number'; }\n}\n`;
+test.each<[string, string, boolean, string?]>([
+  ['an initial value', 'l.set(reduce(xs, (n, x) => n + x.length, 0));', true],
+  ['an initial value from a parameter', 'l.set(reduce(xs, (n, x) => n + x.length, k));', true],
+  ['no initial value', 'l.set(reduce<number>(xs, (n, x) => n + x.length));', false],
+  ['undefined as the initial value', 'l.set(reduce<number>(xs, (n, x) => n + x.length, undefined));', false],
+  ['an optional initial value', 'l.set(reduce<number>(xs, (n, x) => n + x.length, o));', false],
+  ['an initial value of type any', 'l.set(reduce<number>(xs, (n, x) => n + x.length, a));', false],
+  ['a spread', 'l.set(reduce<number>(...([xs, (n: number) => n] as const)));', false],
+  ['another name', 'const r = reduce; l.set(r<number>(xs, (n, x) => n + x.length));', false],
+  ['the type of the items', 'reduce<string>(xs, (t, x) => { if (t) { l.set(t.length); } return x; });', true],
+  ['the type of the items, without a test', 'reduce<string>(xs, (t, x) => { l.s = t; l.set(1); return x; });', false],
+  [
+    'the type of the items, with an unused test',
+    'reduce<string>(xs, (t, x) => { if (x) { l.s = t; l.set(1); } return x; });',
+    false,
+  ],
+  [
+    'the type of the items, with the result',
+    'l.set(reduce<string>(xs, (t, x) => { if (t) { l.set(1); } return x; }).length);',
+    false,
+  ],
+  [
+    'another type than that of the items, with a test',
+    'reduce<number>(xs, (n, x) => { if (n) { l.set(n); } return x.length; });',
+    false,
+  ],
+  [
+    'another error in the function',
+    'l.set(reduce(xs, (n, x) => n + x.length, 0));',
+    false,
+    "// @ts-ignore\n  if (xs.length > 9) return 'x';",
+  ],
+  [
+    'another value for the initial one',
+    'l.set(reduce(xs, (n, x) => n + x.length, 0));',
+    false,
+    'if (xs.length > 9) initial = undefined;',
+  ],
+  [
+    'another value for the current one',
+    'l.set(reduce(xs, (n, x) => n + x.length, 0));',
+    false,
+    'if (xs.length > 9) value = undefined;',
+  ],
+])('a class is checked beside a reducing function with a hidden error: %s', async (_, call, holds, rest) => {
+  const start = `export function start(l: L, xs: string[], k: number, a: any, o?: number): void { ${call} }\n`;
+  const { verified } = await check({ 'a.ts': numbers + reduce(rest) + start });
+  expect(verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a class and code with a wrong value can both use a built-in constructor', async () => {
+  const cls = `export class L { b: number[] = Array.from([1]);\n${bad("this.b.every((x) => typeof x === 'number')")}\n}\n`;
+  const code = 'export function f(xs: unknown[]): void { if (Array.isArray(xs)) xs.push(build()); }\n';
+  expect((await check({ 'a.ts': wrong + cls + code })).verified).toEqual(['L.bad']);
+});
