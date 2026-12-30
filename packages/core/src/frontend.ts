@@ -200,11 +200,13 @@ import {
   noElement,
   noObject,
   objectNamed,
+  givesNamedObject,
   literalProblem,
   objectResult,
   recordPush,
   recordResult,
   resultFields,
+  returnsLiterals,
   resultPath,
   returnedArms,
   returnedMissing,
@@ -2898,7 +2900,7 @@ export function lower(
                   }) ||
                     array(resultType(node, checker)) ||
                     !!pairShape(presentType(resultType(node, checker), checker), checker, float64Policy) ||
-                    (forceMixed === 'results' && givesArrays(node, checker))))
+                    (forceMixed === 'results' && (givesArrays(node, checker) || givesNamedObject(node, checker)))))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -3040,6 +3042,8 @@ export function lower(
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
+          if (external && union?.split('|').includes('object'))
+            fail(param, 'it takes an object, and its declaration does not show that it leaves the object unchanged');
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
@@ -3296,11 +3300,15 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
+        // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
+        const newFields = returnsLiterals(node);
+        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
+          (newFields || !plain) &&
           (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
@@ -3311,7 +3319,14 @@ export function lower(
               ? resultFields(object)
               : missing
                 ? [{ name: presenceOf(''), sort: missing }]
-                : (freshFields ?? recordFields(inline && written, checker, numericPolicy.defaultSort, fail, trusts));
+                : (freshFields ??
+                  recordFields(
+                    identified ? undefined : inline && written,
+                    checker,
+                    numericPolicy.defaultSort,
+                    fail,
+                    trusts,
+                  ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =

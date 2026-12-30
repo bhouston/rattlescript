@@ -157,7 +157,39 @@ export function replayPath(file: string, source: string) {
   if (!isAbsolute(path)) return './' + path.split(sep).map(encodeURIComponent).join('/');
 }
 
-function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay = false) {
+/**
+ * The properties that lead from the namespace of a module to a function that it exports, or undefined. `import()` gives
+ * the exports of a CommonJS file as `default`.
+ */
+function exportPath(source: ts.SourceFile, declaration: ts.FunctionDeclaration): string[] | undefined {
+  const name = declaration.name!.text;
+  const flags = ts.getCombinedModifierFlags(declaration);
+  if (flags & ts.ModifierFlags.Export) return flags & ts.ModifierFlags.Default ? undefined : [name];
+  const named = (node: ts.Node) => ts.isIdentifier(node) && node.text === name;
+  for (const statement of source.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
+    const { left, operatorToken, right } = statement.expression;
+    if (operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
+    if (left.getText(source) === 'module.exports') {
+      if (named(right)) return ['default'];
+      const property =
+        ts.isObjectLiteralExpression(right) &&
+        right.properties.find((p) =>
+          ts.isShorthandPropertyAssignment(p) ? named(p.name) : ts.isPropertyAssignment(p) && named(p.initializer),
+        );
+      if (property && ts.isIdentifier(property.name!)) return ['default', property.name.text];
+    }
+    if (
+      ts.isPropertyAccessExpression(left) &&
+      ['exports', 'module.exports'].includes(left.expression.getText(source)) &&
+      named(right)
+    )
+      return ['default', left.name.text];
+  }
+}
+
+/** `original` is the file, if `source` is only its projection. */
+function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay = false, original = source) {
   if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
@@ -168,10 +200,11 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
       (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
     );
     if (!declaration) return { reason: 'unsupported-declaration' };
-    const flags = ts.getCombinedModifierFlags(declaration);
-    if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
+    const path = exportPath(original, declaration);
+    // A generated test imports the function by its name.
+    if (!path || (!replay && path[0] !== name)) return { reason: 'not-named-export' };
     // The result is a promise, and the test reads the value at once.
-    if (flags & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
+    if (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
     const witness = replay && replayWitnesses.get(d.counterexample);
     if (witness) {
       if ('reason' in witness) return { reason: witness.reason };
@@ -179,7 +212,7 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
       const inputs = witness.bindings;
       const check = render(post.expr, new Map(inputs).set(post.result, 'result'), 0);
       if (!check) return { reason: 'unsupported-predicate' };
-      return { fn, name, args: '...inputs', check, inputs, witness };
+      return { fn, name, path, args: '...inputs', check, inputs, witness };
     }
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
@@ -197,7 +230,7 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
       .join(', ');
     const check = render(post.expr, new Map(inputs).set(post.result, 'result'));
     if (!check) return { reason: 'unsupported-predicate' };
-    return { fn, name, args, check, inputs };
+    return { fn, name, path, args, check, inputs };
   }
   return { reason: 'unsupported-declaration' };
 }
@@ -207,6 +240,8 @@ type ReplayPlan =
   | {
       reason?: undefined;
       name: string;
+      /** The properties that lead from the namespace of the module to the function. */
+      path: string[];
       args: string;
       check: string;
       guard: string;
@@ -215,10 +250,15 @@ type ReplayPlan =
     };
 
 /** Keep source predicates tied to the same arguments used by the child. */
-export function replayPlan(source: ts.SourceFile, functions: Fn[], d: Diagnostic): ReplayPlan {
-  const target = subject(source, functions, d, true);
+export function replayPlan(
+  source: ts.SourceFile,
+  functions: Fn[],
+  d: Diagnostic,
+  original?: ts.SourceFile,
+): ReplayPlan {
+  const target = subject(source, functions, d, true, original);
   if (target.reason !== undefined) return { reason: target.reason };
-  const { fn, name, args, check, inputs } = target;
+  const { fn, name, path, args, check, inputs } = target;
   if (d.abstract && !fn.params.length) return { reason: 'abstract-model' };
   if (!target.witness)
     for (const p of fn.params) {
@@ -230,7 +270,7 @@ export function replayPlan(source: ts.SourceFile, functions: Fn[], d: Diagnostic
   const requires = fn.requires.map((expr) => render(expr, inputs, target.witness ? 0 : undefined));
   if (requires.includes(undefined)) return { reason: 'unsupported-precondition' };
   const arrays = target.witness && { structured: target.witness.structured, shrinkable: target.witness.shrinkable };
-  return { name, args, check, guard: requires.join(' && ') || 'true', ...arrays };
+  return { name, path, args, check, guard: requires.join(' && ') || 'true', ...arrays };
 }
 
 export function regressionCase(file: string, source: ts.SourceFile, functions: Fn[], d: Diagnostic, index: number) {

@@ -32,7 +32,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
-import { bodyClause, bodyTags, hasContractTag, trustedBody } from './contract-expression.js';
+import { clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -758,13 +758,17 @@ export class Methods {
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
-    const source = ts.createSourceFile(
-      path,
-      text,
-      ts.ScriptTarget.ES2022,
-      true,
-      javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
+    const kind = javascriptFile.test(path)
+      ? ts.ScriptKind.JS
+      : path.endsWith('.tsx')
+        ? ts.ScriptKind.TSX
+        : ts.ScriptKind.TS;
+    const parse = (code: string) => ts.createSourceFile(path, code, ts.ScriptTarget.ES2022, true, kind);
+    let source = parse(text);
+    // `annotate` does this for the checked file itself.
+    const named = clauseNames(source);
+    if (named?.problem) throw new Error(`${named.problem.message} in ${path}`);
+    if (named) source = parse(named.text);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
     this.parsed.set(path, source);
@@ -1079,7 +1083,7 @@ export class Methods {
       throw new Error('Expected a top-level function: ' + type.name);
     // The method links to the checked contract. Do not inspect a trusted implementation.
     if (trustedBody(fn)) return fn;
-    if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
+    if (reserved(fn)) throw new Error(`${reservedNames} in the function ${type.name}`);
     const shadowing = (node: ts.Node): void => {
       if (shadows(node)) throw new Error(shadowed(node.text));
       ts.forEachChild(node, shadowing);
@@ -1115,8 +1119,7 @@ export class Methods {
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
       throw new Error('Expected a unique instance method ' + (above?.name?.text ?? type.name) + '.' + name);
-    if (reserved(m))
-      throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
+    if (reserved(m)) throw new Error(`${reservedNames} in the method ${type.name}.${name}`);
     this.checkMember(cls, m, above ?? own, !!above || !inherited);
     return m;
   }
@@ -1763,7 +1766,7 @@ export class Methods {
     );
     if (!cls || !setter?.body?.statements.length || setter.modifiers?.length) return;
     this.checkMember(cls, setter);
-    if (reserved(setter)) throw new Error('Names and comments in a setter cannot contain $ or an escape');
+    if (reserved(setter)) throw new Error(`${reservedNames} in a setter`);
     return setter;
   }
 
@@ -3083,42 +3086,49 @@ export class Methods {
   }
 }
 
+export const reservedNames = 'A member name with $, a reserved name or an escape outside a string is unsupported';
+
+// Names that an isolated projection adds next to the functions of the file.
+const generatedName = /post\$\$assert|\$constructor/;
+
+/** Whether a node names a member, or the function or method itself. */
+function outerName(node: ts.LiteralExpression | ts.MemberName, code: ts.Node): boolean {
+  let outer: ts.Node = node;
+  while (wrapper(outer.parent)) outer = outer.parent;
+  const { parent } = outer;
+  // In `this[$key]`, the name is a variable.
+  if (ts.isComputedPropertyName(parent)) return !ts.isMemberName(node);
+  if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === outer && !ts.isMemberName(node);
+  if (ts.isBindingElement(parent))
+    return parent.propertyName === node || (!parent.propertyName && ts.isObjectBindingPattern(parent.parent));
+  return (
+    (parent === code ||
+      (ts.isVariableDeclaration(parent) && parent.parent.parent === code) ||
+      ts.isPropertyAccessExpression(parent) ||
+      ts.isClassElement(parent) ||
+      ts.isObjectLiteralElement(parent)) &&
+    (parent as ts.NamedDeclaration).name === node
+  );
+}
+
 /**
- * Whether code has a `$` or an escape in a name or a comment. The names of a projection use `$`, and an escape can spell
- * any name. In the text of a string, a template or a regular expression they are harmless, unless a string names a member.
+ * Whether code has a member name with a `$`, or an escape in a name or a comment. The paths of fields use only word
+ * characters, the name of a method in a proof uses `$`, and an escape can spell any name. The names of locals and
+ * parameters are resolved by symbol. In the text of a string, a template or a regular expression both are harmless,
+ * unless a string names a member.
  */
 export function reserved(code: ts.Node): boolean {
   const start = code.getStart();
   const chars = code.getText().split('');
+  let found = generatedName.test(code.getFullText());
   const visit = (node: ts.Node): void => {
-    let outer = node;
-    while (wrapper(outer.parent)) outer = outer.parent;
-    const { parent } = outer;
-    const key =
-      ts.isComputedPropertyName(parent) ||
-      (ts.isElementAccessExpression(parent) && parent.argumentExpression === outer) ||
-      ('name' in parent && parent.name === node);
+    const key = (ts.isLiteralExpression(node) || ts.isMemberName(node)) && outerName(node, code);
+    if (key && node.text.includes('$')) found = true;
     if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
       chars.fill('', node.getStart() - start, node.end - start);
     ts.forEachChild(node, visit);
   };
   visit(code);
-  // A pattern anchor inside a contract is not a generated name. Parse
-  // each clause with its original offsets, keeping identifier checks.
-  if (chars.includes('$'))
-    for (const tag of bodyTags(code)) {
-      const clause = bodyClause(tag);
-      if (!clause.includes('$')) continue;
-      const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.ES2022, true);
-      const base = tag.tagName.end - start - 1;
-      function anchors(node: ts.Node) {
-        if (ts.isRegularExpressionLiteral(node)) {
-          for (let i = base + node.getStart(); i < base + node.end; i++) if (chars[i] === '$') chars[i] = '';
-        }
-        ts.forEachChild(node, anchors);
-      }
-      anchors(parsed);
-    }
   // Ask the parser about trivia. A slash pair inside a string, regex or
   // block comment must never hide an escaped identifier later on the line.
   if (chars.includes('\\')) {
@@ -3139,7 +3149,7 @@ export function reserved(code: ts.Node): boolean {
     }
     comments(code);
   }
-  return /[$\\]/.test(chars.join(''));
+  return found || chars.includes('\\');
 }
 
 // Whether a type is a parameter that a `@template` tag around it declares.

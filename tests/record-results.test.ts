@@ -89,7 +89,6 @@ test('a separately typed TS predicate cannot bypass the payload guard', async ()
 
 test.each([
   halves.replace('const low', 'ghost const low'),
-  halves.replace('readonly low', 'low'),
   halves.replace('return pair.high;', 'pair.high=0n; return pair.high;'),
   halves.replace('return pair.high;', 'const alias=pair; return alias.high;'),
   halves.replace('const pair', 'let pair'),
@@ -209,7 +208,12 @@ export function f(${param}): { readonly ok: true; readonly v: ${type} } | { read
   expect(report.diagnostics[0]!.counterexample).toBeDefined();
 });
 
-test.each(['symbol', 'Alias', 'int | uint8'])('rejects a record result field of type %s', async (type) => {
+const numericAlias = 'Use a numeric annotation directly, without aliases or unions';
+test.each([
+  ['symbol', expect.stringMatching(/^Record fields must be number/)],
+  ['Alias', numericAlias],
+  ['int | uint8', numericAlias],
+])('rejects a record result field of type %s', async (type, message) => {
   const path = join(dir, 'unsupported.ts');
   writeFileSync(
     path,
@@ -219,5 +223,5 @@ export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never;
   );
   const report = await verify([path]);
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message)).toContain('Expected a scalar field type');
+  expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
 });

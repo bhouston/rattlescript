@@ -1348,7 +1348,7 @@ function lowerWith(
         ? recordResult(declaration, checker.getReturnTypeOfSignature(signature), checker, policy)
         : undefined;
     const fields =
-      !constructs && !waits && !expanded && !part && !elements && ts.isMethodDeclaration(method)
+      !constructs && !waits && !expanded && !part && !elements && !ts.isAccessor(method)
         ? jsdocFields(returned, policy.defaultSort)
         : undefined;
     const typed = constructs || elements || fields ? undefined : annotated(method);

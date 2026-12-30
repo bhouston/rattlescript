@@ -16,7 +16,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { privateRows, tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
+import { Methods, reserved, reservedNames, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
@@ -27,8 +27,6 @@ import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-
-const reservedNames = 'Names and comments in an isolated function cannot contain $ or an escape';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -611,7 +609,7 @@ function project(
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
     const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
-    if (reserved(read!)) throw new Error(reservedNames);
+    if (reserved(read!)) throw new Error(`${reservedNames} in an isolated function`);
     checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
     return [
       { origin, text },
@@ -629,7 +627,7 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    if (reserved(statement)) throw new Error(reservedNames);
+    if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
     function visit(node: ts.Node) {

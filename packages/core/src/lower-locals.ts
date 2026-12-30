@@ -499,7 +499,7 @@ export function assign(
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(parameter!) && parameter.parent === declaration && !left.text.includes('$')) &&
+    (!(ts.isParameter(parameter!) && parameter.parent === declaration) &&
       (!ts.isVariableDeclaration(binding) ||
         !ts.isVariableDeclarationList(binding.parent) ||
         !!(binding.parent.flags & ts.NodeFlags.Const)))
