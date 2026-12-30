@@ -49,7 +49,8 @@ export function subject(v: number): number {
 });
 
 test('proves the range of a bit count of a uint32', async () => {
-  const count = (requires: string, most: number) => `/** @requires ${requires}
+  const count = (requires: string, most: number) => `import type { uint32 } from '@verifyscript/core';
+/** @requires ${requires}
  * @ensures 0 <= result && result <= ${most} */
 export function subject(v: uint32): number {
   v = v - ((v >>> 1) & 0x55555555);
