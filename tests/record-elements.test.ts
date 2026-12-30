@@ -570,7 +570,7 @@ test.each([
   ['let zs = xs.slice(1); zs = xs.slice(); return zs.length;', 'Array locals must be const'],
   ['let { id } = xs[0]; return id;', 'Names for the fields of an object must be const'],
   ['const u = us[0]; return (u as { readonly kind: "a"; readonly n: uint8 }).n;', 'Unsupported expression'],
-  ['const u = us[0]; return "n" in u ? u.n : 0;', 'The operator in is supported only for a lookup table'],
+  ['const u = us[0]; return "n" in u ? u.n : 0;', 'us[].n can be read only if us[].kind is'],
   ['return ms[0].kind === "a" ? ms[0].v : 0;', 'In a union, give this field the same scalar type in each member'],
   ['return ts[0].tags[0].length;', 'Of an array inside an element, only the length can be read'],
 ])('%s is rejected', async (body, message) => {

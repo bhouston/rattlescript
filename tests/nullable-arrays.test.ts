@@ -527,8 +527,8 @@ export function allowed(x: bigint, o?: { readonly ys?: readonly bigint[] }): boo
 test('a checked export reads an array only in an object that is there', async () => {
   const { f } = await load(`import type { uint8 } from '@verifyscript/core';
 /** @ensures result >= 0 */
-export function f(o?: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number { return o ? o.xs.length : 0; }`);
-  expect([f(), f({ xs: [] }), f({ xs: [1], ys: [2] })]).toEqual([0, 0, 1]);
+export function f(o?: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number { return o ? o.xs.length + (o.ys ? o.ys.length : 0) : 0; }`);
+  expect([f(), f({ xs: [] }), f({ xs: [1], ys: [2] })]).toEqual([0, 0, 2]);
   expect(() => f({ xs: [300] })).toThrow('precondition failed');
   expect(() => f({ xs: [], ys: [300] })).toThrow('precondition failed');
   expect(() => f(null)).toThrow('invalid argument o');

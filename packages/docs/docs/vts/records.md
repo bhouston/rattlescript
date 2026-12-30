@@ -114,7 +114,7 @@ A key with a [literal type](../supported/values.md#literal-types), as in `item[a
 - Built-in objects such as `Date` are rejected, except those that a [contract pack](../contracts.md#contract-packs) describes.
 - A package function with a contract needs `readonly` fields, and every field of its type must be one that a checked function can read.
 - The proof assumes every field is an own data property whose value does not change during the call. The same object can be passed twice, as in `dot(p, p)`.
-- With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each readable field is an own data property of the declared type, and throws a `TypeError` otherwise. A proxy can still report one value to the guard and another to the function.
+- With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that its fields are own data properties of the declared types, and throws a `TypeError` otherwise. It checks each field of a supported type. An array, or a nested record that can be `null` or `undefined`, is checked only if the function, its contract or a function that it passes the record to reads it. A proxy can still report one value to the guard and another to the function.
 
 ### Use a utility type
 

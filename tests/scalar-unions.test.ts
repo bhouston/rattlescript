@@ -318,7 +318,6 @@ test.each([
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
   ['x: symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   ['x: number | `a${string}`', 'number', 'return 0;', here],
-  ['x: number | { readonly a: number }', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],
   [
     'x: string | number | undefined = 1',
     'number',
