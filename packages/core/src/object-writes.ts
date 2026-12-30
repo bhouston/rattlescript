@@ -37,6 +37,7 @@ import {
   scalarSort,
   type Policy,
 } from './declared-sorts.js';
+import { plainInstances } from './class-fields.js';
 import { arrayFields, declareArray, readArray, writeArray } from './object-array-writes.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -767,7 +768,11 @@ export class ObjectWrites {
 
   /** A write would have to keep the invariants of the class, which only its methods are checked for. */
   private refuseClass(at: ts.Node, type: ts.Type) {
-    if (type.symbol && type.symbol.flags & ts.SymbolFlags.Class)
+    if (
+      type.symbol &&
+      type.symbol.flags & ts.SymbolFlags.Class &&
+      !plainInstances(type.symbol.valueDeclaration, this.checker)
+    )
       fail(
         at,
         `${type.symbol.name} is a class, and only its methods can change an instance. Move the code that changes it to a method of the class`,
