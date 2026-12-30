@@ -178,3 +178,30 @@ export function entities(text) {
   });
   expect((await check(source.replace('(\\d+)', '(?:\\d+)'))).diagnostics[0]?.message).toContain('one captured run');
 });
+
+test('hexadecimal integer literals use the supplied radix', async () => {
+  const source = `/**
+ * @param {string} hex
+ * @returns {number}
+ * @requires hex === 'ff'
+ * @ensures result === 255
+ */
+export function fromHex(hex) { return parseInt(hex, 16); }`;
+  expect(await check(source)).toMatchObject({ verified: ['fromHex'], diagnostics: [] });
+  expect(await check(source.replace('ff', '0F').replace('255', '15'))).toMatchObject({ verified: ['fromHex'] });
+  for (const wrong of [source.replace('16)', '10)'), source.replace('255', '254'), source.replace('ff', 'fg')])
+    expect((await check(wrong)).verified).toEqual([]);
+});
+
+test('the final decimal digit comes from the magnitude', async () => {
+  const source = `/**
+ * @param {int} value
+ * @returns {boolean}
+ * @requires 0 <= value && value <= 999
+ * @ensures digit: result === (value % 10 === 7)
+ */
+export function endsWithSeven(value) { return String(value).endsWith('7'); }`;
+  expect(await check(source)).toMatchObject({ verified: ['endsWithSeven'], diagnostics: [] });
+  expect((await check(source.replace('0 <=', '-999 <='))).verified).toEqual([]);
+  expect((await check(source.replace("'7'", "'7', 1"))).verified).toEqual([]);
+});
