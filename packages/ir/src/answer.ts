@@ -801,9 +801,7 @@ export class Answering {
             if (outcome !== 'unknown') return outcome;
             // Constants can hide that a rule applies, but simpler formulas can also lose the form that a rule needs.
             const simple = (await ctx.simplify(whole)) as Bool;
-            const simplified = await rules([simple]);
-            if (simplified !== 'unknown' || q.expectSat) return simplified;
-            return weaker(ordered(ctx, facts, true)?.formulas, 'restated');
+            return rules([simple]);
           };
           const answer = await all();
           limit = originalLimit;
@@ -1126,6 +1124,16 @@ export class Answering {
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
+        // Creating fresh functions earlier can change Z3's search order for the original goal.
+        if (
+          status === 'unknown' &&
+          !q.expectSat &&
+          !tape &&
+          !requireCertificates &&
+          allowed > resourceLimits.quick &&
+          useFloats(facts)
+        )
+          status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
