@@ -497,7 +497,7 @@ function stoppedFunctions(
 /** Whether an expression can have an object of a class as its value. */
 type MayBe = (object: ts.Expression, cls: ts.ClassDeclaration) => boolean;
 
-type TrustedHelper = (file: string, name: string) => CheckedSignature | undefined;
+type ContractHelper = (file: string, name: string) => CheckedSignature | undefined;
 
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
@@ -513,7 +513,7 @@ async function checkGroup(
   mayBe: MayBe,
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
-  trustedHelper?: TrustedHelper,
+  contractHelper?: ContractHelper,
 ): Promise<GroupResult> {
   const { program, checker, libs, usage, rejectedSources, parsedSource } = loaded;
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
@@ -626,26 +626,27 @@ async function checkGroup(
       returnsVoid,
       policy,
       wider,
-      trustedHelpers,
+      contractHelpers,
     } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
       // Only an approved, unambiguous declaration in the same file may discharge this call.
       // Reuse its contract and name so proof dependencies and may-throw analysis follow the call.
-      const missing = trustedHelpers?.find(({ name, params, sort }) => {
+      const missing = contractHelpers?.find(({ name, params, sort, lemma }) => {
         const file = resolve(declaration.getSourceFile().fileName);
-        const signature = trustedHelper ? trustedHelper(file, name) : signatures.get(name);
+        const signature = contractHelper ? contractHelper(file, name) : signatures.get(name);
         const target = signature?.fn;
         if (
           !signature ||
-          !ownTrusted(signature) ||
-          !target?.trusted ||
+          !target ||
+          (lemma
+            ? !target.lemma || !!target.trusted
+            : !ownTrusted(signature) || !target.trusted || target.sort !== sort) ||
           unsupported.has(name) ||
-          (!trustedHelper && resolve(target.loc.file) !== file) ||
-          target.sort !== sort ||
+          (!contractHelper && resolve(target.loc.file) !== file) ||
           target.params.length !== params.length ||
           target.params.some((p, i) => p.sort !== params[i]) ||
-          dependencies(target).size ||
+          [...dependencies(target).keys()].some((dep) => !lemma || dep !== name) ||
           target.passes?.length ||
           target.functions ||
           signature.objects.size
@@ -660,7 +661,9 @@ async function checkGroup(
         unsupported.add(fn.name);
         diagnostics.push({
           ...missing.loc,
-          message: 'Cannot link the trusted function ' + missing.name + ' to an approved scalar contract in this file',
+          message: missing.lemma
+            ? 'Cannot link the lemma ' + missing.name + ' to a checked proof with matching parameters in this file'
+            : 'Cannot link the trusted function ' + missing.name + ' to an approved scalar contract in this file',
         });
         continue;
       }
@@ -747,8 +750,10 @@ async function checkGroup(
       return 'Expected an explicit postcondition other than true for ' + summary.name;
   };
   // As in solve's verified list, omit expanded calls and additional contracts of an override.
-  config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides).length);
-  const { verified, diagnostics: failures } = await solve(functions, config, {
+  config.onChecked?.(
+    functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides && !(config.classesOnly && fn.lemma)).length,
+  );
+  const { verified: proven, diagnostics: failures } = await solve(functions, config, {
     pass,
     review: review && { ...review, summarize },
     evidence: goals,
@@ -757,6 +762,8 @@ async function checkGroup(
     unsupported,
     wider: lowered.wider,
   });
+  // A class pass reproves the linked lemmas but the ordinary pass already reported them.
+  const verified = config.classesOnly ? proven.filter((name) => !signatures.get(name)?.fn.lemma) : proven;
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
   return {
@@ -919,7 +926,7 @@ async function checkProgram(
   collectors: Collectors,
   {
     classes,
-    trustedHelper,
+    contractHelper,
     proposal,
     kinds,
     firstCase = 0,
@@ -927,7 +934,7 @@ async function checkProgram(
   }: {
     countSkipped?: boolean;
     classes?: ClassInputs;
-    trustedHelper?: TrustedHelper;
+    contractHelper?: ContractHelper;
     proposal?: string;
     kinds?: boolean;
     firstCase?: number;
@@ -1029,7 +1036,7 @@ async function checkProgram(
       mayBe,
       config,
       collectors,
-      trustedHelper,
+      contractHelper,
     );
     if (collectors.loops)
       for (const fn of group.functions) {
@@ -1307,12 +1314,13 @@ async function checkClasses(
   const { onSummary } = config;
   if (onSummary) config.onSummary = (summary) => onSummary(locate(summary));
   const result = await checkProgram(classes.roots, config, collectors, {
-    trustedHelper(file, name) {
+    contractHelper(file, name) {
       const path = resolve(classes.generated.get(file)?.source.fileName ?? file);
       const group = previous.groups.find((g) => g.files.includes(path));
-      if (!group?.trusted.includes(name)) return;
-      const signature = group.signatures.get(name);
-      if (!signature?.trusted || resolve(signature.fn.loc.file) !== path) return;
+      const signature = group?.signatures.get(name);
+      if (!group || !signature || resolve(signature.fn.loc.file) !== path) return;
+      if (signature.fn.lemma && group.verified.includes(name)) return signature;
+      if (!group.trusted.includes(name) || !signature.trusted) return;
       const trusted = signature.trusted;
       const pos = previous.loaded.parsedSource(path)?.original({ ...trusted, message: '' }) ?? trusted;
       return { ...signature, trusted: { ...trusted, line: pos.line, column: pos.column } };

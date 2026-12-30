@@ -221,6 +221,8 @@ The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` c
 
 Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
 
+**Lemma calls in methods.** `method-lowering.ts` records the name and argument sorts of each lemma use. `checkGroup` in `pipeline.ts` links it to a proof in the same file and rejects mismatched arguments and dependencies on other functions. The class pass checks the original lemma body and measure again with its caller. The ordinary pass reports the lemma once. Isolated callers share the projected lemma directly.
+
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 ## Where a mistake can cause a false proof

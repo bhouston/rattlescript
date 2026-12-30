@@ -523,10 +523,6 @@ function project(
   ) {
     const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
     const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
-    const member =
-      method ?? (ts.isClassDeclaration(cls.parent) && cls.parent.members.find(ts.isConstructorDeclaration));
-    const lemma = member && bodyTags(member).find((t) => t.tagName.text === 'lemma');
-    if (lemma) fail(lemma, '@lemma is unsupported in a class');
     const jsx = method && findJsx(method);
     if (jsx) fail(jsx, jsxUnsupported);
     const result = lowerMethod(source, name, methodSources, direct, base ? undefined : method && usage, !float64, base);
