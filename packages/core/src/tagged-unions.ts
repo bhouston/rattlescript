@@ -96,7 +96,7 @@ export function taggedShape(
       !all.includes(undefined) && new Set(all).size === all.length && fields.every((f) => f!.sort === fields[0]!.sort)
     );
   });
-  if (!tag && !names.some((name) => named(name).every((f) => f?.refinement && listed(f.refinement))))
+  if (!tag && !names.some((name) => named(name).every((f) => f?.refinement && !f.optional && listed(f.refinement))))
     return mixed(shapes, names, policy);
   if (!tag)
     return fail(
