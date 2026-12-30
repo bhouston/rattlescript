@@ -4,18 +4,19 @@ title: Case studies
 
 # Case studies
 
-We found **120 bugs in 32 of 41 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **131 bugs in 33 of 42 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **86 bugs affecting 265 functions in 21 of 28 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **97 bugs affecting 280 functions in 22 of 29 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                               |
 | ----------------------------------------- | ---: | -----------------: | ----------------------------------------------------------------------------------------------------------- |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                      |
 | [Matter.js](matterjs.md)                  |   11 |                 23 | Moving a composite left nested ones behind, and a time scale of 0 made positions `NaN`.                     |
+| [Moment.js](moment.md)                    |   11 |                 15 | Turkish showed the 40th day as `NaN`, and 24 locales rejected 24-hour times with a day period.              |
 | [Three.js](threejs.md)                    |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.           |
 | [Simple Statistics](simple-statistics.md) |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.               |
 | [date-fns](date-fns.md)                   |    6 |                 25 | A skipped day broke 23 functions, invalid ISO dates were accepted and duration formatting lost weeks.       |
