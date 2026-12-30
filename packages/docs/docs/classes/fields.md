@@ -178,6 +178,37 @@ A synchronous method can use a field declared as an array of numbers, strings, b
 
 - Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
 
+## Add an element to an array in a field
+
+A method can add elements to an array in a field with `push` as a statement. The contract can say how the length changes:
+
+```ts
+interface Item {
+  id: number;
+  score: number;
+}
+
+export class Best {
+  items: Item[] = [];
+
+  /**
+   * @requires this.items.length < 1000
+   * @ensures this.items.length === old(this.items.length) + 1
+   */
+  add(item: Item): void {
+    this.items.push(item);
+  }
+}
+```
+
+An array has at most 4294967295 elements, so the method needs a precondition or a test that bounds the length. Two fields can hold the same array, and then both lengths change. To rule that out for fields declared as `Array<number>`, write `@requires this.xs !== this.ys`.
+
+**Limits.**
+
+- VerifyScript does not know what the new elements are. A method that adds elements, and every method that it calls, uses only the lengths of arrays, not their elements.
+- The method cannot have a parameter that is a read-only array, because it can be the array in the field.
+- The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
+
 ## Read an array of objects in a method
 
 A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](../vts/collections.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`.
@@ -212,7 +243,7 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object.
 - Another method cannot call or override a method that reads the elements or has such an array as a parameter.
-- A method that uses only the length of the field has neither limit. It can also set the length, as in `this.items.length = 0`.
+- A method that uses only the length of the field has neither limit. It can also set the length, as in `this.items.length = 0`, and [add elements](#add-an-element-to-an-array-in-a-field).
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`. Elements of a parameter can.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method. VerifyScript does not look for such a getter elsewhere.
