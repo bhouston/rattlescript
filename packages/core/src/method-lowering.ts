@@ -11,6 +11,7 @@ import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
   arrayType,
+  readonlyCollection,
   setSort,
   mapShape,
   declared as declaredSort,
@@ -1492,7 +1493,7 @@ function lowerWith(
         const map = mapShape(missingCollection, checker, general);
         const collection = set ?? arraySort(missingCollection, checker, policy);
         if (collection || map) {
-          if ((map || set) && !missingCollection.getText().startsWith('Readonly'))
+          if ((map || set) && !readonlyCollection(missingCollection, checker))
             fail(param, 'Use ReadonlyMap or ReadonlySet for a collection that can be missing');
           if (expanded || part || waits || constructs)
             fail(param, 'A collection that can be missing needs a synchronous method without calls to it or overrides');

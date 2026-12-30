@@ -325,7 +325,9 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   let found = name && !name.startsWith('__') ? ', found ' + name : '';
   if (name === 'Map' || name === 'Set' || name === 'ReadonlyMap' || name === 'ReadonlySet')
     found = ts.isParameter(node)
-      ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
+      ? ', found ' +
+        name +
+        '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias that has type parameters'
       : ', found ' + name + '. Map and Set results are unsupported';
   const symbol = type.getSymbol();
   const iterable = /^(?:Iterable|Iterator|IterableIterator|Generator)$/.exec(symbol?.name ?? '');
@@ -1111,17 +1113,31 @@ export function annotatedCollection(
   policy: Policy,
   local = false,
 ) {
-  return type && ts.isTypeReferenceNode(type)
-    ? collectionSort(type.typeName, type.typeArguments, checker, policy, local)
-    : undefined;
+  const node = collectionNode(type, checker);
+  return node && collectionSort(node.typeName, node.typeArguments, checker, policy, local);
 }
+
+/** The `Map<K, V>`, `Set<T>` or readonly form that a type names, also through parentheses and aliases. */
+function collectionNode(type: ts.TypeNode | undefined, checker: ts.TypeChecker): ts.TypeReferenceNode | undefined {
+  if (!type) return;
+  if (ts.isParenthesizedTypeNode(type)) return collectionNode(type.type, checker);
+  if (
+    ts.isTypeReferenceNode(type) &&
+    /^(?:Readonly)?(?:Map|Set)$/.test(type.typeName.getText()) &&
+    builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0])
+  )
+    return type;
+  return collectionNode(aliased(type, checker), checker);
+}
+
+/** Whether a type names a `ReadonlyMap` or a `ReadonlySet`. */
+export const readonlyCollection = (type: ts.TypeNode | undefined, checker: ts.TypeChecker) =>
+  !!collectionNode(type, checker)?.typeName.getText().startsWith('Readonly');
 
 /** The type arguments of a type that is a Map or a Set, as in `Set<T>` or `ReadonlyMap<string, number>`. */
 function collectionTypes(type: ts.TypeNode | undefined, checker: ts.TypeChecker, name: 'Map' | 'Set') {
-  if (!type || !ts.isTypeReferenceNode(type)) return;
-  const text = type.typeName.getText();
-  if (text !== name && text !== 'Readonly' + name) return;
-  return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments : undefined;
+  const node = collectionNode(type, checker);
+  return node?.typeName.getText().endsWith(name) ? node.typeArguments : undefined;
 }
 
 /** A collection parameter with a presence flag uses arrays of entries. */
@@ -1139,7 +1155,7 @@ function entryRange(element: ts.TypeNode, checker: ts.TypeChecker) {
 export function rangedSet(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
   if (policy.method || (policy.floating && !policy.mixed)) return;
   const element = collectionTypes(type, checker, 'Set')?.[0];
-  if (!element || !type!.getText().startsWith('ReadonlySet')) return;
+  if (!element || !readonlyCollection(type, checker)) return;
   const range = entryRange(element, checker);
   if (!range) return;
   return {
@@ -1162,7 +1178,7 @@ export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
 export function changedCollection(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   const type = parameterType(param, checker);
   return (['Map', 'Set'] as const).find(
-    (name) => collectionTypes(type, checker, name) && !type!.getText().startsWith('Readonly'),
+    (name) => collectionTypes(type, checker, name) && !readonlyCollection(type, checker),
   );
 }
 
@@ -1236,7 +1252,7 @@ export function mapShape(
   if (policy.method || (policy.floating && !policy.mixed)) return;
   const types = collectionTypes(type, checker, 'Map');
   if (types?.length !== 2) return;
-  const ranges = checked && type!.getText().startsWith('ReadonlyMap');
+  const ranges = checked && readonlyCollection(type, checker);
   return types.map((type, i) => {
     const sort = i ? objects?.(type) : undefined;
     if (sort) return { name: 'value', sort };
