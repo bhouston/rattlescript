@@ -269,12 +269,11 @@ export function wrongStores(
     while (ts.isParenthesizedExpression(operand) && !ts.getJSDocType(operand)) operand = operand.expression;
     if (operand !== unwrap(operand)) return false;
     const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
-    const same = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) && checker.isTypeAssignableTo(b, a);
     const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
     return (
       given!.length > 1 &&
-      chosen!.every((part) => !(part.flags & ts.TypeFlags.Any) && given!.some((other) => same(part, other))) &&
-      given!.every((part) => !isNil(part) || chosen!.some((other) => same(part, other)))
+      chosen!.every((part) => given!.includes(part)) &&
+      given!.every((part) => !isNil(part) || chosen!.includes(part))
     );
   };
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
@@ -584,14 +583,18 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const mayBe = (object: FieldChange['object']) => {
+    const mayBe = (object: FieldChange['object'], anyKey = false) => {
+      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field.
+      const from = ts.isClassLike(object) ? object : origin(object);
+      const type = checker.getTypeAtLocation(from);
+      // The type of `this` is a type parameter too, with the class as its constraint.
+      const unknown = !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+      const hidden = from !== object && !(anyKey && unknown);
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
-      if (!cls) return shape!.fits(object) || (!ts.isClassLike(object) && shape!.fits(origin(object)));
-      if (mayHold(object, cls, subclasses, checker)) return true;
-      const from = ts.isClassLike(object) ? object : origin(object);
-      return from !== object && mayHold(from, cls, subclasses, checker);
+      if (!cls) return shape!.fits(object) || (hidden && shape!.fits(from));
+      return mayHold(object, cls, subclasses, checker) || (hidden && mayHold(from, cls, subclasses, checker));
     };
     for (const found of all)
       for (const store of found.stores) {
@@ -606,14 +609,13 @@ export function wrongStores(
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
         if (dynamic && cls && freshDictionary(store.object)) continue;
-        if (!mayBe(store.object)) {
+        if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);
           if (through.isClass() || !outside.maySame(through, checker.getTypeAtLocation(cls))) continue;
         }
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
-        if (from?.[0] === element && choosesPart(placeValue(store))) continue;
         const misfits = (found.misfits ??= find(source));
         // The declared type of the base constructor can hide the actual base from TypeScript.
         // Compare a subclass initializer with the field that the checked method reads.
@@ -653,10 +655,14 @@ export function wrongStores(
             ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
             : undefined;
         const misfit =
-          wrong ??
-          override ??
-          hidden ??
-          (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
+          from?.[0] === element && choosesPart(value)
+            ? undefined
+            : (wrong ??
+              override ??
+              hidden ??
+              (hiding(store)
+                ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
+                : undefined));
         const copy = path?.length ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
         const read =
