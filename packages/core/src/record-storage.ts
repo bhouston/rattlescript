@@ -26,6 +26,7 @@ import {
   bindPath,
   checkFields,
   dataFields,
+  pairValues,
   elementPath,
   inside,
   isElement,
@@ -37,6 +38,7 @@ import {
 } from './lower-records.js';
 import { executable, isUndefined, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentType } from './records.js';
+import { common, numeric } from './scalar.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -87,14 +89,25 @@ export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
   return isObject(present, checker) || checker.isTupleType(present);
 }
 
+/** Whether an array literal lists arrays of one length, as in `[[a, b], [c, d]]`. Each one is an array with a fixed length. */
+export function listsRows(literal: ts.ArrayLiteralExpression): boolean {
+  const lengths = literal.elements.map((value) => {
+    const row = strip(value);
+    const plain =
+      ts.isArrayLiteralExpression(row) && !row.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e));
+    return plain ? row.elements.length : 0;
+  });
+  return !!lengths[0] && lengths.every((length) => length === lengths[0]);
+}
+
 /** The fields of a new object without a declared type, or of an object that has a name. */
 function inferred(lowering: Lowering, given: ts.Expression, scope: Scope, mode: Mode): Shape {
   const node = strip(given);
   const path = recordPath(lowering, node, scope, mode);
   if (path && !path.array && typeof path.sort !== 'string') return path.sort;
-  if (!ts.isObjectLiteralExpression(node))
+  if (!isLiteral(node))
     return fail(node, 'Expected an object of an array, an object parameter or a new object with named fields');
-  return dataFields(node).map(([name, value]) => {
+  return literalFields(node).map(([name, value]) => {
     const inner = strip(value);
     const object = isObject(lowering.checker.getTypeAtLocation(inner), lowering.checker);
     if (object) return { name, sort: inferred(lowering, inner, scope, mode) };
@@ -124,6 +137,25 @@ const isMissing = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
 
 const objectFields = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) =>
   elementFields(inferred(lowering, node, scope, mode), node);
+
+type Literal = ts.ObjectLiteralExpression | ts.ArrayLiteralExpression;
+const isLiteral = (node: ts.Expression): node is Literal =>
+  ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node);
+const literalFields = (node: Literal) => (ts.isArrayLiteralExpression(node) ? pairValues(node) : dataFields(node));
+
+/** The fields of the first new object in an array, where a number is a float64 if it is one in another new object. */
+function widened(lowering: Lowering, shape: Shape, node: ts.Expression, scope: Scope): Shape {
+  if (!isLiteral(node)) return shape;
+  const values = new Map(literalFields(node));
+  return shape.map((field) => {
+    const value = values.get(field.name);
+    if (!value) return field;
+    if (typeof field.sort !== 'string') return { ...field, sort: widened(lowering, field.sort, strip(value), scope) };
+    if (!numeric(field.sort)) return field;
+    const { sort } = lowering.expression(value, scope, executable);
+    return numeric(sort) ? { ...field, sort: common(field.sort, sort, value, fail) } : field;
+  });
+}
 
 /** What each array in `fieldArrays` gets for one object. In a callback, `place` is the position of the new object. */
 function stored(
@@ -215,7 +247,12 @@ export function listed(
     // Each field reads the index, which JavaScript evaluates once.
     const bound = path?.index && !lowering.parts.has(node);
     if (bound) lowering.parts.set(node, { name: path.name, records: { ...path, index: keep(path.index!) } });
-    sort ??= orMissing(lowering, objectFields(lowering, node, scope, executable), at);
+    if (!sort) {
+      const others = isLiteral(node) ? values.slice(values.indexOf(value) + 1).map(strip) : [];
+      const first = objectFields(lowering, node, scope, executable);
+      const fields = others.reduce((all, one) => widened(lowering, all, one, scope), first);
+      sort = orMissing(lowering, fields, at);
+    }
     const unread: Expr[] = [];
     const fields = stored(lowering, node, { ...declared, sort }, scope, executable, unread);
     if (bound) lowering.parts.delete(node);

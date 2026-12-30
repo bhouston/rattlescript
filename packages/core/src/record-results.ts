@@ -94,6 +94,7 @@ import {
   elementsLike,
   growing,
   holdsObjects,
+  listsRows,
   listed,
   mapped,
   moveTo,
@@ -866,8 +867,17 @@ function created(
       fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }
-  if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
+  if (
+    ts.isArrayLiteralExpression(call) &&
+    (declared ?? (holdsObjects(lowering, call) || (!lowering.methods && listsRows(call))))
+  )
     return { path: listed(lowering, call.elements, call, name, scope, naming, made, declared), made, checked: true };
+  if (
+    ts.isArrayLiteralExpression(call) &&
+    ts.isVariableDeclaration(call.parent) &&
+    call.elements.some((e) => ts.isArrayLiteralExpression(strip(e)))
+  )
+    fail(call, 'An array of arrays needs new rows of one length without spreads, as in [[a, b], [c, d]]');
   const parse = parsed(lowering, call, name, scope);
   if (parse) return parse;
   if (!ts.isCallExpression(call)) return;
