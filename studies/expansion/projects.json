@@ -5412,5 +5412,46 @@
       "src/scene/skybox/sky.js#Sky.set.center",
       "src/scene/sprite.js#Sprite.startUpdate"
     ]
+  },
+  "uuid": {
+    "upstream": "uuidjs/uuid",
+    "base": "4337511b5539394296d45d1ce3e07daa51ce968a",
+    "ref": "83d3a1503c5b81ecbdad90590b211ef3dd456692",
+    "args": ["-p", "verifyscript.tsconfig.json"],
+    "roots": ["src"],
+    "total": 58,
+    "proofs": [
+      "src/bytes.ts#getByte",
+      "src/bytes.ts#joinHalves",
+      "src/bytes.ts#setVariant",
+      "src/bytes.ts#setVersion",
+      "src/md5-browser.ts#bitRotateLeft",
+      "src/md5-browser.ts#getOutputLength",
+      "src/md5-browser.ts#getPaddingIndex",
+      "src/md5-browser.ts#md5cmn",
+      "src/md5-browser.ts#md5ff",
+      "src/md5-browser.ts#md5gg",
+      "src/md5-browser.ts#md5hh",
+      "src/md5-browser.ts#md5ii",
+      "src/md5-browser.ts#safeAdd",
+      "src/sha1-browser.ts#ROTL",
+      "src/sha1-browser.ts#f",
+      "src/sha1-browser.ts#getBitLength",
+      "src/sha1-browser.ts#getBlockCount",
+      "src/stringify.ts#toHex",
+      "src/stringify.ts#unsafeStringify",
+      "src/v1.ts#getCarry",
+      "src/v1.ts#getClockSeq",
+      "src/v1.ts#getTimeHigh",
+      "src/v1.ts#getTimeLow",
+      "src/v1.ts#nextV1Time",
+      "src/v1.ts#splitMsecs",
+      "src/v7.ts#bumpV7State",
+      "src/v7.ts#splitSequence",
+      "src/v7.ts#v7Sequence",
+      "src/validate.ts#validate",
+      "src/version.ts#getVersionDigit",
+      "src/version.ts#version"
+    ]
   }
 }
