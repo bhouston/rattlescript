@@ -202,16 +202,16 @@ const featureDocs = {
   'Shrinking failing arrays of scalars or records': '/docs/comparisons/fast-check#smaller-counterexamples',
   'Generated sequences of model commands': '/docs/comparisons/fast-check#command-sequences',
   'Randomized delivery of wrapped promises': '/docs/comparisons/fast-check#promise-order',
-  'Infers loop invariants': '/docs/vts/loops#sum-an-array-in-order',
+  'Infers loop invariants': '/docs/loop-invariants#sum-an-array-in-order',
   'Separate loop proof files': '/docs/loop-invariants#keep-loop-annotations-in-a-separate-file',
   'Suggests pre- and postconditions': '/docs/cli-guide#suggest-a-contract',
   'Reads Zod and Effect 3 schemas': '/docs/contracts#zod-schemas',
-  'Handwritten lemmas': '/docs/jsdoc#use-native-proofs-without-a-runtime-import',
+  'Handwritten lemmas': '/docs/jsdoc#state-and-use-a-lemma',
   'null and undefined': '/docs/supported/values#values-that-can-be-null-or-undefined',
   throw: '/docs/supported/statements#functions-that-throw',
   'try, catch and finally': '/docs/supported/statements#try-catch-and-finally',
   'Arrays of objects': '/docs/supported/arrays#arrays-of-objects',
-  'Tagged union parameters': '/docs/vts/records#pass-a-tagged-union',
+  'Tagged union parameters': '/docs/supported/values#pass-a-tagged-union',
   'Generic functions': '/docs/supported/generics',
   'Closures and function parameters': '/docs/supported/functions#functions-as-arguments',
   'Writes to object parameters': '/docs/supported/arrays#swap-two-elements',
@@ -449,9 +449,10 @@ export default function Home() {
             documentation and source. Feature names link to the docs. Open issues appear below the VerifyScript rating.
           </p>
           <p>
-            For example, VerifyScript can <Link to="/docs/vts/loops#sum-an-array-in-order">infer the running sum</Link>{' '}
-            of a floating-point array and prove that a forward loop agrees with <code>reduce</code>. Order matters.
-            Adding <code>[1e20, -1e20, 1]</code> gives 1, while adding the same numbers in reverse gives 0.
+            For example, VerifyScript can{' '}
+            <Link to="/docs/loop-invariants#sum-an-array-in-order">infer the running sum</Link> of a floating-point
+            array and prove that a forward loop agrees with <code>reduce</code>. Order matters. Adding{' '}
+            <code>[1e20, -1e20, 1]</code> gives 1, while adding the same numbers in reverse gives 0.
           </p>
           <p>
             Also compare VerifyScript with <Link to="/docs/comparisons/dafny">Dafny</Link>,{' '}
