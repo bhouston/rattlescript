@@ -150,7 +150,7 @@ describe('a class with a static field that has a value', () => {
 });
 
 test.each([
-  ['x?: number;', 'Optional members are unsupported in checked classes'],
+  ['x? = 1;', 'Declare the type of this optional member'],
   ['constructor(public x: number) {}', 'Parameter properties are unsupported in checked classes'],
   [
     'static f = /** @ensures result === 1 */ (): number => 2;',
@@ -171,7 +171,7 @@ test.each([
 
 test('the omitted class is unavailable to other classes even when its method has a contract', async () => {
   const result = await check(
-    cell('x?: number;') +
+    cell('x? = 1;') +
       `
 export class Uses {
   /** @ensures Object.is(result, t.n) */
@@ -179,6 +179,6 @@ export class Uses {
 }`,
   );
   expect(result.verified).toEqual([]);
-  expect(result.messages).toContain('Optional members are unsupported in checked classes');
+  expect(result.messages).toContain('Declare the type of this optional member');
   expect(result.messages.length).toBeGreaterThan(1);
 });

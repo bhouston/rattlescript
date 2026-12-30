@@ -136,17 +136,13 @@ function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   return text;
 }
 
-// An optional field may be undefined, unlike its JSDoc type, and a parameter
-// property declares a field that JavaScript would not.
-function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
+// A parameter property declares a field that JavaScript would not.
+function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
-    const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
-      (node) =>
-        (ts.isPropertyDeclaration(node) && node.questionToken) || ts.isParameterPropertyDeclaration(node, member),
-    );
-    if (!optional) continue;
+    if (!ts.isConstructorDeclaration(member)) continue;
+    const found = member.parameters.find((node) => ts.isParameterPropertyDeclaration(node, member));
+    if (!found) continue;
     if (
-      ts.isConstructorDeclaration(member) &&
       numericConstructor(member) &&
       !cls.heritageClauses &&
       !cls.typeParameters &&
@@ -155,21 +151,23 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
         cls.members.every((m) => m === member || ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m)))
     )
       continue;
-    return optional;
+    return found;
   }
 }
 
 /** A member with no faithful translation to the JavaScript form of its class. */
 function unsupportedMember(cls: ts.ClassDeclaration) {
-  const optional = optionalMember(cls);
-  if (optional)
+  const property = parameterProperty(cls);
+  if (property)
     return {
-      unsupported: optional,
-      message: ts.isParameterPropertyDeclaration(optional, optional.parent)
-        ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
-        : 'Optional members are unsupported in checked classes',
+      unsupported: property,
+      message:
+        'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor',
     };
   for (const member of cls.members) {
+    // The value of `size? = 1` would hide that the field can hold undefined.
+    if (ts.isPropertyDeclaration(member) && member.questionToken && !member.type)
+      return { unsupported: member, message: 'Declare the type of this optional member' };
     if (
       ts.isPropertyDeclaration(member) &&
       isStaticMember(member) &&
@@ -428,8 +426,12 @@ export function classesAsJavaScript(
         // Without it, a field named `get` or `set` would join the next member.
         edits.push({ start, end: member.end, text: ';' });
         if (member.exclamationToken) remove(member.exclamationToken);
+        if (member.questionToken) remove(member.questionToken);
         if (member.type) {
-          document(member, ['@type {' + type(member.type) + '}']);
+          const code = type(member.type);
+          const whole = ts.isFunctionOrConstructorTypeNode(member.type) || ts.isConditionalTypeNode(member.type);
+          const declared = member.questionToken ? `${whole ? `(${code})` : code}|undefined` : code;
+          document(member, [`@type {${declared}}`]);
           remove(member.type, member.type.getFullStart() - 1);
         } else if (!dropped && member.initializer) {
           // TypeScript gives such a field this type and checks every store.
