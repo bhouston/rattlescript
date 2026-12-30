@@ -6613,7 +6613,7 @@ async function solveAlone(
       verified.add(members);
       if (needed) for (const name of names) limited.add(name);
       for (const [name, items] of goals) evidence!.set(name, items);
-      report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded).map((fn) => fn.name));
+      report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded && !fn.linked).map((fn) => fn.name));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
@@ -6629,7 +6629,7 @@ async function solveAlone(
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     const reported = new Set(report.verified);
     for (const fn of functions) {
-      if (fn.trusted) continue;
+      if (fn.trusted || fn.linked) continue;
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
       const covered =

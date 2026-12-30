@@ -824,6 +824,8 @@ export interface Fn {
   preserves?: { object: Expr; field: string; path: string }[];
   // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** Verified and reported by the pass before this one. It is proved again, because the methods here call it. */
+  linked?: true;
   /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
   locals?: Fn[];
   /**

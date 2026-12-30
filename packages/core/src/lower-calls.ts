@@ -353,7 +353,7 @@ function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Pa
  * What each type parameter of a called function stands for: the sort that holds every argument given for it. A contract
  * holds for each type, so the choice only decides how a value is represented.
  */
-function instantiation(
+export function instantiation(
   lowering: Lowering,
   node: ts.CallExpression,
   fn: Fn,
