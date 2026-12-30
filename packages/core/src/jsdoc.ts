@@ -9,6 +9,7 @@ import {
   bodyComments,
   bodyProblem,
   bodyTags,
+  clauseNames,
   listEnd,
   confusedLimit,
   contractEdits,
@@ -164,6 +165,21 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
       // Other tools read near misses such as `// @require` in ordinary comments.
       const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
       if (!tag || (jsdoc && name === tag)) continue;
+      // A detached dependency note can start with @requires and a package name.
+      // Keep reporting anything that parses as an expression or sits against a declaration.
+      if (
+        !jsdoc &&
+        name === 'requires' &&
+        text.startsWith('//', start) &&
+        /^[ \t]*\r?\n[ \t]*\r?\n/.test(text.slice(end))
+      ) {
+        const note = text.slice(start + match.index + name.length + 1, end).trim();
+        if (/^[\w.-]+,\s+/.test(note)) {
+          const parsed = ts.createSourceFile('note.js', '(' + note + ')', ts.ScriptTarget.ESNext);
+          if ((parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
+            continue;
+        }
+      }
       const message =
         name === tag
           ? 'Contract tag @' + name + ' is ignored in an ordinary comment. Use a JSDoc comment that starts with /**'
@@ -538,7 +554,7 @@ export function methodContracts(source: ts.SourceFile) {
   });
   const inserted = insertClauses(source.fileName, source.text, functions);
   // Only a function has a malformed clause.
-  if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed.tagName.text));
+  if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed));
   const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
   // Only the verifier knows the state at entry, so these are no exports.
   const relations = [...sequenceRelations, ...viewRelations].filter((name) => !bound(name)).map((name) => name + ', ');
@@ -619,7 +635,26 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
 function boundExpressions(source: ts.SourceFile): string | undefined {
   if (!(source.flags & ts.NodeFlags.JavaScriptFile)) return;
   let chars: string[] | undefined;
+  let defaultArrow = false;
   for (const statement of source.statements) {
+    if (
+      ts.isExportAssignment(statement) &&
+      !statement.isExportEquals &&
+      ts.isArrowFunction(statement.expression) &&
+      hasContractTag(statement) &&
+      !defaultArrow &&
+      !source.text.includes('vsArrow') &&
+      !/\\u/.test(source.text)
+    ) {
+      const start = statement.getStart();
+      const header = source.text.slice(start, statement.expression.getStart());
+      if (/^export[ \t]+default[ \t]+$/.test(header)) {
+        // Keep the original offsets and expose only the default export to importers.
+        chars ??= source.text.split('');
+        chars.splice(start, header.length, ...'const vsArrow ='.padEnd(header.length).split(''));
+        defaultArrow = true;
+      }
+    }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
     const list = statement.declarationList;
     const [d] = list.declarations;
@@ -669,6 +704,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
     const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
     for (let i = 0; i < arrow.length; i++) chars[start + i] = arrow[i]!;
   }
+  if (defaultArrow) chars!.push('\n;export { vsArrow as default };\n');
   return chars?.join('');
 }
 
@@ -708,33 +744,10 @@ export function annotate(
     return { file, line: pos.line + 1, column: pos.character + 1, message };
   }
 
-  // Blank only the label in a parsed tag. Keeping offsets intact lets all
-  // isolated projections (including mutation assertions) share one mapping.
-  const labels: { start: number; end: number; clause: string }[] = [];
-  if (/@ensures[ \t]+[A-Za-z_]\w*[ \t]*:/.test(input)) {
-    const chars = input.split('');
-    for (const statement of source.statements) {
-      for (const node of ts.isClassDeclaration(statement) ? statement.members : [statement]) {
-        const names = new Set<string>();
-        for (const tag of ts.getJSDocTags(node)) {
-          if (tag.tagName.text !== 'ensures') continue;
-          const match = /^[ \t]+([A-Za-z_]\w*)[ \t]*:/.exec(input.slice(tag.tagName.end, tag.end));
-          if (!match) continue;
-          // Isolated projections run the JSDoc pass again. Never let a
-          // second label on the same tag become a new clause in that pass.
-          if (/^[ \t]*[A-Za-z_]\w*[ \t]*:/.test(input.slice(tag.tagName.end + match[0].length, tag.end)))
-            return diagnostic(tag.getStart(), 'Expected one postcondition name');
-          const clause = match[1]!;
-          if (names.has(clause)) return diagnostic(tag.getStart(), 'Duplicate postcondition name: ' + clause);
-          names.add(clause);
-          labels.push({ start: tag.getStart(), end: tag.end, clause });
-          chars.fill(' ', tag.tagName.end, tag.tagName.end + match[0].length);
-        }
-      }
-    }
-    input = chars.join('');
-    source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
-  }
+  const named = clauseNames(source);
+  if (named?.problem) return diagnostic(named.problem.offset, named.problem.message);
+  if (named) source = ts.createSourceFile(file, (input = named.text), ts.ScriptTarget.ES2022, true);
+  const labels = named?.labels ?? [];
   function labeled(d: Diagnostic) {
     if (!labels.length) return d;
     const offset = source.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
@@ -845,7 +858,7 @@ export function annotate(
       reject(tag.getStart(), 'Declare the result type of the implementation. The overloads do not say what it returns');
   }
   const inserted = insertClauses(file, input, functions, projected);
-  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
+  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed));
   for (const { node } of functions) {
     const stated = lemmaTag(node);
     const spec = lemmaTag(node, 'spec');

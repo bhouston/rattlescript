@@ -106,7 +106,7 @@ A tag can use `forall` and `exists` over a range of indexes, as in `@ensures for
 
 - Contract tags go on top-level named functions and [class methods](classes.md). In a `.vts` file they are an error: use [native clauses](vts.md).
 - A contract cannot call the functions of your program, except a [specification](#name-a-property-with-a-specification). VerifyScript reads `implies`, `old`, `forall` and its other contract functions by name, so it rejects a contract that calls such a name when the file, a parameter or a global declaration also binds it. An import of that name from `@verifyscript/core` is allowed.
-- A string, template or regular expression literal in a tag stays on one line and cannot contain `@`.
+- A string, template or regular expression literal in a tag stays on one line. TypeScript reads an `@` after a space as the start of a tag, also in a literal. Write that one as `\x40`, as in `' \x40home'`, and also the `@` of `{@link` and of a contract tag such as `@ensures`.
 - A parameter documented as optional, such as `@param {number} [b]`, is `undefined` when the caller omits it, or takes its constant default. A type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`, and `{unknown}`, `{any}` or `{*}` takes [any value](supported/values.md#values-of-any-type).
 - Function bodies use the [checked subset](verification.md#what-is-checked). For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body.
 

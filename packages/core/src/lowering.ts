@@ -212,6 +212,8 @@ export interface ObjectForms {
   /** Both return undefined for the forms that a function has too. */
   expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
+  /** The first assignment to `let x;`, which the block declares. */
+  declare?(lowering: Lowering, node: ts.BinaryExpression, scope: Scope, block: ts.Node): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
   /** A check of the lowered body. */
@@ -447,6 +449,7 @@ export class Lowering {
   /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
+  readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
@@ -1055,6 +1058,7 @@ export class Lowering {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
     // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))

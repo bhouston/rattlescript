@@ -361,3 +361,54 @@ test('a script with its own declaration under another extension', async () => {
   const options = { allowArbitraryExtensions: true, noEmit: true };
   expect((await check({ 'src/a.ts': useAsset('./b.es6'), ...files }, options)).verified).toEqual([]);
 });
+
+const double = {
+  'src/b.d.ts': 'export default function double(x: number): number;',
+  'src/b.js': `/**
+ * @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures result === x + x
+ */
+export default function double(x) { return x + x; }`,
+  'src/a.ts': `import double from './b.js';
+/** @requires x === 2
+ * @ensures result === 8 */
+export function quadruple(x: number): number { return double(double(x)); }`,
+};
+
+test.each(['./b.js', './b'])('%s means the script beside a declaration file', async (path) => {
+  const files = { ...double, 'src/a.ts': double['src/a.ts'].replace('./b.js', path) };
+  expect(await check(files)).toMatchObject({ verified: ['double', 'quadruple'], messages: [] });
+  const wrong = { ...files, 'src/a.ts': files['src/a.ts'].replace('=== 8', '=== 9') };
+  expect(await check(wrong)).toMatchObject({ verified: ['double'], messages: ['Postcondition failed'] });
+});
+
+test('the script counts if its declaration file disagrees', async () => {
+  // Nobody trusts a contract or a type of the declaration file.
+  const contract = { ...double, 'src/b.d.ts': '/** @ensures result === 0 */\n' + double['src/b.d.ts'] };
+  contract['src/a.ts'] = contract['src/a.ts'].replace('=== 8', '=== 0');
+  expect(await check(contract)).toMatchObject({ verified: ['double'], messages: ['Postcondition failed'] });
+  const type = { ...double, 'src/b.d.ts': double['src/b.d.ts'].replace('): number', '): string') };
+  expect(await check(type)).toMatchObject({ verified: ['double', 'quadruple'], messages: [] });
+  const code = { ...double, 'src/b.js': double['src/b.js'].replace('return x + x', 'return x + x + 1') };
+  expect((await check(code)).verified).toEqual([]);
+});
+
+test('an import of types only reads the declaration file', async () => {
+  const files = {
+    'src/b.d.ts': 'export interface Options { n: number }',
+    'src/b.js': 'export const other = 1;',
+    'src/a.ts': `import type { Options } from './b.js';
+/** @ensures Object.is(result, o.n) */
+export function n(o: Readonly<Options>): number { return o.n; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['n'], messages: [] });
+});
+
+test('two scripts beside a declaration file are ambiguous', async () => {
+  const files = { ...double, 'src/b.mjs': double['src/b.js'], 'src/a.ts': double['src/a.ts'].replace('./b.js', './b') };
+  const report = await check(files);
+  expect(report.verified).not.toContain('quadruple');
+  expect(report.messages.join()).toContain('Ambiguous relative import');
+});

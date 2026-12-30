@@ -431,3 +431,82 @@ export function read(o: ${type}): number { return width(o); }\n`;
   expect(await read('Own.D', 'width')).toBe(false);
   expect(await read('Own.C', 'free')).toBe(true);
 });
+
+// `build` can return anything, although its declared type is string.
+const loader = (
+  members: string,
+  stop = '/** @ensures !this.ready */\nstop(): void { this.ready = false; }',
+  head = 'export class Loader',
+) => `let last: any;
+function build(): string {
+  // @ts-ignore
+  return BUILD_NAME;
+}
+${head} {
+name = '';
+ready = false;
+n: number = 0;
+items: number[] = [];
+${members}
+${stop}
+}
+`;
+const start = 'start(): void { this.name = build(); }';
+
+test.each([
+  ['stores another field', start],
+  ['reads a boolean', 'start(): void { if (this.ready) return; this.name = build(); }'],
+  ['stands beside a constructor', "constructor() { this.name = ''; this.ready = true; }\n" + start],
+  ['is the initializer of another field', 'other: string = build();'],
+])('a method is checked beside a member that uses a hidden error and %s', async (_, members) => {
+  expect(await check({ 'a.ts': loader(members) })).toEqual({ verified: ['Loader.stop'], problems: ['a.ts:3 build'] });
+  const wrong = await check({
+    'a.ts': loader(members, '/** @ensures this.ready */\nstop(): void { this.ready = false; }'),
+  });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.problems.join('\n')).toContain('Postcondition failed');
+});
+
+const unread = 'stop(): void { this.ready = false; }';
+test.each([
+  ['a read', start, '/** @ensures true */\nstop(): void { this.ready = this.name.length >= 0; }'],
+  ['a contract', start, '/** @requires this.name.length >= 0\n * @ensures true */\nstop(): void {}'],
+  ['a pattern', start, '/** @ensures true */\nstop(): void { const { name } = this; this.ready = false; }'],
+  ['a call', start, '/** @ensures true */\nstop(): void { this.start(); }'],
+  ['a call of a caller', start + '\ngo(): void { this.start(); }', '/** @ensures true */\nstop(): void { this.go(); }'],
+  ['a store', 'start(): void { this.ready = build() === "a"; }'],
+  [
+    'a copy of the field',
+    "copy: string = '';\nmove(): void { this.copy = this.name; }\n" + start,
+    '/** @ensures this.copy.length >= 0 */\n' + unread,
+  ],
+  [
+    'a setter that stores the value',
+    'set v(x: string) { this.name = x; }\nstart(): void { this.v = build(); }',
+    '/** @ensures this.name.length >= 0 */\n' + unread,
+  ],
+  [
+    'a setter that the method runs',
+    'set v(x: number) { this.name = build(); }',
+    '/** @ensures true */\nstop(): void { this.v = 1; }',
+  ],
+  ['a new method', 'start(): void { (this as any).stop = build(); }'],
+  ['an escaping object', 'start(): void { last = this; last.ready = build(); }'],
+  ['a calculated name', 'start(k: "name"): void { this[k] = build(); }'],
+  ['Object.assign', 'start(l: Loader): void { Object.assign(l, { name: build() }); }'],
+  ['its own contract', '/** @ensures true */\n' + start],
+  ['a class invariant', start, undefined, '/** @invariant this.n >= 0 */\nexport class Loader'],
+  ['a base class', start, undefined, 'class B {}\nexport class Loader extends B'],
+])('a method that a hidden error reaches through %s is not checked', async (_, members, stop?, head?) => {
+  const { verified, problems } = await check({ 'a.ts': loader(members, stop, head) });
+  expect(verified).toEqual([]);
+  expect(problems).toContain('a.ts:3 Loader');
+});
+
+test('a function that uses a value of a class with such a member is not checked', async () => {
+  const f = (body: string) => `/** @ensures result === 1 */\nexport function f(l: Loader): number { ${body} }\n`;
+  const read = await check({ 'a.ts': loader(start) + f('return l.name.length >= 0 ? 1 : 2;') });
+  expect(read.verified).toEqual(['Loader.stop']);
+  expect(read.problems).toContain('a.ts:3 f');
+  expect((await check({ 'a.ts': loader(start) + f('return 1;') })).verified).toEqual(['Loader.stop', 'f']);
+});

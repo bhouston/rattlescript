@@ -290,7 +290,7 @@ export interface Problem {
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
-  relaxed: [Bool | FP, Bool | FP][];
+  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith])[];
   relaxFacts: Bool[];
   /** Where the facts about some value admit states that no execution reaches, so that a model shows no failure. */
   vague: Bool[];
@@ -577,10 +577,8 @@ export class Answering {
           else other.release();
           return outcome;
         };
-        // A goal may not depend on float values, but they would still become bits. Unknown values in their place only add
-        // models, so unsat proves the goal.
-        const apart = async (facts: Bool[]): Promise<Answer> => {
-          const rest = withoutFloats(this.ctx, facts);
+        // A weaker formula can add models. Never retain its solver or use its model as a witness.
+        const weaker = async (rest: Bool[] | undefined, strategy: 'boolean' | 'restated'): Promise<Answer> => {
           if (!rest) return 'unknown';
           const other = new this.ctx.Solver();
           try {
@@ -588,13 +586,15 @@ export class Answering {
             limitSolver(other, most, timeoutMs);
             other.add(...rest);
             const originalLimit = limit;
-            const outcome = await attempt('boolean', most, () => other.check(), other);
+            const outcome = await attempt(strategy, most, () => other.check(), other);
             limit = originalLimit;
             return outcome === 'unsat' ? outcome : 'unknown';
           } finally {
             other.release();
           }
         };
+        // A goal may not depend on float values, but they would still become bits.
+        const apart = (facts: Bool[]) => weaker(withoutFloats(this.ctx, facts), 'boolean');
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
@@ -958,6 +958,7 @@ export class Answering {
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         let translated = false;
+        let tryCongruence = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         if (
           status === 'unknown' &&
@@ -979,10 +980,16 @@ export class Answering {
           else quick.release();
           if (status === 'unknown') {
             status = await restated(facts);
+            const circuit = status === 'unknown' && !problem.sets && onlyFloats(facts);
+            if (status === 'unknown' && !q.expectSat) {
+              // A square root circuit can exhaust the solver before a final retry.
+              if (circuit) status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
+              else tryCongruence = true;
+            }
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
-            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
+            else if (status === 'unknown' && circuit) {
               translated = true;
               status = await search([...solver.assertions()], allowed);
             }
@@ -1126,6 +1133,9 @@ export class Answering {
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
+        // Creating fresh functions earlier can change Z3's search order for the original goal.
+        if (status === 'unknown' && tryCongruence)
+          status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
         let found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         const vague = problem.vague.length ? this.ctx.Or(...problem.vague) : undefined;
         const impossible = !!found && !!vague && !this.ctx.isFalse(found.eval(vague, true));
@@ -1134,10 +1144,10 @@ export class Answering {
           retry?.release();
           retry = undefined;
           // Another model can still show a failure that happens. Short arrays are easier to find.
-          const facts = [...solver.assertions(), vague!.not()];
+          const real = [...solver.assertions(), vague!.not()];
           const steps = Math.min(budget, resourceLimits.restricted);
-          status = few.length ? await search([...facts, ...few], steps) : 'unknown';
-          if (status !== 'sat') status = await search(facts, steps);
+          status = few.length ? await search([...real, ...few], steps) : 'unknown';
+          if (status !== 'sat') status = await search(real, steps);
           if (status === 'unsat') status = 'unknown';
           found = status === 'sat' ? modelOf(retry ?? solver) : undefined;
         }

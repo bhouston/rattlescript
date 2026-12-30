@@ -1789,6 +1789,14 @@ test('an invariant belongs to a class', async () => {
   await expect(check(method, 'Point.change')).rejects.toThrow('@invariant is unsupported here');
 });
 
+test.each(['let k;', 'let k = 9;'])('a loop assigns the counter of %s', async (local) => {
+  const body = `${local} for (k = 0; k < 100; k++) this.y = 1; this.x = k; return this;`;
+  expect(await check(point('@ensures this.x === 100', body), 'Point.change')).toBeUndefined();
+  expect(await check(point('@ensures this.x === 99', body), 'Point.change')).toMatchObject({
+    message: expect.stringMatching(/^Postcondition failed/),
+  });
+});
+
 test('a local follows the object that it is given', async () => {
   const body = 'let o = a; o = b; o.x = 1; return this;';
   expect(await check(point('@ensures b.x === 1', body), 'Point.change')).toBeUndefined();
@@ -1804,7 +1812,6 @@ test.each([
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
     ['for (;;) this.x = 1;', 'Unsupported for loop without a condition'],
-    ['let k = 0; for (k = 0; k < 3; k++) this.x = 1;', 'Expected a let declaration in the for initializer'],
     [
       'for (let i = this.x; i < 3; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
