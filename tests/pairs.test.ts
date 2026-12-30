@@ -294,6 +294,7 @@ test.each([
 test.each([
   ['r[i] = 0; return r[i];', 'result === 0 && Object.is(r[1 - i], old(r[1 - i]))', true],
   ['r[i] = 0; return 0;', 'r[0] === 0', false],
+  ['r[i] = 4; return 0;', 'Object.is(r[0], old(r[0])) || r[0] === 4', true],
   ['r[i] = 0; return 0;', 'Object.is(r[i], old(r[i]))', false],
   ['[r[i], r[1 - i]] = [r[1 - i], r[i]]; return 0;', 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[0]))', true],
   ['r[i]++; return 0;', 'Object.is(r[i], old(r[i]) + 1)', true],
