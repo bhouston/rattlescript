@@ -1179,7 +1179,7 @@ let changing = 5;
 
   test.each([
     ['this.x = M;', 'Mutable numeric import M'],
-      ['this.x = S;', 'Expected float64, got string'],
+    ['this.x = S;', 'Expected float64, got string'],
     ['this.x = list[1];', 'Expected float64, got undefined'],
     ['this.x = list.at(0);', 'The code list.at in line'],
     ['five = 6;', 'Assignment only supported for let locals'],
