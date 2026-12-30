@@ -207,7 +207,7 @@ export function positive(x: number): number {
 
 **Limits.**
 
-- The value must be a scalar, such as a number, a string or a boolean. An array, an object or a `Date` needs a `const` with its value.
+- Without a declared type, use scalar values. A typed `let` can hold a scalar array or a record, as in `let xs: readonly bigint[];` or `let item: { readonly id: number };`. Assign the value before reading it. Replace the array only outside loops. A local `Date` needs a `const` with its value.
 - In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use. Both arms of a simple `if` can supply that value in a method.
 - A `var` without a value cannot be in a loop, because it keeps the value of the previous round. Use `let` there, which starts as `undefined` in each round.
 
