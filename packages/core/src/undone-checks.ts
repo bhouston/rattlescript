@@ -19,6 +19,8 @@ export interface HiddenMisfit {
   nullable: boolean;
   /** Whether the value is an argument of a call. */
   argument?: boolean;
+  /** Whether the value is an object that can be missing. */
+  missing?: boolean;
 }
 
 interface Context {
@@ -743,9 +745,13 @@ const wrongResults = (store: ts.Node, value: ts.Expression, context: Context, ad
   results(value, context.checker, { defined: added, awaited: false }).flatMap((result) => {
     const type = wrongResult(result, context);
     if (!type) return [];
-    const declared = context.checker.typeToString(context.checker.getTypeAtLocation(result.value));
+    const wanted = context.checker.getTypeAtLocation(result.value);
+    const declared = context.checker.typeToString(wanted);
     const message = `${result.value.getText()} has the type ${declared}, but the function can return a value of type ${type}`;
-    return [{ store, message, nullable: false }];
+    const missing =
+      !!(wanted.flags & ts.TypeFlags.Object) &&
+      type.split(' | ').every((part) => ['undefined', 'null', declared].includes(part));
+    return [{ store, message, nullable: false, missing }];
   });
 
 /** How a value that TypeScript accepts for a type can be wrong. */

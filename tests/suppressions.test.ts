@@ -1089,6 +1089,13 @@ test.each<[string, string, string]>([
     counted,
     "const all = JSON.parse('{}') as Record<string, number>;\n" + put('k: string', 'all[k] = build();'),
   ],
+  [
+    'a dictionary beside a cast to one with other values',
+    counted,
+    'export const texts = (u: unknown): Record<string, string> => u as Record<string, string>;\n' +
+      'const all: Record<string, number> = {};\n' +
+      put('k: string', 'all[k] = build();'),
+  ],
   ['a field of another class', counted, 'export class M { x: number = 0; load(): void { this.x = build(); } }\n'],
   [
     'elements of another type',
@@ -1104,6 +1111,44 @@ test.each<[string, string, string]>([
   expect((await check({ 'a.ts': cls, 'b.ts': im + hiddenNumber + code }, { contractsOnly: true })).verified).toEqual([
     'L.bad',
   ]);
+});
+
+// The class has a field of the same name, but of another type, or the code makes an object that is none of the class.
+test.each([
+  ['a text in an object', 'export function info(): { value: string } { return { value: label() }; }'],
+  [
+    'a text under a calculated key',
+    'export function info(k: string): Record<string, string> { return { [k]: label() }; }',
+  ],
+  [
+    'a number beside a text',
+    'export function info(o: { value: number }): { name: string; value: number } {\n  return { name: label(), value: o.value };\n}',
+  ],
+  ['a text in a field of an interface', 'export function info(o: { value: string }): void { o.value = label(); }'],
+  ['a text in a list', 'export function info(b: string[]): void { b.push(label()); }'],
+])('a hidden error leaves a class with a number of the same name: %s', async (_, code) => {
+  const files = {
+    'a.ts': `export class L {
+  value: number = 0;
+  set(v: number): void { this.value = v; }
+  /** @ensures result === true */
+  bad(): boolean { return typeof this.value === 'number'; }
+}
+`,
+    'b.ts': `function label(): string {\n  // @ts-ignore\n  return window.appName;\n}\n${code}\n`,
+  };
+  expect((await check(files, { contractsOnly: true })).verified).toEqual(['L.bad']);
+});
+
+test.each([
+  ['a cast to the class', 'export const info = (l: L): boolean => ({ n: label(), bad: l.bad } as unknown as L).bad();'],
+  [
+    'a spread',
+    'export const info = (l: L): boolean => {\n  const p = { n: label() };\n  return { ...p, bad: l.bad }.bad();\n};',
+  ],
+])('a text reaches a class through an object with its method: %s', async (_, code) => {
+  const text = 'function label(): number {\n  // @ts-ignore\n  return window.appName;\n}\n';
+  expect((await check({ 'a.ts': open, 'b.ts': im + text + code }, { contractsOnly: true })).verified).toEqual([]);
 });
 
 test.each<[string, string, string, boolean]>([
@@ -1165,4 +1210,29 @@ function via(l, x) { l.set(x); }
 export function go(l) { ${code} }
 `;
   expect((await check({ 'a.js': source }, { isolated: true })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a checked method that gives a setter a text reports the call, and stops the other readers of the field', async () => {
+  const source = `export class A {
+  /** @type {number} */ x = 0;
+  /** @param {number} x */
+  set(x) { this.x = x; }
+  /** @ensures true */
+  load() { this.set('a'); return this.x; }
+  /** @returns {boolean}
+   * @ensures result === true */
+  bad() { return typeof this.x === 'number'; }
+}
+`;
+  const { verified, problems } = await check({ 'a.js': source }, { isolated: true });
+  expect(verified).toEqual([]);
+  expect(problems[0]).toMatch(/^a\.js:6 (?!Field x)/);
+  expect(problems[1]).toMatch(
+    /^a\.js:9 Field x is given a value of another type in line 4 from a call in line 6: Argument /,
+  );
+  expect((await check({ 'a.js': source })).verified).toEqual([]);
+  const other =
+    "import { A } from './a.js';\n/** @param {A} a\n * @returns {number}\n * @ensures typeof result === 'number' */\nexport function read(a) { return a.x; }\n";
+  expect((await check({ 'a.js': source, 'b.js': other })).verified).toEqual([]);
+  expect((await check({ 'a.js': source, 'b.js': other }, { isolated: true })).verified).toEqual([]);
 });

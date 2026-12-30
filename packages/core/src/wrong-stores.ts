@@ -24,6 +24,8 @@ export type WrongStore = (
   type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
   key?: string,
   isStatic?: boolean,
+  /** The member of the class whose check asks. */
+  checking?: ts.ClassElement,
 ) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
@@ -546,6 +548,8 @@ export function wrongStores(
     literal?: ts.Type,
     /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
+    /** The member of the class whose check asks. */
+    asking?: ts.ClassElement,
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
     const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
@@ -599,6 +603,20 @@ export function wrongStores(
       if (!cls) return shape!.fits(object) || (hidden && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (hidden && mayHold(from, cls, subclasses, checker));
     };
+    const asks = {
+      key,
+      scalar: !!target && !!(target.flags & scalars),
+      checking: cls?.members.find(
+        (m) =>
+          asking?.kind === m.kind &&
+          !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) ===
+            !!(ts.getCombinedModifierFlags(asking as ts.Declaration) & ts.ModifierFlags.Static) &&
+          m.name?.getText() === asking.name?.getText() &&
+          !!(m as ts.MethodDeclaration).body,
+      ),
+      mayCall: (object: ts.Expression, owner: ts.ClassDeclaration) =>
+        isAny(object) || mayHold(object, owner, extending!, checker),
+    };
     for (const found of all)
       for (const store of found.stores) {
         const { source } = found;
@@ -631,13 +649,13 @@ export function wrongStores(
           subclasses.includes(member.parent)
             ? mismatch(checker.getTypeAtLocation(member.initializer), target)
             : undefined;
-        const wrong = isApart.has(source)
+        const wrong: { message: string; start?: number; passed?: boolean } | undefined = isApart.has(source)
           ? misfitOf(
               store.node,
               misfits.filter((misfit) => !unread(misfit, store.node)),
-              placeValue(store),
+              { ...asks, value: placeValue(store) },
             )
-          : (misfitOf(store.node, misfits) ?? (target && !generic ? widerStore(store, key, target) : undefined));
+          : (misfitOf(store.node, misfits, asks) ?? (target && !generic ? widerStore(store, key, target) : undefined));
         const value = placeValue(store);
         // An object of a generic class says which types its parameters stand for.
         const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;
@@ -680,9 +698,10 @@ export function wrongStores(
             : misfit;
         if (!read && !copy) continue;
         const place = placeOf(source, store.node.getStart());
+        const call = wrong?.passed ? ` from a call in line ${placeOf(source, wrong.start!).line}` : '';
         const where = `in line ${place.line} of ${basename(place.file)}`;
         return read
-          ? `Field ${key} is given a value of another type ${where}: ${read.message}`
+          ? `Field ${key} is given a value of another type ${where}${call}: ${read.message}`
           : `Field ${key} is given a value ${where} that can have another type. ${copy}`;
       }
     for (const { source } of target ? all : [])
@@ -760,9 +779,9 @@ export function wrongStores(
       }
     } while (copies.size > before);
   };
-  return (given, key, isStatic = false) => {
+  return (given, key, isStatic = false, checking) => {
     if (!followed) follow();
-    return judge(given, key, isStatic);
+    return judge(given, key, isStatic, undefined, undefined, undefined, checking);
   };
 }
 
@@ -781,6 +800,8 @@ function unread({ start, end }: Pick<Misfit, 'start' | 'end'>, store: ts.Node): 
   };
   return visit(store.getSourceFile());
 }
+
+const scalars = ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike;
 
 const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) &&

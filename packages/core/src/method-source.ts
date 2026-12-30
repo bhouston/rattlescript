@@ -40,6 +40,8 @@ export interface Misfit {
   parameter?: boolean;
   /** It is about an argument of a call, which matters only to a store of the parameter. */
   argument?: boolean;
+  /** The value is an object that can be missing, so code that reads a member of it throws. */
+  missing?: boolean;
 }
 
 // Errors about an unknown name or module do not count, because the program does not have every file.
@@ -130,7 +132,7 @@ export function misfitsOf(
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
   const hidden = hiddenMisfits(source, { checker, unset, passed }).map(
-    ({ store, by, message, nullable, argument }): Misfit => {
+    ({ store, by, message, nullable, argument, missing }): Misfit => {
       const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
       return {
         start: store.getStart(),
@@ -138,6 +140,7 @@ export function misfitsOf(
         message: message + (change ? change + 'Copy it to a constant and check that' : ''),
         provable: nullable,
         ...(argument && { argument }),
+        ...(missing && { missing }),
       };
     },
   );
