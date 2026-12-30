@@ -376,17 +376,19 @@ const isStackOption = (given: ts.Expression, key: string) => {
 };
 
 /**
- * Whether a local variable holds the old value of a member of `Error`: the last store in the text is
- * `saved = Error.stackTraceLimit`, in a block where the use comes later, so it runs before each use. A minified file uses
- * the variable for something else before that.
+ * Whether a local variable holds the old value of a member of `Error`: the last store before the use is
+ * `saved = Error.stackTraceLimit`, in a block that contains the use, so it runs before each use. A minified file can use
+ * the variable for something else before and after that.
  */
 function holdsStackOption(use: ts.Identifier, key: string): boolean {
   const [name, ...more] = bindingsOf(use);
   if (!name || more.length || !ts.isVariableDeclaration(name.parent)) return false;
   const stores = storesOf(name);
-  const last = stores.reduce((a, b) => (a.pos > b.pos ? a : b));
   const code = codeAround(use);
-  if (!code || last.pos > use.pos || stores.some((at) => codeAround(at) !== code)) return false;
+  if (!code || stores.some((at) => codeAround(at) !== code)) return false;
+  const before = stores.filter((at) => at.pos < use.pos);
+  if (!before.length) return false;
+  const last = before.reduce((a, b) => (a.pos > b.pos ? a : b));
   let at: ts.Node = last.parent;
   const value = ts.isVariableDeclaration(at)
     ? at.initializer
@@ -402,8 +404,14 @@ function holdsStackOption(use: ts.Identifier, key: string): boolean {
     at = at.parent;
   }
   if (!ts.isVariableStatement(at) && !ts.isExpressionStatement(at)) return false;
-  const block = at.parent;
-  return ts.isBlock(block) && !!ts.findAncestor(use, (node) => node === block);
+  // Only a loop can go from a store after the use back to the use without the read of the old value.
+  let around: ts.Node = use;
+  while (around !== at.parent) {
+    if (ts.isSourceFile(around)) return false;
+    if (ts.isIterationStatement(around, false) && before.length < stores.length) return false;
+    around = around.parent;
+  }
+  return ts.isBlock(around);
 }
 
 /**
