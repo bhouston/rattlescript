@@ -178,6 +178,22 @@ function limitsOf(fn: Fn) {
   return { limits: fn.requires.flatMap(visit), integers };
 }
 
+/** The rows of the last function, because each of its postconditions uses them. */
+let drawn: { fn: Fn; rows: number[][] } | undefined;
+/** Inputs for which the preconditions hold. */
+function rowsOf(fn: Fn): number[][] {
+  if (drawn?.fn === fn) return drawn.rows;
+  const { limits, integers } = limitsOf(fn);
+  const names = fn.params.map((p) => p.name);
+  const draw = numbersWithin(names, limits, integers);
+  const rows = Array.from({ length: 16_384 }, draw).filter((row) => {
+    const env = new Map(row.map((x, i) => [names[i]!, x]));
+    return fn.requires.every((e) => evaluate(e, env, new Map()) === true);
+  });
+  drawn = { fn, rows };
+  return rows;
+}
+
 /**
  * Inputs inside the limits of the preconditions for which the postcondition at `loc` fails when the statements run, at
  * most one for each `return`.
@@ -192,14 +208,9 @@ export function boundedSamples(fn: Fn, loc: Location): number[][] {
     ![fn.sort, ...fn.params.map((p) => p.sort)].every((sort) => sort === 'float64' || sort === 'number')
   )
     return [];
-  const { limits, integers } = limitsOf(fn);
-  const names = fn.params.map((p) => p.name);
-  const draw = numbersWithin(names, limits, integers);
   const found = new Map<Stmt, number[]>();
-  for (let i = 0; i < 16_384; i++) {
-    const values = draw();
-    const env = new Map<string, number | boolean>(values.map((x, k) => [names[k]!, x]));
-    if (!fn.requires.every((e) => evaluate(e, env, new Map()) === true)) continue;
+  for (const values of rowsOf(fn)) {
+    const env = new Map<string, number | boolean>(values.map((x, i) => [fn.params[i]!.name, x]));
     const end = run(fn.body, new Map(env));
     // The same statement can have a value on another path.
     if (!end || end === 'next' || found.has(end.at)) continue;

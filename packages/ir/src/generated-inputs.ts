@@ -14,11 +14,11 @@ const comparisons = ['<', '<=', '>', '>=', '==='];
 export const limitOf = (left?: string | number, op?: string, right?: string | number): Limit[] =>
   left !== undefined && op && right !== undefined && comparisons.includes(op) ? [{ left, op, right }] : [];
 
+const view = new DataView(new ArrayBuffer(8));
 /** The next smaller binary64 value. */
 function below(x: number): number {
   if (x === 0) return -Number.MIN_VALUE;
   if (!Number.isFinite(x)) return x === Infinity ? Number.MAX_VALUE : x;
-  const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, x);
   view.setBigInt64(0, view.getBigInt64(0) + (x > 0 ? -1n : 1n));
   return view.getFloat64(0);
