@@ -5664,11 +5664,15 @@ class Execution {
       seen.add(z.id());
       const known = this.ctx.isFP(z) ? fp.constant(z) : this.ctx.isIntVal(z) ? Number(z.value()) : undefined;
       if (known !== undefined) {
-        // Every converted integer has an arm for -0, which says nothing about the program.
-        if (!Object.is(known, -0)) found.add(known);
+        found.add(known);
         continue;
       }
-      if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_ITE) pending.push(...(z.children().slice(1) as FP[]));
+      if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_ITE) {
+        const arms = z.children().slice(1) as FP[];
+        // Every converted integer has an arm for -0, which says nothing about the program.
+        const converted = this.ctx.isFP(z) && Object.is(fp.constant(arms[0]!), -0) && !!fp.promoted(arms[1]!);
+        pending.push(...(converted ? arms.slice(1) : arms));
+      }
       for (const [a, b] of this.compared)
         for (const [x, y] of [
           [a, b],
