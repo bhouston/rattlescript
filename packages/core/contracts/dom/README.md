@@ -75,6 +75,8 @@ Code can also set any other field that TypeScript declares as writable, such as 
 
 A function can pass a DOM object to another function with a contract. The caller then forgets what the called function can change, and knows what its postconditions say.
 
+A class method can write to a DOM object too, but it cannot read a field of one after that. Read the field into a `const` before the write.
+
 ### Fields of a global
 
 Code can also read a scalar field of a global such as `navigator` or `screen`, and one of an object in it, as in `document.children.length`, if a test such as `typeof navigator !== 'undefined'` comes first. Each read of a global gives a value of its own, so `navigator.onLine` can change between two reads.

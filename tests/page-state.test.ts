@@ -321,3 +321,142 @@ describe('a call that passes a library object', () => {
     expect(messages).toEqual([message]);
   });
 });
+
+describe('a method that writes to a browser object', () => {
+  const stale =
+    'A browser object can ignore or change what code writes to it, so the value of its fields after a write is unknown here. Read the field into a const before the write';
+  const pen = async (claim: string, body: string, type = 'void', more = '') => {
+    const file = join(dir, `pen${++id}.ts`);
+    writeFileSync(
+      file,
+      `export class Pen {
+  width = 1;
+  canvas: HTMLCanvasElement;
+  constructor(canvas: HTMLCanvasElement) { this.canvas = canvas; }
+  /** @ensures ${claim} */
+  ${type.startsWith('Promise') ? 'async ' : ''}draw(${type.startsWith('Promise') ? '' : 'context: CanvasRenderingContext2D, other: CanvasRenderingContext2D'}): ${type} { ${body} }
+  ${more}
+}
+`,
+    );
+    const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  const help = (body: string, clause = '', type = 'void') =>
+    `${clause && `/** ${clause} */`} help(context: CanvasRenderingContext2D): ${type} { ${body} }`;
+  test.each([
+    ['writes', 'true', 'context.lineWidth = 0; context.lineWidth = 2; this.canvas.width = 5;', 'void', ''],
+    ['its own field', 'this.width === 3', 'this.width = 3; this.canvas.width = 3;', 'void', ''],
+    [
+      'a value from before the write',
+      'Object.is(result, old(context.lineWidth))',
+      'const w = context.lineWidth; context.lineWidth = 2; return w;',
+      'number',
+      '',
+    ],
+    ['a read without a write', 'Object.is(result, context.lineWidth)', 'return context.lineWidth;', 'number', ''],
+    ['two calls that write', 'true', 'this.help(context); this.help(other);', 'void', help('context.lineWidth = 0;')],
+  ])('proves %s', async (_, claim, body, type, more) => {
+    expect(await pen(claim, body, type, more)).toEqual({ verified: ['Pen.draw'], messages: [] });
+  });
+  test.each([
+    ['the issue', 'context.lineWidth === 0', 'context.lineWidth = 0;', 'void', ''],
+    ['an object in a field', 'this.canvas.width === 1.5', 'this.canvas.width = 1.5;', 'void', ''],
+    [
+      'another name',
+      'result === 1',
+      'other.lineWidth = 1; context.lineWidth = 2; return other.lineWidth;',
+      'number',
+      '',
+    ],
+    ['a compound assignment', 'true', 'context.lineWidth = 2; context.lineWidth *= 2;', 'void', ''],
+    [
+      'the next pass of a loop',
+      'true',
+      'let r = 0; for (let i = 0; i < 2; i++) { r = context.lineWidth; context.lineWidth = 2; } return r;',
+      'number',
+      '',
+    ],
+    [
+      'a write in a called method',
+      'result === 0',
+      'this.help(context); return context.lineWidth;',
+      'number',
+      help('context.lineWidth = 0;'),
+    ],
+    [
+      'a read in a called method',
+      'result === 0',
+      'context.lineWidth = 0; return this.help(context);',
+      'number',
+      help('return context.lineWidth;', '', 'number'),
+    ],
+    [
+      'a requirement of a called method',
+      'true',
+      'context.lineWidth = 0; this.help(context);',
+      'void',
+      help('this.width = 1;', '@requires context.lineWidth === 0'),
+    ],
+    [
+      'a getter',
+      'true',
+      'this.canvas.width = 2; return this.size;',
+      'number',
+      'get size(): number { return this.canvas.width; }',
+    ],
+    [
+      'a caught error',
+      'result === 5',
+      "try { context.lineWidth = 5; throw new Error('a'); } catch { return context.lineWidth; }",
+      'number',
+      '',
+    ],
+    [
+      'an await between them',
+      'true',
+      'this.canvas.width = 5; await null; return this.canvas.width;',
+      'Promise<number>',
+      '',
+    ],
+  ])('rejects a read after a write: %s', async (_, claim, body, type, more) => {
+    const { verified, messages } = await pen(claim, body, type, more);
+    expect(verified).not.toContain('Pen.draw');
+    expect(messages).toContain(stale);
+  });
+  test('an invariant cannot rely on the value that a method writes', async () => {
+    const file = join(dir, 'invariant.ts');
+    writeFileSync(
+      file,
+      `/** @invariant this.canvas.width === 5 */
+export class Box {
+  canvas: HTMLCanvasElement;
+  /** @requires canvas.width === 5 */
+  constructor(canvas: HTMLCanvasElement) { this.canvas = canvas; }
+  /** @ensures true */
+  reset(): void { this.canvas.width = 5; }
+}
+`,
+    );
+    const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
+    expect(verified).not.toContain('Box.reset');
+    expect(diagnostics.map((d) => d.message)).toContain(stale);
+  });
+  test('a function that calls an imported one, in isolated mode', async () => {
+    writeFileSync(join(dir, 'one.js'), js([n], 'ensures true', 'return n;', 'one', 'number'));
+    const drawn = (width: number) =>
+      run(
+        "import { one } from './one.js';\n" +
+          js([context], `ensures context.lineWidth === ${width}`, `one(1); context.lineWidth = ${width};`),
+        true,
+      );
+    expect((await drawn(1)).messages).toEqual([]);
+    const size =
+      "import { one } from './one.js';\n" +
+      js([context], 'ensures context.canvas.width === 1.5', 'one(1); context.canvas.width = 1.5;');
+    expect((await run(size, true)).verified).not.toContain('f');
+    const { verified, messages } = await drawn(0);
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual(['Postcondition failed']);
+  });
+});

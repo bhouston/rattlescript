@@ -72,6 +72,7 @@ import {
 } from './lower-sequences.js';
 import { joined } from './lower-arrays.js';
 import { builtInText } from './lower-strings.js';
+import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
 import { isMapSlot, mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
 import {
@@ -91,6 +92,7 @@ import {
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
+  browserField,
   fieldType as classFieldType,
   overloadDefault,
   classInvariants,
@@ -523,6 +525,8 @@ function lowerWith(
   /** A type that says nothing about the value but that it is a number. */
   const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
+  /** The fields of browser objects that each body and its contract use. */
+  const pages = new Map<Fn, PageFields>();
   const heap: HeapField[] = [];
   /** A read of the size of an object without a known class, which can be a map. */
   let sized: ts.Node | undefined;
@@ -997,7 +1001,10 @@ function lowerWith(
     const layouts: Partial<Record<Stated, Declared>> = {
       view: { sort: 'object', view: true },
       flag: { sort: 'boolean' },
-      owner: { sort: 'object', field: { owner: cls, key } },
+      owner: {
+        sort: 'object',
+        field: { owner: cls, key, ...(cls && browserField(cls, key) && { browser: true }) },
+      },
       integer: { sort: 'number' },
     };
     if (from) {
@@ -1010,7 +1017,7 @@ function lowerWith(
       if (stated === 'owner')
         return {
           sort: 'object',
-          field: { owner: known, key },
+          field: { owner: known, key, ...(from.browser && { browser: true }) },
           ...(known && methods.nullable(known, key) && { nullable: true }),
         };
       return (stated && layouts[stated]) ?? number;
@@ -1671,6 +1678,8 @@ function lowerWith(
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part };
     lowered.push(entry);
     accessed.set(fn, accesses);
+    const page: PageFields = new Map();
+    pages.set(fn, page);
     /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
     let self: Typed = {
       sort: 'object',
@@ -1718,7 +1727,8 @@ function lowerWith(
     }
 
     /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
-    function access({ object }: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
+    function access(owner: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
+      const { object } = owner;
       // A postcondition can say what the method stores.
       const stored =
         object?.path === 'this' &&
@@ -1730,6 +1740,13 @@ function lowerWith(
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
           if (cls) needsValue(cls, key, node);
       if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind, type: object?.type });
+      onPage(owner, key, node);
+    }
+
+    function onPage({ expr, object }: Typed, key: string, node: ts.Node) {
+      const types = object?.union ?? [object?.type];
+      if (object?.field?.browser || types.some((type) => type && browserField(type, key)))
+        page.set(pageField(expr, key), node);
     }
 
     /** The type of a field, which the method then uses. */
@@ -1767,6 +1784,7 @@ function lowerWith(
       if (known.nil) fail(method, `${root} can be ${known.nil}, so its fields are unsupported in @${tag}`);
       const param: Typed = { sort: 'object', expr: { kind: 'var', name: root, loc }, object: known };
       const object = keys.reduce((from, step) => load(from, step, use(from, step, method), loc), param);
+      onPage(object, key, method);
       return { object, key, declared: use(object, key, method) };
     }
 
@@ -4116,6 +4134,7 @@ function lowerWith(
   if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)
     if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
+  refuseStaleReads(pages);
   // The replacement can throw after it has changed the field.
   if (
     lowered.some(({ fn }) => fn.trusted && fn.expanded) &&

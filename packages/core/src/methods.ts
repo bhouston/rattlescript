@@ -707,6 +707,12 @@ const declaresData = (type: ClassRef, key: string) => {
   return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
 };
 
+/** Whether a field belongs to an object of the browser, which can ignore or change what code writes to it. */
+export const browserField = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  return !!name && browserProperty(name, key);
+};
+
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.

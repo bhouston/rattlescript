@@ -7,6 +7,7 @@ import {
   statements,
   type Expr,
   type ExternalMethod,
+  type Fn,
   type Location,
   type Param,
   type Stmt,
@@ -220,6 +221,92 @@ export function forgetPage(lowering: Lowering, signature: Signature) {
   for (const post of fn.ensures) {
     const exit = namesIn(post.expr).filter((name) => changed.has(name));
     if (exit.length) post.exit = [...new Set(exit)];
+  }
+}
+
+/** The fields of browser objects that the code of a method uses, by the text of `pageField`. */
+export type PageFields = Map<string, ts.Node>;
+
+/** One text for a field of an object, also if its slot in the heap has a longer name. */
+export const pageField = (object: Expr, field: string) =>
+  JSON.stringify([object, field.replace(/^#[^.]*\./, '').replace(/\.kind$/, '')], (key, value: unknown) =>
+    key === 'loc' ? undefined : typeof value === 'bigint' ? `${value}n` : value,
+  );
+
+/**
+ * A method keeps the fields of all objects in one heap, where a write gives the field its value. A browser object can
+ * ignore or change the value, and change other fields too. So after such a write, a method can read no field of a browser
+ * object. The heap already forgets every field at an `await`.
+ */
+export function refuseStaleReads(pages: ReadonlyMap<Fn, PageFields>) {
+  const reads = (page: PageFields, e: Expr): ts.Node | undefined => {
+    const own = e.kind === 'field' && !e.entry && page.get(pageField(e.object, e.field));
+    return own || children(e).reduce<ts.Node | undefined>((found, child) => found ?? reads(page, child), undefined);
+  };
+  const calls = (e: Expr): string[] => [...(e.kind === 'call' ? [e.name] : []), ...children(e).flatMap(calls)];
+  const isWrite = (page: PageFields, s: Stmt) => s.kind === 'write' && page.has(pageField(s.object, s.field));
+  // The object of a write is only named.
+  const used = (page: PageFields, s: Stmt) =>
+    s.kind === 'write' && isWrite(page, s) ? [s.index, s.value].filter((e) => e !== undefined) : expressions(s);
+  /** The first field that a function reads in its body or its contract, for those that read one, also through a call. */
+  const readers = new Map<string, ts.Node>();
+  const writers = new Set<string>();
+  for (let size = -1; size !== readers.size + writers.size;) {
+    size = readers.size + writers.size;
+    for (const [fn, page] of pages) {
+      const body = [...statements(fn.body)];
+      const all = body.flatMap((s) => used(page, s));
+      const called = all.flatMap(calls);
+      const read = [...all, ...fn.requires, ...fn.ensures.map(({ expr }) => expr)]
+        .map((e) => reads(page, e))
+        .concat(called.map((name) => readers.get(name)))
+        .find(Boolean);
+      if (read) readers.set(fn.name, read);
+      if (body.some((s) => isWrite(page, s)) || called.some((name) => writers.has(name))) writers.add(fn.name);
+    }
+  }
+  const refuse = (node: ts.Node | undefined) =>
+    node &&
+    fail(
+      node,
+      'A browser object can ignore or change what code writes to it, so the value of its fields after a write is unknown here. Read the field into a const before the write',
+    );
+  for (const [fn, page] of pages) {
+    if (!writers.has(fn.name)) continue;
+    const changes = (body: Stmt[]) =>
+      [...statements(body)].some(
+        (s) =>
+          isWrite(page, s) ||
+          expressions(s)
+            .flatMap(calls)
+            .some((name) => writers.has(name)),
+      );
+    const visit = (body: Stmt[], before: boolean) => {
+      let stale = before;
+      for (const s of body) {
+        const all = used(page, s);
+        const called = all.flatMap(calls);
+        if (s.kind === 'while') stale ||= changes([s]);
+        // A call that writes can run before or after a read in the same statement.
+        if (stale || called.some((name) => writers.has(name))) all.forEach((e) => refuse(reads(page, e)));
+        if (stale || (called.length > 1 && called.some((name) => writers.has(name))))
+          called.forEach((name) => refuse(readers.get(name)));
+        const inner = blocks(s);
+        inner.forEach((block, i) =>
+          visit(block, stale || changesTest(s) || (s.kind === 'try' && changes(inner.slice(0, i).flat()))),
+        );
+        stale ||= changes([s]);
+      }
+    };
+    const changesTest = (s: Stmt) =>
+      expressions(s)
+        .flatMap(calls)
+        .some((name) => writers.has(name));
+    visit(fn.body, false);
+    fn.ensures.forEach(({ expr }) => refuse(reads(page, expr)));
+    fn.preserves?.forEach(({ object, field }) => refuse(page.get(pageField(object, field))));
+    // An invariant is about the objects of its class, and another function lowers it.
+    for (const { expr } of fn.invariants ?? []) for (const each of pages.values()) refuse(reads(each, expr));
   }
 }
 
