@@ -245,8 +245,9 @@ export function high(address) {
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
-- `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
-- `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
+- `Number(x)` of a string with 1 to 15 digits is exact. Any other string gives [a number that the proof does not know](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`.
+- `BigInt(x)` of a string needs proof that the text is an integer, or reports `BigInt(x) throws a SyntaxError unless the text x is an integer`. Test it first, as in `/^-?[0-9]+$/.test(x)`. The result is exact for decimal digits, also after a minus sign. JavaScript also takes white space around the digits, a plus sign, `0x`, `0o` and `0b`, and gives `0n` for an empty text. The proof knows those values only for a literal in the function or its contracts.
+- `Number(x)` and `BigInt(x)` of a boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n`.
 
 ## Check floating-point code
 
