@@ -3182,6 +3182,19 @@ class Execution {
         if (!Number.isSafeInteger(e.value)) throw new Unsupported(loc, 'Expected a safe integer literal');
         return { sort: 'number', z: this.ctx.Int.val(e.value) };
       case 'convert': {
+        if (e.target === 'unknown' && this.isArrayExpr(e.operand)) {
+          // Evaluate the full expression (including all obligations). Only the
+          // tag and an unconstrained reference escape this conversion.
+          this.arrayValue(e.operand, env, path);
+          const value: UnknownTerm = {
+            sort: 'unknown',
+            tag: this.ctx.Int.val(tags.indexOf('object')),
+            views: {},
+            identity: this.ctx.Int.const('#array identity ' + this.fresh++),
+          };
+          this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
+          return value;
+        }
         const source = this.anyExpr(e.operand, env, path);
         if (source.sort === 'unknown' || source.sort === 'nullable' || source.sort === 'generic' || isMixed(e.target))
           return this.retype(e, source, env, path);

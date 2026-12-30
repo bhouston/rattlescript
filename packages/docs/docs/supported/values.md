@@ -22,7 +22,7 @@ This page lists the types that a checked function can use and shows how to handl
 | Unions of object types        | Partial     | [Parameters, elements and fields with a tag](../vts/records.md#pass-a-tagged-union) such as `kind`                                                   |
 | Literal unions                | Partial     | [Literal types](#literal-types)                                                                                                                      |
 | `string \| number`            | Partial     | [Unions of scalar types](#unions-of-scalar-types)                                                                                                    |
-| `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter                                                                                         |
+| `string \| readonly string[]` | Partial     | [A scalar or an array](#a-scalar-or-an-array) in a parameter or result                                                                               |
 | Functions as values           | Partial     | [Beside `undefined`, `null` or scalars](#a-function-as-a-value)                                                                                      |
 | Properties of `window`        | Partial     | [Properties that the project declares](#properties-of-a-global-object)                                                                               |
 | Generic functions             | Partial     | [Type parameters](generics.md)                                                                                                                       |
@@ -209,7 +209,7 @@ export function css(value: string | bigint): string {
 
 - A default value works only if the union has no `undefined`, as in `gap: string | number = 4`. The parameters of package functions cannot be `undefined` either.
 - A `spec` function is defined for every value, so test each type that it uses, as in `typeof x === 'number' && x > 0`.
-- Unsupported members are objects other than `Date` and [an array in a parameter](#a-scalar-or-an-array), a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
+- Unsupported members are objects other than `Date` and [an array in a parameter or result](#a-scalar-or-an-array), a standalone `symbol` annotation, `unique symbol`, enums, template literal types, type parameters, [refinements](../vts/proofs.md#give-a-scalar-type-an-invariant) and names such as `int` and `uint8`.
 - The elements of arrays, the keys and values of a `Map` or `Set` and the fields of a record result cannot have such a union.
 - A function can read a class field with such a union. The methods of the class can use only a [union of booleans and string literals](../classes/fields.md#combine-booleans-with-listed-strings). A field with one, or with only `null` or `undefined`, cannot be read in an array of records.
 
@@ -235,10 +235,12 @@ export function first(command: string | readonly string[] | undefined): string {
 
 **Limits.**
 
+- **Results.** A synchronous function can return a string or an array of scalars, as in `return split ? text.split(',') : text`. The contract can check `Array.isArray(result) === split` and `split || result === text`. The elements of an array returned through this union are opaque.
+
 - The union can have one array type. Its elements are strings, numbers, bigints or booleans, which `null` or `undefined` can join. Literal types and names such as `int` are unsupported as elements.
 - After `Array.isArray`, TypeScript gives the elements of a `readonly` array the type `any`. Test an element, or test the parameter with `typeof x === 'string'` instead.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object or an array parameter.
-- A checked function cannot pass an array literal or another array for such a parameter. Results, locals, fields and parameters of methods cannot have such a type.
+- A checked function cannot pass an array literal or another array for such a parameter. Locals, fields and parameters of methods cannot have such a type.
 
 ### A function as a value
 

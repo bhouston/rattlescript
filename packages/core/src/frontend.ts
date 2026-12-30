@@ -1095,6 +1095,22 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (lowering.stringOrArray) {
+    const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
+    if (arms) return arms;
+    const before: Stmt[] = [];
+    const array = arrayValue(
+      lowering,
+      value,
+      scope,
+      executable,
+      lowering.stringOrArray,
+      true,
+      chained(lowering, scope, before),
+    );
+    const operand = array ? array.expr : lowering.expected(value, scope, executable, 'string');
+    return [...before, { kind: 'return', loc, expr: { kind: 'convert', target: 'unknown', operand, loc } }];
+  }
   if (fn.collectionResult) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     return arms ?? returnedCollection(lowering, value, scope);
@@ -2070,6 +2086,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             !fn.fields &&
             !fn.arrayResult &&
             !fn.recordResult &&
+            !(signature.stringOrArray && scalarUnion(resultType, undefined, false, true) === 'string|Array') &&
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
@@ -2761,9 +2778,7 @@ export function lower(
           return (
             !!arraySort(type, checker, float64Policy, plain) ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
-            (!!plain &&
-              !!written &&
-              !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
+            (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
         const general = numericDefaults(
@@ -3089,9 +3104,12 @@ export function lower(
           (float64 && !numericPolicy.mixed)
         );
         // Nothing reads a field of a Date or a function.
-        const whole = !!scalarUnion(result, undefined, true);
-        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
+        const unionResult =
+          plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
+        const stringOrArray = unionResult?.kinds === 'string|Array' ? unionResult.sort : undefined;
+        const whole = !!stringOrArray || !!scalarUnion(result, undefined, true);
+        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
@@ -3177,7 +3195,9 @@ export function lower(
             ? 'number'
             : returnsVoid || fields
               ? (object?.nil ?? 'boolean')
-              : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+              : stringOrArray
+                ? 'unknown'
+                : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes?.signature(node, name, numericPolicy);
@@ -3187,6 +3207,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(factory && { jsxFactory: factory }),
+          ...(stringOrArray && { stringOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,
           objects,
