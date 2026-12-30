@@ -3,8 +3,9 @@ import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
-import { hasContractTag, trustedBody, unreadCode } from './contract-expression.js';
-import { location } from './unsupported.js';
+import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
+import { isNewObject, namedWrites } from './module-writes.js';
+import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
 // wrong. So can an overload that a project adds to a built-in method. A proof relies on types, so nothing that depends on such code can be
@@ -85,7 +86,63 @@ const directives = (source: ts.SourceFile) =>
 export const suppresses = (source: ts.SourceFile) =>
   directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
-// The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error.
+// A read through null or undefined throws, or gives a scalar of the declared type. An implicit `any` is an `any` as if the
+// code had written it, and a field without a value is one with a `!`. No other error is known to leave every value with
+// its declared type.
+const keepsTypes = (code: number) =>
+  [2531, 2532, 2533, 2564, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
+
+/** The errors that can give a value another type than its declared one, also those that a comment hides. */
+function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnostic[] {
+  const file = source as ts.SourceFile & { checkJsDirective?: unknown };
+  const { checkJsDirective } = file;
+  // With `@ts-nocheck` in it, TypeScript does not look for errors.
+  file.checkJsDirective = undefined;
+  try {
+    const all = checker as ts.TypeChecker & { getDiagnostics(source: ts.SourceFile): ts.Diagnostic[] };
+    return all.getDiagnostics(source).filter(({ code }) => !keepsTypes(code));
+  } finally {
+    file.checkJsDirective = checkJsDirective;
+  }
+}
+
+/**
+ * The name of the field if an error is about a store such as `object.field = value;`. The search for wrong stores refuses
+ * each proof that reads the field.
+ */
+function wrongField(statement: ts.Node, { start, length }: ts.Diagnostic): string | undefined {
+  let found: string | undefined;
+  visitAll(statement, (node) => {
+    if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return;
+    const { left, operatorToken } = node.expression;
+    const store = operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(left);
+    if (store && left.getStart() === start && left.end === start + length!) found = left.name.text;
+  });
+  return found;
+}
+
+/** Whether code can read a field of this name. */
+function readsField(code: ts.Node, key: string, checker: ts.TypeChecker): boolean {
+  const has = (object: ts.Expression) => !!checker.getPropertyOfType(checker.getTypeAtLocation(object), key);
+  let found = false;
+  visitAll(code, (node) => {
+    if (ts.isElementAccessExpression(node))
+      found ||= !ts.isStringLiteralLike(node.argumentExpression) && has(node.expression);
+    // As in `Object.values(object)`.
+    else if (ts.isCallExpression(node))
+      found ||= /^Object\b/.test(node.expression.getText()) && node.arguments.some(has);
+    if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || node.text !== key) return;
+    const { parent } = node;
+    const store = ts.isBinaryExpression(parent.parent) && parent.parent.left === parent;
+    found ||=
+      !(store && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) &&
+      !ts.isPropertyDeclaration(parent) &&
+      !ts.isPropertySignature(parent);
+  });
+  return found;
+}
+
+/** The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error. */
 function suppressedLines(source: ts.SourceFile): Map<number, number> {
   const lines = new Map<number, number>();
   const starts = source.getLineStarts();
@@ -161,6 +218,15 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   );
 }
 
+/** Every name in code or in a comment, as TypeScript reads it: with letters of any language and without escapes. */
+const wordsIn = (text: string): string[] =>
+  text
+    .replace(/\\u(?:\{([\da-f]{1,6})\}|([\da-f]{4}))/gi, (escape, long?: string, short?: string) => {
+      const code = parseInt((long ?? short)!, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+    })
+    .match(/#?[$\u200c\u200d\p{ID_Continue}]+/gu) ?? [];
+
 /** The functions and classes that an isolated check of this file must leave out, by name. */
 export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.Node; problem: Diagnostic }> {
   const found = new Map<string, { node: ts.Node; problem: Diagnostic }>();
@@ -168,7 +234,10 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
   if (!direct.size) return found;
   const named = source.statements.flatMap((node): { node: ts.Node; name: string }[] =>
     ts.isVariableStatement(node)
-      ? node.declarationList.declarations.map((d) => ({ node, name: d.name.getText(source) }))
+      ? node.declarationList.declarations.map((d) => ({
+          node,
+          name: ts.isIdentifier(d.name) ? d.name.text : d.name.getText(source),
+        }))
       : (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name
         ? [{ node, name: node.name.text }]
         : [],
@@ -186,12 +255,7 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
   // An isolated check reads declarations by name, so any mention can be a use.
   for (const [used, pos] of origin)
     for (const { node, name } of named)
-      if (
-        source.text
-          .slice(node.pos, trustedBody(node)?.getStart(source) ?? node.end)
-          .match(/[\w$]+/g)
-          ?.includes(used)
-      )
+      if (wordsIn(source.text.slice(node.pos, trustedBody(node)?.getStart(source) ?? node.end)).includes(used))
         add(node, name, pos, usedBy(source, pos));
   return found;
 }
@@ -921,7 +985,7 @@ function memberDependencies(cls: ts.ClassDeclaration, value: object) {
       if (ts.isJSDoc(node)) {
         const text = node.getText();
         any ||= /[\\[]|\bthis\b(?!\s*\.)/.test(text);
-        for (const word of text.match(/[\w$#]+/g) ?? []) mention(word);
+        for (const word of wordsIn(text)) mention(word);
       } else if (node.kind === ts.SyntaxKind.ThisKeyword) any ||= !ts.isPropertyAccessExpression(parent);
       else if (ts.isElementAccessExpression(node)) any ||= !ts.isStringLiteralLike(node.argumentExpression);
       else if (ts.isComputedPropertyName(node) || ts.isDecorator(node) || ts.isSpreadAssignment(node)) any = true;
@@ -948,6 +1012,174 @@ function memberDependencies(cls: ts.ClassDeclaration, value: object) {
     if (any) edges.push([member, cls], [value, member]);
   }
   return edges;
+}
+
+const scalarType = (type: ts.Type): boolean =>
+  type.isUnion()
+    ? type.types.every(scalarType)
+    : !!(
+        type.flags &
+        (ts.TypeFlags.StringLike |
+          ts.TypeFlags.NumberLike |
+          ts.TypeFlags.BooleanLike |
+          ts.TypeFlags.BigIntLike |
+          ts.TypeFlags.ESSymbolLike |
+          ts.TypeFlags.Null |
+          ts.TypeFlags.Undefined |
+          ts.TypeFlags.Void)
+      );
+
+// Platform functions that keep and change nothing that they are given.
+const reads = ['console', 'Math', 'Number', 'String', 'Boolean'];
+
+/**
+ * Whether code with a wrong value can put it in an object that other code has: it stores outside its own variables, or
+ * gives a value to a call. A store in a scalar field of `this` that the class itself declares does not count: all code
+ * that reads the field names the class, and `memberDependencies` follows the names of the fields. With `copies` it does,
+ * because then the wrong value comes from a field that a proof can read without an error of its own.
+ */
+function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean, copies = false): boolean {
+  let found = false;
+  const outside = (name: ts.Node) =>
+    !symbolAt(name, checker)?.declarations?.every((d) => ts.findAncestor(d, (parent) => parent === node));
+  const cls = member ? node.parent : node;
+  const ownScalar = (target: ts.Node) =>
+    !copies &&
+    ts.isPropertyAccessExpression(target) &&
+    target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    scalarType(checker.getTypeAtLocation(target.name)) &&
+    !!symbolAt(target.name, checker)?.declarations?.every((d) => d.parent === cls);
+  if (member && ts.isPropertyDeclaration(node) && node.initializer)
+    if (copies || !scalarType(checker.getTypeAtLocation(node.name))) return true;
+  visitAll(
+    node,
+    (n) => {
+      if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
+        const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : n.expression;
+        const harmless =
+          ts.isIdentifier(callee) &&
+          reads.includes(callee.text) &&
+          symbolAt(callee, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
+        found ||= !!n.arguments?.length && !harmless && !ts.findAncestor(n, isClause);
+      } else if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n))
+        found ||= assigned(n) && !ownScalar(n);
+      else if (ts.isIdentifier(n)) found ||= assigned(n) && outside(n);
+      else
+        found ||=
+          ts.isDeleteExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isJsxAttributes(n) || ts.isDecorator(n);
+    },
+    unreadCode(node),
+  );
+  return found;
+}
+
+/**
+ * Whether no value from other code can get into what the checked members of a class use: scalar parameters, and fields
+ * that are private and start as a literal or as a new Map or Set whose keys and values can have any type. The class gives
+ * such a field only literals, counts it or adds text to it, and nothing else writes to a member of that name.
+ */
+function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: readonly ts.SourceFile[]): boolean {
+  if (
+    !typescriptFile.test(cls.getSourceFile().fileName) ||
+    cls.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) ||
+    ts.getDecorators(cls)?.length ||
+    ts.getJSDocTags(cls).length
+  )
+    return false;
+  const platform = (node: ts.Node) =>
+    !!symbolAt(node, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
+  const generic = (type: ts.Type) => !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+  const kept = new Set<string>();
+  for (const member of cls.members) {
+    if (!ts.isPropertyDeclaration(member) || !member.initializer || !ts.isIdentifier(member.name)) continue;
+    const { initializer: value } = member;
+    const flags = ts.getCombinedModifierFlags(member);
+    if (!(flags & ts.ModifierFlags.Private) || flags & ts.ModifierFlags.Static || ts.getDecorators(member)?.length)
+      continue;
+    const collection =
+      ts.isNewExpression(value) &&
+      !value.arguments?.length &&
+      ['Map', 'Set'].includes(value.expression.getText()) &&
+      platform(value.expression) &&
+      checker.getTypeArguments(checker.getTypeAtLocation(value) as ts.TypeReference).every(generic);
+    if (collection || literalValue(value)) kept.add(member.name.text);
+  }
+  visitAll(cls, (node) => {
+    if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || !kept.has(node.text)) return;
+    const { parent } = node;
+    if (ts.isPropertyDeclaration(parent) && parent.name === node) return;
+    const { parent: store } = parent;
+    const fixed =
+      (ts.isBinaryExpression(store) &&
+        (literalValue(store.right) || ts.isTemplateExpression(store.right)) &&
+        [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken].includes(store.operatorToken.kind)) ||
+      ts.isPrefixUnaryExpression(store) ||
+      ts.isPostfixUnaryExpression(store);
+    if (!ts.isPropertyAccessExpression(parent) || parent.name !== node || (assigned(parent) && !fixed))
+      kept.delete(node.text);
+  });
+  const type = checker.getTypeAtLocation(cls);
+  const mayBe = (object: ts.Expression) => {
+    const other = checker.getTypeAtLocation(object);
+    // A store in an object of type `any` is assumed to fit, as everywhere.
+    if (other.flags & ts.TypeFlags.Any || isNewObject(object)) return false;
+    return checker.isTypeAssignableTo(type, other) || checker.isTypeAssignableTo(other, type);
+  };
+  for (const file of files) {
+    let writes: ReturnType<typeof namedWrites>;
+    try {
+      writes = namedWrites(file);
+    } catch (e) {
+      // It changes a built-in object, which stops the check later.
+      if (e instanceof Unsupported) return false;
+      throw e;
+    }
+    const { foreign, redefined, unnamed } = writes;
+    if (unnamed.some(mayBe)) return false;
+    for (const name of kept)
+      for (const object of [...(foreign.get(name) ?? []), ...(redefined.get(name) ?? [])])
+        if (!ts.findAncestor(object, (node) => node === cls) && mayBe(object)) kept.delete(name);
+  }
+  return cls.members.filter(hasContractTag).every((member) => {
+    let own = ts.isMethodDeclaration(member) || ts.isAccessor(member);
+    visitAll(member, (node) => {
+      // TypeScript reads the name of a tag such as `<p>` as a variable if something asks for its type.
+      own &&= !ts.isJsxOpeningLikeElement(node) && !ts.isJsxOpeningFragment(node);
+      if (!own) return;
+      if (ts.isJSDoc(node))
+        own &&= [...node.getText().matchAll(/([\w$]+)\s*(?:\.\s*([\w$]+)|\[)/g)].every(([, object, name = '']) =>
+          object === 'this' ? kept.has(name) : ['Object', 'Math', 'Number'].includes(object!),
+        );
+      else if (node.kind === ts.SyntaxKind.ThisKeyword)
+        own &&= ts.isPropertyAccessExpression(node.parent) && kept.has(node.parent.name.text);
+      else if (
+        ts.isIdentifier(node) &&
+        node !== member.name &&
+        !(node.flags & ts.NodeFlags.JSDoc) &&
+        !ts.isPartOfTypeNode(node) &&
+        !kept.has(node.text)
+      ) {
+        const given = checker.getTypeAtLocation(node);
+        own &&= scalarType(given) || generic(given) || platform(node);
+      }
+    });
+    return own;
+  });
+}
+
+/** Whether a statement makes an object or a variable that all code of the program shares. */
+function sharesObject(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => sharesObject(d, checker));
+  if (ts.isVariableDeclaration(node)) {
+    const type = checker.getTypeAtLocation(node.name);
+    const fixed = !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
+    return !fixed || !(scalarType(type) || (node.initializer && ts.isArrowFunction(node.initializer)));
+  }
+  if (ts.isClassDeclaration(node))
+    return node.members.some(
+      (m) => ts.isPropertyDeclaration(m) && !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static),
+    );
+  return ts.isExpressionStatement(node);
 }
 
 /** The given files with every file that they import, directly or not, also only for a type. */
@@ -977,6 +1209,8 @@ export function untrustedStatements(
   classes: ReadonlyMap<ts.Node, Diagnostic>,
   schemaDeclarationException: (checker: ts.TypeChecker, source: ts.SourceFile, error: ts.Diagnostic) => boolean,
   indexed?: ts.TypeChecker,
+  /** The checker with the null checks of the project. */
+  own: () => ts.TypeChecker = () => program.getTypeChecker(),
 ): { untrusted: Untrusted; errorsBehind: ErrorsBehind } {
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
@@ -1012,6 +1246,11 @@ export function untrustedStatements(
       (file) => !platformFile(file) && !(file.isDeclarationFile && program.isSourceFileFromExternalLibrary(file)),
     );
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
+  // Each part that a value of a wrong type reaches, with the part that has the error.
+  const wrongValues = new Map<Part, Part>();
+  // The statements that give a field of this name a value of a wrong type.
+  const fields = new Map<string, Set<ts.Node>>();
+  let ownChecker: ts.TypeChecker | undefined;
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source)) {
       if (ts.isClassDeclaration(node) && hasContractTag(node) && independentMembers(node)) {
@@ -1022,6 +1261,22 @@ export function untrustedStatements(
         }
       } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     }
+    const wrong = new Set<ts.Node>();
+    for (const error of suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : []) {
+      const { start = 0 } = error;
+      const node = source.statements.find((s) => s.getStart(source, true) <= start && start < s.end);
+      const body = node && trustedBody(node);
+      if (!node || (body && body.getStart(source) < start && start < body.end)) continue;
+      const key = wrongField(node, error);
+      if (key === undefined) wrong.add(node);
+      else fields.set(key, (fields.get(key) ?? new Set()).add(node));
+    }
+    const start = (statement: ts.Node) => {
+      for (const node of [statement, ...innerTypes(statement)])
+        for (const part of [node, partsOf(node).types, partsOf(node).reach])
+          if (found.has(part)) wrongValues.set(part, part);
+    };
+    for (const node of wrong) start(node);
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -1037,8 +1292,10 @@ export function untrustedStatements(
           if (pos < 0) return;
           const inTypes = hidesType(node, checker);
           for (const d of baseClasses(node, checker))
-            if (files.includes(d.getSourceFile()))
+            if (files.includes(d.getSourceFile())) {
               add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes, errorsIn(node));
+              if (wrong.has(topLevel(node))) start(topLevel(d));
+            }
         }
         if (!ts.isIdentifier(node) || !assigned(node)) return;
         const pos = hidden(node);
@@ -1046,8 +1303,10 @@ export function untrustedStatements(
         const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         for (const d of target?.declarations ?? [])
-          if (ts.isFunctionDeclaration(d))
+          if (ts.isFunctionDeclaration(d)) {
             add(topLevel(d), usedBy(source, pos), usedBy(source, pos), true, errorsIn(topLevel(node)));
+            if (wrong.has(topLevel(node))) start(topLevel(d));
+          }
       });
   }
   for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
@@ -1084,6 +1343,11 @@ export function untrustedStatements(
         unreadCode(statement),
       );
   const users = new Map<Part, Set<Part>>();
+  const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
+  // The statements that each statement or member of a class names.
+  const named = new Map<Part, Set<ts.Node>>();
+  // The code that names a class only as a type. It can pass on an object of the class with a wrong value in a field.
+  const holders = new Map<Part, Set<Part>>();
   const unknown = new Map<ts.Node, Distrust>();
   const propertyConflicts = new Map<ts.Node, Distrust>();
   // The statements with an error, for each declaration file that something here leads to.
@@ -1164,6 +1428,8 @@ export function untrustedStatements(
   queue.push(...globals);
   // A package, an export of other names and a file apart from the inputs are followed only where a name leads to them.
   const queued = new Set<ts.Node>(queue);
+  // The members of the classes whose members are followed one by one.
+  const memberParts = new Map<ts.Node, Part>();
   for (const user of queue) {
     readErrors(user.getSourceFile());
     // Each imported name leads to its own declaration.
@@ -1175,7 +1441,6 @@ export function untrustedStatements(
     // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
     const follows = ts.isClassDeclaration(user) && hasContractTag(user);
     const unused = follows ? unusedFieldTypes(user) : undefined;
-    const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
     const members = new Map<object | string, Part>([
       [user, user],
       [own.value, own.value],
@@ -1183,6 +1448,7 @@ export function untrustedStatements(
     const memberPart = (key: object | string) => {
       const part = members.get(key) ?? { member: key as ts.Node | string };
       members.set(key, part);
+      if (typeof key !== 'string' && 'kind' in key && key !== user) memberParts.set(key as ts.Node, part);
       return part;
     };
     const dependencies = follows ? memberDependencies(user, own.value) : undefined;
@@ -1207,12 +1473,16 @@ export function untrustedStatements(
           const { types, reach, value } = partsOf(statement);
           const member = dependencies && ts.findAncestor(node, (n) => n.parent === user && ts.isClassElement(n));
           const owner = member ? memberPart(member) : user;
+          for (const part of [user, owner]) named.set(part, (named.get(part) ?? new Set()).add(statement));
           edge(reach, own.reach);
           // Keep the public type and reach edges even for a field irrelevant to this getter.
           if (!exports && !unused?.has(node)) {
-            edge(follows ? reach : onlyType ? types : statement, owner);
+            edge(onlyType ? types : statement, owner);
+            if (follows) edge(reach, owner);
             if (!onlyType && ts.isClassDeclaration(statement)) for (const part of [types, value]) edge(part, owner);
           }
+          if (onlyType && ts.isClassDeclaration(statement))
+            for (const part of [statement, value]) holders.set(part, (holders.get(part) ?? new Set()).add(owner));
           if (!inTypes) return;
           edge(types, own.types);
           if (!onlyType) for (const part of [statement, value]) edge(part, own.types);
@@ -1239,6 +1509,87 @@ export function untrustedStatements(
       },
       [...unreadCode(user), ...(separate.get(user) ?? [])],
     );
+  }
+  // Code that runs with a wrong value can put it in every object that it can reach through names: in the objects of each
+  // class, and in an object that both the code and a class get from the same variable. A class assumes the types of its
+  // fields, so then no proof of the class holds. A function assumes nothing about a variable that other code can change.
+  const reachable = (from: Part) => {
+    const all = new Set(named.get(from));
+    for (const node of all) for (const next of named.get(node) ?? []) all.add(next);
+    return all;
+  };
+  const checked = new Map<ts.Node, Set<ts.Node> | undefined>(
+    (wrongValues.size || fields.size ? queue : []).flatMap((s) =>
+      ts.isClassDeclaration(s) && hasContractTag(s) && !keepsFields(s, checker, files) ? [[s, undefined]] : [],
+    ),
+  );
+  const sharedBy = (cls: ts.Node) => {
+    const known =
+      checked.get(cls) ?? new Set([cls, ...reachable(cls)].filter((statement) => sharesObject(statement, checker)));
+    checked.set(cls, known);
+    return known;
+  };
+  // The stores of a wrong type, and the code that such a value reaches only because it reads the field, or a member that
+  // reads it. The objects that this code names still have their other fields.
+  const stores = new Set<Part>();
+  const readers = new Set<Part>();
+  const readNames = new Set<string>();
+  const follow = (key: string, origin: Part) => {
+    if (readNames.has(key)) return;
+    readNames.add(key);
+    for (const statement of files.flatMap((file) => [...file.statements]))
+      for (const node of [statement, ...innerTypes(statement)])
+        for (const code of ts.isClassDeclaration(node) ? node.members : [node]) {
+          if (!readsField(code, key, checker)) continue;
+          const part = memberParts.get(code) ?? node;
+          if (code !== node && part === node && !changesObjects(code, checker, true, true))
+            follow((code as ts.ClassElement).name?.getText() ?? key, origin);
+          else if (!wrongValues.has(part)) {
+            wrongValues.set(part, origin);
+            readers.add(part);
+          }
+        }
+  };
+  for (const [key, [statement]] of checked.size ? fields : []) {
+    // Only the types of a class can be marked, if its own proofs do not depend on the store.
+    const { types } = partsOf(statement!);
+    const origin = found.has(statement!) ? statement! : types;
+    stores.add(origin);
+    follow(key, origin);
+  }
+  for (const [part, origin] of wrongValues) {
+    if (!checked.size) break;
+    // `reach` only says that a type leads to the error, not that the code runs with a wrong value.
+    if ('reach' in part) continue;
+    const node = 'kind' in part ? part : 'member' in part && typeof part.member !== 'string' ? part.member : undefined;
+    const copies =
+      stores.has(origin) &&
+      (node !== part || !ts.isClassDeclaration(node) || !node.members.some((m) => memberParts.has(m)));
+    const changes = !!node && changesObjects(node, checker, node !== part, copies);
+    if (changes) {
+      const all = reachable(part);
+      if (ts.isClassDeclaration(node)) all.add(node);
+      else if (node !== part) all.add(node.parent);
+      for (const cls of checked.keys())
+        if (all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))) {
+          const { reach, value } = partsOf(cls);
+          for (const to of [cls, reach, value]) {
+            edge(origin, to);
+            if (!wrongValues.has(to)) wrongValues.set(to, origin);
+          }
+          checked.delete(cls);
+        }
+    }
+    const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
+    const name = reads && node !== part && (node as ts.ClassElement).name?.getText();
+    if (name) follow(name, origin);
+    else
+      for (const user of [...(users.get(part) ?? []), ...(holders.get(part) ?? [])]) {
+        if (wrongValues.has(user) && (reads || !readers.delete(user))) continue;
+        wrongValues.delete(user);
+        wrongValues.set(user, origin);
+        if (reads) readers.add(user);
+      }
   }
   const spread = (except?: Set<Part>) => {
     for (const { part, indirect } of pending)
