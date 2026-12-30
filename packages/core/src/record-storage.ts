@@ -407,38 +407,84 @@ export function sortedPositions(
   { name, sort }: RecordPath,
   scope: Scope,
 ): Expr {
-  const refuse = () =>
-    fail(call, 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field');
+  const message = 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field';
+  const loc = location(call);
+  const inner = new Map(scope);
+  const { field, descending } = comparison(
+    lowering,
+    call,
+    scope,
+    message,
+    // No name in the source starts with a digit, so these say which of the two objects a side reads.
+    (param, i) => {
+      checkRecordType(lowering, param, call.expression.expression);
+      const index: Expr = { kind: 'literal', value: 0, loc };
+      bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
+    },
+    (side) => {
+      let root = side;
+      while (ts.isPropertyAccessExpression(root) && !root.questionDotToken) root = strip(root.expression);
+      const path = ts.isIdentifier(root) ? recordPath(lowering, side, inner, executable) : undefined;
+      if (!path || !/^[01]\[/.test(path.name) || path.when) return;
+      if (path.sort !== 'number' && path.sort !== 'float64' && path.sort !== 'float32') return;
+      return { second: path.name[0] === '1', field: path.name.slice(1) };
+    },
+  );
+  return { kind: 'sorted', name: name + field, descending, loc };
+}
+
+/** The numbers of `xs.sort((a, b) => a - b)`, in the order of the new array. */
+export function sortedNumbers(
+  lowering: Lowering,
+  call: ts.CallExpression & { expression: ts.PropertyAccessExpression },
+  name: string,
+  scope: Scope,
+): Expr {
+  const method = call.expression.name.text;
+  if (!/^(?:number|float64|float32)\[\]$/.test(String(scope.get(name))))
+    fail(call, `${method} is supported only for an array of numbers without null and undefined`);
+  const params: (ts.Symbol | undefined)[] = [];
+  const { descending } = comparison(
+    lowering,
+    call,
+    scope,
+    `Expected ${method}((a, b) => a - b) or ${method}((a, b) => b - a)`,
+    (param) => params.push(lowering.checker.getSymbolAtLocation(parameterName(param))),
+    (side) => {
+      const i = ts.isIdentifier(side) ? params.indexOf(lowering.checker.getSymbolAtLocation(side)) : -1;
+      return i < 0 ? undefined : { second: i === 1, field: '' };
+    },
+  );
+  return { kind: 'sorted', name, descending, values: true, loc: location(call) };
+}
+
+/** What a comparator reads of both arguments, and whether it puts larger values first. */
+function comparison(
+  lowering: Lowering,
+  call: ts.CallExpression,
+  scope: Scope,
+  message: string,
+  bind: (param: ts.ParameterDeclaration, i: number) => void,
+  read: (side: ts.Expression) => { second: boolean; field: string } | undefined,
+): { field: string; descending: boolean } {
+  const refuse = () => fail(call, message);
   const arrow = callbackArgument(lowering, call.arguments[0], scope);
-  if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 2) return refuse();
+  if (call.arguments.length !== 1 || call.typeArguments) return refuse();
+  if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 2 || arrow.modifiers?.length) return refuse();
   const body = ts.isBlock(arrow.body) ? arrow.body.statements[0] : arrow.body;
   if (!body || (ts.isBlock(arrow.body) && arrow.body.statements.length !== 1)) return refuse();
   const value = ts.isReturnStatement(body) ? body.expression : body;
   if (!value || !ts.isExpression(value)) return refuse();
-  const loc = location(call);
-  const inner = new Map(scope);
-  // No name in the source starts with a digit, so these say which of the two objects a side reads.
-  arrow.parameters.forEach((param, i) => {
-    checkRecordType(lowering, param, call.expression.expression);
-    const index: Expr = { kind: 'literal', value: 0, loc };
-    bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
-  });
+  arrow.parameters.forEach(bind);
   // Compute the sign for a smaller, equal and larger first key. The sorted array model
   // separately requires that no key is NaN. Every test must read the same pair of fields.
   let field: string | undefined;
   function order(node: ts.BinaryExpression) {
-    const [left, right] = [node.left, node.right].map((side) => {
-      let root = strip(side);
-      while (ts.isPropertyAccessExpression(root) && !root.questionDotToken) root = strip(root.expression);
-      if (!ts.isIdentifier(root)) return refuse();
-      return recordPath(lowering, side, inner, executable);
-    });
-    if (!left || !right || !/^[01]\[/.test(left.name) || left.when || right.when) return refuse();
-    if (left.sort !== 'number' && left.sort !== 'float64' && left.sort !== 'float32') return refuse();
-    field ??= left.name.slice(1);
-    const reversed = left.name[0] === '1';
-    if (left.name.slice(1) !== field || right.name !== (reversed ? '0' : '1') + field) return refuse();
-    return reversed ? [1, 0, -1] : [-1, 0, 1];
+    const [left, right] = [node.left, node.right].map((side) => read(strip(side)));
+    if (!left || !right || left.second === right.second || left.field !== right.field) return refuse();
+    field ??= left.field;
+    if (left.field !== field) return refuse();
+    return left.second ? [1, 0, -1] : [-1, 0, 1];
   }
   function signs(expression: ts.Expression): number[] {
     const node = strip(expression);
@@ -468,6 +514,6 @@ export function sortedPositions(
     return [sign, sign, sign];
   }
   const [less, equal, greater] = signs(value);
-  if (!field || equal !== 0 || !less || greater !== -less) return refuse();
-  return { kind: 'sorted', name: name + field, descending: less > 0, loc };
+  if (field === undefined || equal !== 0 || !less || greater !== -less) return refuse();
+  return { field, descending: less > 0 };
 }

@@ -32,6 +32,7 @@ import {
   dropsMissing,
   isChoice,
   isNewArray,
+  makesNewArray,
   iterate,
   noteArrays,
   refuseSharedArray,
@@ -1035,6 +1036,7 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
     const array = arrayValue(lowering, node, scope, executable, target, false, naming);
     if (!array) return;
     scope.set(name, array.sort);
+    if (makesNewArray(lowering, array.expr)) lowering.newArrays.add(name);
     before.push({ kind: 'const', name, expr: array.expr, loc: location(node) });
     return { name };
   };
@@ -1066,7 +1068,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
-    ['filter', 'slice', 'map', 'flatMap', 'toSorted'].includes(expression.name.text) &&
+    ['filter', 'slice', 'map', 'flatMap', 'sort', 'toSorted'].includes(expression.name.text) &&
     checker.isArrayType(checker.getTypeAtLocation(expression.expression))
   );
 }

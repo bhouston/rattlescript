@@ -18,7 +18,7 @@ function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   return array && !array.readonly ? array.element : undefined;
 }
 
-// Lowering models all but the last two and explains how to replace those. It models at and toSorted only for objects.
+// Lowering models all but the last two and explains how to replace those. It models at only for objects.
 const reads = new Set([
   'every',
   'some',

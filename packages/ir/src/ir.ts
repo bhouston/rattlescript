@@ -379,7 +379,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
-  | { kind: 'sorted'; name: string; descending: boolean }
+  // With `values`, the elements themselves.
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
