@@ -430,7 +430,14 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
 }
 
 /** A call of a function inside the checked one is its body, with the arguments as constants. */
-function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode, use: Use): Typed {
+export function inline(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Inner,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed {
   if (lowering.projected)
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn);
