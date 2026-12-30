@@ -25,7 +25,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
 | Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                   |
-| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                          |
+| Arrays with a fixed length                                                         | Partial     | [Parameters, results, fields and elements](#arrays-with-a-fixed-length) such as `readonly [number, number]`, with scalar elements.                                      |
 | Changing an array parameter                                                        | Partial     | TypeScript and JSDoc functions can update scalar elements and append with a capacity proof.                                                                             |
 | `sort`, `concat` and others                                                        | Unsupported | Use spread instead of `concat`. `toSorted` and `at` work on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                   |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
@@ -84,6 +84,22 @@ export function suffix(n: number): string {
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
+
+## Arrays of one type or another
+
+A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
+
+```ts
+export function isFlat(rows: number[] | number[][]): rows is number[] {
+  return rows.length === 0 || !Array.isArray(rows[0]);
+}
+```
+
+**Limits.**
+
+- The elements of each array are numbers, strings, booleans, bigints or arrays, and each member of the union has another kind of element.
+- An element is an [array of any values](values.md#arrays-of-any-values) element, so test it before you use it. The contents of an inner array are unknown.
+- Such a parameter cannot be optional or `null`, and the function can only read it.
 
 ## Array results
 

@@ -282,6 +282,9 @@ import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
+  allOfOneKind,
+  arrayKinds,
+  arrayPredicate,
   arrayType,
   checkClaims,
   literalPredicate,
@@ -1926,6 +1929,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     const expr: Expr = { kind: 'binary', op: '===', left: result, right: member, loc };
     fn.ensures.push({ result: resultName, expr, refinement: `${claimed.name} is ${claimed.values}` });
   }
+  const ofArray = written && arrayPredicate(declaration, checker);
+  if (ofArray) {
+    const loc = location(at);
+    if (fn.sort !== 'boolean' || fn.params.find(({ name }) => name === ofArray.name)?.sort !== 'unknown[]')
+      fail(at, 'The checker cannot prove this type predicate. Return a boolean instead');
+    const [yes, no] = [ofArray.yes, ofArray.no].map((kinds) => allOfOneKind(kinds, ofArray.name, loc)) as [Expr, Expr];
+    const expr: Expr = { kind: 'conditional', test: { kind: 'var', name: resultName, loc }, yes, else: no, loc };
+    fn.ensures.push({ result: resultName, expr, refinement: `${ofArray.name} is ${ofArray.yes.join('[] | ')}[]` });
+  }
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
   if (fn.object)
@@ -2889,6 +2901,7 @@ export function lower(
             // A fresh array result may be mutable too. Keep the shape test
             // for arrays of objects specific to parameters.
             !!arraySort(type, checker, float64Policy, 'parameter') ||
+            !!arrayKinds(written, checker) ||
             (!!plain && !!elementsShape(type, checker, float64Policy)) ||
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );

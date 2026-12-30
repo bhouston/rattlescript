@@ -30,6 +30,8 @@ import {
   whenThere,
 } from '@verifyscript/ir';
 import {
+  allOfOneKind,
+  arrayKinds,
   arrayType,
   declared,
   generic,
@@ -1142,6 +1144,15 @@ export class Lowering {
         loc,
       };
       return { ...check, expr };
+    }
+    const kinds = isArray(sort) ? arrayKinds(written, this.checker) : undefined;
+    if (kinds) {
+      const nil = this.optionalArrays.get(name);
+      const there = nil && whenThere(presenceOf(name), nil);
+      return {
+        expr: wherePresent(there, allOfOneKind(kinds, name, location(at))),
+        refinement: kinds.join('[] | ') + '[]',
+      };
     }
     const array = arrayType(type, this.checker);
     const numericType =
