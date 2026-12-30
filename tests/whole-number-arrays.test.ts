@@ -130,7 +130,7 @@ test('a function that returns its array cannot get one that still changes', asyn
 test.each([
   ['strings', 'xs: readonly string[]', 'const x = xs[i]!;', 'Array index out of bounds'],
   ['a changed array', 'xs: string[]', "xs[i] = 'a';", 'Type invariant failed: array index in bounds'],
-  ['bytes', 'xs: Uint8Array', 'const x = xs[i]!;', 'Read out of bounds: indexed read'],
+  ['bytes', 'xs: Uint8Array', 'const x = xs[i]!;', 'Array index out of bounds'],
   ['a text', 'xs: string', 'const x: string = xs[i]!;', undefined],
 ])('an integer from 0 to the length of %s is an index', async (_, params, body, message) => {
   const within = 'Number.isInteger(i) && 0 <= i && i < xs.length';
