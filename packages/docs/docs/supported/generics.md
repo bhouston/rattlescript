@@ -38,6 +38,7 @@ export function firstPositive(xs: readonly number[]): number {
 - **Same value.** A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - **Arrays.** `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. An array parameter can also have elements such as `T | null`, as in `xs: readonly (T | null)[]`.
 - **Constraints.** A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints say which of `null`, `undefined` and numbers are impossible, and which [fields](#fields-of-a-type-parameter) a function can read. This holds in class methods too, also for a type parameter with the name of a class.
+- **An object that holds a `T`.** A parameter can have a type such as `Feature<T> | T`. Its value can be anything, like one of the type `unknown`: the function can compare it and test it with `typeof`, but not read its fields or use it as a `T`.
 - **Calls.** Each `T` must be one scalar type, a nullable scalar type, a [union of scalar types](values.md#unions-of-scalar-types), `unknown`, a type parameter of the caller or an [object with scalar fields](#objects-for-a-type-parameter).
 
 **Limits.**

@@ -651,3 +651,41 @@ test('a definite assignment assertion cannot turn a skipped store into a value o
   expect(result.verified).toEqual([]);
   expect(result.messages.join(' ')).toContain('undefined');
 });
+
+const held = `interface Holder<T> { readonly value: T }
+type Sized = { readonly length: number };
+/** @ensures result === 1 */
+export function one<T extends Sized>(input: Holder<T> | T): number { return 1; }`;
+test.each([
+  ['<T extends Sized>(x: T): number', 'return one(x);', 'result === 1', true],
+  ['(x: { readonly value: string }): number', 'return one(x);', 'result === 1', true],
+  ['(x: string): number', 'return one<string>(x);', 'result === 1', true],
+  ['<T>(x: Holder<T> | T | null | undefined): boolean', 'return x == null;', 'result === (x == null)', true],
+  ['<T>(x: Holder<T> | T): boolean', "return typeof x === 'string';", "result === (typeof x === 'string')", true],
+  // A value of a type parameter can be anything.
+  ['<T>(x: Holder<T> | T): boolean', 'return x === null;', '!result', false],
+  ['<T extends Sized>(x: Holder<T> | T): boolean', "return typeof x === 'string';", '!result', false],
+  ['<T extends Sized>(x: Holder<T> | T): boolean', "return typeof x === 'object';", 'result', false],
+  ['<T>(x: Holder<T> | T): boolean', 'return x === x;', 'result', false],
+  ['<T>(x: Holder<T> | T, y: T): boolean', 'return x === y;', 'result', false],
+])(
+  'a parameter can be a type parameter or an object that holds it: %s { %s } with %s',
+  async (head, body, post, ok) => {
+    const { verified, messages } = await check(
+      `${held}\n/** @ensures ${post} */\nexport function f${head} { ${body} }`,
+    );
+    expect({ verified, messages }).toEqual(
+      ok ? { verified: ['one', 'f'], messages: [] } : { verified: ['one'], messages: ['Postcondition failed'] },
+    );
+  },
+);
+
+test.each([
+  ['<T>(x: Holder<T> | T): T', 'return x as T;', 'cannot prove that the value has this type'],
+  ['<T extends { type: string }>(x: Holder<T> | T): number', "(x as T).type = 'a'; return 1;", 'Assignment only'],
+  ['<T extends Sized>(x: Holder<T> | T): boolean', "return 'value' in x;", 'operator in is supported only'],
+])('such a parameter has no fields and is not a T: %s { %s }', async (head, body, message) => {
+  const { verified, messages } = await check(`${held}\n/** @ensures true */\nexport function f${head} { ${body} }`);
+  expect(verified).toEqual(['one']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
