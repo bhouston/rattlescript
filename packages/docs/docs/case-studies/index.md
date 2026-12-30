@@ -4,18 +4,19 @@ title: Case studies
 
 # Case studies
 
-We found **288 bugs in 46 of 56 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **312 bugs in 47 of 57 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **254 bugs affecting 464 functions in 35 of 43 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **278 bugs affecting 504 functions in 36 of 44 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [validator.js](validatorjs.md)            |   35 |                 26 | `isCreditCard` accepted `5108`, and the rules for many countries rejected valid numbers or accepted invalid ones.                                      |
 | [Math.js](mathjs.md)                      |   26 |                 35 | `toString` dropped parentheses that change the value, `isPrime(2.5)` was true, and `combinations` and `coth` gave `NaN`.                               |
+| [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.          |
 | [Turf](turf.md)                           |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.                                                   |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                                                                 |
 | [Anime.js](animejs.md)                    |   12 |                 16 | Random numbers could leave their range, reversing did not turn many endless animations around, and a documented loop value ended an animation at once. |

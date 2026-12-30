@@ -53,4 +53,4 @@ VerifyScript checks that `increment` satisfies `Step` and that `twice` works for
 
 ## What carries over
 
-Keep the receiving function private and pass a named function from the same module. See the [callback rules](../vts/callbacks.md#define-your-own-callback-contract-in-typescript) for the supported expressions and restrictions on captured state.
+Keep the receiving function private and pass a named function from the same module. See the [callback rules](../supported/functions.md#function-parameters) for the supported expressions and restrictions on captured state.

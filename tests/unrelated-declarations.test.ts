@@ -303,8 +303,19 @@ ${abs}export class D {
   });
   // The file is not in strict mode, so the function in the block is also the value of the variable around it.
   test.each([
-    'var s = ERROR.prepareStackTrace; { function s() { return 5; } } ERROR.prepareStackTrace = s;',
+    ...[
+      '{ function s() { return 5; } }',
+      'if (now) { function s() { return 5; } }',
+      'if (now) { if (now) { function s() { return 5; } } }',
+      'if (now) function s() { return 5; }',
+      'for (var i = 0; i < 1; i++) { function s() { return 5; } }',
+      'switch (1) { case 1: function s() { return 5; } }',
+      'try { function s() { return 5; } } finally { }',
+      'a: { function s() { return 5; } }',
+    ].map((block) => `var s = ERROR.prepareStackTrace; ${block} ERROR.prepareStackTrace = s;`),
     'var s = ERROR.prepareStackTrace; try { if (now) { function s() { return 5; } } } finally { ERROR.prepareStackTrace = s; }',
+    '(function () { var s = ERROR.prepareStackTrace; { function s() { return 5; } } ERROR.prepareStackTrace = s; })();',
+    'var s = ERROR.stackTraceLimit; { function s() { return 5; } } ERROR.stackTraceLimit = s;',
     '{ function n() {} } ERROR.stackTraceLimit = n;',
   ])('a function in a block with the name of a value for Error: %s', async (code) => {
     const vendor = `const now = Date.now() > 5, n = 10;
@@ -312,6 +323,17 @@ ${abs}export class D {
 function where() { ${code.replaceAll('ERROR', '/** @type {any} */ (Error)')} return new Error('x').stack; }
 where();`;
     const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  // The variable of a namespace is a property that other code can change, and a declared one belongs to other code.
+  test.each([
+    'export namespace N { export let s: any; export function go() { s = E.prepareStackTrace; N.s = () => 5; E.prepareStackTrace = s; } }\nN.go();',
+    "export namespace N { export const n = 10; export function go() { E.stackTraceLimit = n; } }\n(N as any).n = 'x'; N.go();",
+    'declare let s: any;\nexport function go() { s = E.prepareStackTrace; (globalThis as any).s = () => 5; E.prepareStackTrace = s; }\ngo();',
+  ])('a variable that other code can change as a value for Error: %s', async (code) => {
+    const vendor = code.replaceAll(/\bE\./g, '(Error as any).');
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor });
     expect(verified).not.toContain('abs');
     expect(messages.join()).toContain('may be replaced by code that is not checked');
   });
