@@ -690,7 +690,8 @@ export class ObjectWrites {
   }
 
   /** The fields of a typed array of this kind. */
-  private readonly declareView = (view: ViewName) => element((name, declared) => this.declareField(name, declared), view);
+  private readonly declareView = (view: ViewName) =>
+    element((name, declared) => this.declareField(name, declared), view);
 
   /** An array and a typed array have one field for the length, which can be greater for a typed array. */
   private shareLength() {
@@ -1197,7 +1198,8 @@ export class ObjectWrites {
       const { before, save } = steps(loc);
       const made: Expr = { kind: 'var', name, loc };
       const zero: Expr = { kind: 'literal', value: 0, loc };
-      const make = (size: Expr) => newView(name, view, size, loc, (field, declared) => this.declareField(field, declared));
+      const make = (size: Expr) =>
+        newView(name, view, size, loc, (field, declared) => this.declareField(field, declared));
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
