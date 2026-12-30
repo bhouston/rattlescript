@@ -71,8 +71,9 @@ function lower(literal: string): Pattern {
 
   /** The code units that each group with a backreference has consumed. */
   type Texts = ReadonlyMap<AST.CapturingGroup, number[]>;
-  const plainGroup = (node: AST.Group | AST.CapturingGroup) =>
-    void ((node.type === 'Group' ? node.modifiers : node.name) && refuse('named groups and modifiers'));
+  const plainGroup = (node: AST.Group | AST.CapturingGroup) => {
+    if (node.type === 'Group' ? node.modifiers : node.name) refuse('named groups and modifiers');
+  };
 
   /** An element without an assertion. Only the texts of earlier groups can change what it matches. */
   function atom(node: AST.Element, texts: Texts = new Map()): Regex {
