@@ -41,6 +41,7 @@ module.exports = {
             'case-studies/immer',
             'case-studies/jest-gpu',
             'case-studies/koa',
+            'case-studies/leaflet',
             'case-studies/lodash',
             'case-studies/luxon',
             'case-studies/matterjs',
