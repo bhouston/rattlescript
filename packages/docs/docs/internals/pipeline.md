@@ -133,6 +133,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
+**Counter steps.** `counterStep` in `linear-invariants.ts` computes the largest advance when every path moves in the same direction. Guard inference uses it to bound overshoot. Only a fixed advance can generate an exact step relation. The engine checks progress and the proposed bounds on every path.
+
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
 **Exceptions.** A `throw` ends the path without a result.
