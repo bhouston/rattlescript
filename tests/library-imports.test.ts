@@ -616,10 +616,8 @@ describe('a contract on checked code is never trusted', () => {
   });
   test('a declaration beside the implementation', async () => {
     const js = source.replaceAll(': bigint', '').replace('/**', '/** @param {bigint} x\n @returns {bigint}\n');
-    await rejected(
-      { 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') },
-      'Expected a TypeScript or JavaScript implementation file',
-    );
+    // The import means the script, which does not keep the contract.
+    await rejected({ 'next.js': js, 'next.d.ts': lie, 'main.ts': main('./next.js') }, 'Postcondition failed');
     await rejected(
       { 'next.d.ts': lie, 'main.ts': main('./next.d.ts') },
       'Expected a TypeScript or JavaScript implementation file',
