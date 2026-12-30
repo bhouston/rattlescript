@@ -86,3 +86,30 @@ test('reverse and splice have limits', async () => {
     expect(messages.join(), statement).toContain(message);
   }
 });
+
+test('a function that changes an object returns an array of its own', async () => {
+  const source = (ensures: string, body: string, result = 'readonly number[]') => `interface P { x: number }
+/** @ensures ${ensures} */
+export function f(p: P, xs: readonly number[]): ${result} { ${body} }`;
+  for (const [body, right, wrong] of [
+    ['p.x = 1; return [2];', 'p.x === 1 && result.length === 1 && result[0] === 2', 'result.length === 2'],
+    ['const r = [p.x]; p.x = 1; return r;', 'Object.is(result[0], old(p.x))', 'result[0] === 1'],
+    ['p.x = 1; return [p.x];', 'result[0] === 1', 'Object.is(result[0], old(p.x))'],
+    ['p.x = 1; return xs;', 'result === xs', 'result !== xs'],
+    ['p.x = 1; return xs.map((x) => x);', 'result.length === xs.length', 'result === xs'],
+  ] as const) {
+    expect(await check(source(right, body)), body).toEqual({ verified: ['f'], messages: [] });
+    expect(await check(source(wrong, body)), body).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  }
+  expect((await check(source('true', 'p.x = 1; return [xs[0]!];', 'number[]'))).messages).toEqual([
+    'Array index out of bounds',
+  ]);
+  expect((await check(source('true', 'p.x = 1; return [p];', 'readonly P[]'))).messages.join()).toContain(
+    'or an array of those if it is synchronous',
+  );
+  const caller = `${source('true', 'p.x = 1; return [2];')}
+export function g(p: P, xs: readonly number[]): number { const r = f(p, xs); return r.length; }`;
+  const called = await check(caller);
+  expect(called.verified).toEqual(['f']);
+  expect(called.messages.join()).toContain('another function cannot call it');
+});
