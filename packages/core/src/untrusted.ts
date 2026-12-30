@@ -226,7 +226,7 @@ export function literalDeclaration({ initializer }: ts.VariableDeclaration): boo
   return !initializer || ts.isArrowFunction(initializer) || literalValue(initializer);
 }
 
-function literalValue(expression: ts.Expression): boolean {
+export function literalValue(expression: ts.Expression): boolean {
   const negative = ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.MinusToken;
   const value = negative ? expression.operand : expression;
   return (

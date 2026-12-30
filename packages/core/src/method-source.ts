@@ -194,6 +194,7 @@ export class MethodSources {
     /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
     readonly mayWrite?: ClassInputs['mayWrite'],
     readonly linked?: ClassInputs['linked'],
+    readonly statics?: ClassInputs['statics'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

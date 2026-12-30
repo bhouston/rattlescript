@@ -59,8 +59,8 @@ import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.j
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
-import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
+import { namedWrites, unwrap } from './module-writes.js';
+import { derivedClasses, mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
@@ -1380,6 +1380,25 @@ function classInputs(
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
         return !named || !objects || objects.some((object) => mayBe(object, named));
+      },
+      statics: (cls) => {
+        const named = inProgram(cls)!;
+        const files = program.getSourceFiles().filter(isImplementation(program));
+        const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
+        const types = [named, ...files.flatMap(derivedClasses).filter(derives)].map((c) =>
+          checker.getTypeOfSymbolAtLocation((c as ts.ClassLikeDeclaration & { symbol: ts.Symbol }).symbol, c),
+        );
+        return {
+          cls: named,
+          files,
+          derives,
+          // A write to an object can only reach a class that has the type of the object.
+          mayBe: (object) => {
+            const type = checker.getTypeAtLocation(unwrap(object));
+            const wide = checker.getBaseConstraintOfType(type) ?? type;
+            return types.some((of) => checker.isTypeAssignableTo(of, wide));
+          },
+        };
       },
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],

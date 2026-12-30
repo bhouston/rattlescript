@@ -41,7 +41,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses, type Overrider } from './patches.js';
+import { usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic, Location } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
@@ -72,6 +72,8 @@ export interface ClassInputs {
     key: string,
     kind: 'foreign' | 'accessors' | 'redefined',
   ) => boolean;
+  /** What can change the static members of a class, with the types of that run. */
+  statics: (cls: ts.ClassDeclaration) => StaticScope;
   /** The classes in other files that override a member of a class. */
   overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, as the names in the program say. */
@@ -386,6 +388,7 @@ function rewriteProgram(
     classes?.indirectStores,
     classes?.mayWrite,
     classes?.linked,
+    classes?.statics,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
