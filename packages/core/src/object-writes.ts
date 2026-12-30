@@ -3,6 +3,7 @@
 // that they pass an object to are lowered as a method is: an object parameter is a reference, and `heap.ts` holds the
 // fields in the engine. A call runs the body of the callee in the state of the caller, through a copy of the callee
 // that is `expanded`. Every other function keeps its record parameters, which are values that nothing changes.
+// The same applies to a function that writes to a typed array, creates one or returns one.
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
 import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from '@verifyscript/ir';

@@ -319,5 +319,7 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- Such a function cannot use `every`, `some` or `forall`. An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

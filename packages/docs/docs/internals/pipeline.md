@@ -172,6 +172,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
+**Typed array writes.** A function that writes to an element of a typed array, creates one or returns one goes through the object heap, like its callers. `object-writes.ts` then uses the views of `lower-views.ts`: a typed array is a reference with a hidden start on a line of cells and a length. Two parameters can have overlapping parts of that line, so a write through one can change what the other gives. After a write to one kind of array the engine knows no element of the other kinds, which can share the buffer.
+
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
 
 **Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
