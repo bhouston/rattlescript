@@ -638,9 +638,12 @@ function select(
     return {
       ...fp.floating(ctx.If(test, a.z, b.z)),
       ...fp.unitBounds(ctx, 'select', [a, b]),
-      ...((a.nanCondition ?? b.nanCondition) && {
+      // Where only one value has a condition, the test of the value itself keeps the connection with the calculation.
+      ...((a.ratio || b.ratio) && { ratio: true }),
+      ...((a.ratio || b.ratio || (a.nanCondition && b.nanCondition)) && {
         nanCondition: ctx.If(test, fp.classify('isNaN', a), fp.classify('isNaN', b)),
       }),
+      ...((a.partly || b.partly) && { partly: true }),
       bits: m && n && Math.max(m, n),
       ...(integer
         ? { integer }
@@ -1794,19 +1797,9 @@ class Execution {
     return bits;
   }
 
-  /** Whether some arm of a conditional is a known integer. See `sameInteger`. */
-  private partly(x: fp.FloatTerm): boolean {
-    let some = !!x.guardedSum?.partly;
-    fp.each(x.z, (z) => {
-      some ||= !!fp.promoted(z);
-      return this.ctx.Bool.val(true);
-    });
-    return some;
-  }
-
   // Totalize the projection outside the guarded safe range. The conversion
   // obligation still rejects every reachable non-integer or out-of-range input.
-  private project(x: FP, partial = this.partly(fp.floating(x))): Arith {
+  private project(x: FP, partial = false): Arith {
     return fp.each(x, (value) => {
       const known = fp.constant(value);
       if (Number.isSafeInteger(known)) return this.ctx.Int.val(known!);
@@ -1883,12 +1876,14 @@ class Execution {
 
   private projected(x: fp.FloatTerm): Arith {
     const sum = x.guardedSum;
-    return sum ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z, true)) : this.project(x.z);
+    return sum
+      ? this.ctx.If(sum.guard.and(safe(sum.z)), sum.z, this.project(x.z, x.partly))
+      : this.project(x.z, x.partly);
   }
 
-  private isSafe(x: fp.FloatTerm, partial = this.partly(x)): Bool {
+  private isSafe(x: fp.FloatTerm, partial = x.partly): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
-    if (x.guardedSum) {
+    if (partial && x.guardedSum) {
       const { guard, z } = x.guardedSum;
       return this.ctx.If(guard, safe(z), this.isSafe(fp.floating(x.z), true));
     }
@@ -2082,7 +2077,7 @@ class Execution {
       const known = settled(when);
       if (known) return within(right);
       const same = holds && known === undefined && within(right);
-      return same ? fp.floating(this.ctx.If(holds.and(when), same.z, result.z)) : undefined;
+      return same ? { ...fp.floating(this.ctx.If(holds.and(when), same.z, result.z)), partly: true } : undefined;
     }
     if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
     const whole = right.kind === 'convert' ? right.operand : right;
@@ -3623,7 +3618,7 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              const partly = this.partly(x);
+              const { partly } = x;
               if (!partly && !this.checked(x.z) && !this.integerTests.has(x.z.id())) return bool(test);
               const left = a.integer?.z ?? this.projected(a);
               const right = b.integer?.z ?? this.projected(b);
@@ -3715,6 +3710,7 @@ class Execution {
             // at most MAX_SAFE_INTEGER. A zero divisor is the only exception.
             result.finiteCondition = b.integer.z.neq(0);
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
+            result.ratio = true;
             if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
           }
           if (result && e.op === '*') {
@@ -3731,12 +3727,13 @@ class Execution {
             const operand = leftPart ? b : a;
             // Seeing an isSafeInteger test does not mean it held. Under the guard, the
             // exact integer sum agrees with the rounded result whenever that result is safe.
-            const partly = this.partly(operand);
+            const { partly } = operand;
             if (partly || this.checked(operand.z)) {
-              const left = leftPart?.z ?? this.project(a.z);
-              const right = rightPart?.z ?? this.project(b.z);
+              const left = leftPart?.z ?? this.project(a.z, partly);
+              const right = rightPart?.z ?? this.project(b.z, partly);
               const z = e.op === '+' ? left.add(right) : left.sub(right);
-              result.guardedSum = { guard: this.isSafe(operand), z, partly };
+              result.guardedSum = { guard: this.isSafe(operand), z };
+              if (partly) result.partly = true;
             }
           }
           if (result)

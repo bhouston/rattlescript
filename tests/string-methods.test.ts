@@ -690,3 +690,22 @@ export function f(s: string, t: string): boolean { return s.slice(s.length - t.l
 export function f(s: string, t: string): boolean { return s.slice(0, t.length) === t; }`);
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
+
+test('a position in a returned record stays equal to its calculation', async () => {
+  const file = join(dir, `input${++id}.ts`);
+  writeFileSync(
+    file,
+    `interface Range { line: number; start: number; end: number }
+/**
+ * @requires lines.length > 0
+ * @ensures result.line === lines.length - 1 && result.start === result.end
+ * @ensures result.end === lines[lines.length - 1].length
+ */
+export function endRange(lines: string[]): Range {
+  const line = lines.length - 1;
+  const end = lines[line]!.length;
+  return { line, start: end, end };
+}`,
+  );
+  expect(await verify([file])).toMatchObject({ verified: ['endRange'], diagnostics: [] });
+}, 60000);

@@ -204,10 +204,13 @@ const arrayNames = new Set(['Array', 'ReadonlyArray', 'Readonly']);
 
 /**
  * Whether a type is that of functions without properties of their own, so that typeof gives 'function' for each value.
- * That says nothing about a call of one.
+ * That says nothing about a call of one. The callback types of a proof are for calls, not for values.
  */
 const isFunction = (type: ts.Type) =>
-  !!(type.flags & ts.TypeFlags.Object) && type.getCallSignatures().length > 0 && !type.getProperties().length;
+  !['IncreasingBigInt', 'GrowingStep'].includes(type.aliasSymbol?.name ?? '') &&
+  !!(type.flags & ts.TypeFlags.Object) &&
+  type.getCallSignatures().length > 0 &&
+  !type.getProperties().length;
 
 const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
 /**

@@ -536,11 +536,13 @@ export class Answering {
           !requireCertificates &&
           !q.expectSat &&
           problem.hasExpensiveMath &&
-          (await attempt('boolean', resourceLimits.boolean, async () =>
-            (await fp.booleanContradiction(this.ctx.substitute(q.formula, ...problem.ratios) as Bool, timeoutMs))
-              ? 'unsat'
-              : 'fallback',
-          )) === 'unsat'
+          (await attempt('boolean', resourceLimits.boolean, async () => {
+            const formula = this.ctx.substitute(q.formula, ...problem.ratios) as Bool;
+            // Only a quotient of integers depends on whether they are equal.
+            const equalities = !formula.eqIdentity(q.formula);
+            const found = await fp.booleanContradiction(formula, timeoutMs, undefined, undefined, equalities);
+            return found ? 'unsat' : 'fallback';
+          })) === 'unsat'
         ) {
           if (goals || q.coverage) await record(q);
           continue;
