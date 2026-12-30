@@ -292,6 +292,8 @@ export interface Problem {
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
   relaxFacts: Bool[];
+  /** Where the facts about some value admit states that no execution reaches, so that a model shows no failure. */
+  vague: Bool[];
   /** Quotients of integers, each with its exact value where that needs no rounding and a free constant elsewhere. */
   ratios: [FP, FP][];
   /** What the bits of a float64 say where its integer is not known, each with a free constant to replace it. */
@@ -1124,17 +1126,33 @@ export class Answering {
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
-        const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        let found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        const vague = problem.vague.length ? this.ctx.Or(...problem.vague) : undefined;
+        const impossible = !!found && !!vague && !this.ctx.isFalse(found.eval(vague, true));
+        if (impossible) {
+          found!.release();
+          retry?.release();
+          retry = undefined;
+          // Another model can still show a failure that happens. Short arrays are easier to find.
+          const facts = [...solver.assertions(), vague!.not()];
+          const steps = Math.min(budget, resourceLimits.restricted);
+          status = few.length ? await search([...facts, ...few], steps) : 'unknown';
+          if (status !== 'sat') status = await search(facts, steps);
+          if (status === 'unsat') status = 'unknown';
+          found = status === 'sat' ? modelOf(retry ?? solver) : undefined;
+        }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
           const advice =
             q.kind === 'needed-integer'
               ? ''
-              : limit === 'resources'
-                ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
-                : limit === 'time'
-                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
-                  : '. The solver gave up. Tighter bounds may help';
+              : impossible
+                ? '. The solver only found a state that may be impossible, because it knows little about rows with this stride. If the stride is a whole number, declare it as int'
+                : limit === 'resources'
+                  ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
+                  : limit === 'time'
+                    ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
+                    : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
@@ -1366,6 +1384,7 @@ export class Answering {
               .slice(0, problem.queries.indexOf(q))
               .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
             if (problem.sets) facts.push(problem.sets);
+            if (vague) facts.push(vague.not());
             const violation = this.ctx.And(q.formula, ...facts);
             const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.

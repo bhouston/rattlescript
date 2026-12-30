@@ -171,20 +171,14 @@ export function rowBody(lowering: Lowering, scope: Scope, body: readonly ts.Stat
     return bad(to);
   const stride = lowering.expression(step, scope, executable);
   if (stride.sort !== 'number' && stride.sort !== 'float64') return bad(step);
-  const bound = (op: string, value: number): Expr => ({
-    kind: 'binary',
-    op,
-    loc,
-    left: stride.expr,
-    right: { kind: 'literal', value, floating: stride.sort === 'float64', loc },
-  });
+  const least: Expr = { kind: 'literal', value: 1, floating: stride.sort === 'float64', loc };
   return [
     {
       kind: 'assert',
       loc: location(step),
-      expr: { kind: 'binary', op: '&&', left: bound('>=', 1), right: bound('<=', 0xffffffff), loc },
-      refinement: 'slice stride between 1 and 2^32 - 1',
+      expr: { kind: 'binary', op: '>=', left: stride.expr, right: least, loc },
+      refinement: 'slice stride of at least 1',
     },
-    { kind: 'return', loc, expr: { kind: 'chunks', name, loc } },
+    { kind: 'return', loc, expr: { kind: 'chunks', name, stride: stride.expr, loc } },
   ];
 }
