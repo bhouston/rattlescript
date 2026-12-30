@@ -197,7 +197,11 @@ export class B extends A {
     const folder = join(directory, String(++count));
     mkdirSync(folder);
     const file = join(folder, 'm.ts');
-    const program = (cast: string, given = 'number[] | Point[] | (number[] | Point[])[]') => `
+    const program = (
+      cast: string,
+      given = 'number[] | Point[] | (number[] | Point[])[]',
+      store = (value: string) => `this.points = ${value}`,
+    ) => `
 interface Point { x: number; y: number }
 export class Wrong { v: number[] | string[] = [1]; }
 export function store(q: Wrong): void { (q as any).v = [true]; }
@@ -214,7 +218,7 @@ export class Matrix {
 }
 export class Polygon {
   points: number[];
-  constructor(flat: ${given}) { this.points = ${cast}; }
+  constructor(flat: ${given}) { ${store(cast)}; }
   /** @ensures result === true */
   claim(): boolean { return this.points.length === 0 || typeof this.points[0] === 'number'; }
   bounds(out: Bounds, matrix: Matrix): void {
@@ -248,5 +252,14 @@ export class Polygon {
       ['flat.v as number[]', 'Wrong'],
     ] as const)
       expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
+    // The part that the cast picks does not fit the field, and something else hides it.
+    const [cast, given] = ['flat as string[]', 'string[] | boolean[]'];
+    for (const store of [
+      (value: string) => `(this as any).points = ${value}`,
+      (value: string) => `(this as any)['points'] = ${value}`,
+      (value: string) => `const wide: { points: (number | string)[] } = this; wide.points = ${value}`,
+    ])
+      expect(await verified(cast, given, store), store(cast)).toEqual([]);
+    expect(await verified('flat as string[] | number[]', 'string[] | number[] | boolean[]')).toEqual([]);
   });
 });

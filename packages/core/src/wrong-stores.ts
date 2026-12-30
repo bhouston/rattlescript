@@ -648,7 +648,11 @@ export function wrongStores(
             ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
             : undefined;
         const misfit =
-          from?.[0] === element && choosesPart(value)
+          from?.[0] === element &&
+          value &&
+          target &&
+          choosesPart(value) &&
+          checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target)
             ? undefined
             : (wrong ??
               override ??

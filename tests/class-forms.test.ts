@@ -65,3 +65,10 @@ test('a precondition is enough to check a method', async () => {
     'Holder.run',
   ]);
 });
+
+test('a method with the result type this', async () => {
+  const method = (body: string) => `/** @return {this}\n  * @ensures result === this */\n  run(p) { ${body} }`;
+  expect(await check(method('return this;'))).toEqual({ verified: ['Holder.run'], diagnostics: [] });
+  expect(await check(method('return this.add();'))).toEqual({ verified: ['Holder.run'], diagnostics: [] });
+  expect((await check(method('return new Holder();'))).verified).toEqual([]);
+});
