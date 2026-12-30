@@ -170,48 +170,60 @@ const comparison = [
       ['Generic functions', 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes', 'Yes'],
       ['Closures and function parameters', 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes', 'Yes'],
       ['Writes to object parameters', 'Yes', 'No', 'Yes', 'No', 'No', 'Yes', 'Yes'],
-      ['Classes', 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes', 'Yes'],
-      ['await', 'Partial', 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
+      ['Classes', 'Yes', 'Partial', 'Yes', 'No', 'Partial', 'Yes', 'Yes'],
+      ['await', 'Yes', 'No', 'Partial', 'No', 'No', 'No', 'Yes'],
     ],
   ],
 ];
 
-// One remaining limitation for each partial VerifyScript rating.
-const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
-const limitations = {
-  'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
-  'Reads Zod and Effect 3 schemas': ['Zod transforms', '/docs/contracts#what-is-rejected'],
-  'null and undefined': ['Nullable promises', '/docs/supported/async#promises-and-await'],
-  'Arrays of objects': issue(1628, 'Element writes in loops'),
-  'Generic functions': ['Methods on type parameters', '/docs/supported/generics#values-of-a-type-parameter'],
-  'Closures and function parameters': issue(491, 'Writes to captured variables'),
-  Classes: issue(1670, 'Array fields through locals'),
-  await: issue(1660, 'Async methods returning records in arrays'),
+const featureDocs = {
+  JavaScript: '/docs/supported/files',
+  TypeScript: '/docs/jsdoc#check-a-typescript-function',
+  'JSDoc contracts': '/docs/jsdoc',
+  'JavaScript types via JSDoc': '/docs/jsdoc-reference#javascript-types-and-contract-expressions',
+  'npm-only install': '/docs/tutorial#1-install',
+  'Comment-only annotations': '/docs/jsdoc#check-a-discount',
+  'Library contracts': '/docs/contracts',
+  'Trust by package or file': '/docs/contracts#limit-what-is-trusted',
+  'Export checks at runtime': '/docs/jsdoc#check-calls-at-run-time',
+  'Editor errors': '/docs/editor',
+  'Proof for all permitted inputs': '/docs/verification#what-a-passing-check-means',
+  'Floating-point rounding': '/docs/comparisons/fast-check',
+  'NaN and Infinity': '/docs/numbers#check-floating-point-code',
+  'Contents of split() results': '/docs/strings#split-a-constant-into-a-lookup-table',
+  'Loop termination': '/docs/loop-invariants#write-an-invariant-and-a-measure',
+  'Failing inputs': '/docs/tutorial#3-read-the-counterexample',
+  'Counterexample replay in JS': '/docs/cli-guide#replay-a-counterexample',
+  'Regression test generation': '/docs/diagnostics#turn-counterexamples-into-regression-tests',
+  'Clause coverage in CI': '/docs/diagnostics#find-clauses-that-did-not-get-a-proof',
+  'Flags trivial implementations': '/docs/diagnostics#check-whether-a-contract-permits-another-result',
+  'Proofs checked without the solver': '/docs/exports/lean#save-and-replay-a-certificate',
+  'Custom generators for nested data': '/docs/comparisons/fast-check#dependent-inputs',
+  'Shrinking failing arrays of scalars or records': '/docs/comparisons/fast-check#smaller-counterexamples',
+  'Generated sequences of model commands': '/docs/comparisons/fast-check#command-sequences',
+  'Randomized delivery of wrapped promises': '/docs/comparisons/fast-check#promise-order',
+  'Infers loop invariants': '/docs/vts/loops#sum-an-array-in-order',
+  'Separate loop proof files': '/docs/loop-invariants#keep-loop-annotations-in-a-separate-file',
+  'Suggests pre- and postconditions': '/docs/cli-guide#suggest-a-contract',
+  'Reads Zod and Effect 3 schemas': '/docs/contracts#zod-schemas',
+  'Handwritten lemmas': '/docs/jsdoc#use-native-proofs-without-a-runtime-import',
+  'null and undefined': '/docs/supported/values#values-that-can-be-null-or-undefined',
+  throw: '/docs/supported/statements#functions-that-throw',
+  'try, catch and finally': '/docs/supported/statements#try-catch-and-finally',
+  'Arrays of objects': '/docs/supported/arrays#arrays-of-objects',
+  'Tagged union parameters': '/docs/vts/records#pass-a-tagged-union',
+  'Generic functions': '/docs/supported/generics',
+  'Closures and function parameters': '/docs/supported/functions#functions-as-arguments',
+  'Writes to object parameters': '/docs/supported/arrays#swap-two-elements',
+  Classes: '/docs/classes',
+  await: '/docs/supported/async#promises-and-await',
 };
 
-const verifiedExamples = {
-  'Custom generators for nested data': ['Dependent indices', '/docs/comparisons/fast-check#dependent-inputs'],
-  'Shrinking failing arrays of scalars or records': [
-    'Replay a price',
-    '/docs/comparisons/fast-check#smaller-counterexamples',
-  ],
-  'Generated sequences of model commands': ['Account balances', '/docs/comparisons/fast-check#command-sequences'],
-  'Randomized delivery of wrapped promises': ['Stale results', '/docs/comparisons/fast-check#promise-order'],
-  JavaScript: ['JSX returns', '/docs/supported/files#jsx'],
-  'Library contracts': ['UTC timestamps', '/docs/supported/dates#bound-a-utc-timestamp'],
-  'Contents of split() results': ['Month names', '/docs/strings#split-a-constant-into-a-lookup-table'],
-  'Floating-point rounding': ['Percentage bounds', '/docs/comparisons/fast-check'],
-  'JSDoc contracts': ['Tag syntax', '/docs/jsdoc'],
-  'Infers loop invariants': ['Exact array sums', '/docs/vts/loops#sum-an-array-in-order'],
-  'Reads Zod and Effect 3 schemas': ['Nullable records', '/docs/contracts#zod-schemas'],
-  'Handwritten lemmas': ['Import a lemma', '/docs/jsdoc#use-native-proofs-without-a-runtime-import'],
-  'null and undefined': ['Nullable records', '/docs/classes/fields#read-a-nullable-record'],
-  'Arrays of objects': ['Record fields', '/docs/supported/arrays#arrays-of-objects'],
-  'Closures and function parameters': ['Callbacks', '/docs/supported/functions#functions-as-arguments'],
-  'Generic functions': ['Optional fields', '/docs/supported/generics#fields-of-a-type-parameter'],
-  'Writes to object parameters': ['Swap elements', '/docs/supported/arrays#swap-two-elements'],
-  Classes: ['Getter contracts', '/docs/classes/accessors#read-a-getter-with-an-early-return'],
-  await: ['Async generators', '/docs/supported/async#async-generators'],
+const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
+const openIssues = {
+  'Proofs checked without the solver': issue(503, 'Rounded arithmetic'),
+  'Arrays of objects': issue(1628, 'Element writes in loops'),
+  'Closures and function parameters': issue(491, 'Writes to captured variables'),
 };
 
 // A different shape for each answer, so the table does not depend on colour alone.
@@ -406,7 +418,9 @@ export default function Home() {
                   </tr>
                   {rows.map(([capability, ...cells]) => (
                     <tr key={capability}>
-                      <th scope="row">{capability}</th>
+                      <th scope="row">
+                        <Link to={featureDocs[capability]}>{capability}</Link>
+                      </th>
                       {cells.map((cell, i) => (
                         <td key={comparedTools[i][0]}>
                           {marks[cell] ? (
@@ -416,14 +430,9 @@ export default function Home() {
                           ) : (
                             cell
                           )}
-                          {i === 0 && verifiedExamples[capability] && (
-                            <Link className={styles.exampleLink} to={verifiedExamples[capability][1]}>
-                              {verifiedExamples[capability][0]}
-                            </Link>
-                          )}
-                          {i === 0 && cell === 'Partial' && (
-                            <Link className={styles.exampleLink} to={limitations[capability][1]}>
-                              {limitations[capability][0]}
+                          {i === 0 && openIssues[capability] && (
+                            <Link className={styles.exampleLink} to={openIssues[capability][1]}>
+                              {openIssues[capability][0]}
                             </Link>
                           )}
                         </td>
@@ -437,7 +446,7 @@ export default function Home() {
           <p>
             <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
             <span className={styles.no}>■</span> no, — unassessed. “No” means rejected, or not found in the project’s
-            documentation and source. Each partial VerifyScript rating links to a remaining limitation.
+            documentation and source. Feature names link to the docs. Open issues appear below the VerifyScript rating.
           </p>
           <p>
             For example, VerifyScript can <Link to="/docs/vts/loops#sum-an-array-in-order">infer the running sum</Link>{' '}
