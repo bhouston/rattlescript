@@ -531,11 +531,18 @@ export function wrongStores(
         wanted && member ? starts(wanted, member) || starts(member, wanted) : wanted === undefined || wanted === member,
       )?.message;
   };
-  /** The members of a new object that a value can be, also in an object in it, each as a path. */
+  /**
+   * The members of an object of a type, also in an object in it, each as a path. An object of a class needs none, because the
+   * fields of the class are checked themselves.
+   */
   const membersOf = (type: ts.Type, depth = 2): string[][] =>
     partsOf(checker.getNonNullableType(type)).flatMap((part) => {
       const own = part.isIntersection() ? part.types : [part];
-      if (!depth || !own.every((one) => one.flags & ts.TypeFlags.Object && one.symbol && !one.isClass())) return [];
+      if (
+        !depth ||
+        !own.every((one) => one.flags & ts.TypeFlags.Object && one.symbol && !(one.symbol.flags & ts.SymbolFlags.Class))
+      )
+        return [];
       // The members of an array and of a function are not those of a new object.
       if (part.getNumberIndexType() ?? part.getCallSignatures()[0]) return [];
       return checker
@@ -627,8 +634,20 @@ export function wrongStores(
     const read = misfitOf(store.node, misfits, placeValue(store)) && misfits.filter((one) => !unread(one, store.node));
     return read && misfitOf(store.node, read, placeValue(store));
   });
+  /** Whether an argument has a member of a name, any member, or the name as its value. */
+  const mayName = (arg: ts.Expression, key: string) =>
+    partsOf(checker.getTypeAtLocation(arg)).some(
+      (part) =>
+        checker.getPropertyOfType(part, key) ??
+        part.getStringIndexType() ??
+        (part.isStringLiteral() && part.value === key),
+    );
   const reflecting = memo((key: string) =>
-    [...files, ...apart].filter((source) => placesOf(source).has(key) || reflections(source).length),
+    [...files, ...apart].filter(
+      (source) =>
+        placesOf(source).has(key) ||
+        reflections(source).some((call) => call.arguments.some((arg) => mayName(arg, key))),
+    ),
   );
   const maySame = memo((type: ts.Type) => memo((other: ts.Type) => outside.maySame(type, other)));
   let extending: ts.ClassLikeDeclaration[] | undefined;
@@ -923,7 +942,14 @@ export function wrongStores(
       const values = addedValues(node)?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
       const given = (values ?? (value ? [value] : [])).flatMap((one): (Given & { member: string })[] => [
         { value: one, from: [], member: '' },
-        ...membersOf(checker.getTypeAtLocation(one)).map((from) => ({ value: one, from, member: from.join('.') })),
+        // The place can show an object of a class under the type of an interface.
+        ...[
+          ...new Map(
+            [checker.getTypeAtLocation(one), checker.getContextualType(one)].flatMap((type) =>
+              (type ? membersOf(type) : []).map((from) => [from.join('.'), from] as const),
+            ),
+          ),
+        ].map(([member, from]) => ({ value: one, from, member })),
       ]);
       return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map((one) => ({
         store: store.node,
@@ -942,7 +968,10 @@ export function wrongStores(
     do {
       isNew = false;
       const known = new Map<string, Map<ts.Node, string | undefined>>();
-      const reason = ({ valueDeclaration: d, name }: ts.Symbol, path?: readonly string[], exact = false) => {
+      const reason = (symbol: ts.Symbol, path?: readonly string[], exact = false): string | undefined => {
+        // A wrong member makes the field wrong, and most fields have none.
+        if (path && !reason(symbol, undefined, exact)) return;
+        const { valueDeclaration: d, name } = symbol;
         const cls = d && ts.findAncestor(d, ts.isClassLike);
         if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
         // A field, and not a method or a member of an object in it.
