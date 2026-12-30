@@ -71,7 +71,7 @@ In a class with contracts, a method without one can store a constant in the rang
 - Every other value counts, such as `this.count++` or a parameter of type `number`. Outside classes with contracts, each store counts, except one of `0` or `1`.
 - If a method with a contract stores a wrong value, that method is the error, and the methods that read the field can still be reported as verified.
 - A caller that is not checked is assumed to pass a value of the declared type.
-- With `--isolated`, VerifyScript does not look for these stores and assumes that every field is in the range of its type.
+- With `--isolated`, VerifyScript does not look for these stores in code without a contract, and assumes that every field is in the range of its type. In a checked function or method, it refuses a write through a type such as `{ x: number }` if a class in the files of the run declares `x` with a narrower type and the value is not a constant that fits.
 
 ### A test that a call undoes
 

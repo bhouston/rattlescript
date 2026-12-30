@@ -58,9 +58,33 @@ export function readX(p) {
 
 The call to `clampX` runs the body of the helper, including its preconditions. These functions and their direct callers follow the rules of methods: two parameters can be the same object unless `@requires a !== b` rules it out, an assignment changes the object of the caller, and `old(p.x)` names a field on entry. A call such as `reset(p);` changes `p` in the caller, and any other parameter that can be the same object.
 
+A function can also read an array of such objects, if the file declares the class and the type is written as `Spot[]`:
+
+```js
+class Spot {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+}
+
+/** @param {Spot[]} spots
+ * @returns {boolean}
+ * @ensures implies(spots.length === 0, result) */
+export function noneLeft(spots) {
+  for (let i = 0; i < spots.length; i++) {
+    if (spots[i].x < 0) return false;
+  }
+  return true;
+}
+```
+
+The [limits of such arrays in a method](fields.md#read-an-array-of-objects-in-a-method) apply. For an imported class, write `Array<Spot>`, which has no loops over the elements.
+
 **Limits.**
 
-- The helper must be a synchronous function declaration with an available body and a named or default import from a relative JavaScript file. Recursive, generic, async and trusted helpers are unsupported.
+- The helper must be a synchronous function declaration with an available body in a relative JavaScript file. Import it by name, as the default or with the whole module, as in `import * as tools from './tools.js'` and `tools.clampX(p.x)`. The class itself needs a name of its own: `tools.Point` and `tools['clampX']` are unsupported. Recursive, generic, async and trusted helpers are unsupported.
+- A function with [`@trusted`](../contracts.md#trust-a-function-of-your-own) can take an object of a class. It is listed as trusted, and a check that calls it is an error.
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 
