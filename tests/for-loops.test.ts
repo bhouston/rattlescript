@@ -476,3 +476,24 @@ test('a loop forgets a variable that only an else branch assigns', async () => {
   expect(await claim('r === 0n || r === 1n')).toMatchObject({ verified: ['f'], diagnostics: [] });
   expect((await claim('r === 0n')).verified).toEqual([]);
 });
+
+test('a function that changes an object counts with a variable from above the loop', async () => {
+  const claim = (result: string) =>
+    verify(
+      [
+        fixture(`/**
+ * @requires Number.isSafeInteger(n) && 0 <= n && n <= 10
+ * @ensures p.x === ${result}
+ */
+export function setCount(p: { x: number }, n: number): void {
+  let i;
+  /** @invariant 0 <= i && i <= n */
+  for (i = 0; i < n; i++) {}
+  p.x = i;
+}`),
+      ],
+      {},
+    );
+  expect(await claim('n')).toMatchObject({ verified: ['setCount'], diagnostics: [] });
+  expect((await claim('n + 1')).diagnostics).toEqual([expect.objectContaining({ message: 'Postcondition failed' })]);
+});
