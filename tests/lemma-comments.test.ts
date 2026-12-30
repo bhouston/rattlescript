@@ -258,6 +258,49 @@ test.each([
   120_000,
 );
 
+test('a callback uses a lemma under the condition that reaches it', async () => {
+  const code = `/**
+ * @lemma
+ * @requires n >= 0n
+ * @ensures n*n >= n
+ */
+function grows(n:bigint):void {}
+/** @ensures result */
+export function check(xs:readonly bigint[]): boolean {
+ return xs.every(x=>{
+   if(x<0n) return true;
+   const v=x;
+   /** @lemma grows(v) */
+   return v*v>=v;
+ });
+}`;
+  expect(await check(code)).toMatchObject({ verified: ['grows', 'check'], problems: [] });
+  const wrong = await check(code.replace('if(x<0n) return true;', ''));
+  expect(wrong.verified).toEqual(['grows']);
+  expect(wrong.problems.join()).toMatch(/Precondition failed calling grows/);
+  const bad = await check(code.replace('n*n >= n', 'n*n > n'));
+  expect(bad.verified).toEqual([]);
+  expect(bad.problems.join()).toMatch(/Postcondition failed/);
+}, 120_000);
+
+test('lemma facts hold at each callback index', async () => {
+  const code =
+    int +
+    ordered() +
+    `/**
+ * @requires xs.length > 0 && ${sorted('xs')}
+ * @ensures result
+ */
+export function first(xs:readonly bigint[]):boolean {
+ return xs.every((x,i)=>{
+   /** @lemma ordered(xs, 0, i) */
+   return xs[0]! <= x;
+ });
+}`;
+  expect(await check(code)).toMatchObject({ verified: ['ordered', 'first'], problems: [] });
+  expect((await check(code.replace('xs[0]! <= x', 'xs[0]! < x'))).verified).toEqual(['ordered']);
+}, 120_000);
+
 const inClass = `/** @lemma\n * @requires n > 0n\n * @ensures n >= 1n */\nfunction positive(n: bigint): void {}
 export class Counter {
   n: int = 1;
@@ -268,10 +311,10 @@ export class Counter {
   }
 }
 `;
-test('a use in a class is refused, and so is a method that calls a function with a use', async () => {
+test('a method uses a lemma directly or through a helper', async () => {
   const method = await check(int + inClass);
-  expect(method.verified).toEqual(['positive']);
-  expect(method.problems.join()).toMatch(/@lemma is unsupported in a class/);
+  expect(method.problems).toEqual([]);
+  expect(method.verified).toEqual(['positive', 'Counter.get']);
   const caller = `${javascript.replace('USE', '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */')}
 export class Box {
   /**
@@ -286,11 +329,30 @@ export class Box {
 }
 `;
   const called = await check(caller, 'js');
-  expect(called.verified).toEqual(['ordered', 'spread']);
-  expect(called.problems.join()).toMatch(/^23:\d+ A method cannot call a function that uses a lemma/);
-  // Without the use the method is checked, so the use is what stops it.
-  const plain = await check(caller.replace(/\/\*\* @lemma .* \*\//, ''), 'js');
-  expect(plain.problems.join()).not.toMatch(/A method cannot call/);
+  expect(called.problems).toEqual([]);
+  expect(called.verified).toEqual(['ordered', 'spread', 'Box.width']);
+  const direct = caller.replace(
+    'return spread(xs);',
+    '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */\n    return xs[xs.length - 1] - xs[0];',
+  );
+  const projected = await check(direct, 'js', { isolated: true });
+  expect(projected.problems).toEqual([]);
+  expect(projected.verified).toEqual(['ordered', 'spread', 'Box.width']);
+  const outside = await check(caller.replace('BigInt(xs.length) - 1n)', 'BigInt(xs.length))'), 'js');
+  expect(outside.verified).toEqual(['ordered']);
+  expect(outside.problems.join()).toMatch(/Precondition failed calling ordered/);
+}, 120_000);
+
+test('a lemma cannot establish a method fact unless the proof and preconditions hold', async () => {
+  const wrong = await check(int + inClass.replace('positive(1n)', 'positive(0n)'));
+  expect(wrong.verified).toEqual(['positive']);
+  expect(wrong.problems.join()).toMatch(/Precondition failed calling positive/);
+  const bad = await check(int + inClass.replace('n >= 1n', 'n > 1n'));
+  expect(bad.verified).toEqual([]);
+  expect(bad.problems.join()).toMatch(/Postcondition failed/);
+  const shadow = await check(int + inClass.replace('get(): int', 'get(positive: bigint): int'));
+  expect(shadow.verified).not.toContain('Counter.get');
+  expect(shadow.problems.join()).toMatch(/name of a lemma/);
 }, 120_000);
 
 // With --isolated, a top-level function uses a lemma of its file, which is checked with it.
@@ -354,7 +416,7 @@ export function zero() {
   120_000,
 );
 
-test('an isolated function can use an imported lemma, but a class still cannot', async () => {
+test('an isolated function can use an imported lemma and a method needs a readonly array parameter', async () => {
   const good = '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */';
   const [lemma, user] = javascript.replace('USE', good).split(/\n(?=\/\*\*\n \* @param \{readonly bigint\[\]\} xs)/);
   const imported = await check(
@@ -398,7 +460,7 @@ test('an isolated function can use an imported lemma, but a class still cannot',
 `;
   const inMethod = await isolated(javascript.replace('USE', good) + method);
   expect(inMethod.verified).toEqual(['ordered', 'spread']);
-  expect(inMethod.problems.join()).toMatch(/@lemma is unsupported in a class/);
+  expect(inMethod.problems.join()).toMatch(/Pass a readonly array parameter/);
 }, 120_000);
 
 // A use before a `case` is at the end of the case above it. It holds where that case falls through.
@@ -583,46 +645,3 @@ test.each([
   const report = await check('/** @spec */ function valid(x: bigint) { return x >= 0n; }\n' + body);
   expect(report.problems.length).toBeGreaterThan(0);
 });
-
-test('a callback uses a lemma under the condition that reaches it', async () => {
-  const code = `/**
- * @lemma
- * @requires n >= 0n
- * @ensures n*n >= n
- */
-function grows(n:bigint):void {}
-/** @ensures result */
-export function check(xs:readonly bigint[]): boolean {
- return xs.every(x=>{
-   if(x<0n) return true;
-   const v=x;
-   /** @lemma grows(v) */
-   return v*v>=v;
- });
-}`;
-  expect(await check(code)).toMatchObject({ verified: ['grows', 'check'], problems: [] });
-  const wrong = await check(code.replace('if(x<0n) return true;', ''));
-  expect(wrong.verified).toEqual(['grows']);
-  expect(wrong.problems.join()).toMatch(/Precondition failed calling grows/);
-  const bad = await check(code.replace('n*n >= n', 'n*n > n'));
-  expect(bad.verified).toEqual([]);
-  expect(bad.problems.join()).toMatch(/Postcondition failed/);
-}, 120_000);
-
-test('lemma facts hold at each callback index', async () => {
-  const code =
-    int +
-    ordered() +
-    `/**
- * @requires xs.length > 0 && ${sorted('xs')}
- * @ensures result
- */
-export function first(xs:readonly bigint[]):boolean {
- return xs.every((x,i)=>{
-   /** @lemma ordered(xs, 0, i) */
-   return xs[0]! <= x;
- });
-}`;
-  expect(await check(code)).toMatchObject({ verified: ['ordered', 'first'], problems: [] });
-  expect((await check(code.replace('xs[0]! <= x', 'xs[0]! < x'))).verified).toEqual(['ordered']);
-}, 120_000);

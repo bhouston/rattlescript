@@ -66,6 +66,7 @@ import {
   convert,
   narrowTo,
   marker,
+  generated,
   nothing,
   postcondition,
   type Lowering,
@@ -154,8 +155,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
-  /** Calls that link to a top-level trusted declaration after the ordinary functions have been lowered. */
-  trustedHelpers?: { name: string; params: Sort[]; sort: Sort; loc: Location }[];
+  /** Calls that link to a top-level trusted contract or proof after ordinary functions are lowered. */
+  contractHelpers?: { name: string; params: Param['sort'][]; sort?: Sort; lemma?: true; loc: Location }[];
   /** The method and all code that it runs: methods, constructors, getters and helper functions. */
   callees: ts.Node[];
   returnsVoid: boolean;
@@ -476,7 +477,7 @@ function lowerWith(
   numbers: Numbers,
   base?: Overridable,
 ) {
-  const trustedHelpers: NonNullable<LoweredMethod['trustedHelpers']> = [];
+  const contractHelpers: NonNullable<LoweredMethod['contractHelpers']> = [];
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
@@ -2769,7 +2770,7 @@ function lowerWith(
         const params = target.parameters.map((p) => scalar(ts.getJSDocType(p)));
         const sort = scalar(returnType(target));
         const args = node.arguments.map((arg, i) => lowering.expected(arg, scope, mode, params[i]!));
-        trustedHelpers.push({ name, params, sort, loc });
+        contractHelpers.push({ name, params, sort, loc });
         // The contract rules out writes but does not describe reads through shared references.
         accesses.push({ kind: 'read', key: 'any field' });
         own.add(callee);
@@ -2847,6 +2848,25 @@ function lowerWith(
       const values = new Map<string, Typed>();
       const actuals = args.map(({ arg, omitted }, i) => {
         const { name, sort: kind } = formals[i]!;
+        if (
+          isArray(kind) &&
+          ts.isFunctionDeclaration(target) &&
+          target.parameters.length === 1 &&
+          !target.parameters[0]!.initializer &&
+          arg &&
+          ts.isIdentifier(arg) &&
+          !omitted &&
+          /^readonly (?:bigint|boolean|string)\[\]$/.test(ts.getJSDocType(target.parameters[i]!)?.getText() ?? '') &&
+          declaration.parameters.some(
+            (p) =>
+              ts.isIdentifier(p.name) &&
+              checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
+              ts.getJSDocType(p)?.getText() === ts.getJSDocType(target.parameters[i]!)?.getText(),
+          ) &&
+          scope.get(lowering.irName(arg)) === kind
+        ) {
+          return { kind: 'var' as const, name: lowering.irName(arg), loc: location(arg) };
+        }
         const sort = kind as Sort;
         const type = annotated(target, target.parameters[i]!)?.declared;
         const known = type?.nil && arg && optional(lowering, arg, scope);
@@ -3321,6 +3341,66 @@ function lowerWith(
 
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (
+        ts.isExpressionStatement(node) &&
+        ts.isCallExpression(node.expression) &&
+        generated(node.expression) &&
+        marker(checker, node.expression) === 'lemma'
+      ) {
+        const call = node.expression;
+        const use = call.arguments[0];
+        if (
+          file !== source ||
+          call.questionDotToken ||
+          call.arguments.length !== 1 ||
+          !use ||
+          !ts.isCallExpression(use) ||
+          use.questionDotToken ||
+          !ts.isIdentifier(use.expression)
+        )
+          return fail(node, 'A method requires the name of a lemma declared in its file');
+        const name = use.expression.text;
+        const binding = checker.getSymbolAtLocation(use.expression)?.valueDeclaration;
+        // The TypeScript class projection omits ordinary top-level functions.
+        const original = sources.generated?.get(resolve(file.fileName))?.source;
+        const target =
+          binding ?? original?.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name);
+        if (
+          !target ||
+          !ts.isFunctionDeclaration(target) ||
+          !ts.isSourceFile(target.parent) ||
+          !target.body ||
+          !ts.getJSDocTags(target).some((t) => t.tagName.text === 'lemma')
+        )
+          return fail(node, 'A method requires the name of a lemma declared in its file');
+        const params: Param['sort'][] = [];
+        const args = use.arguments.map((arg): Expr => {
+          if (ts.isArrayLiteralExpression(arg)) fail(arg, 'Pass a readonly array parameter to the lemma');
+          if (ts.isIdentifier(arg)) {
+            const key = lowering.irName(arg);
+            const sort = scope.get(key);
+            if (isArray(sort)) {
+              if (
+                !declaration.parameters.some(
+                  (p) =>
+                    checker.getSymbolAtLocation(arg)?.valueDeclaration === p &&
+                    /^readonly (?:bigint|string|boolean)\[\]$/.test(ts.getJSDocType(p)?.getText() ?? ''),
+                )
+              )
+                fail(arg, 'Pass a readonly array parameter to the lemma');
+              params.push(sort);
+              return { kind: 'var', name: key, loc: location(arg) };
+            }
+          }
+          const value = lowering.expression(arg, scope, { inContract: true });
+          if (!['number', 'float64', 'bigint', 'boolean', 'string'].includes(value.sort))
+            fail(arg, 'Pass a scalar or a readonly array parameter to the lemma');
+          params.push(value.sort);
+          return value.expr;
+        });
+        contractHelpers.push({ name, params, lemma: true, loc });
+        return [{ kind: 'lemma', loc, expr: { kind: 'call', name, args, loc } }];
+      }
       if (ts.isIterationStatement(node, false)) {
         const first = ts.isBlock(node.statement) ? node.statement.statements[0] : undefined;
         const annotation = first && ts.isExpressionStatement(first) ? first.expression : undefined;
@@ -3818,7 +3898,7 @@ function lowerWith(
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
-    trustedHelpers,
+    contractHelpers,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
