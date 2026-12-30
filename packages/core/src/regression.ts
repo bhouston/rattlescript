@@ -232,7 +232,9 @@ function subject(source: ts.SourceFile, functions: Fn[], d: Diagnostic, replay =
     // A generated test imports the function by its name.
     if (!path || (!replay && path[0] !== name)) return { reason: 'not-named-export' };
     if (exportedAgain(original, path)) return { reason: 'reassigned-export' };
-    const own = original.statements.findLast((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    const own = original.statements.findLast(
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
+    );
     const code =
       own && original !== source && /\.[cm]?js$/.test(d.file)
         ? original.text.slice(own.modifiers?.end ?? own.getStart(original), own.end).trimStart()

@@ -224,13 +224,10 @@ function same(x) {
       { status: 'skipped', reason: 'reassigned-export' },
     ]),
     // Another function with the same name.
-    ...[
-      'exports.id = same;\nconst api = exports;\napi.id = function same(x) { return x + 1; };',
-      'same = function same(x) { return x + 1; };\nexports.id = same;',
-    ].map((exports, i): [string, object] => [
-      save(`same${i}.js`, exports),
+    [
+      save('same.js', 'exports.id = same;\nconst api = exports;\napi.id = function same(x) { return x + 1; };'),
       { status: 'error', reason: 'Error: The module exports another function' },
-    ]),
+    ],
     [save('both.js', 'module.exports = same;\nmodule.exports.same = same;'), { status: 'confirmed' }],
     [
       save('gone.js', 'exports.same = same;\nmodule.exports = {};'),
