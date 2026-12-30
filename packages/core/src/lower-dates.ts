@@ -25,6 +25,9 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
     const copied = timeValue(lowering, value, scope, mode);
     if (copied) return copied;
     const given = lowering.expression(value, scope, mode);
+    // ToNumber of a Date is already a clipped time (including NaN). Preserve that
+    // fact through the copy instead of boxing it as an arbitrary numeric input.
+    if (given.expr.kind === 'date' && (given.expr.of === 'time' || given.expr.of === 'own')) return given.expr;
     // The engine makes a new value for each parse, which would be the same one for every index or argument here.
     if ((given.sort === 'string' || given.sort === 'unknown') && (mode.quantified || fn.spec))
       fail(node, 'new Date(x) is supported here only for a number or a Date. Two parses of a string are unrelated');

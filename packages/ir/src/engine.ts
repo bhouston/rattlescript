@@ -3598,10 +3598,12 @@ class Execution {
           if (rounded) {
             const [counter, limit] = leftPart ? [a, b] : [b, a];
             const loop =
-              this.testing &&
+              (this.testing || (this.loops > 0 && !this.inClause && !this.quantifierDepth)) &&
               !leftPart !== !rightPart &&
               fp.constant(counter.z) === undefined &&
               !this.checked(limit.z);
+            // A return inside the loop can compare a counter with a floating bound too.
+            if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
               fp.unitImplies(e.op, a, b) ??
