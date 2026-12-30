@@ -379,7 +379,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
-  | { kind: 'sorted'; name: string; descending: boolean }
+  // With `values`, the elements themselves.
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
@@ -844,6 +845,11 @@ export interface Fn {
    * method, and one for each override.
    */
   relies?: string[];
+  /**
+   * An `expanded` function that can call itself, also through others. A call relies on its contract, which the function
+   * in `relies` proves, and forgets each field that the body or its callees write.
+   */
+  recursive?: true;
   /** The result of such a call can be any object. `class` is its class if that has invariants. */
   someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */

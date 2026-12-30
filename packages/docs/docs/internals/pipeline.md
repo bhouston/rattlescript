@@ -207,7 +207,7 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
-**String operations.** `substr` uses the start position of `slice` and extracts a count of UTF-16 units. For literal replacement text without dollar substitutions, `replacementPattern` can turn a choice of single characters into a class. `regex.ts` uses the case sets from refa for `i`. For case conversion the engine adds conditional equalities for a bounded set of non-ASCII literals using the verifier runtime's Unicode tables.
+**String operations.** `substr` uses the start position of `slice` and extracts a count of UTF-16 units. For literal replacement text without dollar substitutions, `replacementPattern` can turn a choice of single characters into a class. When a switch selects a literal template, `replaceTemplates` finds the first match of a fixed sequence of character sets in each branch. Longer choices and variable-width patterns use the general match constraints. `regex.ts` uses the case sets from refa for `i`. For case conversion the engine adds conditional equalities for a bounded set of non-ASCII literals using the verifier runtime's Unicode tables.
 
 **Text and numbers.** `stringOperation` projects an integer to one UTF-16 unit modulo 65536 for `String.fromCharCode`. For `decodeURIComponent`, the engine checks the exception path and models a normal return as a function that fixes strings without percent signs and never increases length. It supplies consequences of exact string operations to Z3. When `includes` finds a concatenation, the same string contains each of its parts. The engine keeps the full match test, since the parts alone can occur out of order. Removing trailing space from a prefix preserves a prefix. A literal replacement can only reintroduce an absent code unit through its replacement text.
 
@@ -241,7 +241,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms. The first four have small limits.
 
-1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
+1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. With unit numeric inputs the solver also tries leaving the strings free, so a union tag can select a case. These can only find a counterexample or an input for the preconditions.
 2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
 3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, the comparison of a safe float64 with a literal needs no conversion to an integer, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
@@ -270,6 +270,8 @@ A test of a calculated float64 for zero is first tried on its operands (`zeroTes
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
 
 A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~` it truncates the quotient toward zero and wraps to a signed 32-bit integer. A zero divisor gives a nonfinite quotient, which `~~` maps to zero.
+
+A safe integer plus a quotient equals the original integer under `===` if the dividend is zero and the divisor is a finite nonzero literal. `unchangedInteger` in `float64.ts` tests the dividend and compares the two integers before promotion. This condition is sufficient. A nonzero fraction can also disappear in rounding. `Object.is` still needs the exact sum because adding zero can change its sign.
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.
 
@@ -300,6 +302,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 - With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
+
+**Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 
 **Class members.** `methods.ts` checks whether a declaration or a write can replace a method. A literal `Symbol.for` key cannot equal a string name, and a computed assignment on a constant bound to a fresh object literal cannot replace a static method. Before using an undeclared field as a number, the checker rejects stores that read a property from an explicitly `any` or `unknown` parameter or variable.
 
@@ -356,6 +360,8 @@ For a lemma used only in comments, the projection keeps a named import from a re
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
 
 An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepInvariants` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads. A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself.
+
+A caller runs the body of a function that changes an object, through an `expanded` copy. For a function that can call itself, that would never end, so `ObjectWrites` marks the copy as `recursive`. A call of it then checks `@requires` and the measure, gives a new value to every field that the body or its callees write, in all objects, and assumes `@ensures`. The copy names the function in `relies`, so both are in one call group and a caller is verified only if the function is.
 
 For an isolated function with a string parameter, the default numeric policy uses integer lengths and positions alongside floating-point numbers. An explicit numeric mode still takes precedence. A required record field read with `?.` follows the same path as a direct read. Nullable records keep their conditional access. Inline readonly scalar results declared with JSDoc use the same fresh object checks as other scalar records.
 
