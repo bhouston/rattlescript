@@ -9,6 +9,10 @@ sidebar_label: glMatrix
 
 ## Bugs found
 
+| Bug                                                                                                                                       | Affected                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| **Interpolation misses its endpoint.** At `t = 1` the result can differ from the second vector, and a much larger first vector erases it. | `quat.lerp`, `vec2.lerp`, `vec3.lerp`, `vec4.lerp` |
+
 ### Interpolation misses the final vector
 
 When the interpolation parameter is one, the output should be the second vector. A [runtime check](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verifyscript-repro.mjs) found the same failure in [vec2](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/vec2.js), [vec3](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/vec3.js) and [vec4](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/vec4.js).
@@ -23,7 +27,7 @@ lerp(new Float32Array(2), start, end, 1); // [0, 0]
 
 Both inputs are exactly representable. In `a + t * (b - a)`, the subtraction rounds to `-(2 ** 55)`. Adding the first coordinate back gives zero. The loss occurs before the write to the typed array.
 
-### Overlapping views overwrite inputs in eight matrix routines
+## Overlapping views
 
 The write checks initially allowed an input to be the output array. VerifyScript produced aliasing counterexamples. We tested them using the documented vector and matrix sizes with overlapping views of one buffer.
 
@@ -37,7 +41,7 @@ fromTranslation(out, translation);
 Array.from(out.slice(12, 15)); // [1, 0, 0], expected [2, 3, 4]
 ```
 
-The [4×4 constructor](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/mat4.js) writes the first column of the identity matrix before reading the translation. The [reproduction](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verifyscript-repro.mjs) checks this effect in `fromTranslation` for mat2d, mat3 and mat4, in `fromScaling` for mat2, mat2d, mat3 and mat4, and in `mat3.fromMat2d`. Separate buffers avoid the problem. We have not established that the library promises support for overlapping views.
+The [4×4 constructor](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/mat4.js) writes the first column of the identity matrix before reading the translation. The [reproduction](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verifyscript-repro.mjs) checks this effect in `fromTranslation` for mat2d, mat3 and mat4, in `fromScaling` for mat2, mat2d, mat3 and mat4, and in `mat3.fromMat2d`. Separate buffers avoid the problem. The library does not promise support for overlapping views, so we do not count this as a bug.
 
 ## What the contracts establish
 

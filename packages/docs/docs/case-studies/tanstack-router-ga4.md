@@ -9,6 +9,12 @@ sidebar_label: tanstack-router-ga4
 
 ## Bugs found
 
+| Bug                                                                                                              | Affected          |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **Page views do not name the active stream.** After the measurement ID changes, they can reach the previous one. | `GoogleAnalytics` |
+| **The Google script is not loaded.** An unrelated script whose URL mentions it is taken for the loader.          | `GoogleAnalytics` |
+| **An ID with `&` or `#` adds parameters to the script URL.** Real IDs do not contain these characters.           | `GoogleAnalytics` |
+
 ### Page views reach a previous analytics stream
 
 **The contract.** Each automatic page view must target the active measurement ID. The verified event builder [`pageViewParams`](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts) ensures it.

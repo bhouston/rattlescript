@@ -52,29 +52,49 @@ test('resolves virtual TypeScript filenames only for inventoried sources', () =>
   expect(() => checkInventory(cwd, fixture, { ...report, summaries: [other] })).toThrow(/outside production/);
 });
 
-test('fork manifests, reports, index and homepage agree on coverage', () => {
+test('fork manifests, reports, index and homepage agree', () => {
   const projects = JSON.parse(readFileSync(join(import.meta.dirname, 'projects.json'), 'utf8'));
   const docs = join(import.meta.dirname, '../../packages/docs');
   const page = (slug) => readFileSync(join(docs, 'docs/case-studies', slug + '.md'), 'utf8');
   const index = page('index');
-  const rows = index.split('\n').filter((line) => line.startsWith('| ['));
-  let verified = 0;
-  for (const row of rows) {
-    const [, link, integration, counts] = row.split('|').map((cell) => cell.trim());
-    verified += Number(counts.split(' ')[0].replaceAll(',', ''));
-    const repo = integration.match(/github\.com\/bhouston\/([^/]+)\/tree\/verifyscript-contracts/)?.[1];
-    if (!repo) continue;
-    const project = projects[repo];
-    const slug = link.match(/\((.+)\.md\)/)[1];
-    expect(counts).toBe(project.proofs.length + ' of ' + project.total.toLocaleString('en-US'));
-    expect(page(slug)).toContain(counts + ' functions and methods');
-  }
-  for (const [repo, project] of Object.entries(projects)) {
-    if (project.proofs) expect(index).toContain('/bhouston/' + repo + '/tree/verifyscript-contracts');
-  }
-  const formatted = verified.toLocaleString('en-US');
-  expect(index).toContain(rows.length + ' studies below cover **' + formatted);
-  expect(readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8')).toContain(
-    rows.length + ' projects and verified ' + formatted,
+  const checked = [];
+  // Adds up the bug tables on the pages that a part of the index lists.
+  const count = (text) => {
+    const total = { projects: 0, buggy: 0, bugs: 0, functions: 0 };
+    for (const [row, slug] of text.matchAll(/^\| \[.+?\]\((.+?)\.md\).*$/gm)) {
+      const body = page(slug);
+      const [, section = ''] = body.split(/^## Bugs found$/m);
+      const affected = Array.from(section.split(/^## /m)[0].matchAll(/^\| \*\*.* \| (.+?) *\|$/gm), (bug) => bug[1]);
+      const functions = new Set(affected.join().match(/`[^`]+`/g)).size;
+      const cells = row.split('|').map((cell) => cell.trim());
+      expect(Number(cells[2]), slug).toBe(affected.length);
+      if (cells.length === 6) expect(Number(cells[3]), slug).toBe(functions);
+      expect(row.includes('No bugs found.'), slug).toBe(affected.length === 0);
+      total.projects++;
+      total.buggy += affected.length ? 1 : 0;
+      total.bugs += affected.length;
+      total.functions += functions;
+
+      const repo = body.match(/github\.com\/bhouston\/([^/]+)\/tree\/verifyscript-contracts/)?.[1];
+      if (!repo) continue;
+      checked.push(repo);
+      const project = projects[repo];
+      const coverage = project.proofs.length + ' of ' + project.total.toLocaleString('en-US');
+      expect(body).toContain('**' + coverage + ' functions and methods**');
+    }
+    return total;
+  };
+  const [forks, users] = index.split('## Projects that use VerifyScript').map(count);
+  const manifests = Object.keys(projects).filter((repo) => projects[repo].proofs);
+  expect(checked).toHaveLength(manifests.length);
+  expect(new Set(checked)).toEqual(new Set(manifests));
+
+  const mature = `${forks.bugs} bugs affecting ${forks.functions} functions in ${forks.buggy} of ${forks.projects} projects`;
+  expect(index).toContain(
+    `${forks.bugs + users.bugs} bugs in ${forks.buggy + users.buggy} of ${forks.projects + users.projects} projects`,
   );
+  expect(index).toContain(mature);
+  expect(index).toContain(`These ${users.projects} projects check`);
+  expect(index).toContain(`${users.bugs} bugs in ${users.buggy} of them`);
+  expect(readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8')).toContain(mature);
 });

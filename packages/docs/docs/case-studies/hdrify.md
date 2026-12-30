@@ -9,6 +9,11 @@ sidebar_label: HDRify
 
 ## Bugs found
 
+| Bug                                                                                                                                                          | Affected  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| **PIZ compression uses the width of the first channel for all of them.** A UINT channel loses half its bytes, and files that mix channel types fail to load. | `readExr` |
+| **A row with an odd width and mixed channel types throws.** A 32-bit channel can start at an address that its array type does not allow.                     | `readExr` |
+
 ### PIZ loses half the bytes of a UINT channel
 
 **The contract.** In an OpenEXR PIZ block, a HALF sample occupies one 16-bit word. UINT and FLOAT each occupy two. The verified `wordsPerSample` helper states this for every successful return.

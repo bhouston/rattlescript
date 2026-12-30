@@ -9,6 +9,11 @@ sidebar_label: Underscore
 
 ## Bugs found
 
+| Bug                                                                                                      | Affected      |
+| -------------------------------------------------------------------------------------------------------- | ------------- |
+| **The last value of a range is dropped.** Near the safe integer limit the length is rounded down.        | `range`       |
+| **A search for `NaN` ignores its start.** A negative start before the first element still finds a match. | `lastIndexOf` |
+
 ### Range drops a value near the safe integer limit
 
 ```js

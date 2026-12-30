@@ -9,6 +9,14 @@ sidebar_label: node-prewarm
 
 ## Bugs found
 
+| Bug                                                                                                       | Affected  |
+| --------------------------------------------------------------------------------------------------------- | --------- |
+| **The probe and the application can use different ports.** Invalid ports such as `1234oops` are accepted. | `prewarm` |
+| **A pending connection outlasts the listen timeout.** A host that drops packets keeps it waiting.         | `prewarm` |
+| **An oversized shutdown timeout kills the application at once.** The timer wraps to one millisecond.      | `prewarm` |
+| **The calling process stays alive after a clean shutdown.** The unused timer is not cleared.              | `prewarm` |
+| **A duration is printed as `1m 60s`.** The seconds are rounded after the minutes are split off.           | `prewarm` |
+
 ### A pending connection can outlast the listen timeout
 
 **The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.

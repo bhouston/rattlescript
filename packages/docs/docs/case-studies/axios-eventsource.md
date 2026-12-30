@@ -5,9 +5,20 @@ sidebar_label: axios-eventsource
 
 # Verifying axios-eventsource with VerifyScript
 
-[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners, stream locks and authentication were mishandled.
+[axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners and authentication were mishandled.
 
 ## Bugs found
+
+| Bug                                                                                                                                                              | Affected           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| **An event ID without data is forgotten.** The reconnect resumes from an older event. The [fix](https://github.com/bhouston/axios-eventsource/pull/122) is open. | `axiosEventSource` |
+| **An event without an ID clears the saved one.** The next reconnect cannot resume.                                                                               | `axiosEventSource` |
+| **A malformed ID erases a valid one.** The fault was in the parser that the project depends on.                                                                  | `axiosEventSource` |
+| **A short maximum delay is raised to one second.** This happens when no initial delay is given.                                                                  | `axiosEventSource` |
+| **The server can exceed the maximum delay.** A `retry` field bypasses the limit.                                                                                 | `axiosEventSource` |
+| **An invalid delay retries at once.** `NaN`, infinite and oversized delays become about one millisecond.                                                         | `axiosEventSource` |
+| **Each completed wait leaves an abort listener behind.**                                                                                                         | `axiosEventSource` |
+| **Credentials outside ASCII fail.** The bytes sent also differ between runtimes.                                                                                 | `axiosEventSource` |
 
 ### A block with just an ID is forgotten
 
@@ -89,17 +100,17 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 **The correct behavior.** [PR #96](https://github.com/bhouston/axios-eventsource/pull/96) clears the timer and removes the listener on either completion path.
 
-### An invalid encoding locks the stream
-
-**The error.** An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader.
-
-**The correct behavior.** The client [constructs the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and releases the reader in a `finally` block.
-
 ### Credentials differed across runtimes
 
 **The error.** [Basic authentication](https://github.com/bhouston/axios-eventsource/pull/105/files) failed for Unicode credentials. Passing `demo:⚡` directly to `btoa` threw, and `démo:secret` produced different bytes depending on which encoder ran.
 
 **The correct behavior.** The client encodes credentials as UTF-8 before Base64 conversion.
+
+## An invalid encoding locked the stream
+
+An invalid encoding made the decoder constructor throw after the client had locked the response stream. The caller could no longer acquire a reader. Only code that holds the response body can see this, so we do not count it as a bug.
+
+The client [constructs the decoder](https://github.com/bhouston/axios-eventsource/pull/100/files) before taking the lock and releases the reader in a `finally` block.
 
 ## How it was integrated
 

@@ -5,9 +5,33 @@ sidebar_label: PixiJS
 
 # Verifying PixiJS with VerifyScript
 
-[PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a zero-width rectangle can contain another rectangle and that a dot in a query string can change the detected asset format.
+[PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a matrix multiplied by itself comes out wrong and that a dot in a query string can make the resolver choose the wrong file.
 
 ## Bugs found
+
+| Bug                                                                                                                                   | Affected                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **A matrix multiplied by itself is wrong.** The method overwrites the input that it is still reading.                                 | `Matrix.append`, `Matrix.prepend`         |
+| **A dot in a query string changes the asset format.** The resolver can then load a less preferred file.                               | `Resolver.resolve`, `Resolver.resolveUrl` |
+| **An empty rectangle contains another one.** This happens after `math-extras` is imported, when the inner width vanishes in rounding. | `Rectangle.containsRect`                  |
+| **Clearing a pool of mixed objects throws.** Only the first object is checked for a `destroy` method.                                 | `Pool.clear`                              |
+| **Valid bounds are reported as invalid.** Near `1e308` the sum of the coordinates overflows.                                          | `Bounds.isValid`                          |
+
+### Multiplying a matrix by itself gives a wrong matrix
+
+**The contract.** The contracts on [`append` and `prepend`](https://github.com/bhouston/pixijs/blob/rattlescript-contracts/src/maths/matrix/Matrix.ts) hold only with the precondition `matrix !== this`. The documentation makes no such exception.
+
+**The error.** `append` stores each new value in the matrix while it still needs the old one.
+
+```js
+import { Matrix } from 'pixi.js';
+
+const m = new Matrix(1, 2, 3, 4, 5, 6);
+m.clone().append(m); // 7, 10, 15, 22, 28, 40
+m.append(m); // 7, 22, 15, 46, 28, 86
+```
+
+**The correct behavior.** Both calls give the first result. `appendFrom(m, m)` already does.
 
 ### An empty rectangle contains another rectangle
 
@@ -55,6 +79,8 @@ const resolver = new Resolver();
 resolver.add({ alias: 'bunny', src: 'https://example.com/bunny.webp?v=1.2' });
 resolver.resolve('bunny').format; // "2"
 ```
+
+The wrong format also affects which file is loaded. With `webp` preferred over `png`, the resolver picks `b.png` over `b.webp?v=1.2`, but picks `b.webp?v=12` as it should.
 
 A fragment of `#frame.3` gives `"3"`. A query of `?abc=123` gives `"webp"`.
 

@@ -9,6 +9,10 @@ sidebar_label: D3 Array
 
 ## Bugs found
 
+| Bug                                                                                                            | Affected                       |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| **Missing values are counted in the rank.** The index can point to a value that is not the median or quantile. | `medianIndex`, `quantileIndex` |
+
 ### Missing values change the median index
 
 We compared two [quantile functions](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/quantile.js) in Node. With three distinct observations, the median must be the middle observation.

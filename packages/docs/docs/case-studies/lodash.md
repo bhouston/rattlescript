@@ -9,6 +9,10 @@ sidebar_label: lodash
 
 ## Bugs found
 
+| Bug                                                                                                                                     | Affected                        |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| **The search starts one place past the end.** Without a start position, a search for `undefined` can return an index outside the array. | `lastIndexOf`, `fp.lastIndexOf` |
+
 ### lastIndexOf returns an index outside the array
 
 `lastIndexOf` finds the last place of a value in an array, from an optional start position. This is the original code of lodash-es 4.18.1.

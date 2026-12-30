@@ -9,6 +9,10 @@ sidebar_label: node-semver
 
 ## Bugs found
 
+| Bug                                                                                                                              | Affected                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Large numeric identifiers compare equal.** Prerelease or build numbers of 2^53 and above are rounded before they are compared. | `Comparator.test`, `Range.test`, `SemVer.compare`, `SemVer.compareBuild`, `SemVer.comparePre`, `cmp`, `compare`, `compareBuild`, `compareIdentifiers`, `compareLoose`, `diff`, `eq`, `gt`, `gte`, `gtr`, `lt`, `lte`, `ltr`, `maxSatisfying`, `minSatisfying`, `neq`, `outside`, `rcompare`, `rcompareIdentifiers`, `rsort`, `satisfies`, `simplifyRange`, `sort`, `subset` |
+
 ### Two numeric prereleases compare equal
 
 Both inputs survive validation as distinct strings. Comparing them in Node gives equality even though the second numeric identifier is one greater.

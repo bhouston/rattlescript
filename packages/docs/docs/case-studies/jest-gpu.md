@@ -9,6 +9,10 @@ sidebar_label: jest-gpu
 
 ## Bugs found
 
+| Bug                                                                                            | Affected                                                        |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| **A failed unmap leaks the staging buffer.** We reproduced it with a simulated device failure. | `HeadlessCanvas.readPixels`, `HeadlessCanvasContext.readPixels` |
+
 ### A failed unmap leaks the staging buffer
 
 **The contract.** The readback operation must release its staging buffer exactly once, even if mapping or unmapping fails. The [cleanup assertions](https://github.com/bhouston/jest-gpu/pull/81/files) express that rule at runtime.

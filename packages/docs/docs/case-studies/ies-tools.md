@@ -9,6 +9,10 @@ sidebar_label: ies-tools
 
 ## Bugs found
 
+| Bug                                                                                             | Affected                        |
+| ----------------------------------------------------------------------------------------------- | ------------------------------- |
+| **Chart ticks never finish.** This happens for tiny or infinite maximums and very many decades. | `illuminanceLegend`, `logTicks` |
+
 ### A logarithmic chart loops forever
 
 **The contract.** The chart input validator [`finite`](https://github.com/bhouston/ies-tools/blob/main/packages/core/src/charts.ts) returns the original finite value inside the requested interval, given ordered bounds. The chart also needs a strictly positive lower limit before taking a logarithm.
