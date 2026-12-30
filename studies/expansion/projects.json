@@ -4071,5 +4071,38 @@
       "src/ol/webgl/RenderTarget.js#WebGLRenderTarget.clearCachedData",
       "src/ol/webgl/RenderTarget.js#WebGLRenderTarget.getSize"
     ]
+  },
+  "formaljs": {
+    "upstream": "aidenybai/formaljs",
+    "base": "241a7515d39a2cf47a48dc1417c698049867eb99",
+    "ref": "9835d580ea6d624ed2b2c80577240d4a36c86b20",
+    "manager": "pnpm@10.12.1",
+    "args": ["-p", "verifyscript.tsconfig.json"],
+    "roots": ["packages/website/src", "packages/formalized/verify.ts", "packages/formalized/sources.ts"],
+    "total": 176,
+    "proofs": [
+      "packages/formalized/sources.ts#declaresAxiom",
+      "packages/formalized/sources.ts#getConfigurationPath",
+      "packages/formalized/sources.ts#hasProofs",
+      "packages/website/src/bug-map/calculations.ts#clamp",
+      "packages/website/src/bug-map/calculations.ts#findClosest",
+      "packages/website/src/bug-map/calculations.ts#getCubeSize",
+      "packages/website/src/bug-map/calculations.ts#getLook",
+      "packages/website/src/bug-map/calculations.ts#getNextRow",
+      "packages/website/src/bug-map/calculations.ts#getOpacity",
+      "packages/website/src/bug-map/calculations.ts#getPerspective",
+      "packages/website/src/bug-map/calculations.ts#getPixels",
+      "packages/website/src/bug-map/calculations.ts#getRank",
+      "packages/website/src/bug-map/calculations.ts#getSeconds",
+      "packages/website/src/bug-map/calculations.ts#getShare",
+      "packages/website/src/bug-map/calculations.ts#getStatus",
+      "packages/website/src/bug-map/calculations.ts#getStep",
+      "packages/website/src/bug-map/calculations.ts#getTerms",
+      "packages/website/src/bug-map/calculations.ts#isApart",
+      "packages/website/src/bug-map/calculations.ts#isDrag",
+      "packages/website/src/bug-map/calculations.ts#matchesTerms",
+      "packages/website/src/bug-map/light.ts#getPower",
+      "packages/website/src/bug-map/light.ts#getProgress"
+    ]
   }
 }

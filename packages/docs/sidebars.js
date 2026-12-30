@@ -37,6 +37,7 @@ module.exports = {
             'case-studies/fastify-file-router',
             'case-studies/fflate',
             'case-studies/floating-ui',
+            'case-studies/formaljs',
             'case-studies/fuse',
             'case-studies/gl-matrix',
             'case-studies/hdrify',
