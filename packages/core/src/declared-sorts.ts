@@ -234,9 +234,16 @@ const scalarKinds = ['number', 'string', 'bigint', 'symbol', 'boolean'];
  * The kinds and values of a union of different scalar types as a refinement, as in `number|"auto"|null`. A value of it
  * has the sort 'unknown'. There is none for a type with one kind of scalar or with anything else than scalars. Where
  * `dates` are allowed, `Date`, `RegExp`, `Function` and `object` are kinds, also alone. With `arrays`, the type needs an array beside a
- * scalar, which has the kind `Array`.
+ * scalar, which has the kind `Array`. The member `held` is a plain object. It has the kind `object`, because a function
+ * can also have the fields.
  */
-export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arrays = false): string | undefined {
+export function scalarUnion(
+  type: ts.Type,
+  nil = nilOf(type),
+  dates = false,
+  arrays = false,
+  held?: ts.Type,
+): string | undefined {
   const { Null, Undefined, Void, BigIntLike, NumberLike, BooleanLike, StringLike } = ts.TypeFlags;
   const { Number, String, BigInt, ESSymbol } = ts.TypeFlags;
   const found = new Set<string>();
@@ -253,6 +260,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
   for (const t of type.isUnion() ? type.types : [type]) {
     if (t.flags & (Null | Undefined | Void) || (dated && isDate(t)) || (array && isArray(t))) continue;
     if (called && isFunction(t)) continue;
+    if (t === held) continue;
     if (dates && t.flags & ts.TypeFlags.NonPrimitive) {
       object = true;
       continue;
@@ -269,7 +277,8 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
     kinds.add(kind);
     found.add(text);
   }
-  if (arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object && !regex) return;
+  if (held ? !kinds.size : arrays ? !array || !kinds.size : kinds.size < 2 && !dated && !called && !object && !regex)
+    return;
   if (found.has('true') && found.has('false')) for (const value of ['true', 'false']) found.delete(value);
   // TypeScript has no type for all booleans, only the union of both values.
   if (kinds.has(BooleanLike) && !found.has('true') && !found.has('false')) found.add('boolean');
@@ -279,7 +288,7 @@ export function scalarUnion(type: ts.Type, nil = nilOf(type), dates = false, arr
     ...(dated ? ['Date'] : []),
     ...(array ? ['Array'] : []),
     ...(called ? ['Function'] : []),
-    ...(object ? ['object'] : []),
+    ...(object || held ? ['object'] : []),
     ...(regex ? ['RegExp'] : []),
     ...values,
     ...(nil.null ? ['null'] : []),
@@ -517,6 +526,16 @@ export function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** Whether TypeScript accepts a scalar for an object type, as a string for `{ length: number }`. */
+export const takesScalar = (type: ts.Type, checker: ts.TypeChecker): boolean =>
+  [
+    checker.getStringType(),
+    checker.getNumberType(),
+    checker.getBigIntType(),
+    checker.getFalseType(),
+    checker.getESSymbolType(),
+  ].some((value) => checker.isTypeAssignableTo(value, type));
+
 export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
@@ -599,6 +618,59 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
     ts.forEachChild(child, visit);
   };
   visit(node);
+}
+
+/**
+ * Whether `x as T` is a result of a function `f<T extends string>(...): T`. It claims only that the result is a string,
+ * and `refuseCastResult` keeps callers from a claim about T.
+ */
+export function castResult(node: ts.AsExpression, checker: ts.TypeChecker): boolean {
+  const type = checker.getTypeAtLocation(node);
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return false;
+  let at: ts.Node = node;
+  while (
+    ts.isParenthesizedExpression(at.parent) ||
+    (ts.isConditionalExpression(at.parent) && at.parent.condition !== at)
+  )
+    at = at.parent;
+  let code = at.parent;
+  if (ts.isReturnStatement(code)) while (!ts.isFunctionLike(code)) code = code.parent;
+  else if (!ts.isArrowFunction(code) || code.body !== at) return false;
+  // A call of a method or of a local function does not get to `refuseCastResult`.
+  const declared = ts.isArrowFunction(code) && ts.isVariableDeclaration(code.parent) ? code.parent.parent.parent : code;
+  if (!(ts.isFunctionDeclaration(code) || ts.isArrowFunction(code)) || !ts.isSourceFile(declared.parent)) return false;
+  const own = code.typeParameters?.find((p) => checker.getTypeAtLocation(p) === type)?.constraint;
+  const signature = checker.getSignatureFromDeclaration(code);
+  // Not the constraint 'a' | 'b', and no name of a type, which could be a numeric one.
+  return (
+    own?.kind === ts.SyntaxKind.StringKeyword && !!signature && checker.getReturnTypeOfSignature(signature) === type
+  );
+}
+
+const casting = new WeakMap<ts.Node, boolean>();
+/**
+ * Refuse a use of a function with a `castResult` that gives its result another type than string. For
+ * `f<T extends string>(x: string): T`, TypeScript takes `f<'a'>(x)` for 'a', but no proof says so.
+ */
+export function refuseCastResult(name: ts.Node, code: ts.Node, checker: ts.TypeChecker) {
+  let casts = casting.get(code);
+  if (casts === undefined) {
+    const visit = (node: ts.Node): boolean =>
+      (ts.isAsExpression(node) && castResult(node, checker)) || !!ts.forEachChild(node, visit);
+    casting.set(code, (casts = ts.isFunctionLike(code) && !!code.typeParameters && visit(code)));
+  }
+  if (!casts) return;
+  const { parent } = name;
+  if (
+    ts.isCallExpression(parent) &&
+    parent.expression === name &&
+    checker.getTypeAtLocation(parent).flags & ts.TypeFlags.String
+  )
+    return;
+  fail(
+    name,
+    `${name.getText()} casts its result to a type parameter, which proves nothing about that type. Call it directly with string as the type argument, as in ${name.getText()}<string>(...)`,
+  );
 }
 
 type Numeric = 'number' | 'float64' | 'float32';

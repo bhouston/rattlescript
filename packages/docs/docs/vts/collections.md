@@ -34,7 +34,7 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - Bind a `map` result or an array-returning call directly to a `const`, or return it.
 - A proof can use that `filter` keeps the matching elements in their order, and that the result is as long as the source exactly when every element matches. `xs.filter((x) => x > 0).length` counts the matches, but the exact number needs a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
-- `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
+- `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
 ## Copy or map with Array.from
 
@@ -66,8 +66,8 @@ Like any other local, a loop forgets the array, so it needs invariants for the l
 
 **Limits.**
 
-- Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
-- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
+- Initialize the local with an array literal or a new array, as in `xs.slice()`, `[...xs]` and `xs.map(f)`. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it. The elements of a literal such as `[1]` can be any `number`, so you can push `0.5` later.
+- Only `push` and `r[i] = e` change the array. The array of a split has [`shift`](../strings.md#take-parts-off-with-shift) instead. `r[i] = e` must write within the current length. In an array that starts as `[]` and never uses `push`, it can also write at `i === r.length`, which adds an element. `push` must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported.
 - The array cannot escape while it can still change. You can read it, return it, or pass it to a checked function that does not return an array. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 - Array parameters stay readonly, because the caller could hold another reference.
@@ -101,7 +101,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
+`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
@@ -117,12 +117,12 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 **Limits.**
 
-- `includes` and `indexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does, as in JavaScript. A second argument is rejected.
+- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. A second argument is rejected.
 - `includes` and `indexOf` also work on an array literal without spreads, as in `['a', 'b'].includes(s)` and `['string', 'number'].includes(typeof x)`.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split with their own separator](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
 - A template such as `` `shape (${xs})` `` and `String(xs)` take an array of numbers, strings, booleans or bigints, as in an error message. For strings the result is that of `xs.join(',')`. For other elements the proof knows only that no elements give an empty text, and that the same elements give the same text.
-- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
+- A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array that still changes. It can also choose between two of these, or `[]`, as in `[...xs, ...(more ? ys : [])]`. Every part needs the same element type. An array of `int` and one of `number` together make an array of `number`. Strings and a local `Map` or `Set` cannot be spread, and [`[...map]`](#read-a-map-parameter) works only on its own.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`.
 - The result of `filter`, `slice`, `map` or a checked function needs no name where a statement always reads it by index, with `length` or with a method such as `some`: in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. It needs a `const` where the read may not run, as after `&&` or in `?:`, in the condition of a loop, and where something to the left of a call in the chain has a call or a check of its own. A contract or a callback can read only the length, as in `xs.filter(...).length`.
 - A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
@@ -184,7 +184,7 @@ export function priceOf(items: readonly Item[], tag: string, limit: int): int {
 - `const next = [...items, { price: 1, tag: '' }, other[0]]` makes a new array of new objects, elements and [record parameters](records.md#pass-a-record). `const kept: Item[] = []` starts an array that [`push`](#build-an-array-with-push) can add them to. An object literal can hold an element too, as in `{ item: items[0], count: 2 }`, and lists its fields by name, without spread, getters and methods.
 - `items.map((item) => ({ tag: item.tag, price: 0 }))` makes an array of new objects. The callback can also return an element, as in `item.price > 9 ? { tag: item.tag, price: 9 } : item`. A type for the result goes on the `const` or the function, not on the callback.
 - `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object. Equal fields do not prove that, and one object can be in an array twice or in two arrays. A new object is not known to be the same as any other one, nor to be a different one.
-- `items.includes(e)` and `items.indexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found. Use `some` or `findIndex` to compare fields.
+- `items.includes(e)`, `items.indexOf(e)` and `items.lastIndexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found. Use `some` or `findIndex` to compare fields.
 - `items.toSorted((a, b) => a.price - b.price)` sorts by one `number` field, and `b.price - a.price` sorts from high to low. The new array has the same objects, and those with equal prices keep their order. For a `number` field, a precondition such as `items.every((item) => !Number.isNaN(item.price))` has to exclude `NaN`. A comparator can also use a three-way comparison such as `a.price < b.price ? -1 : a.price > b.price ? 1 : 0`. Each test must compare the same field and equal keys must give zero. A class method can return the sorted array directly, using either an array parameter or a field of `this`.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - A function can return an element, as in `Item | undefined`, or an array of elements, as in `readonly Item[]`, and its contract can read their fields, as in `@ensures result === undefined || result.tag === tag`. The value is an element, a new object, a record parameter, `undefined`, an array of them, or a call of another such function, which you bind to a `const` or return. Each field needs the same type in the result as in the array. A result that can be `null` follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing).
@@ -246,7 +246,8 @@ Each output of the split is a substring of an input and excludes the separator. 
 
 **Limits.**
 
-- `flatMap` works in executable code only. An array literal in the callback is nonempty and has no spreads. For `xs.flatMap((x, i) => [x, i])`, VerifyScript checks both expressions at each input position and tracks the output order and the length.
+- `flatMap` works in executable code only. An array literal in the callback has no spreads. For `xs.flatMap((x, i) => [x, i])`, VerifyScript checks both expressions at each input position and tracks the output order and the length.
+- The callback can choose between literals, as in `values.flatMap((v, i) => (v > 0 ? [i] : []))`, which filters and maps in one step. All of them are empty or have one length, and at least one is not empty. As for `filter`, a proof knows the order of the results and that each comes from an element that passes the test, but not their exact number.
 - The separator of a split is a nonempty literal. The verifier does not know the exact count or order of the parts.
 
 ## Use Map and Set

@@ -30,6 +30,7 @@ import {
   namedType,
   isBuiltin,
   type Overridable,
+  isBoolean,
 } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
@@ -41,8 +42,8 @@ import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunctio
 import type { Parsed } from './syntax.js';
 import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from './scopes.js';
-import { pageObjects } from './library.js';
-import { varProblem } from './var-scope.js';
+import { pageObjects, timerFunctions } from './library.js';
+import { numberVariable, varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -136,8 +137,6 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 }
 
 const plainTypes = new Set([ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword]);
-const isBoolean = (node: ts.Node) =>
-  node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
 /** Whether code has a name with a $ or an escape, which a projection reserves. A text can have both. */
 const hasReservedName = (node: ts.Node): boolean =>
   (ts.isIdentifier(node) && /[$\\]/.test(node.getText())) || !!ts.forEachChild(node, hasReservedName);
@@ -277,7 +276,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt)) continue;
     const { flags, declarations } = stmt.declarationList;
-    if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) continue;
+    if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) {
+      for (const d of declarations) {
+        const problem = names.has(d.name.getText()) && numberVariable(d);
+        if (problem) throw new Error(problem);
+        // Nothing depends on the value, because a read gives an unknown number.
+        if (problem === undefined) parts.push({ origin: d.getStart(), text: `let ${d.name.getText()} = 0;\n` });
+      }
+      continue;
+    }
     for (const d of declarations) {
       const changed = !(flags & ts.NodeFlags.BlockScoped) && varProblem(d);
       if (changed) {
@@ -420,7 +427,7 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
-  written: ReadonlySet<string>,
+  written: { has(name: string): boolean },
   own?: { has(node: ts.PropertyAccessExpression): boolean },
   where = 'in this file',
 ): void {
@@ -1183,7 +1190,7 @@ function project(
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
   if (!classesOnly) {
     const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
-    for (const name of pageObjects) {
+    for (const name of [...pageObjects, ...timerFunctions]) {
       const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
       if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
       const own = namesOf(source)
@@ -1192,7 +1199,7 @@ function project(
       if (own)
         return error(
           own.getStart(),
-          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has an object of this name`,
+          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
         );
       methodSources.page.add(name);
     }

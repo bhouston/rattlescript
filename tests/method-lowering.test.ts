@@ -955,13 +955,6 @@ test.each([
   ['a write of a const', same, 'const c = 1; c = 2; return this;', 'Assignment only supported for let locals'],
   ['a return without a value', same, 'return;', 'Return value does not match'],
   ['a var that is used too early', same, 'c = 2; var c = 1; return this;', 'The var c is used before its declaration'],
-  ['a var without a value', same, 'var c; return this;', 'Expected local with initializer'],
-  [
-    'a typed local without a value',
-    same,
-    '/** @type {number} */ let c; return this;',
-    'Expected local with initializer',
-  ],
   [
     'a local without a value in a loop',
     same,
@@ -982,7 +975,6 @@ test.each([
     'let c; if (k > 0) c = 1; this.scale = c; return this;',
     'Assignment only supported',
   ],
-  ['a null local without a type', same, 'let c; c = null; return this;', 'Expected an object of a known class'],
   ['a null local', same, 'const c = null; return this;', 'Expected an object of a known class'],
   ['a call in an assignment target', same, 'this.change(k, this).scale += 1; return this;', 'Unsupported call in'],
   ['another statement', same, 'k; return this;', 'Unsupported statement: ExpressionStatement'],
@@ -1012,6 +1004,11 @@ describe('locals without an initializer', () => {
   test.each([
     ['@ensures this.x === 3', 'let c, d; c = 1; d = c + 1; this.x = c + d;', undefined],
     ['@ensures this.x === 2', 'let c; c = 1; if (a.x > 0) c = 2; this.x = c;', 'Postcondition failed'],
+    ['@ensures this.x === 1', 'var c; this.x = c === undefined ? 1 : 2;', undefined],
+    ['@ensures this.x === 2', 'var c; this.x = c === undefined ? 1 : 2;', 'Postcondition failed'],
+    ['@ensures this.x === 1', 'let c; c = null; this.x = c === null ? 1 : 2;', undefined],
+    ['@ensures this.x === 1', 'let c; c = null; this.x = c === undefined ? 1 : 2;', 'Postcondition failed'],
+    ['@ensures result === this', 'for (let i = 0, j; i < 3; i++) this.x = j === undefined ? 1 : 2;', undefined],
     ['@ensures this.x === 1', 'let c; { let c; c = 2; this.x = c; } c = 1; this.x = c;', undefined],
     [
       '@ensures this.x === 1',
@@ -1173,6 +1170,8 @@ let changing = 5;
     ['this.x === 1', "this.x = on && word === 'a' ? 1 : 2;", undefined],
     ['this.x === 5', 'const five = a.x; this.x = five;', 'Postcondition failed'],
     ['this.x === 2', 'const K = a.x; this.x = K;', 'Postcondition failed'],
+    ['this.x === 5', 'this.x = changing;', undefined],
+    ['this.x === 6', 'this.x = changing;', 'Postcondition failed'],
   ])('%s: %s', async (postcondition, body, message) => {
     const source = head + point('@ensures ' + postcondition, body + ' return this;');
     expect((await check(source, 'Point.change'))?.message).toBe(message);
@@ -1180,8 +1179,7 @@ let changing = 5;
 
   test.each([
     ['this.x = M;', 'Mutable numeric import M'],
-    ['this.x = S;', 'Expected a closed numeric import'],
-    ['this.x = changing;', "Unknown or unsupported variable 'changing'"],
+    ['this.x = S;', 'Expected float64, got string'],
     ['this.x = list[1];', 'Expected float64, got undefined'],
     ['this.x = list.at(0);', 'The code list.at in line'],
     ['five = 6;', 'Assignment only supported for let locals'],
@@ -1372,7 +1370,6 @@ class Target {
     ['v.take(flat);', 'Flat|Target', 'Expected an object with a known class'],
     ['this.x = v.flat.x;', 'Flat|Deep', 'Field flat holds new Flat(), which is not a number'],
     ['if (v.x) return this;', 'Flat|Named', 'Expected a number in each class of a union'],
-    ['if (flat.x === undefined) return this;', 'Flat|Deep', "Unknown or unsupported variable 'undefined'"],
     ['', 'Flat|Positive', 'Expected a parameter with a supported JSDoc type'],
     ['', 'Flat|Array<Flat>', 'Expected a parameter with a supported JSDoc type'],
   ])('rejects %s with %s', async (body, type, message) => {
@@ -1821,7 +1818,6 @@ test.each([
       'for (let i = 0; i < a.x; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
-    ['for (let i = 0, j; i < 3; i++) this.x = 1;', 'Expected local with initializer'],
   ].map(([loop, message]): [string, string, string] => [loop, loop + ' return this;', message]),
   [
     'a write of a counter',
@@ -2138,7 +2134,7 @@ class Model {
       'class Far extends Point { z = 1; }',
     ],
     ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
-    ['a class that is not known', 'Unsupported expression: NewExpression', 'const q = new Date();'],
+    ['a class that is not known', 'new Date ', 'const q = new Date();'],
     ['a derived class', inherited, dynamic, undefined, 'class Far extends Point {}'],
     ['a constructor that is replaced', inherited, dynamic, undefined, 'Point.prototype.constructor = Model;'],
     ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
@@ -2565,7 +2561,7 @@ function receiver(v) { return this.x; }
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
-    ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
+    ['a module variable', 'return count(1) > 0;', 'can run as a script'],
     ['a nested function', 'return nested(1) > 0;', 'Expected a top-level function: inner'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);

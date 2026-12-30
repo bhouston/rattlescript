@@ -16,6 +16,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import {
   aliasing,
+  appends,
   arrayValue,
   countElements,
   makesNewArray,
@@ -38,7 +39,7 @@ import {
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
+import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
 import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
@@ -58,6 +59,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
+import { moduleVariable } from './lower-math.js';
 import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 import { commentType } from './syntax.js';
@@ -170,6 +172,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
+      const rect = measurement(lowering, d.name, d.initializer, scope);
+      if (rect) return rect;
       const object = objectPath(lowering, d.initializer);
       const field = object || d.type || commentType(d) ? undefined : fieldPath(lowering, d.initializer);
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
@@ -361,15 +365,6 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 
-/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
-function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
-  return ts.isPostfixUnaryExpression(index)
-    ? index.operator === ts.SyntaxKind.PlusPlusToken
-    : ts.isPropertyAccessExpression(index) &&
-        index.name.text === 'length' &&
-        index.expression.getText() === expression.getText();
-}
-
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(
   lowering: Lowering,
@@ -400,6 +395,9 @@ export function assign(
     (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
       ? update
       : undefined;
+  const ofModule = !target && !ts.isIdentifier(unwrap(update)) && moduleVariable(lowering, update, scope, executable);
+  // The expression can still have calls and obligations.
+  if (ofModule) return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: ofModule.expr, loc }];
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
@@ -499,7 +497,10 @@ export function assign(
           name,
           index,
           value,
-          append: appends(left) || [...lowering.filling.values()].some((fill) => fill.name === name),
+          append:
+            appends(left) ||
+            lowering.indexed.has(name) ||
+            [...lowering.filling.values()].some((fill) => fill.name === name),
         },
       },
     ];

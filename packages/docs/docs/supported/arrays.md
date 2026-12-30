@@ -21,8 +21,8 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | ---------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                             |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions).   |
-| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
-| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
+| `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
+| `flatMap`                                                                          | Partial     | [Equal-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
 | `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                  |
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
@@ -54,23 +54,24 @@ export function swap(xs, i, j) {
 }
 ```
 
-`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
-## Spread into Math.max
+## Spread into Math.min and Math.max
 
-In a function body, `Math.max` accepts a final spread of a dense numeric array with standard iteration after at least one fixed argument. The checker must prove that at most nine arguments reach the call, including the fixed ones. Use a loop for longer arrays.
+In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
 
 ```ts
-/**
- * @requires xs.length <= 8 && xs.every(x => Number.isFinite(x))
- * @ensures result >= 0
- */
-function maximum(xs: readonly number[]): number {
-  return Math.max(0, ...xs);
+/** @ensures values.every((value) => Number.isNaN(result) || result <= value) */
+export function smallest(values: readonly number[]): number {
+  return Math.min(...values);
 }
 ```
 
-The fixed zero handles an empty array. The finiteness check excludes NaN, which would make the comparison false.
+- The result is one of the arguments, and none of them is less, or greater for `Math.max`. `-0` counts as less than `0`.
+- If an argument is NaN, so is the result. Require `values.every((value) => !Number.isNaN(value))` to rule that out.
+- Without another argument, an empty array gives `Infinity` for `Math.min` and `-Infinity` for `Math.max`. So a function with an integer result needs a proof that the array is not empty, or a fixed argument, as in `Math.max(0, ...xs)`.
+- An argument after the spread cannot call a function. If the spread calls one, as in `...xs.map(f)`, only a literal number can follow it. In a contract, say what holds for all elements instead, as above.
+- A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
 ## Collect match lengths
 
@@ -86,11 +87,11 @@ function longest(s: string): number {
 }
 ```
 
-The input bound leaves room for the initial zero. The verifier tracks the first three lengths precisely and uses bounds for later matches.
+The verifier tracks the first three lengths precisely and uses bounds for later matches.
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. For an `i` of type `number`, the precondition `Number.isInteger(i) && 0 <= i && i < xs.length` is enough. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
 
 ```ts
 /** @ensures result === (n === 1 ? 'st' : 'th') */
@@ -349,14 +350,15 @@ export function flip(range: Range): Range {
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
 - A function without a declared result can return `[x, 0] as const`. If it returns several such arrays, they need the same length and one type at each index. The literal values are not known to a caller unless the contract says so.
 - A call can take a new array of them, as in `countRanges([[x, 1], range])`. The same goes for objects, as in `total([{ price: 1 }])`. Give an array with a spread a name first. If the array has several elements, also give the result of each call in it a name.
+- A parameter, an element or a field can have a union of such types with different lengths, as in `box: [number, number, number, number] | [number, number, number, number, number, number]`. An index that every member has can be read at once. Test `box.length === 6` before `box[4]`.
 - The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
 
 **Limits.**
 
-- Read the elements by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
-- Rejected types: optional elements or a rest element, and elements that are objects, arrays or dates.
-- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, writes only by a literal index. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
+- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are objects, arrays or dates.
+- A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
+- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, can also read and write by a calculated index, as in `range[i] = 0`, if all elements have one type. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
 ## Typed arrays
@@ -365,6 +367,12 @@ Methods can [read and write the elements of a typed array in a field](../classes
 
 **Limits.**
 
-- A read from a `Uint8Array` parameter needs a proof that the index is in bounds.
+- A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
+- A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
+- The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
+- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
+- `subarray`, `slice`, `set`, `fill` and a new typed array from an array or a buffer are unsupported in a function that writes.
+- Such a function cannot use `every`, `some` or `forall`. An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

@@ -40,7 +40,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   array: { name: 'xs', of: 'key' },
   size: { name: 'm' },
   collection: { sort: 'Set<number>' },
-  external: { receiver: 'e', spec: { ...spec, sort: 'void' }, args: [a, b], guard: [], date: c },
+  external: { receiver: 'e', spec: { ...spec, sort: 'void' }, args: [a, b], guard: [], date: c, host: true },
   date: { of: 'time', operand: a },
   lengthOf: { operand: a, array: true },
   elementOf: { operand: a, index: b },
