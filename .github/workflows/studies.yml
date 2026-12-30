@@ -14,11 +14,11 @@ jobs:
           persist-credentials: false
       - id: projects
         run: |
-          echo "targets=$(jq -c 'to_entries | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
+          echo "targets=$(jq -c 'to_entries | sort_by(.key != "moment") | map({name: .key, ref: .value.ref})' studies/expansion/projects.json)" >> "$GITHUB_OUTPUT"
   study:
     needs: list
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.name == 'moment' && 120 || 45 }}
     strategy:
       fail-fast: false
       matrix:
