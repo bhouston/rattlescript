@@ -689,7 +689,6 @@ test.each([
   ['xs: { length: int }[]', 'return xs[0] ? 1 : 2;', "TypeScript accepts '' or 0 for the type of this object"],
   ['xs: Item[]', 'return (xs[0]?.pos)!.x;', 'The object behind ?. has no name here'],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
-  ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types needs a tag'],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'An element of an array with a fixed length must be a number'],
   ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Of an array inside an element, only the length can be read'],

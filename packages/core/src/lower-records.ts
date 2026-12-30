@@ -51,6 +51,7 @@ import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
 import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
+import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
@@ -1278,6 +1279,62 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
         fail(object, 'Enumerating values can run a getter. Use Object.keys and read plain fields by name');
   }
   return keys(path.index ? [existing(path, loc)] : reached(lowering, path, loc));
+}
+
+/**
+ * `'k' in p` or `p.hasOwnProperty('k')`. A type leaves out members that an object can have, and an optional field can be
+ * there with the value undefined. So all that is known is that a field with another value is there.
+ */
+export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker } = lowering;
+  let object: ts.Expression | undefined;
+  let key: ts.Expression | undefined;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+    [key, object] = [strip(node.left), strip(node.right)];
+  else if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'hasOwnProperty' &&
+    node.arguments.length === 1 &&
+    !ts.isOptionalChain(node) &&
+    builtIn(checker.getSymbolAtLocation(node.expression.name)?.valueDeclaration)
+  )
+    [object, key] = [strip(node.expression.expression), strip(node.arguments[0]!)];
+  const path = object && recordPath(lowering, object, scope, mode);
+  if (!path || path.array || path.map || typeof path.sort === 'string') return;
+  if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
+    fail(
+      node,
+      'A test whether an object has a member is unsupported in a contract, a loop condition or a callback. Compare the field with undefined',
+    );
+  if (!ts.isStringLiteralLike(key!)) return fail(key!, 'Name the member with a text, as in "min" in options');
+  const { text } = key;
+  const loc = location(node);
+  const literal = (value: boolean | undefined): Expr => ({ kind: 'literal', value, loc });
+  const either: Expr = {
+    kind: 'external',
+    receiver: '',
+    spec: { name: '', params: [], fields: new Set(), float64: true, sort: 'boolean', requires: [], ensures: [] },
+    args: [],
+    loc,
+  };
+  const field = path.sort.find(({ name }) => name === text);
+  let expr: Expr = either;
+  if (field && !field.array && !field.when && !field.nil) {
+    const { sort } = field;
+    const value = readField(lowering, fieldOf(path, field), loc);
+    const missing =
+      sort === 'unknown'
+        ? predicate('undefined', value, 'unknown')!
+        : typeof sort === 'string' && sortParts(sort).undefined
+          ? ({ kind: 'binary', op: '===', left: value, right: literal(undefined), loc } satisfies Expr)
+          : literal(false);
+    expr = { kind: 'conditional', test: missing, yes: either, else: literal(true), loc };
+  }
+  // Both throw without an object.
+  for (const value of path.index ? [existing(path, loc)] : reached(lowering, path, loc))
+    expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value, body: expr, loc };
+  return { sort: 'boolean', expr };
 }
 
 /** The arm that a call now passes, if the argument is one such as `c ? a : b`. */

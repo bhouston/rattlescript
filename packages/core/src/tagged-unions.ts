@@ -45,6 +45,23 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
 
 const nilOnly = /^(null|undefined)(\|undefined)?$/;
 
+/**
+ * The fields of a union of object types without a tag, as in `{ x: number; native: boolean } | { x: number }`. The type
+ * says nothing about a field that a member does not declare, so its value can be anything. TypeScript allows a read of it
+ * after a test such as `'native' in event`.
+ */
+const mixed = (shapes: Shape[], names: string[], policy: Policy): Shape =>
+  names.flatMap((name): Shape => {
+    const fields = shapes.map((shape) => shape.find((field) => field.name === name));
+    const [first] = fields;
+    if (first && fields.every((f) => JSON.stringify(f) === JSON.stringify(first))) return [first];
+    // An object in such a field has no input, so a read of it is an error. See `recordPath`.
+    if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
+    const all = fields.map((f) => f && !f.optional && kinds(f, policy));
+    const refinement = all.every(Boolean) && [...new Set(all)].join('|');
+    return [{ name, sort: 'unknown', ...(refinement ? { refinement } : { optional: true }) }];
+  });
+
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
 export function taggedShape(
   type: ts.TypeNode | undefined,
@@ -79,6 +96,8 @@ export function taggedShape(
       !all.includes(undefined) && new Set(all).size === all.length && fields.every((f) => f!.sort === fields[0]!.sort)
     );
   });
+  if (!tag && !names.some((name) => named(name).every((f) => f?.refinement && listed(f.refinement))))
+    return mixed(shapes, names, policy);
   if (!tag)
     return fail(
       type!,

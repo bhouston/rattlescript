@@ -60,7 +60,6 @@ describe('nested objects that can be null or undefined', () => {
   test.each([
     ['const q = r.q ?? null; return 0n;', 'Pass a record directly to a verified function'],
     ['return r.p === r.q?.p ? 1n : 0n;', 'Pass a record directly to a verified function'],
-    ["return 'p' in r ? 1n : 0n;", ''],
   ])('%s is rejected', async (body, message) => {
     const { verified, messages } = await one('r: R', body);
     expect(verified).toEqual([]);

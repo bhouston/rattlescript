@@ -363,10 +363,7 @@ const same = 'In a union, give this field the same scalar type in each member th
 const object = 'An object in a field of a tagged union needs the same type in each member that has the field';
 const reads = 'a checked function can only read it';
 test.each([
-  ['(s: { a: bigint } | { b: bigint }): bigint { return 0n; }', tag],
   ["(s: { kind: 'a'; x: bigint } | { kind: 'a' | 'b'; y: bigint }): bigint { return 0n; }", tag],
-  ["(s: { kind?: 'a'; x: bigint } | { kind: 'b' }): bigint { return 0n; }", tag],
-  ['(s: { kind: string; x: bigint } | { kind: "b" }): bigint { return 0n; }', tag],
   ['(s: Shape | string | null): bigint { return 0n; }', 'Expected bigint, number, boolean or string'],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', 'Pass a record directly to a verified function'],
@@ -380,7 +377,7 @@ test.each([
     whole,
   ],
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],
-  ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 'The operator in is supported only for a lookup table'],
+  ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 's.side can be read only if s.kind is "square"'],
   // The tag cannot change after a test.
   ["(s: { kind: 'a' | 'b' } | { kind: 'c' }): bigint { s.kind = 'c'; return 0n; }", reads],
   ["(s: Shape): bigint { s = { kind: 'none' }; return 0n; }", reads],
@@ -388,6 +385,50 @@ test.each([
   const { verified, messages } = await check(`export function f${text}`);
   expect(verified).toEqual([]);
   expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// The type says nothing about a field that a member of a union without a tag leaves out.
+const click = 'type Click = { native: boolean; x: number }; type Move = { x: number };\n';
+test.each([
+  ['e: Click | Move', 'return e.x;', 'Object.is(result, e.x)', true],
+  ['e: Click | Move', "return 'native' in e ? e.x : 0;", 'result === 0 || Object.is(result, e.x)', true],
+  ['e: Click | Move', "return 'native' in e ? 1 : 0;", 'result === 1', false],
+  ['e: Click | Move', "return 'native' in e ? 1 : 0;", 'result === 0', false],
+  // A Move can have any value there.
+  [
+    'e: Click | Move',
+    "return 'native' in e ? Number(e.native === true || e.native === false) : 1;",
+    'result === 1',
+    false,
+  ],
+  ['e: Click | Move', "return 'native' in e && e.native === true ? 1 : 0;", 'result === 0 || result === 1', true],
+  ['e: Click', "return 'native' in e ? 1 : 0;", 'result === 1', true],
+  [
+    'e: { q: string } | { q: number }',
+    "return typeof e.q === 'number' ? e.q : e.q.length;",
+    "typeof e.q === 'string' || Object.is(result, e.q)",
+    true,
+  ],
+  ['e: { q: string } | { q: number }', "return typeof e.q === 'number' ? 1 : 0;", 'result === 1', false],
+  [
+    "e: { kind?: 'a'; x: number } | { kind: 'b' }",
+    "return e.kind === 'b' ? 1 : 0;",
+    'result === 0 || result === 1',
+    true,
+  ],
+  [
+    'es: readonly (Click | Move)[]',
+    'return es.length > 0 ? es[0]!.x : 0;',
+    'es.length === 0 || Object.is(result, es[0].x)',
+    true,
+  ],
+  ['x: number', 'return position({ x }) + position({ x, native: true });', 'Object.is(result, x + x)', true],
+])('without a tag, f(%s) { %s } with %s', async (param, body, post, ok) => {
+  const { verified, messages } = await check(`${click}/** @ensures Object.is(result, e.x) */
+export function position(e: Click | Move): number { return e.x; }
+/** @ensures ${post} */
+export function f(${param}): number { ${body} }`);
+  expect({ ok: verified.includes('f'), messages }).toMatchObject({ ok });
 });
 
 test.each([

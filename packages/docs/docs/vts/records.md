@@ -85,6 +85,7 @@ Read fields by name, as in `box.min.x` or `box['min']`, or name them with a loca
 **Limits.**
 
 - The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
+- `'min' in range` and `range.hasOwnProperty('min')` are true if the type has the field `min` and its value is not `undefined`. Otherwise either result is possible, because an object can have a field that its type leaves out, and a field can hold `undefined`. The name is a literal. The test works in the code of a function, but not in a contract, a loop condition or a callback. `Object.hasOwn(range, 'min')` is rejected.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
 - The type can have fields that the function cannot read, such as methods. Reading one is an error. A literal argument can give such a field an object, an array literal, a function, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array.
@@ -289,7 +290,7 @@ Fields can be renamed, and patterns can nest, as in `{ min: { x } }`. A field wi
 
 ## Pass a tagged union
 
-A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
+In a union of object types, a field with literal types, the tag, can say which one the value is. The other fields can be read where the tag is known:
 
 ```ts
 import type { uint8 } from '@verifyscript/core';
@@ -329,7 +330,8 @@ Every read of a field that some members lack is proved to happen only where the 
 - A name such as `int` or `uint8` must be the same in all of the members that have the field, apart from those with only `null` or `undefined`.
 - `const { side } = s` works after a test of the tag.
 - A [check that every member is handled](../supported/statements.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
-- `'side' in s` is rejected, because an object can have more fields than its type says. Compare the tag.
+- `'side' in s` does not say which member it is, because an object can have more fields than its type says. Compare the tag.
+- Without a tag, as in `{ x: number; native: boolean } | { x: number }`, a field that every member has with one type can be read at once. A field that some members lack can have [any value](../supported/values.md#values-of-any-type) or be missing, also after `'native' in event`. Test its type before a use, as in `event.native === true`.
 - The union can be the type of a named parameter, of the [elements of an array](collections.md#read-an-array-of-records), or of a field in such an object, as in `{ id: number; shape: Shape }`, where `order.shape.kind` is the tag.
 - The parameter, array element or field can also be `null` or `undefined`, as in `s?: Shape`, `(Shape | null)[]` and `{ shape?: Shape | null }`. Check the field before reading the tag, as in `order.shape?.kind === 'square'`.
 - A function can return an array element or declare a result such as `Shape | null` or `Shape | undefined`. Check that the result exists before reading the tag, as in `result == null || result.kind !== 'square' || result.side >= 0`.
@@ -452,7 +454,7 @@ A missing key gives `undefined`, although TypeScript says `T`, so `return link.a
 - The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one. Fields that the type declares beside the index signature are read as in any record.
 - Reading a member that every object has, such as `toString` or `constructor`, is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](../supported/values.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](../supported/values.md#values-of-any-type). If `T` is a record or array type, a key can be [a missing record](#pass-a-record-that-can-be-missing) or [a missing array](#read-an-array-in-a-field), as in `r.a?.x` and `r.a?.length`.
-- A key that is missing and one that holds `undefined` are the same in a proof, so `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in` are rejected.
+- A key that is missing and one that holds `undefined` are the same in a proof, so [`'a' in r`](#pass-a-record) can be true or false if `r.a` is `undefined`. `Object.hasOwn(r, 'a')` and `for...in` are rejected.
 - A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key.
 - Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
 - With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
