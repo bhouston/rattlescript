@@ -1066,6 +1066,14 @@ const scalarType = (type: ts.Type): boolean =>
 // Platform functions that keep and change nothing that they are given.
 const reads = ['console', 'Math', 'Number', 'String', 'Boolean'];
 
+/** Whether a call gives no value for a parameter that needs one. The function then gets undefined. */
+const lacksArgument = (call: ts.CallExpression | ts.NewExpression, checker: ts.TypeChecker) =>
+  !!checker
+    .getResolvedSignature(call)
+    ?.declaration?.parameters?.some(
+      (p) => ts.isParameter(p) && !p.dotDotDotToken && p.name.getText() !== 'this' && !checker.isOptionalParameter(p),
+    );
+
 /**
  * Whether code with a wrong value can put it in an object that other code has: it stores outside its own variables, or
  * gives a value to a call. A store in a scalar field of `this` that the class itself declares does not count: all code
@@ -1094,7 +1102,7 @@ function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean,
           ts.isIdentifier(callee) &&
           reads.includes(callee.text) &&
           symbolAt(callee, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
-        found ||= !!n.arguments?.length && !harmless && !ts.findAncestor(n, isClause);
+        found ||= (!!n.arguments?.length || lacksArgument(n, checker)) && !harmless && !ts.findAncestor(n, isClause);
       } else if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n))
         found ||= assigned(n) && !ownScalar(n);
       else if (ts.isIdentifier(n)) found ||= assigned(n) && outside(n);
@@ -1145,7 +1153,7 @@ function objectsOf(cls: ts.Node, checker: ts.TypeChecker) {
 
 /**
  * The classes with a checked method that code can run with another object as `this`: it reads the method without a call,
- * uses an object of the class as a prototype, or casts one to `any` or `unknown`.
+ * uses an object of the class as a prototype, or casts one to `any` or `unknown` or gives it to a variable of such a type.
  */
 function lentClasses(
   classes: readonly ts.ClassDeclaration[],
@@ -1177,6 +1185,10 @@ function lentClasses(
       if (ts.isAssertionExpression(node)) {
         if (checker.getTypeAtLocation(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
           find(({ isObject }) => isObject(node.expression));
+      } else if (ts.isVariableDeclaration(node)) {
+        const { type, initializer: value } = node;
+        if (type && value && checker.getTypeFromTypeNode(type).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+          find(({ isObject }) => isObject(value));
       } else if (ts.isCallExpression(node)) {
         if (callsObject(node, checker)) find(({ isObject }) => node.arguments.some(isObject));
       } else if (ts.isElementAccessExpression(node)) {
@@ -1249,8 +1261,12 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
   });
   const { isObject, mayBe } = objectsOf(cls, checker);
   // A record is an object of the class only after a cast, and `lentClasses` finds those.
-  const holds = (object: ts.Expression) =>
-    isObject(object) || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), checker.getTypeAtLocation(object));
+  const holds = (object: ts.Expression) => {
+    const type = checker.getTypeAtLocation(object);
+    // An object of a type parameter can be of any class that the constraint allows.
+    const allowed = checker.getBaseConstraintOfType(type) ?? type;
+    return isObject(object) || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), allowed);
+  };
   for (const file of files) {
     let writes: ReturnType<typeof namedWrites>;
     try {
@@ -1733,6 +1749,9 @@ export function untrustedStatements(
             checked.delete(cls);
           }
       }
+      // An object that all code shares can now hold the value, for all code that names it.
+      for (const statement of changes ? (named.get(part) ?? []) : [])
+        if (!wrongValues.has(statement) && sharesObject(statement, checker)) wrongValues.set(statement, origin);
       const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
       const name = reads && node && node !== part ? (node as ts.ClassElement).name : undefined;
       if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);

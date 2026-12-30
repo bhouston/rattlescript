@@ -24,6 +24,10 @@ const math: Row[] = [
   ['x: float64', 'x === 1', 'float64', 'Math.atanh(x)', 'result >= 0', 'Number.isFinite(result)'],
   ['x: float64', 'x <= 0', 'float64', 'Math.expm1(x)', '-1 <= result && result <= 0', '-1 < result'],
   ['x: float64', '0 <= x && x <= 9', 'float64', 'Math.log1p(x)', '0 <= result && result < 1000', 'result <= x'],
+  ['x: float64', 'x === -1', 'float64', 'Math.log1p(x)', 'result === -Infinity', 'Number.isFinite(result)'],
+  ['x: float64', 'x === 0', 'float64', 'Math.log(x)', 'result === -Infinity', 'Number.isFinite(result)'],
+  ['x: float64', 'x === 0', 'float64', 'Math.log2(x)', 'result === -Infinity', 'Number.isFinite(result)'],
+  ['x: float64', 'x === 0', 'float64', 'Math.log10(x)', 'result === -Infinity', 'Number.isFinite(result)'],
   ['', '', 'float64', 'Math.random()', '0 <= result && result < 1', 'result > 0'],
   ['', '', 'boolean', 'Math.random() < 1', 'result', '!result'],
   ['c: float64', '0 <= c && c <= 1', 'float64', 'Math.pow(c, 2.2)', '0 <= result && result <= 1', 'result < 1'],
@@ -47,6 +51,10 @@ const math: Row[] = [
   ['y: float64', 'y > 0', 'float64', 'Math.atan2(y, 1)', '0 <= result && result < 2', 'result > 0'],
   ['x: float64', '0 <= x && x <= 1', 'float64', 'Math.acos(x)', '0 <= result && result < 2', 'result < 1.6'],
   ['x: float64', 'Number.isFinite(x)', 'float64', 'Math.tan(x)', 'Number.isFinite(result)', 'result < 1e16'],
+  ['x: float64', '0 <= x && x <= 1.57', 'float64', 'Math.tan(x)', 'result >= 0', 'result > 0'],
+  ['x: float64', '-1.57 <= x && x <= 0', 'float64', 'Math.tan(x)', 'result <= 0', 'result < 0'],
+  ['x: float64', '-9 <= x && x <= 9', 'float64', 'Math.pow(x, 2)', 'result >= 0', 'result > 0'],
+  ['x: float64', '-9 <= x && x <= 9', 'float64', 'Math.pow(x, 3)', 'true', 'result >= 0'],
 ];
 
 const buffers: Row[] = [

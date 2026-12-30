@@ -74,6 +74,15 @@ try {
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['discount.js', '--json'])).verified, ['discount']);
   assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['vsc build']);
+  const config = join(cwd, 'verify.config.ts');
+  writeFileSync(
+    config,
+    `import { defineConfig } from 'verifyscript/config';
+    const files: string[] = ['disc*.js'];
+    export default defineConfig({ files, json: true });`,
+  );
+  assert.deepEqual(JSON.parse(run(bin, [])).verified, ['discount']);
+  rmSync(config);
   // Within the default solver limits, the installed release proves the bound of a rounded quotient, and finds the
   // input that breaks it for a divisor below one.
   const quotient = (divisor) => {
