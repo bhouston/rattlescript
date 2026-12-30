@@ -99,7 +99,7 @@ body:     if (x < low) return low
           return x
 ```
 
-For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
+For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. In isolated functions the same analysis starts at indexed writes to mutable scalar array parameters and follows their callers. This keeps old values and aliasing visible when two indices coincide. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 

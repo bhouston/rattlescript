@@ -137,3 +137,26 @@ test('isolated array functions keep index checks, and writes stay rejected', asy
     'Conversion to int requires a safe integer',
   ]);
 });
+
+test('isolated writes to array parameters preserve old values even for equal indices', async () => {
+  const swap = `/** @param {number[]} xs
+   * @param {int} i
+   * @param {int} j
+   * @requires 0 <= i && i < xs.length && 0 <= j && j < xs.length
+   * @ensures Object.is(xs[i], old(xs[j])) && Object.is(xs[j], old(xs[i])) */
+ export function swap(xs,i,j){const saved=xs[i];xs[i]=xs[j];xs[j]=saved;}`;
+  const check = (text: string) => verify([fixture(text)], { isolated: true });
+  expect(await check(swap)).toEqual({ verified: ['swap'], diagnostics: [] });
+  expect((await check(swap.replace('xs[j]=saved', 'xs[j]=xs[i]'))).verified).toEqual([]);
+  expect((await check(swap.replace('i < xs.length', 'i <= xs.length'))).verified).toEqual([]);
+  expect((await check(swap.replace('{number[]}', '{readonly number[]}'))).verified).toEqual([]);
+});
+
+test('isolated tuple results use the declared positions', async () => {
+  const gray = `/** @param {number} v
+   * @returns {[number,number,number]}
+   * @ensures Object.is(result[0],v) */
+ export function gray(v){return [v,v,v];}`;
+  expect(await verify([fixture(gray)], { isolated: true })).toEqual({ verified: ['gray'], diagnostics: [] });
+  expect((await verify([fixture(gray.replace('[v,v,v]', '[0,v,v]'))], { isolated: true })).verified).toEqual([]);
+});
