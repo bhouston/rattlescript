@@ -21,7 +21,7 @@ import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } fro
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
-import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
+import { boundArrow, importsOne, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { stableModuleVar } from './var-scope.js';
@@ -302,6 +302,7 @@ function objectFunctions(source: ts.SourceFile) {
   function remember(node: ts.ImportDeclaration | ts.JSDocImportTag) {
     if (!localImport(node)) return;
     const names = node.importClause?.namedBindings;
+    if (node.importClause?.name) classes.add(node.importClause.name.text);
     if (names && ts.isNamedImports(names)) for (const item of names.elements) classes.add(item.name.text);
   }
   for (const stmt of [...source.statements, source.endOfFileToken]) {
@@ -327,7 +328,7 @@ function objectFunctions(source: ts.SourceFile) {
         if (
           target &&
           (ts.isClassDeclaration(target) ||
-            (ts.isImportSpecifier(target) && localImport(target.parent.parent.parent as ts.ImportDeclaration)))
+            (importsOne(target) && localImport(ts.findAncestor(target, ts.isImportDeclaration)!)))
         )
           selected.add(fn);
       }

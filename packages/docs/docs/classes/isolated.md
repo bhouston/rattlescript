@@ -42,7 +42,7 @@ VerifyScript reports `Box.containsX`. In a read-only method, each distinct dotte
 
 ## Check a function with a class argument
 
-A top-level function can take an instance of a class from the file or a relative module. Use a named import or an `@import` comment for the class. For example, given a class `Point` with a numeric field `x` and a helper `clampX(x)` that returns `Math.min(x, 4)`, check this function with `--isolated --float64`.
+A top-level function can take an instance of a class from the file or a relative module. Use a named import, a default import or an `@import` comment for the class. For example, given a class `Point` with a numeric field `x` and a helper `clampX(x)` that returns `Math.min(x, 4)`, check this function with `--isolated --float64`.
 
 ```js
 /** @import { Point } from './point.js' */
@@ -60,7 +60,7 @@ The call to `clampX` runs the body of the helper, including its preconditions. T
 
 **Limits.**
 
-- The helper must be a synchronous function declaration with an available body, imported by name from a relative JavaScript file. Recursive, generic, async and trusted helpers are unsupported.
+- The helper must be a synchronous function declaration with an available body and a named or default import from a relative JavaScript file. Recursive, generic, async and trusted helpers are unsupported.
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 
