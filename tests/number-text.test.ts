@@ -119,6 +119,32 @@ test('the day of a date is that of its text', async () => {
   expect(await check("implies(text === '2009-02-28T00:00:00', result === 1)", body)).not.toBe('subject');
 });
 
+// The digits of a text are of no use here, and their facts are left out unless a proof fails without them.
+test.each([
+  ['65535', ['validPort', 'parsePort']],
+  ['65534', ['validPort']],
+])('a port of digits is at most %s: %j', async (limit, verified) => {
+  const file = join(dir, 'port.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === (Number.isInteger(port) && port >= 1 && port <= 65535) */
+function validPort(port: number): boolean {
+  return Number.isInteger(port) && port > 0 && port <= 65535;
+}
+/**
+ * @ensures Number.isNaN(result) || (Number.isInteger(result) && result >= 1 && result <= ${limit})
+ * @ensures Number.isNaN(result) || /^\\d+$/.test(port)
+ */
+export function parsePort(port: string): number {
+  if (!/^\\d+$/.test(port)) return Number.NaN;
+  const value = Number(port);
+  return validPort(value) ? value : Number.NaN;
+}
+`,
+  );
+  expect((await verify([file])).verified).toEqual(verified);
+});
+
 // The checker assumes these for every text.
 test('the facts about the number of a text hold in Node', () => {
   const units = ['0', '1', '9', '-', '+', '.', 'e', 'x', 'n', ' ', '\n', '\u00a0', '\u180e', 'Infinity'];

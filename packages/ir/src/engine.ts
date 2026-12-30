@@ -1503,6 +1503,8 @@ class Execution {
   private readonly unitSamples = new Set<number>();
   /** Whether a safe integer in a `number` parameter can be an integer for the solver too, and whether one is. */
   readonly integers = { allowed: true, used: false };
+  /** Whether to state what the digits and the sign of a text say about its number, and whether some text has one. */
+  readonly digits = { allowed: false, used: false };
   /** The function that the queries are about. */
   private checking!: Fn;
   /** An integer that the assumption determines for the value of a term. */
@@ -2486,9 +2488,12 @@ class Execution {
       const same = result.z.eq(ctx.Float.val(numberOf(known)!, ctx.Float.sort64())) as Bool;
       this.queries.push({ assume: z.eq(stringLiteral(ctx, known)).implies(same) });
     }
-    // Only a text with a minus sign, after white space, gives a value that is negative or -0.
-    const minus = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*-/')));
-    this.queries.push({ assume: result.z.isNegative().implies(minus) });
+    this.digits.used = true;
+    if (this.digits.allowed) {
+      // Only a text with a minus sign, after white space, gives a value that is negative or -0.
+      const minus = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*-/')));
+      this.queries.push({ assume: result.z.isNegative().implies(minus) });
+    }
     // Text without anything but white space is 0.
     const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
     const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
@@ -2498,7 +2503,7 @@ class Execution {
       value: (input) => numberOf(String(input)),
       inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
     });
-    return { ...fp.floating(number), parsed: true, digits: digitsOf(z) };
+    return { ...fp.floating(number), parsed: true, ...(this.digits.allowed && { digits: digitsOf(z) }) };
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -5708,7 +5713,9 @@ class Execution {
           source: { kind: 'external', name: spec.name },
           assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
         });
-        if (fp.constant(radix.z) === 10) {
+        const decimal = fp.constant(radix.z) === 10;
+        this.digits.used ||= decimal;
+        if (decimal && this.digits.allowed) {
           result.digits = digitsOf(text.z);
           this.hosted.push({
             input: text.z,
@@ -6962,9 +6969,12 @@ async function solveAlone(
   // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
   // that context is used again, so the others are checked in a new one.
   let simplify: (() => Promise<Simpler>) | undefined;
-  // Integers make most proofs about dates fast, but some arithmetic on them slow. See `either`.
+  // Integers make most proofs about dates fast, but some arithmetic on them slow. See `eitherNumber`.
   let integers = true;
   let used = false;
+  // What the digits of a text say needs strings, integers and binary64 values in one proof. See `either`.
+  let digits = false;
+  let parses = false;
   const execute = async (
     fn: Fn,
     settings: Partial<EngineSettings>,
@@ -6991,6 +7001,7 @@ async function solveAlone(
         houdini,
       );
       execution.integers.allowed = integers;
+      execution.digits.allowed = digits;
       settings.clauseGoals?.delete(fn);
       const problem = execution.build(fn, !!items, usesWords(fn));
       if (defined)
@@ -7003,6 +7014,7 @@ async function solveAlone(
         problem.queries.flatMap((q) => ('coverage' in q && q.coverage ? [q.coverage.goal] : [])),
       );
       ({ used } = execution.integers);
+      parses = execution.digits.used;
       readsLength ||= execution.readsLength;
       // Such a goal can be false only for a string that is too long for Z3 to make one, and the proof that knows the
       // limit of a length follows anyway.
@@ -7029,7 +7041,7 @@ async function solveAlone(
   };
   // Without an answer about integers, or with a guess about a loop that they lost, ask again about binary64 values.
   // Only a run that looks for loop invariants can find the guesses again.
-  const either = async (run: () => Promise<ProofDiagnostic | undefined>, body: Stmt[] = []) => {
+  const eitherNumber = async (run: () => Promise<ProofDiagnostic | undefined>, body: Stmt[] = []) => {
     const first = await run();
     const guesses: Expr[] = [];
     forEachLoop(body, (loop) => guesses.push(...(loop.candidates ?? [])));
@@ -7041,6 +7053,22 @@ async function solveAlone(
     } finally {
       integers = true;
     }
+  };
+  // Most proofs about the number of a text do not need its digits, and some have no answer with them. Add them only
+  // where the proof fails otherwise.
+  const either: typeof eitherNumber = async (run, body) => {
+    const first = await eitherNumber(run, body);
+    if (!first || !parses || certify || (first.counterexample && !first.abstract)) return first;
+    digits = true;
+    try {
+      const second = await eitherNumber(run, body);
+      if (!second?.message.startsWith(inconclusive())) return second;
+    } finally {
+      digits = false;
+    }
+    // The context of the first answer is gone.
+    simplify = undefined;
+    return first;
   };
   // Look for simpler values in the failure of the last check.
   const simplest = async (diagnostic: ProofDiagnostic) => {
