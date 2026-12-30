@@ -7,12 +7,23 @@ slug: /
 
 VerifyScript is a [formal verification](formal-verification.md) tool for JavaScript and TypeScript, inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle): you write a contract in a JSDoc comment and the checker looks for an input that breaks it.
 
+It is designed to be adopted incrementally. Start with one function in an existing project and grow coverage over time. Functions without contracts stay as they are.
+
+## Let your agent set it up
+
+To skip the reading, open your project and give your coding agent this prompt. It follows [these instructions](agent-setup.md) to install VerifyScript, verify a few functions and report what it found.
+
+```text
+Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.
+```
+
 ## Check a function
 
-Install the `vsc` command, which you run on files much like `tsc`.
+In your project, install VerifyScript as a development dependency and add a script that runs its `vsc` command to `package.json`:
 
 ```sh
-npm install -g verifyscript
+npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"
 ```
 
 Save this as `discount.js`. The coupon and the price are in cents.
@@ -32,7 +43,7 @@ export function discount(price, coupon) {
 ```
 
 ```text
-$ vsc discount.js
+$ npm run verify -- discount.js
 discount.js:7:13  Postcondition failed
   7 |  * @ensures result >= 0n && result <= price
     |             ^
@@ -47,7 +58,7 @@ return coupon >= price ? 0n : price - coupon;
 ```
 
 ```text
-$ vsc discount.js
+$ npm run verify -- discount.js
 ✓ discount
   1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -67,6 +78,8 @@ The contract is a comment, so it adds no runtime cost. You need Node.js 22.12 or
 
 ## Find the command you need
 
+These are commands for a `package.json` script. To run one directly in a terminal, put `npx` in front of it.
+
 | I want to…                                | Start with                                      | Then read                                                                            |
 | ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Check annotated functions in a mixed file | `vsc check --isolated file.js`                  | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
@@ -79,13 +92,19 @@ The contract is a comment, so it adds no runtime cost. You need Node.js 22.12 or
 | Keep a failing example as a test          | `vsc check --gen-tests pages.test.mjs pages.js` | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
 | See if a contract allows wrong results    | `vsc check --review file.ts`                    | [Review a contract](ai-agents.md#review-the-contract)                                |
 
-## Install it in a project
+## Check your project
 
-```sh
-npm install --save-dev verifyscript
-npm pkg set scripts.verify="vsc check"
-npm run verify -- discount.js
+In a TypeScript project, `npm run verify` without files checks the functions with contracts and what their proofs use. In a JavaScript project, name the files with contracts in the script and add `--isolated`, which ignores the functions without contracts:
+
+```json
+{
+  "scripts": {
+    "verify": "vsc check --isolated src/discount.js src/cart.js"
+  }
+}
 ```
+
+You do not need to cover the whole project. Add contracts as you write or fix functions, and the check covers more over time.
 
 ## Before you rely on a result
 

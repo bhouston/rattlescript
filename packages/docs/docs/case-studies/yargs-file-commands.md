@@ -9,6 +9,15 @@ sidebar_label: yargs-file-commands
 
 ## Bugs found
 
+| Bug                                                                                                 | Affected       |
+| --------------------------------------------------------------------------------------------------- | -------------- |
+| **Hidden files and folders become commands.**                                                       | `fileCommands` |
+| **Ignored files become commands.** An ignore pattern with the global flag skips every second match. | `fileCommands` |
+| **Test fixtures become commands.** `__tests__` and `__specs__` are not skipped.                     | `fileCommands` |
+| **Parent folders become commands.** This happens when the directory contains `/./` or `/../`.       | `fileCommands` |
+| **A command with several names loses its handler.** Its description and aliases are lost too.       | `fileCommands` |
+| **`command.js` becomes a command called `js`.**                                                     | `fileCommands` |
+
 ### Hidden files become commands
 
 **The contract.** A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory. This is the contract of [`isHiddenEntry`](https://github.com/bhouston/yargs-file-commands/blob/main/packages/yargs-file-commands/src/lib/scanDirectory.ts).

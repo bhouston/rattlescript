@@ -5,9 +5,13 @@ sidebar_label: Recharts
 
 # Verifying Recharts with VerifyScript
 
-[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **173 of 1,167 functions and methods** and found that interpolation can miss its endpoint and a zoom window can fall just below its minimum width.
+[Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **173 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
 
 ## Bugs found
+
+| Bug                                                                                      | Affected      |
+| ---------------------------------------------------------------------------------------- | ------------- |
+| **Interpolation misses its endpoint.** `interpolate(1e16, 1, 1)` returns 0 instead of 1. | `interpolate` |
 
 ### Interpolation can miss the final value
 
@@ -26,7 +30,7 @@ The calculation uses `start + t * (end - start)`. With these inputs, `1 - 1e16` 
 
 **The correct behavior.** The second call returns 1. Returning the endpoint directly at time 1 would avoid the subtraction.
 
-### A zoom window can be narrower than its minimum
+## An internal rounding difference
 
 **The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/util/zoom/viewport.ts) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
 
@@ -40,7 +44,7 @@ getViewportWidth(windowAtEnd); // 0.00009999999999998899
 getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
 ```
 
-The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/rattlescript-contracts/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them.
+The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/rattlescript-contracts/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them. The package does not export the zoom helpers, so we do not count this as a bug.
 
 ## Example contract
 

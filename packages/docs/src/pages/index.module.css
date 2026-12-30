@@ -41,6 +41,13 @@
 .lead {
   font-size: 1.2rem;
 }
+.label {
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+}
+.agentPrompt code {
+  white-space: pre-wrap;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -105,11 +112,29 @@
 .studies tr {
   background: none;
 }
-.studies :is(th, td):last-child {
-  text-align: right;
+.studies th[scope='row'] {
   white-space: nowrap;
 }
-.studies th[scope='row'] {
+
+.projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+  column-gap: 2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.projects li {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--ifm-color-emphasis-300);
+}
+.projects li > a {
+  margin-right: auto;
+}
+.projects span {
   white-space: nowrap;
 }
 

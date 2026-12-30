@@ -9,6 +9,10 @@ sidebar_label: VerifyScript
 
 ## Bugs found
 
+| Bug                                                                                                           | Affected    |
+| ------------------------------------------------------------------------------------------------------------- | ----------- |
+| **Moving a function raises coverage.** An unverified function in a file of its own was left out of the count. | `vsc check` |
+
 ### Moving a function raises coverage from 50% to 100%
 
 **The contract.** Moving a function between source files without changing it should leave project coverage unchanged. With a 100% threshold, one verified function and one skipped function must fail the check. The [CLI test](https://github.com/bhouston/verifyscript/blob/main/tests/cli-output.test.ts) expresses that rule as an assertion.

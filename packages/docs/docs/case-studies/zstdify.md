@@ -9,6 +9,11 @@ sidebar_label: zstdify
 
 ## Bugs found
 
+| Bug                                                                                           | Affected             |
+| --------------------------------------------------------------------------------------------- | -------------------- |
+| **A dictionary is larger than its limit.** With `shrink`, a maximum of 64 bytes can give 256. | `generateDictionary` |
+| **`NaN` options are accepted.** The samples can be ignored and filler bytes returned.         | `generateDictionary` |
+
 ### A 64-byte dictionary limit returns 256 bytes
 
 **The contract.** Shrinking a dictionary with a positive integer size limit must return a positive size within that limit.

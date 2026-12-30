@@ -9,7 +9,9 @@ sidebar_label: Fastify
 
 ## Bugs found
 
-### The response and its handler disagree about the status code
+We found no bugs.
+
+## Fractional status codes
 
 A natural contract for [the reply status check](https://github.com/bhouston/fastify/blob/verifyscript-contracts/lib/reply.js) is `@ensures implies(result, Number.isInteger(statusCode))`. Trying it produced a counterexample at 208.00000000000023. The implementation checks the range but accepts fractions. The fork records that 200.5 passes.
 
@@ -29,7 +31,7 @@ app
   .finally(() => app.close());
 ```
 
-The handler sees 200.5 while the injected response reports 200. A caller relying on the setter to reject invalid codes would miss the error.
+The handler sees 200.5 while the injected response reports 200. Fastify's [own tests](https://github.com/fastify/fastify/blob/main/test/reply-code.test.js) expect a fractional code to be accepted and truncated, so we do not count this as a bug.
 
 ## Joining route prefixes
 

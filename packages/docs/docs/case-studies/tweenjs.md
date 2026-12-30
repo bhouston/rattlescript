@@ -9,6 +9,11 @@ sidebar_label: tween.js
 
 ## Bugs found
 
+| Bug                                                                                                            | Affected                                                |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| **A long Bézier curve returns NaN.** With 172 control values or more, a factorial overflows at every position. | `Interpolation.Bezier`, `Interpolation.Utils.Bernstein` |
+| **The difference of two values overflows.** Between `-1e308` and `1e308` the start is `NaN`.                   | `Interpolation.Linear`, `Interpolation.Utils.Linear`    |
+
 ### A constant Bézier curve returns NaN at its first point
 
 The [general interpolator](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/src/Interpolation.ts) takes an array of control values. We ran it in Node with every value set to one. The curve should start at one regardless of the number of values.

@@ -18,6 +18,12 @@ export function amountDue(price, coupon, credit) {
   return price - coupon - credit;
 }`;
 
+const agentPrompt =
+  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.';
+
+const install = `npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"`;
+
 const fix = `const due = price - coupon - credit;
 return due > 0n ? due : 0n;`;
 
@@ -34,36 +40,43 @@ function Terminal({ label, command, children }) {
   );
 }
 
-// Project, page under /docs/case-studies/, verified count and headline bug.
+// Studies on our forks: project, page under /docs/case-studies/ and headline bug.
 const studies = [
   [
     'Three.js',
     'threejs',
-    '908 of 3,909',
-    'Storing the midpoint of a line in its own start point gave the wrong point. Aliasing broke 41 methods.',
+    'Storing the midpoint of a line in its own start point gave the wrong point. Sharing an object broke 50 methods.',
   ],
-  ['lodash', 'lodash', '108 of 478', 'lastIndexOf returned an index outside the array.'],
+  ['lodash', 'lodash', 'lastIndexOf returned an index outside the array.'],
   [
     'date-fns',
     'date-fns',
-    '142 of 360',
-    'A calendar day skipped by a time zone broke 14 functions, and duration formatting lost weeks.',
+    'A calendar day skipped by a time zone broke 23 functions, and duration formatting lost weeks.',
   ],
   [
     'PixiJS',
     'pixijs',
-    '105 of 2,763',
-    'An empty rectangle passed containment checks, and a dot in a query string changed the asset format.',
+    'Multiplying a matrix by itself gave a wrong matrix, and a dot in a query string changed the asset format.',
   ],
-  [
-    'Recharts',
-    'recharts',
-    '173 of 1,167',
-    'Interpolation missed its endpoint, and a zoom window could fall below its minimum width.',
-  ],
-  ['D3 Array', 'd3-array', '23 of 151', 'Missing observations made the median index point to the wrong value.'],
-  ['Fastify', 'fastify', '18 of 533', 'A handler saw status 200.5 while the HTTP response reported 200.'],
-  ['zstdify', 'zstdify', '11 of 172', 'A request for a dictionary of at most 64 bytes could return 256.'],
+  ['Ramda', 'ramda', 'An object without a hasOwnProperty method made 18 functions throw.'],
+  ['D3 Array', 'd3-array', 'Missing observations made the median index point to the wrong value.'],
+  ['Day.js', 'dayjs', 'A negative duration became positive, and nine locales marked noon as morning.'],
+];
+
+// The most used projects that check contracts in their own CI, most stars first: name, repository, GitHub stars and
+// last month's npm downloads, summed over the packages published from the repository. The simple-zstd
+// package on npm belongs to another project, so zstdify leaves it out.
+// ponytail: the numbers are typed in by hand, fetch them at build time if they go stale too often.
+const projects = [
+  ['HDRify', 'bhouston/hdrify', 49, 36497],
+  ['tanstack-router-ga4', 'bhouston/tanstack-router-ga4', 22, 26442],
+  ['zstdify', 'bhouston/zstdify', 19, 9522],
+  ['vitest-gpu', 'bhouston/vitest-gpu', 18, 3027],
+  ['fastify-file-router', 'bhouston/fastify-file-router', 8, 1806],
+  ['ies-tools', 'bhouston/ies-tools', 6, 1935],
+  ['clidoc', 'bhouston/clidoc', 3, 9255],
+  ['humanize-units', 'bhouston/humanize-units', 3, 53244],
+  ['yargs-file-commands', 'bhouston/yargs-file-commands', 3, 5266],
 ];
 
 const comparedTools = [
@@ -205,10 +218,18 @@ export default function Home() {
             <p className={styles.lead}>
               VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
               JavaScript and TypeScript inspired by{' '}
-              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>.
+              <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
+              incrementally: start with one function and grow coverage over time.
             </p>
+            <p className={styles.label}>
+              Give this prompt to your <Link to="/docs/agent-setup">coding agent</Link>:
+            </p>
+            <CodeBlock language="text" className={styles.agentPrompt}>
+              {agentPrompt}
+            </CodeBlock>
+            <p className={styles.label}>Or add it to your project yourself:</p>
             <CodeBlock language="bash" className={styles.install}>
-              npm install -g verifyscript
+              {install}
             </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
@@ -226,7 +247,7 @@ export default function Home() {
             <CodeBlock language="js" title="checkout.js" metastring="{8}">
               {contract}
             </CodeBlock>
-            <Terminal label="Failing check" command="vsc checkout.js">
+            <Terminal label="Failing check" command="npm run verify -- checkout.js">
               <span className={styles.fail}>checkout.js:8:13{'  '}Postcondition failed</span>
               {'\n  8 |  * @ensures result >= 0n\n    |             '}
               <span className={styles.fail}>^</span>
@@ -261,7 +282,7 @@ export default function Home() {
               <p>
                 On this example,{' '}
                 <Link to="/docs/cli-guide#replay-a-counterexample">
-                  <code>vsc replay checkout.js</code>
+                  <code>npx vsc replay checkout.js</code>
                 </Link>{' '}
                 calls the exported function in Node and reports <code>confirmed result = -1n</code>. Only replay code
                 you trust.
@@ -271,8 +292,8 @@ export default function Home() {
                 {fix}
               </CodeBlock>
               <p>
-                <code>vsc checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no permitted price,
-                coupon and credit gives a negative total.
+                <code>npm run verify -- checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no
+                permitted price, coupon and credit gives a negative total.
               </p>
               <Link to="/docs/tutorial">Follow the tutorial</Link>
             </div>
@@ -282,30 +303,48 @@ export default function Home() {
         <section aria-labelledby="case-studies">
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
-            We added contracts to 35 projects and verified 2,202 functions and methods. Writing the contracts exposed
-            bugs in code that is tested and widely used.
+            We found <strong>68 bugs affecting 234 functions in 19 of 26 projects</strong> that are tested and widely
+            used, while adding contracts to our forks.
           </p>
           <table className={styles.studies}>
             <thead>
               <tr>
                 <th scope="col">Project</th>
                 <th scope="col">Bug found</th>
-                <th scope="col">Verified</th>
               </tr>
             </thead>
             <tbody>
-              {studies.map(([name, slug, verified, bug]) => (
+              {studies.map(([name, slug, bug]) => (
                 <tr key={slug}>
                   <th scope="row">
                     <Link to={`/docs/case-studies/${slug}`}>{name}</Link>
                   </th>
                   <td>{bug}</td>
-                  <td>{verified}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <Link to="/docs/case-studies">See all 35 case studies</Link>
+          <Link to="/docs/case-studies">See all case studies</Link>
+        </section>
+
+        <section aria-labelledby="projects">
+          <h2 id="projects">Projects that use VerifyScript</h2>
+          <ul className={styles.projects}>
+            {projects.map(([name, repo, stars, downloads]) => (
+              <li key={repo}>
+                <a href={`https://github.com/${repo}`}>{name}</a>
+                <span role="img" aria-label={`${stars} GitHub ${stars === 1 ? 'star' : 'stars'}`}>
+                  ★ {stars}
+                </span>
+                <span role="img" aria-label={`${downloads.toLocaleString('en-US')} npm downloads in the last month`}>
+                  {downloads.toLocaleString('en-US')}{' '}
+                  <svg viewBox="0 0 16 16" width="0.85em" height="0.85em" aria-hidden="true">
+                    <path d="M8 1v9M4 6.5 8 10.5l4-4M2 14.5h12" fill="none" stroke="currentColor" strokeWidth="2" />
+                  </svg>
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section aria-labelledby="comparison">

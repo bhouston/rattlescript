@@ -9,6 +9,11 @@ sidebar_label: Ramda
 
 ## Bugs found
 
+| Bug                                                                                                                          | Affected                                                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A large modulus changes the remainder.** `mathMod(2, Number.MAX_SAFE_INTEGER)` returns 1.                                  | `mathMod`                                                                                                                                                                             |
+| **An object without `hasOwnProperty` throws.** This includes the result of `querystring.parse` when it has a `length` field. | `ap`, `chain`, `collectBy`, `count`, `countBy`, `flatten`, `flow`, `groupBy`, `indexBy`, `into`, `mean`, `product`, `reduce`, `reduceBy`, `reduceWhile`, `sum`, `transduce`, `unnest` |
+
 ### A large modulus changes a small remainder
 
 For positive integers smaller than the modulus, [`mathMod`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/mathMod.js) should return the dividend. Running the production code in Node gives a counterexample with two safe integers.

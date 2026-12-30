@@ -9,7 +9,9 @@ sidebar_label: Immer
 
 ## Bugs found
 
-### The index helper accepts a property outside the array index range
+We found no bugs that reach the public API.
+
+## An internal helper accepts one index too many
 
 The [index helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) accepts 4,294,967,295. In JavaScript that key names an ordinary property. Assigning it leaves the array length unchanged.
 

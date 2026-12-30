@@ -13,8 +13,11 @@ Start in an empty folder.
 ```sh
 npm init -y
 npm pkg set type=module
-npm install -g verifyscript
+npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"
 ```
+
+This installs VerifyScript as a development dependency and adds a `verify` script to `package.json` that runs its `vsc` command.
 
 ## 2. Write a contract
 
@@ -43,10 +46,10 @@ The contract is a comment, so it does not change how the function runs.
 
 ## 3. Read the counterexample
 
-Check the file.
+Check the file. Everything after `--` goes to `vsc check`. The outputs on this page leave out the lines that npm adds.
 
 ```text
-$ vsc pages.js
+$ npm run verify -- pages.js
 pages.js:8:28  Postcondition failed [everyItemFits]
   8 |  * @ensures everyItemFits: result * perPage >= items
     |                            ^
@@ -61,7 +64,7 @@ With 4 items and 3 per page, the function returns 1 page, which leaves one item 
 `--gen-tests` writes the failing input to a Node test.
 
 ```sh
-vsc check --gen-tests pages.test.mjs pages.js
+npm run verify -- --gen-tests pages.test.mjs pages.js
 node --test
 ```
 
@@ -90,7 +93,7 @@ return Math.floor(items / perPage) + 1;
 ```
 
 ```text
-$ vsc pages.js
+$ npm run verify -- pages.js
 ✓ pageCount
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -110,7 +113,7 @@ The report reads as follows:
 `--review` asks whether the contract allows two different results for one input, and whether a much simpler function would also pass.
 
 ```text
-$ vsc check --review pages.js
+$ npm run verify -- --review pages.js
 ✓ pageCount   loose
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
     items = 0, perPage = 1 allows both 0 and 1
@@ -126,7 +129,7 @@ For an empty list, the contract allows no page and one page. A function that ret
 ```
 
 ```text
-$ vsc pages.js
+$ npm run verify -- pages.js
 pages.js:9:26  Postcondition failed [noEmptyPage]
   9 |  * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
     |                          ^
@@ -141,7 +144,7 @@ return Math.ceil(items / perPage);
 ```
 
 ```text
-$ vsc check --review pages.js
+$ npm run verify -- --review pages.js
 ✓ pageCount   exact
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified: 1 exact
@@ -150,11 +153,13 @@ $ vsc check --review pages.js
 
 Both promises hold for every permitted `items` and `perPage`, and `exact` says that no other result satisfies them. Whether they state the right rule is still for you to decide. See [how to read the review](ai-agents.md#review-the-contract).
 
-While you edit, `vsc check --watch pages.js` checks again after each save, or [set up your editor](editor.md) to see failures as you type.
+While you edit, `npm run verify -- --watch pages.js` checks again after each save, or [set up your editor](editor.md) to see failures as you type.
 
 **You can stop here.** The next two steps are for a project you already have: checking a file that holds other code, and running the check in CI.
 
 ## 7. Check an existing file
+
+You can adopt VerifyScript incrementally: start with one function in a file that you already have and grow coverage over time.
 
 Real files contain code VerifyScript cannot check. Add this function to the end of `pages.js`:
 
@@ -167,7 +172,7 @@ export async function load(url) {
 The default check needs every function in the file to be typed and supported, so it stops before verifying anything.
 
 ```text
-$ vsc pages.js
+$ npm run verify -- pages.js
 pages.js:15:28  TS7006 Parameter 'url' implicitly has an 'any' type.
   15 | export async function load(url) {
      |                            ^
@@ -180,7 +185,7 @@ pages.js:16:17  TS2304 Cannot find name 'fetch'.
 `--isolated` checks only the functions that carry a contract and ignores the rest.
 
 ```text
-$ vsc check --isolated pages.js
+$ npm run verify -- --isolated pages.js
 ✓ pageCount
   2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
@@ -189,6 +194,12 @@ $ vsc check --isolated pages.js
 An isolated function can use [classes and named helpers from relative modules](classes/isolated.md#check-a-function-with-a-class-argument), but not package helpers, and `--gen-tests` skips isolated functions. [Supported JavaScript](supported.md#default-and-isolated-mode) compares the two modes.
 
 ## 8. Run it in CI
+
+Put the option and the file in the script, so that `npm run verify` checks the same thing for everyone. List more files there as you add contracts.
+
+```sh
+npm pkg set scripts.verify="vsc check --isolated pages.js"
+```
 
 The command exits with 1 when a check fails. `--format github` marks each failure on the line that caused it. Save this as `.github/workflows/verify.yml`:
 
@@ -203,8 +214,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - run: npm install -g verifyscript
-      - run: vsc check --isolated --format github pages.js
+      - run: npm ci
+      - run: npm run verify -- --format github
       - run: node --test
 ```
 

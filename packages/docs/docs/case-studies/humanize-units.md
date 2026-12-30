@@ -9,6 +9,12 @@ sidebar_label: humanize-units
 
 ## Bugs found
 
+| Bug                                                                                               | Affected                                                                          |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **A value changes its sign or becomes zero.** Negative and infinite unit thresholds are accepted. | `humanizeUnit`                                                                    |
+| **Areas and volumes are scaled like lengths.** 1,000 m² is written as `1km^2`.                    | `humanizeArea`, `humanizeMolarVolume`, `humanizeVolume`, `humanizeVolumeFlowRate` |
+| **Kilograms get a second prefix.** 1,000 kg/s is written as `1kkg/s`.                             | `humanizeDensity`, `humanizeMassFlowRate`                                         |
+
 ### A positive distance comes out negative
 
 **The contract.** The table must contain at least one entry. On a normal return, the selected scale must be finite and nonnegative.

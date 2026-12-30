@@ -9,9 +9,15 @@ sidebar_label: Color.js
 
 ## Bugs found
 
-### Significant digits disappear below one
+| Bug                                                                                                                                                                      | Affected                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| **Small numbers lose significant digits.** Below 0.1, rounding uses a fixed number of decimal places. With the default precision, `0.000012345` is written as `0.00001`. | `Color.getAll`, `Color.toString`, `serializeNumber`, `toPrecision` |
+| **The sign is wrong when either argument is zero.** `copySign(5, 0)` gives −5.                                                                                           | `copySign`                                                         |
+| **The midpoint overflows 32 bits.** A search at an offset of 2^30 returns the wrong position.                                                                            | `bisectLeft`                                                       |
 
-The helper `toPrecision` promises significant digits. For numbers below one, it counts zero digits in the integer part and rounds to a fixed number of decimal places. We reproduced the loss in Node, including in the string produced by the serializer.
+### Significant digits disappear in small numbers
+
+The helper `toPrecision` promises significant digits. For numbers below 0.1, it counts zero digits in the integer part and rounds to a fixed number of decimal places. We reproduced the loss in Node, including in the string produced by the serializer.
 
 ```js
 import { toPrecision, serializeNumber } from './src/util.js';

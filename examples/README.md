@@ -1,6 +1,6 @@
 # Example gallery
 
-Install the `vsc` command with `npm install -g verifyscript`. Then save any example below and run its command on the file. The Node example `platform/buffer.vts` also needs `npm install --save-dev @types/node` and the flag `--types node`.
+Install VerifyScript in your project with `npm install --save-dev verifyscript`. Then save any example below and run its command on the file with `npx`, as in `npx vsc file.js`. The Node example `platform/buffer.vts` also needs `npm install --save-dev @types/node` and the flag `--types node`.
 
 Every command verifies and exits with 0, except those under [See it find a bug](#see-it-find-a-bug), which fail on purpose and exit with 1.
 

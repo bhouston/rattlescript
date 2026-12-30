@@ -14,7 +14,7 @@ The `vsc` command has five subcommands. This page shows the usual call of each, 
 | [`vsc suggest`](cli/vsc-suggest.md)                 | Suggests preconditions, postconditions or loop annotations.                | No             |
 | [`vsc explore-aliases`](cli/vsc-explore-aliases.md) | Runs a fixture with each pair of its objects made the same object.         | Yes            |
 
-[Install the CLI](tutorial.md#1-install) first.
+[Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
 
 ## Check contracts
 

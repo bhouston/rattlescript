@@ -9,6 +9,12 @@ sidebar_label: Day.js
 
 ## Bugs found
 
+| Bug                                                                                                                                                  | Affected                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| **A negative duration becomes positive.** Parsing `-PT1M` gives 60 seconds.                                                                          | `dayjs.duration`                                                                        |
+| **Noon is labeled as morning.** 12:30 at night and 12:30 in the day look the same on a 12-hour clock. Day.js's own Arabic test uses the same cutoff. | `format('A')` in the locales ar, ar-dz, ar-iq, ar-kw, ar-ly, ar-ma, ar-sa, ar-tn and km |
+| **Swedish ordinals have the wrong ending.** The 11th and 12th are written `11a` and `12a` instead of `11e` and `12e`.                                | `format('Do')` in the locales sv and sv-fi                                              |
+
 ### A negative duration becomes positive after an ISO round trip
 
 With the duration plugin enabled, serializing and parsing one negative minute changes the sign.
@@ -26,7 +32,7 @@ We ran this example from the source checkout with `tsx`. In the [duration constr
 
 ### Arabic time labels give midnight and noon the same marker
 
-In [the Arabic locale](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/ar.js), the formatter chooses the afternoon marker only when the hour is greater than 12. The same comparison appears in `ar-dz`, `ar-iq`, `ar-kw`, `ar-ly`, `ar-ma`, `ar-sa` and `ar-tn`. We ran the formatter for all eight locales.
+In [the Arabic locale](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/ar.js), the formatter chooses the afternoon marker only when the hour is greater than 12. The same comparison appears in `ar-dz`, `ar-iq`, `ar-kw`, `ar-ly`, `ar-ma`, `ar-sa` and `ar-tn`. The Khmer locale `km` makes the same mistake. We ran the formatter for all nine locales.
 
 ```js
 // With the Arabic locale loaded, using local time

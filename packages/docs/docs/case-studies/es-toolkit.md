@@ -9,6 +9,12 @@ sidebar_label: es-toolkit
 
 ## Bugs found
 
+| Bug                                                                                                | Affected                               |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **The wrong property is deleted.** A string key above 2^53 is rounded, so its neighbor is removed. | `pullAt`                               |
+| **The average of large numbers is infinity.** The sum overflows before the division.               | `mean`, `meanBy`, `median`, `medianBy` |
+| **Interpolation misses its start.** `lerp(-1e308, 1e308, 0)` returns `NaN`.                        | `lerp`                                 |
+
 ### A string index can make pullAt delete a different property
 
 **The contract.** We tried to prove that an empty array has no valid index. VerifyScript found that [`isIndex("1", 0)`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/compat/_internal/isIndex.ts) returns `true`. The numeric check respects the length. The string check looks only at the digits.

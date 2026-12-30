@@ -5,9 +5,18 @@ sidebar_label: date-fns
 
 # Verifying date-fns with VerifyScript
 
-[date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **142 of 360 functions and methods** and found that a skipped calendar day breaks 14 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
+[date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **142 of 360 functions and methods** and found that a skipped calendar day breaks 23 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
 
 ## Bugs found
+
+| Bug                                                                                                                                                      | Affected                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A skipped calendar day breaks month arithmetic.** When a time zone skips the last day of a month, asking for that day gives the 1st of the next month. | `add`, `addMonths`, `addQuarters`, `addYears`, `eachWeekendOfMonth`, `eachWeekendOfYear`, `endOfMonth`, `endOfQuarter`, `endOfYear`, `getDaysInMonth`, `getWeeksInMonth`, `intervalToDuration`, `isLastDayOfMonth`, `lastDayOfMonth`, `lastDayOfQuarter`, `lastDayOfYear`, `set`, `setMonth`, `setQuarter`, `sub`, `subMonths`, `subQuarters`, `subYears` |
+| **Invalid times are accepted.** A fractional hour between 24 and 25 passes.                                                                              | `parseISO`                                                                                                                                                                                                                                                                                                                                                |
+| **Oversized offsets are accepted.** An offset of 24 to 99 hours passes.                                                                                  | `parseISO`                                                                                                                                                                                                                                                                                                                                                |
+| **An unreadable offset counts as UTC.** `+5:30` instead of `+05:30` gives a valid but wrong date.                                                        | `parseISO`                                                                                                                                                                                                                                                                                                                                                |
+| **Week 53 is accepted in a year with 52 weeks.** The result is in the next year.                                                                         | `parseISO`                                                                                                                                                                                                                                                                                                                                                |
+| **Weeks are dropped.** One week is written as a zero duration.                                                                                           | `formatISODuration`                                                                                                                                                                                                                                                                                                                                       |
 
 ### getDaysInMonth returns 1 for a month of 30 days
 
@@ -56,6 +65,14 @@ setQuarter(new Date(1844, 8, 10), 4); // December 1, 1844
 ```
 
 **The correct behavior.** Each of these four calls returns December 10, 1844.
+
+The skipped day also occurs in recent dates. Pacific/Kiritimati skipped 31 December 1994, and there all 23 functions in the table give a wrong result.
+
+```js
+// with TZ=Pacific/Kiritimati
+addYears(new Date(1993, 11, 10), 1); // January 1, 1995
+intervalToDuration({ start: new Date(1994, 10, 10), end: new Date(1994, 11, 20) }); // { months: 1, days: -12 }
+```
 
 ### parseISO accepts times after midnight and oversized offsets
 

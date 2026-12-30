@@ -2,7 +2,7 @@
 
 > VerifyScript is a JSDoc-powered formal verification tool for JavaScript and TypeScript inspired by Anthropic's Rattle. Use @requires and @ensures in JSDoc comments to state a function’s contract. VerifyScript checks it locally and reports inputs that break it.
 
-Install with `npm install -g verifyscript`. Check an existing JavaScript file with `vsc check --isolated file.js`, adding `--json` for machine-readable output. Exit codes are 0 for verified, 1 for a failed check and 2 for a usage error. "Verified" means the stated contract holds within the tool's model. VerifyScript is independent of Anthropic and has no verified backend.
+Install as a development dependency with `npm install --save-dev verifyscript` and run `vsc check` from a `package.json` script, or with `npx vsc check`. Check an existing JavaScript file with `vsc check --isolated file.js`, adding `--json` for machine-readable output. Exit codes are 0 for verified, 1 for a failed check and 2 for a usage error. "Verified" means the stated contract holds within the tool's model. VerifyScript is independent of Anthropic and has no verified backend.
 
 ## Start here
 
@@ -14,6 +14,7 @@ Install with `npm install -g verifyscript`. Check an existing JavaScript file wi
 
 ## For coding agents
 
+- [Set up a project with an agent](https://verifyscript.org/docs/agent-setup): Steps to install VerifyScript in an existing project, verify the first functions and report bugs
 - [Use it with AI agents](https://verifyscript.org/docs/ai-agents): Workflow, JSON report and contract patterns
 - [Skill file](https://raw.githubusercontent.com/bhouston/verifyscript/main/skills/verifyscript/SKILL.md): Instructions to load into an agent
 

@@ -22,9 +22,20 @@ VerifyScript is a JSDoc-powered formal verification tool for JavaScript and Type
 
 [Playground](https://verifyscript.org/playground) · [Tutorial](https://verifyscript.org/docs/tutorial) · [Case studies](https://verifyscript.org/docs/case-studies) · [Documentation](https://verifyscript.org/) · [FAQ](https://verifyscript.org/docs/faq)
 
+It is designed to be adopted incrementally: start with one function and grow coverage over time. To let your coding agent set it up, open your project and give it this prompt:
+
+```text
+Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup and report any bugs you find.
+```
+
 ## Check your first contract
 
-The `verifyscript` package installs the `vsc` command. It defaults to `check`, so `vsc checkout.js` and `vsc check checkout.js` do the same thing.
+In your project, install VerifyScript as a development dependency and add a script that runs its `vsc` command to `package.json`:
+
+```sh
+npm install --save-dev verifyscript
+npm pkg set scripts.verify="vsc check"
+```
 
 Save this as `checkout.js`. The `@ensures` comment says that the amount due must never be negative.
 
@@ -44,8 +55,7 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ npm install -g verifyscript
-$ vsc checkout.js
+$ npm run verify -- checkout.js
 checkout.js:8:13  Postcondition failed
   8 |  * @ensures result >= 0n
     |             ^
@@ -53,7 +63,7 @@ checkout.js:8:13  Postcondition failed
 0 verified, 1 diagnostics
 ```
 
-`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`vsc replay checkout.js`](packages/docs/docs/cli-guide.md#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. To confirm the result in Node before fixing it, run [`npx vsc replay checkout.js`](packages/docs/docs/cli-guide.md#replay-a-counterexample). This executes the module and its dependencies, so only replay code you trust.
 
 Keep the comment and stop at zero in the function body:
 
@@ -65,21 +75,13 @@ export function amountDue(price, coupon, credit) {
 ```
 
 ```console
-$ vsc checkout.js
+$ npm run verify -- checkout.js
 ✓ amountDue
   2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
 1 verified, 0 diagnostics
 ```
 
 VerifyScript runs locally on Node.js 22.12 or later. It checks a [subset of JavaScript and TypeScript](https://verifyscript.org/docs/supported). JSDoc contracts add no runtime cost.
-
-You can also install it in a project and add it to the `package.json` scripts:
-
-```sh
-npm install --save-dev verifyscript
-npm pkg set scripts.verify="vsc check"
-npm run verify -- checkout.js
-```
 
 ## How it differs from tests and types
 
