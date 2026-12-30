@@ -187,7 +187,7 @@ export function collectAssumptions(
             refinement: cases.map((one) => `${one.refinement} if ${one.when.tag} is ${tagValues(one.when)}`).join(', '),
           }),
           ...(when && { when: `${when.tag} is ${tagValues(when)}` }),
-          sort,
+          sort: fn.rowInputs?.includes(parameter) ? 'float64[][]' : sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
         ...(fn.page ? fn.heap! : []).map(({ name: property, sort, refinement }) => ({

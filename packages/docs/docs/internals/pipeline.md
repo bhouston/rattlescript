@@ -111,6 +111,8 @@ For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](h
 
 The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, which reports the function as unsupported. **No construct inside a function may be skipped and the function then reported as verified.** If that happens, it is a soundness bug.
 
+**Numeric rows.** For a readonly array of numeric rows, `checkRows` in `lower-arrays.ts` checks every use. The function can read the outer length or return a map of pure numeric reductions with an explicit seed. Only the length of the input reaches the proof. An external array expression gives the same length and arbitrary binary64 values. The assumption report records the nested type and standard map and reduce behavior. Calls and generated guards reject this representation because they cannot validate individual rows.
+
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
 For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.
