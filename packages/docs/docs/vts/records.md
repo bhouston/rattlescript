@@ -82,9 +82,11 @@ Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc 
 
 Read fields by name, as in `box.min.x` or `box['min']`, or name them with a local pattern such as `const { x, y } = box.min`. Pass the parameter, a nested record such as `box.min`, or a fresh object literal to another verified function or a specification. The fields do not have to be `readonly`: a function can also [assign to them](#change-a-record).
 
+A key with a [literal type](../supported/values.md#literal-types), as in `item[axis]` with `axis: 'x' | 'y'`, reads one of the listed fields. They have to be scalars. The key must name one of them, so a key of type `string` needs a precondition such as `@requires axis === 'x' || axis === 'y'`.
+
 **Limits.**
 
-- The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
+- The record itself cannot be stored in a local, returned, read with a computed key that can have any value, used with `delete` or passed to a function that is not checked.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
 - The type can have fields that the function cannot read, such as methods. Reading one is an error. A literal argument can give such a field an object, an array literal, a function, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array.
@@ -492,7 +494,7 @@ export function positive(o: Record<string, number>): number {
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first.
 - The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- A read with a calculated key such as `o[k]` is rejected.
+- A read with a key from this list, as in `o[k]`, is rejected.
 - The proof assumes every enumerable field, including extra fields, is a plain data property. `--checked-exports` rejects these loops because a getter on an extra field could run code.
 
 ## Read the length of an array-like value

@@ -142,3 +142,71 @@ test.each([false, true])('mutation and unknown keys prevent a proof, isolated=%s
     expect(report.diagnostics.length).toBeGreaterThan(0);
   }
 });
+
+const item = `/** @typedef {{ x: number, y: number, name: string, opt?: number, inner: { a: number, b: number } }} Item */
+`;
+const read = (key: string, type: string, result: string, ensures: string, code: string) => `${item}
+/** @param {Item} item
+ * @param {${type}} ${key}
+ * @returns {${result}}
+ * @ensures ${ensures} */
+export function f(item, ${key}) { ${code} }`;
+test.each([false, true])('a field of a parameter with a key that has known values, isolated=%s', async (isolated) => {
+  const check = async (code: string) => {
+    const file = join(dir, 'key.js');
+    writeFileSync(file, code);
+    const { verified, diagnostics } = await verify([file], { isolated });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  const axis = "'x' | 'y'";
+  for (const [ensures, wrong, type, code, result = 'number'] of [
+    ["implies(k === 'x', Object.is(result, item.x))", "implies(k === 'x', Object.is(result, item.y))", axis],
+    ['Object.is(result, item[k])', 'Object.is(result, item.x)', axis, "return k === 'x' ? item.x : item.y;"],
+    ["implies(k === 'a', Object.is(result, item.inner.a))", 'result === 0', "'a' | 'b'", 'return item.inner[k];'],
+    [
+      "implies(k !== 'x', result === item.name)",
+      "typeof result === 'number'",
+      "'x' | 'name'",
+      undefined,
+      'number | string',
+    ],
+    [
+      "implies(k === 'opt', Object.is(result, item.opt))",
+      'result !== undefined',
+      "'x' | 'opt'",
+      undefined,
+      'number | undefined',
+    ],
+  ] as const) {
+    const lines = code ?? 'return item[k];';
+    expect(await check(read('k', type, result, ensures, lines))).toEqual({ verified: ['f'], messages: [] });
+    expect(await check(read('k', type, result, wrong, lines))).toEqual({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+  }
+  const elements = (bound: string) => `${item}
+/** @param {readonly Item[]} items
+ * @param {int} i
+ * @param {${axis}} k
+ * @returns {number}
+ * @requires i >= 0${bound}
+ * @ensures implies(k === 'x', Object.is(result, items[i].x)) */
+export function f(items, i, k) { return items[i][k]; }`;
+  expect(await check(elements(' && i < items.length'))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(elements(''))).toEqual({ verified: [], messages: ['Array index out of bounds'] });
+});
+
+test('a key that can name no known field is refused', async () => {
+  const file = join(dir, 'unknown-key.ts');
+  for (const [parameters, message] of [
+    ['p: { x: number; y: number }, k: string', /TS7053|The key must name a field/],
+    ["p: Record<string, number>, k: 'x' | 'y'", 'Read record fields by name'],
+    ["p: { x: { a: number }; y: { a: number } }, k: 'x' | 'y'", 'Read record fields by name'],
+  ] as const) {
+    writeFileSync(file, `export function f(${parameters}): unknown { return p[k]; }`);
+    const { verified, diagnostics } = await verify([file]);
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join('\n')).toMatch(message);
+  }
+});
