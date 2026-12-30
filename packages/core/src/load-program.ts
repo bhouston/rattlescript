@@ -26,6 +26,7 @@ import type { Parsed } from './syntax.js';
 import { checkedImport, nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
 import { annotate, contractSpelling, tagWarnings, withoutExamples, type Rejection } from './jsdoc.js';
+import type { CheckedSignature } from './lowering.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
@@ -81,9 +82,20 @@ export interface ClassInputs {
   otherMap: OtherMap;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
+  /** A function that a rewritten class calls, by its name in that file, or why no method can call it. */
+  linked: LinkedFunctions;
   /** Every file that runs, and the generated ones. */
   running: readonly string[];
 }
+
+/**
+ * The signature of a function that the ordinary pass has verified, and those of the functions that its proof needs. The
+ * class pass proves them again.
+ */
+export type LinkedFunctions = (
+  file: string,
+  name: string,
+) => { target: CheckedSignature; needed: CheckedSignature[]; parameters: readonly ts.ParameterDeclaration[] } | string;
 
 /** What a caller of {@link loadProgram} needs besides the program itself. */
 interface LoadRequest {
@@ -373,6 +385,7 @@ function rewriteProgram(
     classes?.mayDerive,
     classes?.indirectStores,
     classes?.mayWrite,
+    classes?.linked,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

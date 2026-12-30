@@ -42,6 +42,7 @@ import {
   leaves,
   numericRefinement,
   numericSort,
+  recordFields,
 } from '@verifyscript/ir';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
@@ -71,6 +72,7 @@ import {
   generated,
   nothing,
   postcondition,
+  type CheckedSignature,
   type Lowering,
   type Mode,
   type Numbers,
@@ -99,6 +101,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
+import { instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
@@ -159,6 +162,8 @@ export interface LoweredMethod {
   functions: Fn[];
   /** Calls that link to a top-level trusted contract or proof after ordinary functions are lowered. */
   contractHelpers?: { name: string; params: Param['sort'][]; sort?: Sort; lemma?: true; loc: Location }[];
+  /** The verified functions of the ordinary pass that the method calls, and those that their proofs need. */
+  linkedFunctions?: CheckedSignature[];
   /** The method and all code that it runs: methods, constructors, getters and helper functions. */
   callees: ts.Node[];
   returnsVoid: boolean;
@@ -480,6 +485,7 @@ function lowerWith(
   base?: Overridable,
 ) {
   const contractHelpers: NonNullable<LoweredMethod['contractHelpers']> = [];
+  const linkedFunctions: CheckedSignature[] = [];
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
@@ -2617,6 +2623,14 @@ function lowerWith(
       return !!binding && !builtIn(binding) && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
     }
 
+    /** Whether the callee is a name that the JavaScript form of a TypeScript file leaves unresolved. */
+    function isLinked(node: ts.Node): node is ts.CallExpression & { expression: ts.Identifier } {
+      if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return false;
+      const [binding] = checker.getSymbolAtLocation(node.expression)?.declarations ?? [];
+      const from = binding && ts.isImportSpecifier(binding) && binding.parent.parent.parent.moduleSpecifier;
+      return !!from && ts.isStringLiteral(from) && from.text === 'unresolved';
+    }
+
     /** The object of a module constant with `@scratch` or `@fixed`. */
     function global(node: ts.Identifier, mode: Mode): Typed | undefined {
       const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
@@ -2699,6 +2713,46 @@ function lowerWith(
       return cls || fail(node, 'Cannot resolve the base class of ' + type.name);
     }
 
+    /**
+     * A call of a function that the ordinary pass has verified. The JavaScript form of a TypeScript file does not lead to
+     * it. Only scalars go to the function and come back, so it cannot change an object of the method.
+     */
+    function linkedCall(
+      lowering: Lowering,
+      node: ts.CallExpression | ts.NewExpression | ts.BinaryExpression,
+      scope: Scope,
+      mode: Mode,
+      isStatement: boolean,
+    ): Typed | undefined {
+      if (!isLinked(node)) return;
+      const { expression: callee, arguments: given } = node;
+      const found = sources.linked?.(file.fileName, callee.text);
+      if (!found) return;
+      if (typeof found === 'string') return fail(node, found);
+      const { fn, returnsVoid } = found.target;
+      if (returnsVoid && !isStatement) fail(node, 'Void functions cannot be used as values');
+      if (given.length > fn.params.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
+      const loc = location(node);
+      const inputs = fn.params.map((param) => param.name);
+      const { types, lowered: known, sortOf } = instantiation(lowering, node, fn, inputs, -1, 0, scope, mode);
+      if (Object.values(types ?? {}).some((sort) => recordFields(sort)))
+        fail(node, 'An object cannot be an argument of ' + callee.text + ' here');
+      const args = fn.params.map((param, i) => {
+        const sort = sortOf(param.sort) as Sort;
+        const arg = given[i];
+        const value = arg ? (known.get(arg) ?? lowering.expression(arg, scope, mode)) : nothing(undefined, loc);
+        const absent = value.sort === 'unknown' || sortParts(value.sort).undefined;
+        if (absent && found.parameters[i]!.initializer)
+          fail(arg ?? node, `Pass a value that is not undefined for ${param.name} of ${callee.text}`);
+        return convert(value, sort, arg ?? node);
+      });
+      linkedFunctions.push(...found.needed);
+      // The contract of a function with `@trusted` does not say what it reads.
+      if (found.needed.some((each) => each.trusted)) accesses.push({ kind: 'read', key: 'any field' });
+      own.add(callee);
+      return { sort: sortOf(fn.sort), expr: { kind: 'call', name: fn.name, args, loc, ...(types && { types }) } };
+    }
+
     /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
@@ -2730,6 +2784,8 @@ function lowerWith(
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
+      const linked = linkedCall(lowering, node, scope, mode, isStatement);
+      if (linked) return linked;
       const created = ts.isNewExpression(node) ? made(node) : undefined;
       // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
       const above =
@@ -4013,6 +4069,7 @@ function lowerWith(
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
     contractHelpers,
+    linkedFunctions,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,

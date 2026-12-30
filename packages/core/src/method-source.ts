@@ -159,6 +159,7 @@ export class MethodSources {
     readonly indirectStores?: ClassInputs['indirectStores'],
     /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
     readonly mayWrite?: ClassInputs['mayWrite'],
+    readonly linked?: ClassInputs['linked'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
