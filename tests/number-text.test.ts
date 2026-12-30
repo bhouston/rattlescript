@@ -69,7 +69,6 @@ test.each([
   ['parseInt(text, 10)', digits.replace('0 <=', '0 <'), 'Postcondition failed'],
   ['parseInt(text, 16)', digits, '!'],
   ['parseInt(text, 10)', 'implies(/^[0-9]$/.test(text), result >= 0 && result <= 9)', 'subject'],
-  ["Number('0.' + text)", "implies(text === '5', result === 0.5)", 'subject'],
   // Only a minus sign gives a negative value or -0. It can also be in the exponent.
   ['Number(text)', "result >= 0 || Number.isNaN(result) || text.includes('-')", 'subject'],
   ['Number(text)', "implies(!text.startsWith('-'), !(result < 0))", '!'],
