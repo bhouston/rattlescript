@@ -1716,7 +1716,7 @@ test('a trusted function cannot change an argument with a built-in method', asyn
     ['class Own { n = 0; push(n: number) { this.n = n; } } new Own().push(1);'],
     ['const o = { ...x } as { n: number }; o.n = 1;'],
     ['let o = x as { n: number }; o = { n: 1 }; o.n = 2;'],
-    ['(x as Date).getTime(); (x as Map<number, number>).get(1); (x as number[]).toSorted();'],
+    ['(x as Date).getTime(); (x as Map<number, number>).get(1); (x as number[]).concat(1);'],
   ];
   for (const [body, target] of cases) {
     const { verified, problems } = await check(`/** @trusted
