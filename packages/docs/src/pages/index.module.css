@@ -54,7 +54,7 @@
 .page > .agentSetup + section {
   border-top: 0;
 }
-.agentPrompt {
+.agentSetup .agentPrompt {
   margin-bottom: 0;
 }
 .agentPrompt code {
