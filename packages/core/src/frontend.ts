@@ -664,6 +664,63 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
+// The host can omit Intl or individual constructors. Evaluate only a guarded
+// presence test, so the right side cannot throw when Intl is absent.
+function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken ||
+    scope.has('Intl')
+  )
+    return;
+  const { left, right } = node;
+  if (
+    !ts.isBinaryExpression(left) ||
+    left.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    !ts.isTypeOfExpression(left.left) ||
+    !ts.isStringLiteralLike(left.right) ||
+    left.right.text !== 'undefined' ||
+    !ts.isPrefixUnaryExpression(right) ||
+    right.operator !== ts.SyntaxKind.ExclamationToken ||
+    !ts.isPrefixUnaryExpression(right.operand) ||
+    right.operand.operator !== ts.SyntaxKind.ExclamationToken
+  )
+    return;
+  const member = right.operand.operand;
+  if (
+    !ts.isPropertyAccessExpression(member) ||
+    member.questionDotToken ||
+    ![left.left.expression, member.expression].every((id) => platformGlobal(id, lowering.checker) && id.text === 'Intl')
+  )
+    return;
+  if (
+    ![
+      'Collator',
+      'DateTimeFormat',
+      'DisplayNames',
+      'ListFormat',
+      'Locale',
+      'NumberFormat',
+      'PluralRules',
+      'RelativeTimeFormat',
+      'Segmenter',
+      'DurationFormat',
+    ].includes(member.name.text)
+  )
+    return;
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'apply',
+      name: '#Intl.' + member.name.text,
+      sort: 'boolean',
+      args: [],
+      fresh: true,
+      loc: location(node),
+    },
+  };
+}
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
@@ -673,6 +730,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlProbe(lowering, node, scope) ??
     methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
