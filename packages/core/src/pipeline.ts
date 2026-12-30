@@ -60,7 +60,6 @@ import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.j
 import {
   acceptedErrors,
   fileSuppression,
-  suppresses,
   uncheckedFile,
   visibleErrors,
   wrongTypes,
@@ -369,7 +368,8 @@ function followErrors(program: ts.Program, own: () => ts.TypeChecker) {
   for (const source of program.getSourceFiles().filter(isImplementation(program))) {
     // A later run can reuse the file.
     visibleErrors.delete(source);
-    if (suppresses(source)) continue;
+    // `@ts-nocheck` hides each error.
+    if (uncheckedFile(source) >= 0) continue;
     const errors = wrongTypes(source, checker).filter(({ code }) => !missing.has(code));
     if (errors.length) visibleErrors.set(source, { errors, problem: typeError });
   }
