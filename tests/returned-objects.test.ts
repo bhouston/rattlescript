@@ -83,3 +83,63 @@ export function change(): number {
   expect(verified).toEqual(['make']);
   expect(messages).toEqual([expect.stringMatching(/^p\.x is changed here/)]);
 });
+
+const forward = (type: string, body: string, claim = 'Object.is(result.x, x)') => `/**
+ * @param {number} x
+ * @returns {{ readonly x: number }}
+ * @ensures Object.is(result.x, x)
+ */
+export function make(x) { return { x }; }
+
+/**
+ * @param {number} x
+ * @returns {${type}}
+ * @ensures ${claim}
+ */
+export function forward(x) { ${body} }
+`;
+
+test.each([
+  ['{ readonly x: number }', 'return make(x);'],
+  ['{ x: number }', 'return make(x);'],
+  ['{ readonly x: number }', 'const p = make(x); return p;'],
+  ['{ readonly x: number }', 'return x > 0 ? make(x) : { x };'],
+])('a function of type %s returns the new object of a checked function: %s (#1632)', async (type, body) => {
+  for (const options of [{}, { isolated: true }]) {
+    expect(await check(forward(type, body), '.js', options)).toMatchObject({
+      verified: ['make', 'forward'],
+      messages: [],
+    });
+    const wrong = await check(forward(type, body, 'result.x === x'), '.js', options);
+    expect(wrong).toMatchObject({
+      verified: ['make'],
+      messages: ['Postcondition failed'],
+      counterexamples: [{ x: 'NaN' }],
+    });
+  }
+});
+
+test('a returned object has only the guarantees of the function that made it', async () => {
+  const { verified, messages } = await check(`type R = { readonly x: number };
+/** @ensures true */
+export function vague(): { readonly x: number } { return { x: 1 }; }
+/** @ensures result.x === 1 */
+export function forward(): { readonly x: number } { return vague(); }
+/** @ensures Object.is(result.x, p.x) */
+export function same(p: R): { readonly x: number } { return p; }
+/** @requires x > 0
+ * @ensures result.x === x */
+export function positive(x: number): { readonly x: number } { return { x }; }
+/** @ensures true */
+export function any(x: number): { readonly x: number } { return positive(x); }
+/** @requires n >= 0
+ * @ensures result.x === 0 */
+export function loop(n: number): { readonly x: number } { return loop(n); }
+`);
+  expect(verified).toEqual(['vague', 'same', 'positive']);
+  expect(messages.toSorted()).toEqual([
+    'Postcondition failed',
+    expect.stringMatching(/^Precondition failed calling positive/),
+    'Recursive call to loop requires decreases',
+  ]);
+});

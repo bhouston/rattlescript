@@ -142,13 +142,23 @@ export function recordResult(
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
+/** Whether every return of a function gives an object literal. */
+export function returnsLiterals(node: ts.SignatureDeclaration): boolean {
+  const { body } = node as ts.FunctionLikeDeclaration;
+  const literal = (value?: ts.Expression) => !!value && ts.isObjectLiteralExpression(strip(value));
+  const other = (part: ts.Node): boolean =>
+    ts.isReturnStatement(part) ? !literal(part.expression) : !ts.isFunctionLike(part) && !!ts.forEachChild(part, other);
+  return !!body && (ts.isBlock(body) ? !other(body) : literal(body));
+}
+
 /**
- * Whether a result has a named object type, which `recordResult` reads. An isolated function with such a result needs
- * mixed mode, because the object is an element of an array.
+ * Whether a function gives an object that `recordResult` reads: one of a named type, or one that it does not always make
+ * with a literal. An isolated function needs mixed mode for it, because the object is an element of an array.
  */
 export function givesNamedObject(node: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
   let type = resultType(node, checker);
   while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (type && ts.isTypeLiteralNode(type)) return !returnsLiterals(node);
   if (!type || !ts.isTypeReferenceNode(type)) return false;
   const symbol = checker.getTypeFromTypeNode(type).getSymbol();
   return (
@@ -1477,15 +1487,21 @@ function returnedFields(
   scope: Scope,
   { sort }: RecordResult,
 ): Stmt[] | undefined {
-  const { checker, declaration } = lowering;
-  if (!ts.isCallExpression(node)) return;
-  const { fn } = lowering.signatureOf(node.expression) ?? {};
+  const { checker, declaration, records } = lowering;
+  // Or a constant that holds such a result.
+  const symbol = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : undefined;
+  const d = symbol && records.has(symbol) ? symbol.valueDeclaration : undefined;
+  const call = d && ts.isVariableDeclaration(d) && d.initializer ? strip(d.initializer) : node;
+  if (!ts.isCallExpression(call)) return;
+  const { fn } = lowering.signatureOf(call.expression) ?? {};
   if (!fn?.fields || fn.object || fn.missing || fn.trusted || fn.promise || fn.fields.some((f) => f.payload)) return;
   const loc = location(node);
   const wanted = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   checkFields(checker, node, checker.getNonNullableType(wanted));
-  const name = hidden(lowering, 'fields');
-  const { expr } = lowering.expression(node, scope, executable, { bind: name });
+  const name = d ? lowering.irName(node as ts.Identifier) : hidden(lowering, 'fields');
+  const made: Stmt[] = d
+    ? []
+    : [{ kind: 'const', name, expr: lowering.expression(node, scope, executable, { bind: name }).expr, loc }];
   const fields = fieldArrays('', sort).map((field): Expr => {
     const own = fn.fields!.find((f) => '[].' + f.name === field.name);
     if (!own && field.name !== identities(''))
@@ -1499,10 +1515,7 @@ function returnedFields(
       : { kind: 'apply', name: newObject, sort: 'bigint', args: [], fresh: true, loc };
     return { kind: 'elements', values: [value], sort: field.sort, loc };
   });
-  return [
-    { kind: 'const', name, expr, loc },
-    { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields },
-  ];
+  return [...made, { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
 }
 
 /** Return an element of an array of records, or an array of them. */

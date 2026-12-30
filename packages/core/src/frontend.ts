@@ -205,6 +205,7 @@ import {
   recordPush,
   recordResult,
   resultFields,
+  returnsLiterals,
   resultPath,
   returnedArms,
   returnedMissing,
@@ -3204,13 +3205,15 @@ export function lower(
           type.members.every(
             (m) => ts.isPropertySignature(m) && m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword),
           );
-        // The caller of a function with other fields can change them, so its result keeps its identity. See `recordResult`.
-        const mutableFields = plain && inline && ts.isTypeLiteralNode(inline) && !readonlyResult(inline);
+        // Fields without an identity are enough for an object that no other name leads to. See `recordResult`.
+        const newFields = returnsLiterals(node);
+        const identified = plain && inline && ts.isTypeLiteralNode(inline) && !(newFields && readonlyResult(inline));
         const freshFields =
           node.flags & ts.NodeFlags.JavaScriptFile &&
           !trusted &&
           !callback &&
           !proofOnly(node) &&
+          (newFields || !plain) &&
           (projected || readonlyResult(ts.getJSDocReturnType(node)))
             ? jsdocFields(ts.getJSDocReturnType(node), numericPolicy.defaultSort)
             : undefined;
@@ -3223,7 +3226,7 @@ export function lower(
                 ? [{ name: presenceOf(''), sort: missing }]
                 : (freshFields ??
                   recordFields(
-                    mutableFields ? undefined : inline && written,
+                    identified ? undefined : inline && written,
                     checker,
                     numericPolicy.defaultSort,
                     fail,
