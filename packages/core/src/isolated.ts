@@ -165,13 +165,14 @@ function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclara
   if (
     !ts.isPropertyAccessExpression(fn) ||
     !ts.isIdentifier(fn.expression) ||
-    fn.expression.text !== 'Math' ||
+    !['Math', 'Number'].includes(fn.expression.text) ||
     bindingsOf(fn.expression).length
   )
     return false;
+  // The ordinary checker knows for which functions JavaScript fixes the result, and reports a use of the others.
   return ts.isCallExpression(node)
-    ? ['max', 'min'].includes(fn.name.text) && node.arguments.every(accepts)
-    : fn.name.text === 'PI';
+    ? fn.expression.text === 'Math' && !node.questionDotToken && node.arguments.every(accepts)
+    : /^([A-Z][A-Z\d_]*|NaN)$/.test(fn.name.text);
 }
 
 // The projection drops unannotated code. Inspect every reference here,
@@ -282,7 +283,10 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const stmt = d.parent.parent as ts.VariableStatement;
     const value = d.initializer!;
     const closed = closedNumericExpression(value);
-    if (!closed && !bigintConstant(d) && (ts.getJSDocType(d) || ts.getJSDocSatisfiesTag(d))) continue;
+    // Copying drops a type. Only a plain number says nothing that has to be checked.
+    const type = ts.getJSDocType(d);
+    const typed = (type && type.kind !== ts.SyntaxKind.NumberKeyword) || ts.getJSDocSatisfiesTag(d);
+    if (!closed && !bigintConstant(d) && typed) continue;
     const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
     if (claim) throw new Error(claim);
     function collect(node: ts.Node) {
