@@ -55,7 +55,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
-import { importsHelper, leaveCallers } from './isolated.js';
+import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
@@ -281,9 +281,6 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
     found.message = `${name} is imported, and isolated functions cannot use imports. Try checking this file without --isolated`;
   return found;
 }
-
-const declaresType = (tag: ts.JSDocTag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag);
-const wordsOf = (text: string) => new Set(text.match(/[\w$]+/g));
 
 /**
  * The statements of a projection that a type error belongs to, or undefined if it counts for the whole file. Nothing but

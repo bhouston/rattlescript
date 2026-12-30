@@ -365,6 +365,8 @@ A function with `@trusted` keeps its signature and contract in the projection an
 
 For such a call, `contractImport` finds the declaration of the helper behind any export, and `MethodSources.want` asks the projection of its file for it. That projection exports it as `verifyscript$name`, also if it has no contract, and leaves out the rest of a file that no input names. `rewriteProgram` projects a file again if another one asks for more of its functions later, and `MethodSources.refuse` drops the imports of a file whose projection fails as a whole. If a file cannot give the function, only the callers are unverified.
 
+The projection has only the functions, with the comments in front of them. `lostTypes` in `isolated.ts` adds each `@typedef` or `@callback` comment that these functions name and that stands in front of another statement or at the end of the file. It leaves out a type that needs an import, a class or an unknown name, which is always an error in a projection.
+
 A type error in a projection stops only the functions that it belongs to and their callers. `ownersOf` in `pipeline.ts` finds them. For an error in a `@typedef` or `@callback`, these are the functions that name the type, also through another such type. An error that belongs to no function stops the whole file.
 
 For a lemma used only in comments, the projection keeps a named import from a relative JavaScript file if `MethodSources.lemmaExports` finds its declaration. The import connects the projected files for checking. The imported proof must succeed, and each use must meet the lemma's preconditions.

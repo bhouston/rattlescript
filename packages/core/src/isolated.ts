@@ -10,6 +10,7 @@ import {
   lostSignature,
   lostStatementType,
   lostType,
+  typedef,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
 import type { Permissions, MethodFields } from './field-access.js';
@@ -20,11 +21,12 @@ import {
   classInvariants,
   elementType,
   Methods,
-  namedType,
   reserved,
   reservedNames,
   stable,
   isStaticMember,
+  namedType,
+  isBuiltin,
   type Overridable,
 } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
@@ -648,6 +650,48 @@ function calledNames(fn: ts.Node) {
   return names;
 }
 
+export const declaresType = (tag: ts.JSDocTag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag);
+
+/**
+ * The comments with the types that some code names, if each is in front of a statement that is not in `kept`. A type
+ * that needs an import, a class or a name that may not exist is left out, because it is always an error here.
+ */
+function lostTypes(source: ts.SourceFile, kept: ReadonlySet<ts.Node>, code: string) {
+  const docs = [...source.statements, source.endOfFileToken]
+    .filter((node) => !kept.has(node))
+    .flatMap((node) => node.getChildren(source).filter(ts.isJSDoc))
+    .filter(({ tags }) => tags?.some(declaresType) && tags.every((t) => declaresType(t) || ts.isJSDocTemplateTag(t)));
+  const docOf = (tag: ts.Node) => ts.findAncestor(tag, ts.isJSDoc)!;
+  const known = (node: ts.Node, seen: readonly ts.JSDoc[]): boolean => {
+    if (ts.isImportTypeNode(node) || ts.isTypeQueryNode(node)) return false;
+    if (ts.isTypeReferenceNode(node)) {
+      const ref = namedType(node);
+      const tag = ref && !ref.hidden && typedef(ref);
+      if (tag ? !seen.includes(docOf(tag)) && !closed(docOf(tag), seen) : !ref?.hidden && !isBuiltin(node))
+        return false;
+    }
+    return !ts.forEachChild(node, (child) => !known(child, seen));
+  };
+  const closed = (doc: ts.JSDoc, seen: readonly ts.JSDoc[] = []) =>
+    (docs.includes(doc) || kept.has(doc.parent)) && known(doc, [...seen, doc]);
+  const found = new Set<ts.JSDoc>();
+  const add = (words: Set<string>) => {
+    for (const doc of docs)
+      if (
+        !found.has(doc) &&
+        doc.tags!.some((t) => declaresType(t) && words.has(t.name?.getText() ?? '')) &&
+        closed(doc)
+      ) {
+        found.add(doc);
+        add(wordsOf(doc.getText()));
+      }
+  };
+  add(wordsOf(code));
+  return [...found];
+}
+
+export const wordsOf = (text: string) => new Set(text.match(/[\w$]+/g));
+
 function project(
   source: ts.SourceFile,
   unbound: Set<number>,
@@ -1110,6 +1154,11 @@ function project(
           });
         }
       }
+  }
+  if (functions.length) {
+    const statements = new Set(functions.flatMap(({ statement }) => (isLeft(statement) ? [] : statement)));
+    for (const doc of lostTypes(source, statements, kept.map(({ text }) => text).join('')))
+      pieces.push({ origin: doc.pos, text: '\n' + doc.getText() });
   }
   const input = pieces.map((p) => p.text).join('');
   const unchanged = { text: input, bind() {}, original: (d: ProofDiagnostic) => d };
