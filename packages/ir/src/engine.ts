@@ -3634,7 +3634,7 @@ class Execution {
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
               fp.unitImplies(e.op, a, b) ??
-              (this.quantifierDepth ? undefined : fp.nonnegativeImplies(e.op, a.z, b.z)) ??
+              (this.quantifierDepth ? undefined : fp.productOrQuotientImplies(e.op, a.z, b.z)) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
                 ? fp.stepImplies(e.op, a.z, b.z)
                 : undefined);
