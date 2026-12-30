@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-page-globals-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -223,4 +224,66 @@ test('checked exports refuse a function that uses a global', async () => {
     { checkedExports: true },
   );
   expect(diagnostics.map((d) => d.message)).toEqual(['Checked exports cannot use properties of w']);
+});
+
+const forwarded = gtag(`${queue} ${store} return window.gtag;`)
+  .replace('unknown[]', 'any[]')
+  .replace(
+    'function gtag() {}',
+    `/**
+ * @ensures window.dataLayer === old(window.dataLayer)
+ * @ensures window.dataLayer.length === old(window.dataLayer.length) + 1
+ * @ensures window.dataLayer[old(window.dataLayer.length)] === arguments
+ * @ensures window.dataLayer[old(window.dataLayer.length)].length === arguments.length
+ * @ensures Object.is(window.dataLayer[old(window.dataLayer.length)][1], arguments[1])
+ */
+function gtag() { window.dataLayer.push(arguments); }`,
+  );
+test('a strict page forwarder appends the native arguments to the existing queue', async () => {
+  const report = await verifyWithAssumptions([fixture(forwarded)]);
+  expect(report.verified).toEqual(['gtag', 'getGtag']);
+  expect(report.assumptions).toMatchObject([
+    { name: 'gtag', nativeQueuePush: 'window.dataLayer' },
+    { name: 'getGtag' },
+  ]);
+});
+
+test('a native event escapes once, with all actual arguments in order', async () => {
+  const source = gtag(`${queue} ${store} return window.gtag;`).replace(
+    'function gtag() {}',
+    'function gtag() { window.dataLayer.push(arguments); }',
+  );
+  expect(await check(source)).toEqual({ verified: ['gtag', 'getGtag'], messages: [] });
+  const js = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const dataLayer: unknown[] = ['previous'];
+  const get = new Function('window', 'exports', js + ';return getGtag;')({ dataLayer }, {});
+  const payload = {};
+  get()('event', 'open', payload);
+  expect(dataLayer).toHaveLength(2);
+  expect(dataLayer[0]).toBe('previous');
+  const event = dataLayer[1] as IArguments;
+  expect(Object.prototype.toString.call(event)).toBe('[object Arguments]');
+  expect(Array.from(event)).toEqual(['event', 'open', payload]);
+  expect(event[2]).toBe(payload);
+});
+test.each([
+  ['extra push', forwarded.replace('+ 1', '+ 2')],
+  ['wrong order', forwarded.replace('arguments[1]', 'arguments[0]')],
+  ['fixed arity', forwarded.replace('=== arguments.length', '=== 2')],
+])('a strict page forwarder refutes %s', async (_, source) => {
+  expect((await check(source)).messages).toContain('Postcondition failed');
+});
+test.each([
+  'const args = arguments; window.dataLayer.push(args);',
+  'arguments[0] = 42; window.dataLayer.push(arguments);',
+  'window.dataLayer.push(arguments, arguments);',
+  'window.dataLayer.push(arguments); window.dataLayer.push(arguments);',
+  'window.dataLayer?.push(arguments);',
+])('rejects an unsupported forwarding body %s', async (body) => {
+  expect((await check(forwarded.replace('window.dataLayer.push(arguments);', body))).verified).not.toContain('gtag');
+});
+test('rejects a replaced queue push', async () => {
+  expect((await check(forwarded + '\nwindow.dataLayer.push = () => 0;')).verified).not.toContain('gtag');
 });

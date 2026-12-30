@@ -104,6 +104,8 @@ export class Scale {
 
 ## `arguments`
 
+The one supported use is [forwarding the native object to a queue](values.md#forwarding-arguments) in a strict function.
+
 `arguments` is an object with every value that a call passes. Its elements have the type `any`, and outside strict mode it can be another name for the parameters, so that `arguments[0] = 5` also changes the first one. Use named parameters:
 
 ```ts

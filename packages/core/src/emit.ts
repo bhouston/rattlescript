@@ -313,6 +313,33 @@ export function emit(
   return { javascript: js.outputText, declarations: dts.outputText, imported };
 }
 
+// Only the module itself can name an unexported declaration. A use outside the
+// proof (including a named export or a shorthand property) keeps the function.
+// Direct eval can also observe local bindings by spelling their names.
+const eraseLocalLemmas: ts.TransformerFactory<ts.SourceFile> =
+  ({ factory }) =>
+  (source) => {
+    if (!ts.isExternalModule(source)) return source;
+    const statements = source.statements.filter((stmt) => {
+      if (
+        !ts.isFunctionDeclaration(stmt) ||
+        !stmt.name ||
+        !stmt.body ||
+        !isLemma(stmt) ||
+        ts.getCombinedModifierFlags(stmt) & ts.ModifierFlags.Export
+      )
+        return true;
+      const name = stmt.name.text;
+      function used(node: ts.Node): boolean {
+        if (node === stmt) return false;
+        if (ts.isIdentifier(node)) return node.text === name || node.text === 'eval';
+        return !!ts.forEachChild(node, used);
+      }
+      return used(source);
+    });
+    return statements.length === source.statements.length ? source : factory.updateSourceFile(source, statements);
+  };
+
 /**
  * Compile .ts and .js modules as they were written, with their contracts still in comments. The names keep the
  * folders below the one that contains every module, so that relative imports between the outputs work.
@@ -343,9 +370,15 @@ export function emitSources(paths: string[], options: ts.CompilerOptions, host: 
       javascript: '',
       declarations: '',
     };
-    const { diagnostics } = program.emit(program.getSourceFile(path), (name, text) => {
-      output[name.endsWith('.d.ts') ? 'declarations' : 'javascript'] = text;
-    });
+    const { diagnostics } = program.emit(
+      program.getSourceFile(path),
+      (name, text) => {
+        output[name.endsWith('.d.ts') ? 'declarations' : 'javascript'] = text;
+      },
+      undefined,
+      false,
+      { before: [eraseLocalLemmas] },
+    );
     return { output, diagnostics };
   });
 }

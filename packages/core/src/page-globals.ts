@@ -18,7 +18,7 @@ import {
   numericRefinement,
 } from '@verifyscript/ir';
 import { packFile, platformFile, platformGlobal } from './library.js';
-import { convert, generated, type Lowering, type ObjectForms, type Signature } from './lowering.js';
+import { convert, generated, marker, type Lowering, type ObjectForms, type Signature } from './lowering.js';
 import { assignments } from './patches.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -171,6 +171,55 @@ function rootOf(
   return root;
 }
 
+/** The only escape of the unmapped arguments object is a single push to a queue of arbitrary values. */
+function forwarding(declaration: ts.FunctionDeclaration | ts.ArrowFunction, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(declaration) ||
+    declaration.parameters.length ||
+    declaration.asteriskToken ||
+    !ts.isSourceFile(declaration.parent) ||
+    !ts.isExternalModule(declaration.parent) ||
+    !declaration.body
+  )
+    return;
+  const steps = declaration.body.statements.filter((s) => {
+    if (!ts.isExpressionStatement(s) || !ts.isCallExpression(s.expression) || !generated(s.expression)) return true;
+    const kind = marker(checker, s.expression);
+    return kind !== 'requires' && kind !== 'ensures';
+  });
+  if (steps.length !== 1) return;
+  const statement = steps[0]!;
+  if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return;
+  const call = statement.expression;
+  const method = call.expression;
+  const arg = call.arguments[0];
+  if (
+    call.questionDotToken ||
+    call.arguments.length !== 1 ||
+    !arg ||
+    !ts.isIdentifier(arg) ||
+    arg.text !== 'arguments' ||
+    checker.getSymbolAtLocation(arg)?.declarations ||
+    !ts.isPropertyAccessExpression(method) ||
+    method.questionDotToken ||
+    method.name.text !== 'push' ||
+    !isProperty(method.expression, checker) ||
+    method.expression.questionDotToken ||
+    !ts.isIdentifier(method.expression.expression)
+  )
+    return;
+  const queue = method.expression;
+  const type = checker.getTypeOfSymbol(checker.getSymbolAtLocation(queue.name)!);
+  if (
+    !checker.isArrayType(type) ||
+    !(checker.getIndexTypeOfType(type, ts.IndexKind.Number)!.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any))
+  )
+    return;
+  return { statement, queue };
+}
+
+type Forward = NonNullable<ReturnType<typeof forwarding>>;
+
 /** The signature of a function that uses such properties, made from the one that it has as any other function. */
 export function pageSignature(
   base: Signature,
@@ -200,10 +249,12 @@ export function pageSignature(
       declaration,
       `A function that uses properties of ${root} takes and returns only scalars and values that nothing reads into. An object parameter could be ${root} itself`,
     );
+  const forward = forwarding(declaration, checker);
   const heap: NonNullable<Signature['fn']['heap']> = [];
   return {
     ...base,
-    methods: forms(root, heap, checker, policy),
+    ...(forward && { nativeQueuePush: forward.queue.getText() }),
+    methods: forms(root, heap, checker, policy, forward),
     fn: { ...fn, page: root, heap, params: [{ name: root, sort: 'object', nullable: 'undefined' }, ...fn.params] },
   };
 }
@@ -213,8 +264,36 @@ function forms(
   heap: NonNullable<Signature['fn']['heap']>,
   checker: ts.TypeChecker,
   policy: Policy,
+  forward?: Forward,
 ): ObjectForms {
   let stores = 0;
+  const count = ({ fn }: Lowering, node: ts.Node, name: string): Expr => {
+    const loc = location(node);
+    if (!fn.params.some((p) => p.name === name)) {
+      fn.params.push({ name, sort: 'number', refinement: 'uint32' });
+      fn.requires.unshift(numericRefinement('uint32', name, loc, false, 'number')!);
+    }
+    return { kind: 'var', name, loc };
+  };
+  const queueOf = (node: ts.Expression) =>
+    forward &&
+    isProperty(node, checker) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === root &&
+    node.name.text === forward.queue.name.text;
+  const queueLength = (node: ts.Expression) =>
+    ts.isPropertyAccessExpression(node) && node.name.text === 'length' && queueOf(node.expression);
+  const argumentsOf = (node: ts.Expression) => {
+    if (ts.isIdentifier(node) && node.text === 'arguments') return true;
+    if (!ts.isElementAccessExpression(node) || !queueOf(node.expression)) return false;
+    const index = node.argumentExpression;
+    return (
+      ts.isCallExpression(index) &&
+      isEntryCall(index, checker) &&
+      index.arguments.length === 1 &&
+      queueLength(index.arguments[0]!)
+    );
+  };
   /** An input of which only its kind is known, such as a function of the file. */
   const input = ({ fn }: Lowering, name: string, refinement: string, node: ts.Node): Typed => {
     if (!fn.params.some((p) => p.name === name)) {
@@ -250,6 +329,40 @@ function forms(
     nullable: true,
     refers: () => false,
     expression: (lowering, node, scope, mode) => {
+      if (forward && mode.post && !mode.inCallback && !mode.quantified) {
+        const loc = location(node);
+        if (queueLength(node)) {
+          const left = count(lowering, node, '#queue.length');
+          return {
+            sort: 'number',
+            expr: mode.entry ? left : { kind: 'binary', op: '+', left, right: { kind: 'literal', value: 1, loc }, loc },
+          };
+        }
+        if (
+          !mode.entry &&
+          ts.isPropertyAccessExpression(node) &&
+          node.name.text === 'length' &&
+          argumentsOf(node.expression)
+        )
+          return { sort: 'number', expr: count(lowering, node, '#arguments.length') };
+        // A missing argument is left unconstrained too. Both reads observe the same native object.
+        if (
+          !mode.entry &&
+          ts.isElementAccessExpression(node) &&
+          ts.isNumericLiteral(node.argumentExpression) &&
+          argumentsOf(node.expression) &&
+          Number.isSafeInteger(Number(node.argumentExpression.text))
+        ) {
+          const name = '#arguments[' + node.argumentExpression.text + ']';
+          if (!lowering.fn.params.some((p) => p.name === name)) lowering.fn.params.push({ name, sort: 'unknown' });
+          return { sort: 'unknown', expr: { kind: 'var', name, loc } };
+        }
+        if (!mode.entry && argumentsOf(node)) {
+          const name = '#arguments';
+          if (!lowering.fn.params.some((p) => p.name === name)) lowering.fn.params.push({ name, sort: 'object' });
+          return { sort: 'object', expr: { kind: 'var', name, loc } };
+        }
+      }
       if (isEntryCall(node, checker)) {
         if (!mode.post) fail(node, 'old() is available only in @ensures');
         return lowering.expression((node as ts.CallExpression).arguments[0]!, scope, { ...mode, entry: true });
@@ -310,6 +423,32 @@ function forms(
       }
     },
     statement: (lowering, node, scope): Stmt[] | undefined => {
+      if (forward && node === forward.statement) {
+        const loc = location(node);
+        const missing: Expr = { kind: 'binary', op: '===', left: object(node), right: { kind: 'null', loc }, loc };
+        const queue: Expr = { kind: 'field', object: object(node), field: field(forward.queue).name, loc };
+        const absent: Expr = {
+          kind: 'binary',
+          op: '===',
+          left: queue,
+          right: { kind: 'literal', value: undefined, loc },
+          loc,
+        };
+        const full: Expr = {
+          kind: 'binary',
+          op: '===',
+          left: count(lowering, node, '#queue.length'),
+          right: { kind: 'literal', value: 4294967295, loc },
+          loc,
+        };
+        return [missing, absent, full].map((test): Stmt => ({
+          kind: 'if',
+          test,
+          yes: [{ kind: 'throw', values: [], loc }],
+          else: [],
+          loc,
+        }));
+      }
       if (!ts.isExpressionStatement(node)) return;
       const update = unwrap(node.expression);
       if (!ts.isBinaryExpression(update) || !isProperty(update.left, checker)) return;

@@ -69,7 +69,7 @@ export const platformFile = (source: ts.SourceFile) =>
 
 const packs = resolve(dirname(contractPath('es')), '..') + sep;
 /** Whether a file is one of the packs of this package. */
-export const packFile = (source: ts.SourceFile) => resolve(source.fileName).startsWith(packs);
+export const packFile = (source: Pick<ts.SourceFile, 'fileName'>) => resolve(source.fileName).startsWith(packs);
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */
 export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {

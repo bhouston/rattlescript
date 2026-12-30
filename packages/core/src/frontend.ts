@@ -1454,7 +1454,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (checkedInput) return checkedInput.made;
   if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
-  const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
+  const pattern = update && unwrap(update);
+  const store =
+    pattern && ts.isBinaryExpression(pattern) && ts.isObjectLiteralExpression(pattern.left) ? pattern : update;
+  const lower = () => (assigned = store && assign(lowering, store, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
@@ -3369,7 +3372,7 @@ export function lower(
       if (hidden) fail(declaration, hidden);
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
-      for (const part of readParts(declaration)) refuseFeatures(part, checker);
+      for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
