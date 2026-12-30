@@ -60,8 +60,7 @@ test('seeded samples reach an open interval and skip unsupported expressions', (
   expect(sample?.[0]).toBeLessThan(0.9);
   expect(boundedSamples(fn, loc)).toEqual([sample]);
   expect(boundedSamples(fn, { ...loc, line: 2 })).toEqual([]);
-  fn.requires = [bin('%', x, x)];
-  expect(boundedSamples(fn, loc)).toEqual([]);
+  expect(boundedSamples({ ...fn, requires: [bin('%', x, x)] }, loc)).toEqual([]);
 });
 
 test('draws numbers inside limits, also between parameters', () => {
