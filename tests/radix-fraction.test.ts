@@ -49,3 +49,18 @@ test.each([
 ])('%s of %s: %s', async (claim, body, expected) => {
   expect(await check(claim, body)).toBe(expected);
 });
+
+test.each([
+  ["implies(Number.isSafeInteger(x), result !== '1000000')", 'x.toString(5)', 'Postcondition failed'],
+  ["implies(Number.isSafeInteger(x), (result === '-ff') === (x === -255))", 'x.toString(16)', 'subject'],
+  ["implies(Number.isSafeInteger(x), (result === '-FF') === (x === -255))", 'x.toString(16).toUpperCase()', 'subject'],
+  // No number has one of these texts.
+  [
+    "implies(Number.isSafeInteger(x), !['0ff', 'FF', '-0', '', '+1', '1 '].includes(result))",
+    'x.toString(16)',
+    'subject',
+  ],
+  ["implies(Number.isSafeInteger(x), result !== 'ff')", 'x.toString(16)', 'Postcondition failed'],
+])('a claim that compares the text of an integer with a literal: %s for %s', async (claim, body, expected) => {
+  for (const isolated of [false, true]) expect(await check(claim, body, isolated)).toBe(expected);
+});

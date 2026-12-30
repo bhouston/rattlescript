@@ -1461,6 +1461,8 @@ class Execution {
   private wholeMeasure = false;
   private comparesDateCalls = false;
   private usesDates = false;
+  /** The exact text of an integer in a radix, and when it is that. */
+  private readonly radixTexts = new Map<number, { text: Seq; x: Arith; safe: Bool; radix: number; upper: boolean }>();
   private readonly hexLiterals = new Set<string>();
   private readonly decimalLiterals = new Set<string>();
   private readonly caseLiterals = new Set<string>();
@@ -2279,6 +2281,26 @@ class Execution {
     return { sort: 'string', z: this.special(x, ctx.If(x.isZero().or(any.length().le(0)), zero, any) as Seq) };
   }
 
+  /** Whether two strings are equal. The text of a safe integer in a radix is a literal only for the number that it writes. */
+  private sameText(a: Seq, b: Seq): Bool {
+    const { ctx } = this;
+    const same = a.eq(b) as Bool;
+    for (const [text, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const known = this.radixTexts.get(text.id());
+      const literal = known && constantText(other);
+      if (literal === undefined) continue;
+      const value = Number.parseInt(literal, known!.radix);
+      const print = value.toString(known!.radix);
+      const written = Number.isSafeInteger(value) && (known!.upper ? print.toUpperCase() : print) === literal;
+      const equal = written ? known!.x.eq(value) : ctx.Bool.val(false);
+      return ctx.If(known!.safe, equal, same) as Bool;
+    }
+    return same;
+  }
+
   /** The text of a float64 in a radix. JavaScript leaves the digits of a fraction to the engine. */
   private radixText(x: fp.FloatTerm, radix: Whole, upper?: Whole): StringTerm {
     const { ctx } = this;
@@ -2300,6 +2322,7 @@ class Execution {
       const args = upper ? [integer, radix, upper] : [integer, radix];
       const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
       text = ctx.If(this.isSafe(x), exact.z, text) as Seq;
+      this.radixTexts.set(text.id(), { text, x: integer.z, safe: this.isSafe(x), radix: base, upper: !!upper });
     } else if (!this.quantifierDepth) {
       this.relaxed.push([any, ctx.String.const('#digits' + any.id())]);
       const assumption = { assume: ctx.Bool.val(true) };
@@ -4150,6 +4173,10 @@ class Execution {
           if (e.op === '!==') return bool(a.z.neq(b.z), { yes: pairs, exact: true });
           if (e.op === 'disjoint') return bool(this.heap.disjoint(a, b), { yes: [this.heap.storage(a, b)] });
         }
+        if (a.sort === 'string' && b.sort === 'string' && (e.op === '===' || e.op === '!==')) {
+          const same = this.sameText(a.z, b.z);
+          return bool(e.op === '===' ? same : same.not());
+        }
         if (a.sort !== 'number' || b.sort !== 'number') {
           if (e.op === '===') return bool(a.z.eq(b.z));
           if (e.op === '!==') return bool(a.z.neq(b.z));
@@ -4667,6 +4694,12 @@ class Execution {
           });
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
           this.fresh++;
+        }
+        if (e.method === 'radixText') {
+          const [x, radix, upper] = args as Whole[];
+          const base = Number(this.ctx.isIntVal(radix!.z) && radix!.z.value());
+          const text = result.z as Seq;
+          this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
         // The same holds for the tables of a normal form.
         if (e.method === 'normalize') this.fresh++;
