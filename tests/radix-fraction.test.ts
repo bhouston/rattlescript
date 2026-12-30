@@ -64,3 +64,19 @@ test.each([
 ])('a claim that compares the text of an integer with a literal: %s for %s', async (claim, body, expected) => {
   for (const isolated of [false, true]) expect(await check(claim, body, isolated)).toBe(expected);
 });
+
+test('a claim that compares two texts in a radix', async () => {
+  const file = join(dir, 'pairs.ts');
+  const f = (name: string, body: string) => `/** @requires Number.isSafeInteger(n) && Number.isSafeInteger(m)
+ * @ensures !result */
+export function ${name}(n: number, m: number): boolean { return n !== m && ${body}; }`;
+  const source = [
+    f('same', 'n.toString(16) === m.toString(16)'),
+    f('wrongRadix', 'n.toString(16) === m.toString(17)'),
+    f('wrongPrefix', "'a' + n.toString(20) === m.toString(20)"),
+  ];
+  writeFileSync(file, source.join('\n'));
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['same']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});

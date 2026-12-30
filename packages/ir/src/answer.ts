@@ -366,6 +366,8 @@ export interface Problem {
   hasGuardedIntegers: boolean;
   /** The calls of built-ins with an unknown result, and what this engine gives for an input. */
   hosted: HostCall[];
+  /** Values for some terms that can show a violation, to try before a long search. */
+  radixSamples: [Z3Expr, Z3Expr][][];
   /** Some symbol is not an input, so a model can describe an unreachable state. */
   hasFreshSymbols: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
@@ -1013,6 +1015,15 @@ export class Answering {
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
+        if (!tape && !q.expectSat && !brief)
+          for (const chosen of problem.radixSamples) {
+            if (status === 'sat') break;
+            const originalLimit = limit;
+            const known = [...solver.assertions()].map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
+            const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+            if ((await search([...known, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+            limit = originalLimit;
+          }
         let translated = false;
         const facts = [...earlier, q.formula, ...(problem.sets ? [problem.sets] : [])];
         // Sums and remainders of the elements of an array of a known length can take all the steps, and few with the rules
