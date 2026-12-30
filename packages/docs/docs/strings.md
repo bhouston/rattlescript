@@ -414,6 +414,23 @@ export function encode(value) {
 
 For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
 
+## Turn a value into JSON
+
+`JSON.stringify(x)` takes a number, a boolean or `null`, in a function and in a method. Its result is never empty. `NaN`, `Infinity` and `-Infinity` give `'null'`, and any other number gives the text of `String(x)`:
+
+```ts
+export class Tally {
+  count = 0;
+
+  /** @ensures result.length > 0 && implies(Number.isNaN(this.count), result === 'null') */
+  toJSON(): string {
+    return JSON.stringify(this.count);
+  }
+}
+```
+
+Strings, objects, arrays, bigints and values that can be `null` or `undefined` are unsupported, and so are a replacer and an indent. An object can have a `toJSON` method, a bigint throws, and `undefined` gives `undefined` instead of a string.
+
 ## The longest string
 
 VerifyScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. So `s.length + 10` is a safe integer:
