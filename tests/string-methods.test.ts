@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
+import { normalForms } from '../packages/ir/src/ir.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // trim, toLowerCase, toUpperCase, replaceAll, split, padStart and padEnd.
@@ -36,6 +37,9 @@ test.each([
   ['s.toUpperCase()', 'implies(/^[ -~]*$/.test(s), result.length === s.length)'],
   ['s.toLowerCase()', 'implies(/^[A-Za-z]+$/.test(s), /^[a-z]+$/.test(result))'],
   ['s.toLowerCase()', "implies(s.includes('Admin') && /^[ -~]*$/.test(s), result.includes('admin'))"],
+  ['s.normalize()', "(result === '') === (s === '') && result === s.normalize('NFC')"],
+  ["s.normalize('NFKD')", "implies(/^[ -~]*$/.test(s), result === s) && result === result.normalize('NFKD')"],
+  ["s.normalize('NFC')", "implies(s === 'abc', result === 'abc')"],
   ["s.replaceAll('_', '-')", "!result.includes('_') && result.length === s.length"],
   ["s.replaceAll('--', '-')", "result.length <= s.length && (s.includes('--') || result === s)"],
   ["s.split('?')[0]", "!result.includes('?') && s.startsWith(result) && (s.includes('?') || result === s)"],
@@ -88,6 +92,11 @@ test.each([
   ['s.toUpperCase()', 'result.length <= s.length'],
   ['s.toLowerCase()', "implies(result === 'k', s === 'k' || s === 'K')"],
   ['s.toLowerCase()', 'result === s'],
+  ["s.normalize('NFC')", 'result === s'],
+  ["s.normalize('NFC')", 'result.length <= s.length'],
+  ["s.normalize('NFD')", 'result.length >= s.length'],
+  ["s.normalize('NFKC')", "implies(result === 'fi', s === 'fi')"],
+  ["s.normalize('NFC')", "result === s.normalize('NFD')"],
 ])('rejects for %s: %s, which some Unicode string breaks', async (body, wrong) => {
   const report = await one(body, wrong);
   expect(report).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
@@ -113,7 +122,9 @@ test.each([
   ['s.padEnd(3, s)', 'String method padEnd needs a string literal of one code unit to pad with'],
   ['s.padEnd(0.5)', 'Conversion to int requires a safe integer'],
   ['s.toLocaleLowerCase()', 'String method toLocaleLowerCase is unsupported'],
-  ['s.normalize()', 'String method normalize is unsupported'],
+  ['s.normalize(s)', 'String method normalize needs one of the string literals NFC, NFD, NFKC, NFKD as the form'],
+  ["s.normalize('nfc')", 'Any other text throws a RangeError'],
+  ['s.normalize(undefined)', 'String method normalize needs one of the string literals'],
 ])('leaves %s unsupported', async (body, message) => {
   const report = await one(body, 'true');
   expect(report.verified).toEqual([]);
@@ -176,6 +187,22 @@ test('the facts about a change of case hold for every code point', () => {
   for (let c = 0; c <= 0x10ffff; c++) holds(String.fromCodePoint(c));
   for (const s of ['', 'ΑΣ', 'ΑΣ Σ', 'ΣΑ', 'Σ', 'aΣ.b', 'aΣ\u0301', 'Straße', 'İI', '\ud801x\udc00']) holds(s);
   expect(broken).toEqual([]);
+});
+
+// The verifier assumes these for every string.
+test('the facts about normal forms hold for every code point', () => {
+  const broken: string[] = [];
+  const holds = (s: string) => {
+    for (const form of normalForms) {
+      const r = s.normalize(form);
+      const ascii = Array.from(s).every((c) => c <= '\x7f');
+      if ((r === '') !== (s === '') || r.normalize(form) !== r || (ascii && r !== s)) broken.push(JSON.stringify(s));
+    }
+  };
+  for (let c = 0; c <= 0x10ffff; c++) holds(String.fromCodePoint(c));
+  for (const s of ['', 'abc', 'e\u0301\u0323', '\u1100\u1161\u11a8', '\ud801\u0301\udc00', '\u0344x']) holds(s);
+  expect(broken).toEqual([]);
+  expect(() => 's'.normalize('nfc')).toThrow(RangeError);
 });
 
 // The solver must prove the value that Node gives, and must reject its negation, so that contradictory facts

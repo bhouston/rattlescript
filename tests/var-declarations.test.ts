@@ -574,12 +574,36 @@ test('isolated functions accept a local var or a stable module var', async () =>
   expect(await check(local, { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
   const top = await check('var MAX = 5;\n' + five, { isolated: true });
   expect(top).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const inner = five.replace('export ', '');
+  const report = (code: string) => check(code, { isolated: true });
+  // A file without exports, such as a CommonJS module. No other script is assumed to change its variables.
   for (const code of [
-    'var MAX = 5;\n' + five.replace('export ', ''),
-    'var MAX = 5;\n' + five + 'MAX = 7;',
-    'f(); var MAX = 5;\n' + five,
-  ])
-    expect((await check(code, { isolated: true })).verified).toEqual([]);
+    'var MAX = 5;\n' + inner,
+    'var HALF = 2.5;\nvar other = [1];\nvar MAX = HALF * 2;\n' + inner,
+    "import { sep } from 'node:path';\nvar MAX = 5;\n" + five,
+    'var MAX = 5;\n' + inner + 'export { f };\nconst o = {};\no.MAX = 7;',
+    'var MAX = 5;\n' + inner + 'function g(MAX) { MAX = 7; }',
+  ]) {
+    expect(await report(code)).toMatchObject({ verified: ['f'], diagnostics: [] });
+    const wrong = await report(code.replace('result === 5', 'result === 6'));
+    expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  }
+  for (const [code, message] of [
+    ['var MAX = 5;\n' + inner + 'MAX = 7;', 'assigned again'],
+    ['var MAX = 5;\n' + inner + 'function g() { MAX++; }', 'assigned again'],
+    ['var MAX = 5;\n' + inner + 'function g(o) { ({ MAX } = o); }', 'assigned again'],
+    ['var MAX = 5;\n' + inner + 'window.MAX = 7;', 'property of the global object'],
+    ['var MAX = 5;\n' + inner + 'var MAX = 7;', 'declared again'],
+    ['var MAX = 5;\n' + inner + '{ var MAX = 7; }', 'declared again'],
+    ['f(); var MAX = 5;\n' + inner, 'Code before'],
+    ['const early = MAX; var MAX = 5;\n' + inner, 'Code before'],
+    ["import { g } from './b.js';\nvar MAX = 5;\n" + five, 'may import it back'],
+    ['var MAX = 5;\n' + inner + "function g() { eval('MAX = 7'); }", 'eval'],
+  ] as const) {
+    const result = await report(code);
+    expect(result.verified).toEqual([]);
+    expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+  }
 });
 
 test('methods follow the same rules', async () => {

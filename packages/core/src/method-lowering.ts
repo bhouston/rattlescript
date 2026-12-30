@@ -3578,7 +3578,12 @@ function lowerWith(
       }
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
-      if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
+      if (!ts.isCallExpression(effect)) return;
+      if (!marker(checker, effect) && isHelper(effect)) {
+        const { expr } = call(lowering, effect, scope, {}, true);
+        return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
+      }
+      if (!refers(lowering, effect, scope, {})) return;
       const callee = effect.expression as ts.PropertyAccessExpression;
       const optional = effect.questionDotToken ?? callee.questionDotToken;
       const resized =
@@ -3629,6 +3634,7 @@ function lowerWith(
       refers,
       expression,
       statement,
+      declare,
       // Those of a class with a base class run after `super(...)`.
       ...(constructs && {
         initializers: (lowering: Lowering) =>

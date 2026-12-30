@@ -299,4 +299,4 @@ Every other `var` is an error that says which rule it breaks. Use `let` or `cons
 - A JavaScript file with a top-level `var` needs an `import` or `export`. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`.
 - A top-level `var` needs its value before any function runs. The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back.
 - The file and the files it imports can import only `@verifyscript/core`, `node:` modules and relative paths to source files. For a method, the file can import only `@verifyscript/core` and `node:` modules.
-- Functions checked with `--isolated` cannot use a top-level `var`.
+- A function checked with `--isolated` can use a top-level `var` with a number, a `bigint` or arithmetic with constants. The file can import only `@verifyscript/core` and `node:` modules, and needs no `import` or `export`: [no other script is assumed to change the `var`](../verification.md#what-you-still-have-to-trust).
