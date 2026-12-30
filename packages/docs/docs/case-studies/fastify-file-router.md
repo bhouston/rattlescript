@@ -54,3 +54,5 @@ pnpm verify
 ## Limits to further coverage
 
 The contracts cover path construction. Registration also depends on the files on disk and the Fastify instance. Checking the route patterns requires tracking exported regular expressions across modules ([#1415](https://github.com/bhouston/verifyscript/issues/1415)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 9 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 3.

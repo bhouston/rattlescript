@@ -477,11 +477,8 @@ function rewriteProgram(
       );
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
-        const problems = ((annotated as Parsed).problems ?? []).map((d) => ({
-          ...d,
-          file: sourceOfMethod(d.file) ?? d.file,
-        }));
-        const [first, ...others] = [...problems, found];
+        // The file names of the problems say that their positions are those of the source.
+        const [first, ...others] = [...((annotated as Parsed).problems ?? []), found];
         annotated = { ...first!, others };
       }
       if (untrusted?.size) {

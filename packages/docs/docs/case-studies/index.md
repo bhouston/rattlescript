@@ -4,18 +4,19 @@ title: Case studies
 
 # Case studies
 
-We found **288 bugs in 46 of 56 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
+We found **313 bugs in 48 of 58 projects** while adding contracts to them. Each study lists every bug with the functions it affects, and shows the contracts and their limits.
 
 One mistake repeated in many functions counts as one bug. Every bug counted here reproduces on the original code through the public API. Findings that we are not sure about are listed on the pages as suspected bugs and are not counted.
 
 ## Finding bugs in mature projects
 
-We found **254 bugs affecting 464 functions in 35 of 43 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
+We found **279 bugs affecting 505 functions in 37 of 45 projects** that are tested and widely used, while adding contracts to our forks. Some need unusual inputs or extreme numbers.
 
 | Project                                   | Bugs | Functions affected | What we found                                                                                                                                          |
 | ----------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [validator.js](validatorjs.md)            |   35 |                 26 | `isCreditCard` accepted `5108`, and the rules for many countries rejected valid numbers or accepted invalid ones.                                      |
 | [Math.js](mathjs.md)                      |   26 |                 35 | `toString` dropped parentheses that change the value, `isPrime(2.5)` was true, and `combinations` and `coth` gave `NaN`.                               |
+| [PlayCanvas](playcanvas.md)               |   24 |                 40 | An animation could miss its exit time and loop forever, a 1D blend tree froze outside its points, and an exported texture could have no rows.          |
 | [Turf](turf.md)                           |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.                                                   |
 | [Luxon](luxon.md)                         |   16 |                 25 | `DateTime.utc` changed the options of its caller, and relative times lost a hundredth.                                                                 |
 | [Anime.js](animejs.md)                    |   12 |                 16 | Random numbers could leave their range, reversing did not turn many endless animations around, and a documented loop value ended an animation at once. |
@@ -49,6 +50,7 @@ We found **254 bugs affecting 464 functions in 35 of 43 projects** that are test
 | [D3 Array](d3-array.md)                   |    1 |                  2 | The median index selected the wrong value when observations were missing.                                                                              |
 | [lodash](lodash.md)                       |    1 |                  2 | `lastIndexOf` returned an out-of-bounds index.                                                                                                         |
 | [Recharts](recharts.md)                   |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                     |
+| [uuid](uuid.md)                           |    1 |                  1 | The browser version of `v3` returned another UUID than the Node version for names of 256 MiB and more.                                                 |
 | [Axios](axios.md)                         |    0 |                  0 | No bugs found.                                                                                                                                         |
 | [D3 Ease](d3-ease.md)                     |    0 |                  0 | No bugs found.                                                                                                                                         |
 | [decimal.js](decimaljs.md)                |    0 |                  0 | No bugs found.                                                                                                                                         |
@@ -86,8 +88,6 @@ These projects are not widely used yet, so we do not count them above.
 | -------------------------------- | ---: | -----------------: | ---------------------------------------------------------------------------------------------------------- |
 | [Formal JavaScript](formaljs.md) |    5 |                  3 | A Lean proof could rest on its own axiom, and the search could put the project that the reader named last. |
 
-## How much the contracts rule out
-
-A proof says that a function meets its contract, not that the contract would catch every wrong result. [This table](contract-strength.md) shows how many contracts allow only one result for each input.
+## Extend the coverage
 
 [Which changes could extend coverage](extending-coverage.md) lists what to add to VerifyScript to check more functions of these projects.

@@ -769,6 +769,15 @@ ${other}
   const all = ['claim', 'wide'];
   expect((await store('')).verified).toEqual(all);
   expect((await store('pipes.parts.pipe.run(); const { pipe } = pipes.parts; pipe.run();')).verified).toEqual(all);
+  // These uses give no other code the dictionary.
+  for (const own of [
+    'names(): string[] { return Object.keys(this.parts as object); }',
+    'has(name: string): boolean { return name in (this.parts as object); }',
+    'there(): boolean { return !!this.parts && this.parts !== null; }',
+    'same(p: Parts<T>): boolean { return this.parts === p.parts; }',
+    'each(): void { for (const name in this.parts) this.value(name); }',
+  ])
+    expect((await store('Object.keys(p.parts);', own)).verified, own).toEqual(all);
   for (const use of [
     'claim(p.parts);',
     "claim(p['parts']);",
@@ -780,12 +789,18 @@ ${other}
     'let parts: Size; ({ parts } = p); claim(parts);',
     'const q: { parts: Size } = p; claim(q.parts);',
     'claim((p as Parts<unknown>).parts as Size);',
+    "const k = 'parts'; const q = [p].find(Boolean)?.[k]; if (q) claim(q);",
+    'Object.keys(p.parts).every(() => claim(p.parts));',
   ])
     expect((await store(use)).verified, use).toEqual([]);
   // Other code gets the object under the type `T`, and can use it as any object.
   for (const own of [
     'get(): T { return this.parts; }',
     'get(): T | null { return this.parts || null; }',
+    'get(): T { const { ...q } = this; return q.parts; }',
+    'get(): T { const { put, ...q } = this; return q.parts; }',
+    "get(): this['parts'] { return this.parts; }",
+    'get(): T { return !this.parts ? null! : this.parts; }',
     'run(f: (parts: T) => void): void { f(this.parts); }',
     'run(): boolean { const s: any = this.parts; return claim(s); }',
   ])

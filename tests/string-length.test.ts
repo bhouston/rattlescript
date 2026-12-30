@@ -299,7 +299,7 @@ describe('a string that is too long', () => {
     }
   });
   test('says nothing where an assertion calls a closure that makes it', async () => {
-    const { verified, messages } = await check(
+    const { verified, messages, diagnostics } = await check(
       `import type { int } from '@verifyscript/core';
       /** @pure g
        * @ensures result === g(s).length */
@@ -333,9 +333,11 @@ describe('a string that is too long', () => {
     );
     expect(verified).toEqual(['size', 'runs', 'kept']);
     expect(messages).toEqual([
-      expect.stringMatching(/^Inconclusive solver result for unproved postcondition/),
+      'Postcondition failed',
       expect.stringMatching(/^Only code that runs can call size, which throws/),
     ]);
+    // The assertion does not leave out an n for which the text is too long.
+    expect(Number(diagnostics[0]!.counterexample!.n)).toBeGreaterThan(4503599627370495);
   });
   test.each([
     ['unknown', "typeof value === 'number'", 'return key;'],

@@ -201,7 +201,7 @@ It runs the release installed in the clone with `verify.config.js`. `VS_DOCS` is
 
 Write `$VS_DOCS/packages/docs/docs/case-studies/<slug>.md` with this structure:
 
-```markdown
+````markdown
 ---
 title: Verifying <Project> with VerifyScript
 sidebar_label: <Project>
@@ -245,14 +245,22 @@ sidebar_label: <Project>
 
 ## Run it yourself
 
-Last checked with VerifyScript <version>.
+```sh
+git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
+cd <repo>
+pnpm install --frozen-lockfile
+pnpm verify
 ```
+
+The check verifies <N> functions. Last checked with VerifyScript <version>.
+````
 
 - The first table lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
 - Give the most interesting bugs, up to five, a section of their own.
 - Leave out the section on suspected bugs if there are none.
 - Without a confirmed bug, write `We found no bugs.` in place of the table, or `We found no confirmed bugs.` if there are suspected ones.
-- Under “Run it yourself”, give the commands that clone the study branch, install the dependencies and run the `verify` script. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
+- Under “Run it yourself”, give the commands of the template with the project's package manager: `npm ci` and `npm run verify`, or `yarn install --frozen-lockfile` and `yarn verify`. Without a lockfile, use `npm install`. Try them on a fresh clone. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
+- Under “Scope”, say how many contracts allow only one result for each permitted input, how many of these repeat the body, and how many allow more than one. `vsc check --review` counts them.
 - `<N>` and `<total>` come from the entry. Write them as `54 of 1,606`.
 - Link to files on the study branch, by branch name.
 - The limitations table covers every function that is not verified, with the most common cause first. The coordinator adds the issue links.
