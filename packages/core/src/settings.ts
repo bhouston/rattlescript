@@ -27,6 +27,6 @@ export function checkSettings({ isolated, numericMode, ...options }: Options, cl
     mixed: mode === 'mixed' || (projected && mode === 'float64' && (numericMode ? 'arrays' : 'results')),
     methodNames: projected,
     simplifyGoals: projected,
-    queryResourceLimit: options.queryResourceLimit ?? resourceLimits[projected ? 'isolated' : 'query'],
+    queryResourceLimit: options.queryResourceLimit ?? resourceLimits.query,
   };
 }

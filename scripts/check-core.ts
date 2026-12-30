@@ -16,7 +16,8 @@ const modules: Record<string, Options> = {
   'core/src/verified-arithmetic.js': certificatePolicy,
   'ir/src/verified-certificates.js': certificatePolicy,
   'ir/src/verified-math.js': { numericMode: 'float64', approvedContracts: ['es'] },
-  'core/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'] },
+  // The text that normalizeClause keeps takes 2.2 million steps.
+  'core/src/verified-es.js': { numericMode: 'float64', approvedContracts: ['es'], queryResourceLimit: 3_000_000 },
   'core/src/verified-runtime.ts': { numericMode: 'mixed', approvedContracts: ['es'] },
   'core/src/verified-rounding.js': { numericMode: 'mixed', approvedContracts: ['es'] },
   'ir/src/verified-resources.js': { numericMode: 'safe-integer', approvedContracts: [] },
