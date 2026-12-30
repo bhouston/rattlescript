@@ -54,6 +54,7 @@ import { valueSymbol } from './module-scope.js';
 import { asDeclared } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
+import { commentType } from './syntax.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -108,8 +109,7 @@ const declaredMember = (node: Member['node']): Member => ({
 
 /** The type that a field declares. A class can leave it out. */
 const typeOf = (prop: Data): ts.TypeNode | undefined => {
-  if (!ts.isJSDocPropertyTag(prop))
-    return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? ts.getJSDocType(prop);
+  if (!ts.isJSDocPropertyTag(prop)) return (ts.isBinaryExpression(prop) ? undefined : prop.type) ?? commentType(prop);
   const type = prop.typeExpression?.type;
   return type && ts.isJSDocOptionalType(type) ? type.type : type;
 };

@@ -6,6 +6,7 @@ import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -71,7 +72,7 @@ function sources(
   seen.add(value);
   const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left));
   // A cast is trusted.
-  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
+  if (ts.isParenthesizedExpression(value) && !commentType(value)) return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
   // The left side of these gives no null.
   if (ts.isBinaryExpression(value) && ['??', '||', '??=', '||='].includes(value.operatorToken.getText()))
@@ -83,7 +84,7 @@ function sources(
     return [',', '='].includes(operator) ? inner(value.right) : [];
   }
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
-  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
+  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !commentType(variable))
     return [value, ...inner(variable.initializer)];
   // `const [n] = [q.n]`
   if (variable && ts.isBindingElement(variable) && ts.isArrayBindingPattern(variable.parent)) {
@@ -122,7 +123,7 @@ function results(
   // `??` replaces an object that is missing, but nothing in it.
   const within = (...values: ts.Expression[]) => as({ defined: false, awaited: false }, ...values);
   // A cast is trusted.
-  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && ts.getJSDocType(value))) return [];
+  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && commentType(value))) return [];
   if (wrapper(value)) return inner(value.expression);
   if (ts.isAwaitExpression(value)) return as({ defined, awaited: true }, value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
@@ -214,7 +215,7 @@ function plainValue(
     }
   };
   // A cast is trusted.
-  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return among(value.expression);
+  if (ts.isParenthesizedExpression(value) && !commentType(value)) return among(value.expression);
   // The type of `test ? NaN : new Box()` is only Box.
   if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
   if (ts.isBinaryExpression(value) && passing.has(value.operatorToken.getText()))
@@ -637,7 +638,7 @@ export function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
 
 /** Whether TypeScript reports that a function with a declared result can end without a `return`. */
 function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
-  const type = fn.type ?? ts.getJSDocReturnType(fn);
+  const type = fn.type ?? commentReturnType(fn);
   if (!type || !(fn.flags & ts.NodeFlags.HasImplicitReturn)) return false;
   return typeErrors(fn.getSourceFile(), checker).some(
     ({ code, start }) => (code === 2355 || code === 2366) && type.pos <= start! && start! <= type.end,

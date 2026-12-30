@@ -79,6 +79,7 @@ import { visitAll } from './untrusted.js';
 import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { commentReturnType, commentType } from './syntax.js';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
@@ -329,7 +330,7 @@ function fromAny(value: ts.Expression): boolean {
   if (!ts.isIdentifier(object)) return fromAny(object);
   const declaration = bindingOf(object)?.parent;
   if (!declaration || !(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration))) return false;
-  const type = ts.getJSDocType(declaration) ?? declaration.type;
+  const type = commentType(declaration) ?? declaration.type;
   return !!type && unionMembers(type).some((t) => typeof t !== 'string' && anyType(t));
 }
 
@@ -476,7 +477,7 @@ function containerOf(node: ts.Expression): string | undefined {
       node.expression.expression;
   if (made && ts.isIdentifier(made)) return renames(made) ? undefined : made.text;
   const param = ts.isIdentifier(node) && enclosingParameter(node);
-  return param ? containerType(ts.getJSDocType(param)) : undefined;
+  return param ? containerType(commentType(param)) : undefined;
 }
 
 /** Whether a type is `X[]` or `readonly X[]`. */
@@ -1286,7 +1287,7 @@ export class Methods {
         // The standalone method has no caller to check the arguments for effects or narrower types.
         for (const [i, arg] of value.arguments.entries()) {
           const param = ctor.parameters[i];
-          if (!param || ts.getJSDocType(param)?.kind !== syntax.NumberKeyword) return;
+          if (!param || commentType(param)?.kind !== syntax.NumberKeyword) return;
           if (
             !ts.isNumericLiteral(arg) &&
             !(
@@ -2115,7 +2116,7 @@ export class Methods {
       const text = node.getText();
       if (isAbsent(node) || holdsSize(containerOf(node) ?? '', key)) continue;
       const param = ts.isIdentifier(node) ? enclosingParameter(node) : undefined;
-      const declared = param && ts.getJSDocType(param);
+      const declared = param && commentType(param);
       if (declared && expected) {
         const variants = unionMembers(declared).filter((v): v is ts.TypeNode => typeof v !== 'string');
         const record = variants.length === 1 && fieldType(variants[0], true);
@@ -3076,7 +3077,7 @@ export class Methods {
     if (ts.isClassLike(parent) && !foreignWrites(name.getSourceFile()).bindings.has(name.text))
       return [{ literal: node }];
     if (!(ts.isParameter(parent) || ts.isVariableDeclaration(parent)) || parent.name !== name) return [{}];
-    const type = ts.getJSDocType(parent) ?? parent.type;
+    const type = commentType(parent) ?? parent.type;
     if (type) {
       // A default takes the place of undefined.
       const past = returnedBefore(node)?.name?.text;
@@ -3152,7 +3153,7 @@ export class Methods {
       (fn as ts.MethodDeclaration).asteriskToken
     )
       return {};
-    const type = ts.getJSDocReturnType(fn) ?? ts.getJSDocType(fn) ?? fn.type;
+    const type = commentReturnType(fn) ?? commentType(fn) ?? fn.type;
     const lost = type ? undefined : lostSignature(fn);
     if (lost) throw new Error(lost);
     return type ? typed(type) : {};
@@ -3168,7 +3169,7 @@ export class Methods {
         const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
         // A call can take any overload, so the result is known only if all declare the same one.
         const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
-        return new Set(overloads.map((m) => (ts.getJSDocReturnType(m) ?? m.type)?.getText())).size > 1
+        return new Set(overloads.map((m) => (commentReturnType(m) ?? m.type)?.getText())).size > 1
           ? [undefined]
           : overloads.slice(0, 1);
       }
@@ -3560,11 +3561,11 @@ export function scalarDefault(p: ts.ParameterDeclaration) {
   const value = p.initializer;
   if (!value) return false;
   const numeric = (q: ts.ParameterDeclaration) =>
-    ts.getJSDocType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(ts.getJSDocType(q));
-  if (ts.getJSDocType(p)?.kind === ts.SyntaxKind.StringKeyword && ts.isStringLiteral(value)) return true;
+    commentType(q)?.kind === ts.SyntaxKind.NumberKeyword || !!jsdocNumericName(commentType(q));
+  if (commentType(p)?.kind === ts.SyntaxKind.StringKeyword && ts.isStringLiteral(value)) return true;
   if (!numeric(p))
     return (
-      ts.getJSDocType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
+      commentType(p)?.kind === ts.SyntaxKind.BooleanKeyword &&
       (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword)
     );
   const all = p.parent.parameters;

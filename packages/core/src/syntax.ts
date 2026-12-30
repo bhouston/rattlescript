@@ -403,3 +403,11 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const { line, character } = generated.getLineAndCharacterOfPosition(limit.getStart());
   return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }
+
+/** The type in the comment of a declaration. TypeScript reads one only in JavaScript, so it can be wrong elsewhere. */
+export const commentType = (node: ts.Node) =>
+  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocType(node) : undefined;
+
+/** The same for the result of a function. */
+export const commentReturnType = (node: ts.Node) =>
+  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocReturnType(node) : undefined;

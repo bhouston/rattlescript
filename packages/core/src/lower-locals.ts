@@ -60,6 +60,7 @@ import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
+import { commentType } from './syntax.js';
 
 // Scalar writes have obligations. A local array or record may instead share
 // storage with another name, so an initializer check alone would be insufficient.
@@ -100,7 +101,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
     const matches = !ghost && matchLocal(lowering, d, scope);
     if (matches) return matches;
-    const note = d.type ?? ts.getJSDocType(d);
+    const note = d.type ?? commentType(d);
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
@@ -169,7 +170,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
       const object = objectPath(lowering, d.initializer);
-      const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(lowering, d.initializer);
+      const field = object || d.type || commentType(d) ? undefined : fieldPath(lowering, d.initializer);
       const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
       if (path) {
         lowering.introduce(d.name, scope, false, path);
@@ -254,7 +255,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);
       return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
     }
-    const annotation = d.type ?? ts.getJSDocType(d);
+    const annotation = d.type ?? commentType(d);
     const type = checker.getTypeAtLocation(d);
     let sort = !annotation
       ? initial.sort
@@ -322,7 +323,7 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   // A method has no undefined values.
   if (ghost || !lowering.nullable)
     return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   const symbol = checker.getSymbolAtLocation(id)!;
   // Without a declared type, the values that the function stores decide.
   const stored = note ? [] : lowering.assigned(symbol);
@@ -619,9 +620,7 @@ export function assign(
       };
   }
   const type =
-    ts.isVariableDeclaration(binding) || ts.isParameter(binding)
-      ? (binding.type ?? ts.getJSDocType(binding))
-      : undefined;
+    ts.isVariableDeclaration(binding) || ts.isParameter(binding) ? (binding.type ?? commentType(binding)) : undefined;
   const write = lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
   if (!logical || !assignment) return write;
   // Inspect the raw value, including the undefined of a local that has never been assigned.
