@@ -29,6 +29,7 @@ import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js
 import type { ArraySort, Nullable, Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
+  children,
   elementSort,
   nullable as nullableSort,
   presenceOf,
@@ -459,23 +460,17 @@ function keptIn(constructor: Callable, { name, dotDotDotToken }: ts.ParameterDec
 }
 
 /**
- * The argument for a parameter that a constructor only keeps: a new array of literals, null or undefined. Another array
- * could change through the new object, which the caller would not see.
+ * The argument for a parameter that a constructor only keeps: `[]`, null or undefined. Nothing checks the elements of a
+ * new array against the type of the parameter, and an array with a name could change through the new object.
  */
 function keptArgument(call: ts.Node, arg: ts.Expression | undefined, param: ts.ParameterDeclaration): Expr {
   const type = ts.getJSDocType(param)!;
-  const literal = (node: ts.Expression): boolean =>
-    ts.isLiteralExpression(node) || (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand));
   const none = arg?.kind === ts.SyntaxKind.NullKeyword;
-  const fits = !arg
-    ? canBeOmitted(param)
-    : none
-      ? unionMembers(type).includes('null')
-      : ts.isArrayLiteralExpression(arg) && arg.elements.every(literal);
+  const fits = !arg ? canBeOmitted(param) : none ? unionMembers(type).includes('null') : isEmptyArray(arg);
   if (!fits)
     fail(
       arg ?? call,
-      `The constructor only keeps ${param.name.getText()}, so nothing is known about the array. Pass null if its type ${type.getText()} has it, or a new array of literals, as in [1, 2]`,
+      `The constructor only keeps ${param.name.getText()}, so nothing checks or knows the elements of the array. Pass [], or null if its type ${type.getText()} has it`,
     );
   return { kind: 'literal', value: !!arg && !none, loc: location(arg ?? call) };
 }
@@ -3815,6 +3810,12 @@ function lowerWith(
             ];
           }
         }
+        const stored = ts.isIdentifier(right) && checker.getSymbolAtLocation(right)?.valueDeclaration;
+        if (constructs && stored && ts.isParameter(stored))
+          fail(
+            right,
+            `A constructor can keep the array ${right.getText()} only if nothing else in it or in its contract uses ${right.getText()}, and only in a class without a base class`,
+          );
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;
         return resetArray(object, field, id, right);
@@ -4432,6 +4433,12 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
+    if (kept.size && fn.requires.some(ranged))
+      fail(
+        method,
+        'This constructor keeps an array whose element type has a range, which is supported only if the type also has null',
+      );
     // Start with a rebindable reference, including on paths that skip the reset.
     for (const [name, current] of rebound)
       fn.body.unshift({ kind: 'let', name: current, expr: { kind: 'array', name, loc: fn.loc }, loc: fn.loc });
