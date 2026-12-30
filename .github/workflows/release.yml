@@ -19,11 +19,20 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - name: Require dispatch against main
-        if: github.ref != 'refs/heads/main'
+      # The release branch keeps the selected commit while main moves on.
+      - name: Require the release branch at a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "::error::Release must be dispatched with ref=main (got ${{ github.ref }})."
-          exit 1
+          if [ "$GITHUB_REF" != refs/heads/release ]; then
+            echo "::error::Release must be dispatched with ref=release (got $GITHUB_REF)."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != identical ] && [ "$status" != behind ]; then
+            echo "::error::$GITHUB_SHA is not a commit of main."
+            exit 1
+          fi
 
   checks:
     needs: guard
@@ -44,15 +53,6 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify main has not advanced since dispatch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          head="$(gh api "repos/${{ github.repository }}/git/ref/heads/main" --jq .object.sha)"
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "::error::main moved from $GITHUB_SHA to $head after dispatch; dispatch the release again."
-            exit 1
-          fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:

@@ -56,7 +56,7 @@ export function readX(p) {
 }
 ```
 
-The call to `clampX` runs the body of the helper, including its preconditions. These functions and their direct callers follow the rules of methods: two parameters can be the same object unless `@requires a !== b` rules it out, an assignment changes the object of the caller, and `old(p.x)` names a field on entry.
+The call to `clampX` runs the body of the helper, including its preconditions. These functions and their direct callers follow the rules of methods: two parameters can be the same object unless `@requires a !== b` rules it out, an assignment changes the object of the caller, and `old(p.x)` names a field on entry. A call such as `reset(p);` changes `p` in the caller, and any other parameter that can be the same object.
 
 **Limits.**
 

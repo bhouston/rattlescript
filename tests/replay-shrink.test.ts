@@ -75,6 +75,7 @@ test('trusted replay shrinks the same clause and preserves the original return v
     const structured = [[{ price: 0 }, { price: 93 }, { price: 5 }]];
     const plan = {
       name: 'price',
+      path: ['price'],
       structured,
       shrinkable: true,
       args: '...inputs',
