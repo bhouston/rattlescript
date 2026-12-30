@@ -111,3 +111,5 @@ Apply the [additional lodash contracts](https://github.com/bhouston/verifyscript
 - In `_baseExtremum.js`, TypeScript flags a read of the accumulator before it can establish that the loop has assigned it.
 - For functions that take a callback, the proof assumes that the callback changes nothing, always returns and gives the same result for the same arguments. Nothing checks that lodash passes such a callback. In 12 places in the study project, lodash code without a contract calls a function with a precondition that nothing checks.
 - The branch uses the build with one function per file. In the single-file build, the functions sit inside a wrapper. VerifyScript cannot check [independent contracts on those nested functions](https://github.com/bhouston/verifyscript/issues/491).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 42 of the 108 contracts allow only one result for each permitted input, and 12 of these repeat the body of the function. Another 44 allow more than one result for some input. The review gives no answer for the other 22.

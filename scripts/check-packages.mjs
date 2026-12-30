@@ -74,6 +74,16 @@ try {
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['discount.js', '--json'])).verified, ['discount']);
   assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['vsc build']);
+  // The worker of `vsc test` runs from the installed package too.
+  writeFileSync(
+    join(cwd, 'share.ts'),
+    `/** @requires Number.isInteger(x) && 10 <= x && x <= 20
+ * @ensures result >= 0.5 && result <= 1 */
+export function share(x: number): number { return x / 20; }
+`,
+  );
+  const tested = run(bin, ['test', 'share.ts', '--inputs', '20']);
+  assert.match(tested, /share/);
   const config = join(cwd, 'verify.config.ts');
   writeFileSync(
     config,

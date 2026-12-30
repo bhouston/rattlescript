@@ -14,7 +14,8 @@ It is designed to be adopted incrementally. Start with one function in an existi
 To skip the reading, open your project and give your coding agent this prompt. It follows [these instructions](agent-setup.md) to install VerifyScript, verify a few functions and report what it found.
 
 ```text
-Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
 ```
 
 ## Check a function

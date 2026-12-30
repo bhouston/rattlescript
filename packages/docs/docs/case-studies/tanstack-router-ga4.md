@@ -69,3 +69,5 @@ pnpm verify
 ## Limits to further coverage
 
 The contracts check event construction, duplicate detection and loader URLs. They leave the React effects and delivery to the external analytics service unchecked. The local tests use mocks and send no analytics events to Google. Reading the optional analytics function from the browser window blocks verification of the call site ([#1413](https://github.com/bhouston/verifyscript/issues/1413)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 4 contracts allow only one result for each permitted input. The review gives no answer for the other 2.

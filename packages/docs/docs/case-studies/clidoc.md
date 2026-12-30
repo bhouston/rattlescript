@@ -44,3 +44,5 @@ pnpm verify
 ## Limits to further coverage
 
 The fallback hash and schema validation remain outside these contracts. The Markdown helpers `code` and `fenced` spread the lengths of all backtick runs into `Math.max`. The contracts require at most eight UTF-16 code units, which bounds the arguments of [the spread](../supported/arrays.md#spread-into-mathmin-and-mathmax), and the verifier can prove that the delimiters surround the input. The helpers accept longer strings too. Their callers would need to establish a bound, or the helpers could compute the maximum in a loop. These conditional proofs are excluded from the count.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that all 11 contracts allow more than one result for some input.
