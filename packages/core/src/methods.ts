@@ -1194,6 +1194,38 @@ export class Methods {
       const parent = ts.isIdentifier(base)
         ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
         : undefined;
+      // These constructors always return the receiver. Keep inherited state out of the
+      // model and exclude collisions anywhere in the chain, including parameter fields.
+      if (
+        !parent &&
+        ts.isIdentifier(base) &&
+        (base.text === 'Error' || base.text === 'EventTarget') &&
+        globalName({ file: cls.getSourceFile(), name: base.text }) &&
+        !hides(base, base.text)
+      ) {
+        const reserved = new Set(
+          base.text === 'Error'
+            ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
+            : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
+        );
+        for (const child of seen)
+          for (const member of child.members) {
+            if (isStaticMember(member)) continue;
+            const fields = ts.isConstructorDeclaration(member)
+              ? member.parameters.filter((p) => ts.isParameterPropertyDeclaration(p, member))
+              : [member];
+            for (const field of fields) {
+              const key = field.name;
+              if (
+                key &&
+                (!(ts.isIdentifier(key) || ts.isPrivateIdentifier(key) || ts.isStringLiteral(key)) ||
+                  reserved.has(key.text))
+              )
+                throw new Error('Cannot override a member of ' + base.text + ': ' + key.getText());
+            }
+          }
+        return;
+      }
       if (!parent || seen.has(parent))
         throw new Error(
           'Cannot resolve ' + base.getText() + ', the base class of ' + name + ', which may redefine its members',
