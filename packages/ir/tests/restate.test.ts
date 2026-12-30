@@ -468,6 +468,10 @@ test('simple values cover floats, their arrays and text', () => {
     `x = ${one}`,
     `xs = ((as const (Array Int (_ FloatingPoint 11 53))) ${one})`,
   ]);
+  // A discriminant can select a nonempty tag while all numeric fields are one.
+  const tagged = simpleValues(ctx, [s.eq(ctx.String.val('rect')), x.gt(0)]);
+  tagged.next();
+  expect(tagged.next().value?.map(([t, v]: [Expr, Expr]) => [t.sexpr(), v.sexpr()])).toEqual([['x', one]]);
   expect(first(s.length().gt(0))).toEqual(['s = ""']);
   expect(first(i.lt(1))).toBeUndefined();
   // An integer counts if it becomes a float64, and then it only gets integers.

@@ -237,7 +237,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms. The first four have small limits.
 
-1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
+1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. With unit numeric inputs the solver also tries leaving the strings free, so a union tag can select a case. These can only find a counterexample or an input for the preconditions.
 2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
 3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, the comparison of a safe float64 with a literal needs no conversion to an integer, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
