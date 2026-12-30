@@ -3072,7 +3072,7 @@ function outerName(node: ts.LiteralExpression | ts.MemberName, code: ts.Node): b
       ts.isPropertyAccessExpression(parent) ||
       ts.isClassElement(parent) ||
       ts.isObjectLiteralElement(parent)) &&
-    parent.name === node
+    (parent as ts.NamedDeclaration).name === node
   );
 }
 
