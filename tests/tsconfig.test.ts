@@ -967,9 +967,6 @@ test.each([
   // An assignment cannot replace the accessor of a set.
   ['export function f(p: any): void { p.size = 1; p.max = 1; p.length = 1; }', ['counted', 'joined', 'whole']],
   ["export function f(p: any): void { Object.defineProperty(p, 'size', { value: 1 }); }", ['joined', 'whole']],
-  // Code can run a method on another object, but `new` gives a constructor and an initializer a new one.
-  ['export class K { join = 1; f() { this.join = 2; } }', ['counted', 'whole']],
-  ['export class K { join: number; constructor() { this.join = 2; } }', ['counted', 'joined', 'whole']],
   ['export const o = { join: 1 }; o.join = 2;', ['counted', 'joined', 'whole']],
   // The type of an object or a value does not show that an array is something else.
   [
@@ -1007,15 +1004,61 @@ export function joined(xs: readonly string[]): string { return xs.join(); }
   const files = { 'b.ts': code, 'tsconfig.json': config() };
   for (const start of ['', "import * as b from './b.js';\nexport { b };\n"]) {
     const report = await check({ 'a.ts': start + cls, ...files });
-    const own = code.includes('class K');
-    // The code of a class that no import connects does not count for `this`.
-    const names = own && !start ? ['counted', 'joined', 'whole'] : verified;
     // A function gets the same answer as a method.
     expect(report.verified).toEqual([
-      ...names.map((name) => 'C.' + name),
-      ...(names.includes('joined') ? ['joined'] : []),
+      ...verified.map((name) => 'C.' + name),
+      ...(verified.includes('joined') ? ['joined'] : []),
     ]);
   }
+});
+
+const joinsInConstructor = "export class K { join: unknown; constructor() { this.join = () => 'x'; } }\n";
+test.each([
+  // Code can run a method on another object.
+  ["export class K { join: unknown; f() { this.join = () => 'x'; } }", ['time']],
+  ['export class K { valueOf = () => 1; f() { this.valueOf = () => 2; } }', ['C.joined', 'C.text', 'joined', 'text']],
+  // `new` gives a constructor and an initializer a new object.
+  [joinsInConstructor, ['C.joined', 'time']],
+  ["export class K { join: unknown; a = (this.join = () => 'x'); }", undefined],
+  // Other code can bring that object, or its members, into an array.
+  [joinsInConstructor + 'const target: object = Array.prototype;\nObject.assign(target, new K());', undefined],
+  [
+    joinsInConstructor + 'export function f(xs: string[]): string[] { Object.setPrototypeOf(xs, new K()); return xs; }',
+    undefined,
+  ],
+  [
+    joinsInConstructor +
+      'export function f(): string[] {\n  const o: object = Reflect.construct(K, [], Array);\n' +
+      '  return o instanceof Array ? o : [];\n}',
+    undefined,
+  ],
+])('functions and methods with an imported class that writes to this: %s', async (code, verified) => {
+  const { verified: found } = await check({
+    'a.ts': `import * as b from './b.js';
+export { b };
+export class C {
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  joined(xs: readonly string[]): string { return xs.join(); }
+  /** @requires xs.length === 0
+   * @ensures result === '' */
+  text(xs: readonly string[]): string { return text(xs); }
+}
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function joined(xs: readonly string[]): string { return xs.join(); }
+/** @requires xs.length === 0
+ * @ensures result === '' */
+export function text(xs: readonly string[]): string { return \`\${xs}\`; }
+/** @ensures Object.is(result, d.getTime()) */
+export function time(d: Date): number { return +d; }
+`,
+    'b.ts': code,
+    'tsconfig.json': config(),
+  });
+  if (verified) expect(found).toEqual(verified);
+  // Not every row is a program in which the method gives the right result, so it asks only about functions.
+  else for (const name of ['joined', 'text', 'C.text']) expect(found).not.toContain(name);
 });
 
 test.each([
