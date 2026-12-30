@@ -7,8 +7,8 @@ import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-accessors-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-function check(text: string) {
-  const path = join(dir, 'accessors' + id++ + '.js');
+function check(text: string, extension = '.js') {
+  const path = join(dir, 'accessors' + id++ + extension);
   writeFileSync(path, text);
   return verify([path], { isolated: true, numericMode: 'float64' });
 }
@@ -344,6 +344,23 @@ test('getters read declared nested data fields and array lengths', async () => {
       ],
     ],
   ]);
+});
+
+test('the length of an array in a field is not the getter of a class', async () => {
+  const ring = (type: string, value: string) => `export class Ring {
+  private edges: ${type} = ${value};
+  get length(): number { return this.edges.length; }
+  /** @ensures result === (this.edges.length >= 4) */
+  long(): boolean { return this.edges.length >= 4; }
+}
+`;
+  for (const type of ['number[]', 'readonly string[]', 'ReadonlyArray<number>', 'number[][]'])
+    expect(await check(ring(type, '[]'), '.ts'), type).toEqual({ verified: ['Ring.long'], diagnostics: [] });
+  const other = await check(
+    `class Other { n = 0; get length() { return this.n++; } }\n${ring('Other', 'new Other()')}`,
+    '.ts',
+  );
+  expect(other.verified).toEqual([]);
 });
 
 test('a nested getter resolves a JSDoc-only class in a sibling module', async () => {
