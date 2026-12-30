@@ -18,6 +18,7 @@ A literal union such as `@param {('low'|'medium'|'high')} precision` restricts a
 - A string literal differs from every other literal, so `@ensures result === 'buffer'` checks `return 'buffer'`.
 - `this.name = name` in a constructor takes its type from a required `@param {string} name` only when the constructor has simple parameters without defaults.
 - A contract cannot read an undeclared field that the class gives a string, `null`, an array or another value that is plainly not a number.
+- In a TypeScript class, `ready = false` and `name = ''` declare a boolean and a string field. Every other field needs a type unless it holds a number.
 - Unions of string literals with `null`, `string` or numbers, and indexing, are unsupported in isolated methods. Plain functions support [more string operations](../strings.md).
 - A default such as `order = this.order` refers to a declared string field. A numeric default may be arithmetic (`+`, `-`, `*`, `/`) over literals and numeric parameters to its left, such as `headLength = length * 0.2`.
 - A default has to fit the type of its parameter, as in `b: uint8 = a + 1`. This check assumes only the `@requires` clauses before the first one that names the parameter or a later one. So write `@requires a < 255` as a clause of its own before `@requires b > a`, and not as `@requires a < 255 && b > a`.

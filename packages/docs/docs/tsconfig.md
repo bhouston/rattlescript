@@ -203,6 +203,33 @@ The function is also rejected if the comment affects a line outside such a body,
 - For a constant with a declared union, `typeof` can give the one member that its value has. `boolean`, an enum and `T | undefined` are unions too.
 - A call such as `assertNumber(limit)` or a test such as `if (!isNumber(limit)) throw error` can give `limit` a narrower type in the code after it. That code then depends on every statement of its file that runs when the module loads.
 
+**Methods beside such code**
+
+If a method without a contract uses code with a hidden error, the other methods of its class are checked as long as they do not depend on it. In this class, `stop` verifies, because it neither calls `start` nor reads `name`:
+
+```ts
+function build(): string {
+  // @ts-ignore set by the bundler
+  return BUILD_NAME;
+}
+
+export class Loader {
+  name = '';
+  ready = false;
+
+  start(): void {
+    this.name = build();
+  }
+
+  /** @ensures !this.ready */
+  stop(): void {
+    this.ready = false;
+  }
+}
+```
+
+This holds for a TypeScript class without a base class, type parameters, decorators and tags on the class such as `@invariant`. VerifyScript follows the names of the members. The class is rejected if code that uses the hidden error, or a checked method, can reach members without their names, as in `this[key]`, `Object.assign(this, options)` and `register(this)`. It is also rejected if the comment is in the class itself.
+
 **What else a comment stops**
 
 - A class, if a class that derives from it, directly or through others, contains a hidden error.
