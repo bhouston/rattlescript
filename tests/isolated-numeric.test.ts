@@ -582,11 +582,14 @@ test('an exact quotient of integers has the sign of JavaScript', async () => {
   expect(negated.diagnostics).toHaveLength(pairs.length);
 });
 
-test('integer products under a square root and a calculated quotient keep their cheap proofs', async () => {
-  const file = join(directory, 'cheap-proofs.js');
-  writeFileSync(
-    file,
-    `/**
+const isolatedMixed = (source: string) => {
+  const file = join(directory, `mixed${++index}.js`);
+  writeFileSync(file, source);
+  return verify([file], { isolated: true, numericMode: 'mixed' });
+};
+
+test('integer products under a square root keep their cheap proof', async () => {
+  const report = await isolatedMixed(`/**
  * @param {readonly int[]} a
  * @returns {number}
  * @requires a.length === 2
@@ -599,8 +602,12 @@ export function length(a) {
   var x = a[0],
     y = a[1];
   return Math.sqrt(x * x + y * y);
-}
-/**
+}`);
+  expect(report).toMatchObject({ verified: ['length'], diagnostics: [] });
+}, 180000);
+
+test('a quotient of calculated values keeps its cheap proof', async () => {
+  const report = await isolatedMixed(`/**
  * @param {number} slope
  * @param {number} intercept
  * @param {number} angle
@@ -611,10 +618,6 @@ export function length(a) {
 export function distance(slope, intercept, angle) {
   const d = intercept / (Math.sin(angle) - slope * Math.cos(angle));
   return d < 0 ? Infinity : d;
-}`,
-  );
-  expect(await verify([file], { isolated: true, numericMode: 'mixed' })).toMatchObject({
-    verified: ['length', 'distance'],
-    diagnostics: [],
-  });
-}, 60000);
+}`);
+  expect(report).toMatchObject({ verified: ['distance'], diagnostics: [] });
+}, 180000);

@@ -5664,7 +5664,8 @@ class Execution {
       seen.add(z.id());
       const known = this.ctx.isFP(z) ? fp.constant(z) : this.ctx.isIntVal(z) ? Number(z.value()) : undefined;
       if (known !== undefined) {
-        found.add(known);
+        // Every converted integer has an arm for -0, which says nothing about the program.
+        if (!Object.is(known, -0)) found.add(known);
         continue;
       }
       if (this.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_ITE) pending.push(...(z.children().slice(1) as FP[]));
