@@ -18,8 +18,8 @@ export function amountDue(price, coupon, credit) {
   return price - coupon - credit;
 }`;
 
-const agentPrompt =
-  'Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup';
+const agentPrompt = `Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup`;
 
 const install = `npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"`;
@@ -240,10 +240,17 @@ export default function Home() {
       <main className={styles.page}>
         <section className={styles.hero}>
           <div className={styles.intro}>
+            <p className={styles.kicker}>Formal verification &nbsp; / &nbsp; JS + TS</p>
             <h1>
-              Write a contract in a comment.
+              Write a contract
               <br />
-              <em>Get an input that breaks it.</em>
+              in a comment.
+              <br />
+              <em>
+                Get an input
+                <br />
+                that breaks it.
+              </em>
             </h1>
             <p className={styles.lead}>
               VerifyScript is a JSDoc-powered <Link to="/docs/formal-verification">formal verification</Link> tool for
@@ -251,16 +258,12 @@ export default function Home() {
               <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>. It is designed to be adopted
               incrementally: start with one function and grow coverage over time.
             </p>
-            <p className={styles.label}>Add it to your project:</p>
-            <CodeBlock language="bash" className={styles.install}>
-              {install}
-            </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
-                Try the checkout example
+                Try the playground
               </Link>
               <Link className="button button--outline button--primary button--lg" to="/docs">
-                Check your own function
+                Get started
               </Link>
             </div>
             <p className={styles.status}>
@@ -280,6 +283,14 @@ export default function Home() {
               {'\n0 verified, 1 diagnostics'}
             </Terminal>
           </div>
+        </section>
+
+        <section className={styles.install} aria-labelledby="install">
+          <div>
+            <p className={styles.kicker}>Installation</p>
+            <h2 id="install">Add it to your project</h2>
+          </div>
+          <CodeBlock language="bash">{install}</CodeBlock>
         </section>
 
         <section className={styles.agentSetup} aria-labelledby="agent-setup">
