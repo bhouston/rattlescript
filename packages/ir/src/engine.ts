@@ -1035,8 +1035,14 @@ class Execution {
     return path;
   }
 
+  /** The values of a field here, or those at entry. */
+  private fieldMap({ field, entry }: { field: string; entry?: boolean }, env: Env): FieldMap | undefined {
+    if (entry && !this.before) return this.heap!.entry.get(field);
+    return (entry ? this.before! : env).get('.' + field) as FieldMap | undefined;
+  }
+
   /** The object of a field access, the entry of a map or the element of a view, which must be inside it. */
-  private place(access: { object: Expr; field: string; index?: Expr }, env: Env, path: Bool): Place {
+  private place(access: { object: Expr; field: string; index?: Expr; entry?: boolean }, env: Env, path: Bool): Place {
     const { object, index } = access;
     const value = this.object(object, env, path);
     if (!index) return value;
@@ -1045,14 +1051,17 @@ class Execution {
       return { ...value, key: { sort: key.sort, z: keyOf(this.ctx, key) } as Term };
     }
     const at = this.expr(index, env, path).z as Arith;
+    const cells = access.field.startsWith('#array cells');
+    // The length of an array can change. That of a view cannot, but one that the method made has none at entry.
+    const lengths = this.fieldMap({ field: 'length', entry: cells && access.entry }, env)!;
+    const size = (lengths.read(value) as Term).z as Arith;
     this.queries.push({
       loc: index.loc,
       message: 'Array index out of bounds',
-      // The length of a view never changes, but one that the method made has none at entry.
-      formula: path.and(at.lt(0).or(at.ge(((env.get('.length') as FieldMap).read(value) as Term).z as Arith))),
+      formula: path.and(at.lt(0).or(at.ge(size))),
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
-    if (access.field === '#array cells') return { ...value, key: { sort: 'number', z: at } };
+    if (cells) return { ...value, key: { sort: 'number', z: at } };
     return this.heap!.element(value, at);
   }
 
@@ -3540,8 +3549,7 @@ class Execution {
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);
-        const then = e.entry && !this.before ? this.heap!.entry.get(e.field) : undefined;
-        const map = then ?? ((e.entry && this.before ? this.before : env).get('.' + e.field) as FieldMap | undefined);
+        const map = this.fieldMap(e, env);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
         const when = e.entry ? ' at entry' : ' here';
         this.refuse(this.heap!.unset(map, object), `The field ${e.field} can have no value` + when, loc, path);

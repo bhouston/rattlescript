@@ -211,7 +211,7 @@ A synchronous method can use a field declared as an array of numbers, strings, b
 **Limits.**
 
 - A method that reads only the length can also store `[]` in the field of another object, as in `other.xs = []`, or call a method that does. Any other new value, such as `this.xs = [1]` or `this.xs = ys`, is unsupported.
-- Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads.
+- Writes through other references or callees and in-place updates such as `this.xs.push(y)` are unsupported with these reads. A single element such as `this.xs[0]` [can be read after `push`](#add-an-element-to-an-array-in-a-field).
 
 ## Add an element to an array in a field
 
@@ -238,9 +238,15 @@ export class Best {
 
 An array has at most 4294967295 elements, so the method needs a precondition or a test that bounds the length. Two fields can hold the same array, and then both lengths change. To rule that out for fields declared as `Array<number>`, write `@requires this.xs !== this.ys`.
 
+If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
+
+The numbers in a pushed object literal must fit the declared types of its fields, such as `uint8`. An object of another type needs the same numeric types in its own fields.
+
 **Limits.**
 
-- VerifyScript does not know what the new elements are. A method that adds elements or changes a length, and every method that it calls, uses only the lengths of arrays, not their elements. Another field can hold the same array.
+- The elements are unknown after a `push` of objects, or of values of a type such as `string | null`. A method that adds these, and every method that it calls, cannot read elements of arrays.
+- A method that changes a length cannot use an element at a constant index of an array whose length is stated with `===`. State a limit instead, such as `@requires this.scores.length >= 2`.
+- Elements cannot be read in a loop.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push`, a spread such as `push(...xs)`, and other methods that change an array, such as `pop`, are unsupported.
 
@@ -328,7 +334,7 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`. Elements of a parameter can.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). A class at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method. VerifyScript does not look for such a getter elsewhere.
-- Objects of a class need `Array<Item>`. In a field declared as `Array<Item>` or `Array<number>`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. A method and its callees cannot mix these reads with fixed indices or writes to array cells.
+- Objects of a class need `Array<Item>`. In a field declared as `Array<Item>`, or as an array of scalars such as `number[]`, a method can read an element at an integer variable outside a loop. For `this.points[i]`, prove `0 <= i && i < this.points.length`. A method and its callees cannot mix these reads with fixed indices or writes to array cells.
 - In JavaScript, a parameter such as `@param {Point[]} points` can also hold objects of a class of the same file, and follows the rules for plain objects above. The class cannot have a getter, or a subclass with one, for a field that the method reads. Its `@invariant` is not assumed for the elements.
 - A parameter such as `@param {Array<Point>} points` supports an integer variable or fixed indices with a stated length such as `@requires points.length === 3`.
 - Different positions can hold the same object. When copying points, require distinct destination objects and exclude aliases that would overwrite a later input.
