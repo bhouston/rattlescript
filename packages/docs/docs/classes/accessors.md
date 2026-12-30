@@ -205,6 +205,7 @@ export class Grid {
 
 - The field needs a number, a string or a boolean as its initial value, and so does each static field before it.
 - Declare the field `static readonly` or `private static` in TypeScript, or with a `@readonly` tag. Otherwise code in another file can change it.
-- VerifyScript rejects a method that reads the field if any code that it reads can write to it.
+- VerifyScript rejects a method that reads the field if any code of the program can write to it, also through a cast or in a generic function such as `put(o, key, value)` with `o[key] = value`. A static method that a checked method calls has the same rule.
 - `Child.scale(1)` runs `scale` with a subclass as `this`. If a subclass has its own `size`, VerifyScript rejects `this.size`, and the same holds for a call such as `this.scale(x)`. `Grid.size` and `Grid.scale(x)` always mean this class.
 - A static method can use `this` only in `this.name` and `this.name(...)`. It cannot store in a field through `this`, pass `this` on or use `this[key]`.
+- VerifyScript assumes that the class, or a subclass, is the `this` of a static method. `Grid.scale.call({ size: 5 }, 1)` and `{ size: 5, scale: Grid.scale }.scale(1)` run it with another object, and its contract can be false there. The same holds for instance methods. A method without a contract that writes through its own `this` can change `Grid` if code calls it with `Grid` as `this`, and VerifyScript does not find that.

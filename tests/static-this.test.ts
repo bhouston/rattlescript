@@ -172,3 +172,97 @@ test('looks in the other files of a TypeScript project', async () => {
   expect(await beside(start + 'export function f(a: { size: number }): void { a.size = 3; }')).toEqual(['f']);
   expect(await beside(start + 'export class B extends A { static readonly size: number = 3; }')).toEqual([]);
 });
+
+// Each second program is the same code with a store that cannot be one in the class.
+const put = (store: string) => `function put<T, K extends keyof T>(o: T, k: K, v: T[K]): T[K] { ${store} }\n`;
+const up = (store: string) =>
+  `function up<K extends string>(o: Record<K, unknown>, k: K, v: unknown): unknown { ${store} }\n`;
+const copy = (store: string) =>
+  `function copy<T>(o: T, p: Partial<T>): void { for (const k in p) { const v = p[k]!; ${store} } }\n`;
+const cast = (type: string, store: string) => `const o = Grid as unknown as ${type};\n${store}\n`;
+test.each<[string, string, string]>([
+  [
+    'a function with keyof',
+    `${put('o[k] = v; return v;')}put(Grid, 'size', 5);`,
+    `${put('return o[k];')}put(Grid, 'size', 5);`,
+  ],
+  [
+    'a function with a record',
+    `${up('o[k] = v as never; return v;')}up(Grid, 'size', 5);`,
+    `${up('return o[k];')}up(Grid, 'size', 5);`,
+  ],
+  [
+    'a function that copies fields',
+    `${copy('o[k] = v;')}copy(Grid, { size: 5 });`,
+    `${copy('String(v);')}copy(Grid, { size: 5 });`,
+  ],
+  ['a cast', cast('{ size: number }', 'o.size = 5;'), cast('{ size: number; other: number }', 'o.other = 5;')],
+  [
+    'a cast to a record',
+    cast('Record<string, number>', "o['size'] = 5;"),
+    cast('Record<string, number>', "o['other'] = 5;"),
+  ],
+  [
+    'a cast to an index signature',
+    cast('{ [key: string]: number }', "const k: string = ['size'][0]!;\no[k] = 5;"),
+    cast('{ [key: string]: number }', "const k: string = ['size'][0]!;\nString(o[k]);"),
+  ],
+  [
+    'a method with a contract',
+    'export class M { /** @ensures true */\nset(g: { size: number }): void { g.size = 5; } }\nnew M().set(Grid);',
+    'export class M { /** @ensures true */\nget(g: { size: number }): number { return g.size; } }\nnew M().get(Grid);',
+  ],
+  [
+    'an instance with a field of the same name',
+    'export class M { size: number = 1; set(g: typeof Grid): void { (g as { size: number }).size = 5; } }',
+    'export class M { size: number = 1; set(): void { this.size = 5; } }',
+  ],
+])('does not know a static field in TypeScript that other code changes through %s', async (_, store, harmless) => {
+  // TypeScript lets only a cast reach a private field from another file.
+  for (const modifier of ['static readonly', ...(store.includes(' as unknown as ') ? ['private static'] : [])]) {
+    const code = `export class Grid {
+  ${modifier} size: number = 4;
+  /** @ensures result === 4 */
+  static own(): number { return this.size; }
+  /** @ensures result === 4 */
+  static named(): number { return Grid.size; }
+}
+`;
+    const run = async (other: string) => {
+      const { verified } = await check(
+        'a.ts',
+        code,
+        { contractsOnly: true },
+        {
+          'b.ts': `import { Grid } from './a.js';\n${other}\n`,
+        },
+      );
+      return verified.filter((name) => name.startsWith('Grid.'));
+    };
+    expect(await run(store)).toEqual([]);
+    expect(await run(harmless)).toEqual(['Grid.named', 'Grid.own']);
+  }
+});
+
+test('does not know a static method that a generic function replaces', async () => {
+  const code = `export class Grid {
+  /** @ensures result === 1 */
+  static one(): number { return 1; }
+  /** @ensures result === 1 */
+  static own(): number { return this.one(); }
+  /** @ensures result === 1 */
+  static named(): number { return Grid.one(); }
+}
+`;
+  const run = async (functions: string, call: string) => {
+    const other = `import { Grid } from './a.js';\n${functions}${call}\n`;
+    return (await check('a.ts', code, { contractsOnly: true }, { 'b.ts': other })).verified.filter((name) =>
+      /^Grid\.(own|named)$/.test(name),
+    );
+  };
+  const all = ['Grid.named', 'Grid.own'];
+  expect(await run(up('o[k] = v as never; return v;'), "up(Grid, 'one', () => 5);")).toEqual([]);
+  expect(await run(up('return o[k];'), "up(Grid, 'one', () => 5);")).toEqual(all);
+  expect(await run(put('o[k] = v; return v;'), "put(Grid, 'one', () => 5);")).toEqual([]);
+  expect(await run(put('return o[k];'), "put(Grid, 'one', () => 5);")).toEqual(all);
+});

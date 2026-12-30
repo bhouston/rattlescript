@@ -2152,10 +2152,8 @@ function lowerWith(
     /** The static method that a call through the class runs, or one through `this`, which can be a subclass. */
     function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
       const key = callee.name.text;
-      const change =
-        callee.expression.kind === ts.SyntaxKind.ThisKeyword
-          ? staticChange(methods.statics(owner), key, true)
-          : undefined;
+      const inherited = callee.expression.kind === ts.SyntaxKind.ThisKeyword;
+      const change = staticChange(methods.statics(owner), key, inherited);
       if (change) fail(callee, `${callee.getText()} may run another method, because ${change}`);
       return methods.staticMethod(owner, key);
     }

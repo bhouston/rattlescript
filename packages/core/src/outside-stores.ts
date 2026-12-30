@@ -189,6 +189,7 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  *
  * With `apart` it looks only in those files, which no import connects with the others and no check reads.
+ * With `everywhere` it looks in the checked methods too, because their check does not cover the static members of a class.
  */
 export function outsideStores(
   files: ts.SourceFile[],
@@ -197,6 +198,7 @@ export function outsideStores(
   apart?: ts.SourceFile[],
   /** The search in the files apart, which can break the range of a field too. */
   elsewhere?: { rangeStore(read: Read, cls: ts.ClassLikeDeclaration, type: string): ts.Node | undefined },
+  everywhere = false,
 ) {
   const searched = apart ?? files;
   // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
@@ -240,7 +242,7 @@ export function outsideStores(
   /** Whether code is in a method that is checked: one with a contract, or any of a class that keeps an invariant. */
   const checkedMember = (node: ts.Node) => {
     const cls = topLevel(node);
-    const member = !apart && contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
+    const member = !apart && !everywhere && contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
     if (!member || !ts.isClassElement(member) || isStaticMember(member)) return false;
     const all = keepsInvariant(cls);
     // The check of the constructor covers the first value of a field, but no function in it.
@@ -1006,6 +1008,18 @@ export function outsideStores(
       !(!ts.isClassLike(object) && literal(object)) &&
       (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
     rangeStore,
+    /** A store that can give a static member of a class another value. */
+    staticStore(cls: ts.ClassDeclaration, key: string) {
+      const owner = checker.getTypeOfSymbolAtLocation(checker.getTypeAtLocation(cls).symbol, cls);
+      return storeOf({ owner, key }, cls, ({ node, object }) => {
+        // `staticChange` finds the static members that a subclass declares.
+        if (ts.isPropertyDeclaration(node) || ts.isParameter(node)) return true;
+        // An instance can have a field of the same name.
+        const type = typeOf(object);
+        const of = classOf(type);
+        return !!of && related(of, cls) && !type.getConstructSignatures().length;
+      });
+    },
     replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>
       storeOf(read, cls, ignored, true),
     maySame,

@@ -662,8 +662,8 @@ export interface StaticScope {
   /** The class as the user wrote it. The JavaScript form of a TypeScript class has no values of static fields. */
   cls: ts.ClassDeclaration;
   files: readonly ts.SourceFile[];
-  /** Whether an object can be the class or a subclass. */
-  mayBe?: (object: ts.Expression) => boolean;
+  /** A store that can change a static member of the class or of a subclass. */
+  stored?: (key: string) => ts.Node | undefined;
   /** Whether a class can be a subclass. */
   derives?: (other: ts.ClassLikeDeclaration) => boolean;
 }
@@ -673,16 +673,19 @@ export interface StaticScope {
  * a subclass has its own.
  */
 export function staticChange(
-  { cls, files, mayBe = () => true, derives = () => true }: StaticScope,
+  { cls, files, stored, derives = () => true }: StaticScope,
   key: string,
   inherited: boolean,
 ): string | undefined {
+  const byName = () =>
+    files
+      .map(foreignWrites)
+      .flatMap(({ foreign, unnamed }) => [...(foreign.get(key) ?? []), ...unnamed])
+      .find((object) => !isNewObject(object));
+  const at = stored ? stored(key) : byName();
+  if (at) return `code in ${basename(at.getSourceFile().fileName)}:${location(at).line} can change it`;
   for (const file of files) {
     const name = basename(file.fileName);
-    const writes = foreignWrites(file);
-    const objects = [...(writes.foreign.get(key) ?? []), ...writes.unnamed];
-    const at = objects.find((object) => !isNewObject(object) && mayBe(object));
-    if (at) return `code in ${name}:${location(at).line} can change it`;
     const own = (m: ts.ClassElement) =>
       ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !!m.name && (memberKey(m.name) ?? key) === key);
     const other = inherited && derivedClasses(file).find((c) => c !== cls && c.members.some(own) && derives(c));
