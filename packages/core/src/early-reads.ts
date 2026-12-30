@@ -30,6 +30,8 @@ interface Run {
   weak?: boolean;
   /** Leading arguments supplied by bind. */
   bound?: (Known | undefined)[];
+  /** The expression that gets the result. */
+  call?: ts.CallExpression;
 }
 /**
  * What a value can be: the new object, one that is possibly another object in some call, a function, or a value such as
@@ -124,6 +126,9 @@ const { ExclamationEqualsEqualsToken, AmpersandAmpersandToken, BarBarToken, Ques
 const equal = [EqualsEqualsToken, EqualsEqualsEqualsToken];
 const unequal = [ExclamationEqualsToken, ExclamationEqualsEqualsToken];
 
+/** The operators that can leave out their right side. */
+const lazy: ts.SyntaxKind[] = [AmpersandAmpersandToken, BarBarToken, QuestionQuestionToken];
+
 const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
@@ -136,6 +141,14 @@ const storing: ts.SyntaxKind[] = [
 ];
 
 const isCalled = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
+
+/** Whether a type names undefined. The types any and unknown and a type parameter do not. */
+const saysUndefined = (type: ts.Type) =>
+  type.isUnion() && type.types.some(({ flags }) => flags & ts.TypeFlags.Undefined);
+
+/** Parentheses without a type assertion of JSDoc. */
+const isPlainParenthesis = (node: ts.Node): node is ts.ParenthesizedExpression =>
+  ts.isParenthesizedExpression(node) && !ts.getJSDocTags(node).length;
 
 /** Whether `node.x` throws if there is no value. */
 function throws(node: ts.Node): boolean {
@@ -998,8 +1011,132 @@ function walk(
   let breaks: { label?: string; states: Fields[] }[] = [];
 
   const missing = (key: Place) => !!set && !set.has(key) && (typeof key !== 'string' || fields.has(key));
+  /**
+   * Whether a read gets undefined as its type says, as `obj.options` with `{ options?: Options }`, and the code around it
+   * handles that. A proof takes the field as set, so that no code with a contract can do this.
+   */
+  const expected = (node: ts.Node, key: string): boolean => {
+    // `undefined!` can hide null too.
+    if (checked || invariant || hidden.has(key)) return false;
+    const [from, name] = ts.isBindingElement(node)
+      ? [node.parent, node.dotDotDotToken ? undefined : nameIn(node.propertyName ?? (node.name as ts.Identifier))]
+      : isAccess(node)
+        ? [node.expression, keyOf(node)]
+        : [];
+    // A getter with another name can read the field.
+    if (!from || name !== key || isGetter(key)) return false;
+    // A test of another field can take undefined out of a union, but not out of an object that is not finished.
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(from));
+    const says = (one: ts.Type) => {
+      const field = checker.getPropertyOfType(one, key);
+      return !!field && saysUndefined(checker.getTypeOfSymbol(field));
+    };
+    if (!(type.isUnion() ? type.types.every(says) : says(type))) return false;
+    if (!ts.isBindingElement(node)) return handles(node as ts.Expression, key);
+    return !!node.initializer || (ts.isIdentifier(node.name) && usesHandle(node.name, key));
+  };
+  /**
+   * Whether no undefined value of an expression gets a type without undefined. TypeScript finds that too, but its errors
+   * can be suppressed, and an isolated check leaves out those of code without a contract.
+   */
+  function handles(node: ts.Expression, key: string): boolean {
+    if (tested(node)) return true;
+    const { parent } = node;
+    if (!saysUndefined(checker.getTypeAtLocation(node))) return false;
+    if (isPlainParenthesis(parent)) return handles(parent, key);
+    if (ts.isConditionalExpression(parent)) return handles(parent, key);
+    if (ts.isBinaryExpression(parent) && lazy.includes(parent.operatorToken.kind)) return handles(parent, key);
+    if (isAccess(parent) && parent.expression === node && parent.questionDotToken) {
+      let end: ts.Expression = parent;
+      while (ts.isOptionalChain(end.parent) && end.parent.expression === end) end = end.parent;
+      return handles(end, key);
+    }
+    // `{ ...undefined }` has no fields.
+    if (ts.isSpreadAssignment(parent)) return keepsType(parent.parent, key, parent);
+    return (
+      ts.isVariableDeclaration(parent) &&
+      ts.isIdentifier(parent.name) &&
+      !!(ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) &&
+      !(parent.type ?? ts.getJSDocType(parent)) &&
+      usesHandle(parent.name, key)
+    );
+  }
+  /** Whether a value is compared with one that can be undefined too, although TypeScript concludes that neither is. */
+  function comparesField(node: ts.Node): boolean {
+    const { parent } = node;
+    if (wrapper(parent) || ((isAccess(parent) || ts.isCallExpression(parent)) && parent.expression === node))
+      return comparesField(parent);
+    if (!ts.isBinaryExpression(parent) || ![...equal, ...unequal].includes(parent.operatorToken.kind)) return false;
+    const other = unwrap(parent.left === node ? parent.right : parent.left);
+    return !(ts.isLiteralExpression(other) || isNil(other));
+  }
+  /** Whether each use of a variable that nothing writes to again handles undefined, or is behind a test. */
+  function usesHandle(name: ts.Identifier, key: string): boolean {
+    const symbol = checker.getSymbolAtLocation(name);
+    if (!symbol || !isFixed(symbol, checker)) return false;
+    const all = (at: ts.Node): boolean =>
+      ts.isIdentifier(at) && at !== name && at.text === name.text && symbolOf(at) === symbol
+        ? !comparesField(at) && (!nilOf(checker.getTypeAtLocation(at)).undefined || handles(at, key))
+        : !ts.forEachChild(at, (child) => !all(child));
+    return all(ts.findAncestor(name, ts.isFunctionLike) ?? name.getSourceFile());
+  }
+  /**
+   * Whether an object without the fields of a spread goes only to a place whose type leaves them out too, such as the
+   * declared result of a function. The calls of that function are looked at where they run.
+   */
+  function keepsType(node: ts.Expression, key: string, spread?: ts.SpreadAssignment): boolean {
+    const { parent } = node;
+    if (isPlainParenthesis(parent) || (ts.isConditionalExpression(parent) && parent.condition !== node))
+      return keepsType(parent, key, spread);
+    if (ts.isExpressionStatement(parent)) return true;
+    const code = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;
+    const field = ts.isPropertyDeclaration(parent)
+      ? parent.name
+      : ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        parent.right === node &&
+        isAccess(parent.left) &&
+        ts.isExpressionStatement(parent.parent) &&
+        parent.left;
+    let to: ts.Type | undefined;
+    if (field) to = checker.getTypeAtLocation(field);
+    else if (
+      hasBody(code) &&
+      (ts.isFunctionDeclaration(code) || isFunctionValue(code)) &&
+      (code.body === node || ts.isReturnStatement(parent)) &&
+      (code.type ?? ts.getJSDocReturnType(code)) &&
+      !isGenerator(code) &&
+      !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async)
+    ) {
+      const signature = checker.getSignatureFromDeclaration(code);
+      to = signature && checker.getReturnTypeOfSignature(signature);
+    }
+    const from = checker.getTypeAtLocation(node);
+    if (!to || (to.flags | from.flags) & ts.TypeFlags.Any || !checker.isTypeAssignableTo(from, to)) return false;
+    if (spread) {
+      // TypeScript can keep the fields of `T | undefined`, so look for the required ones in the rest of the object.
+      const given = new Set<string>();
+      for (const p of spread.parent.properties) {
+        if (p === spread) continue;
+        const type = ts.isSpreadAssignment(p) ? checker.getTypeAtLocation(p.expression) : undefined;
+        if (!type) given.add((p.name && nameIn(p.name)) ?? '');
+        else if (!nilOf(type).undefined && !nilOf(type).null)
+          for (const field of checker.getPropertiesOfType(type))
+            if (!(field.flags & ts.SymbolFlags.Optional)) given.add(field.name);
+      }
+      const target = checker.getNonNullableType(to);
+      const parts = target.isIntersection() ? target.types : [target];
+      if (!parts.every(({ flags }) => flags & ts.TypeFlags.Object)) return false;
+      const lacks = (field: ts.Symbol) => !(field.flags & ts.SymbolFlags.Optional) && !given.has(field.name);
+      if (checker.getPropertiesOfType(target).some(lacks)) return false;
+    }
+    if (!field) spreading.set(code as Code, key);
+    return true;
+  }
+  /** Functions that give an object without the fields of a field that is not set. */
+  const spreading = new Map<Code, string>();
   const read = (node: ts.Node, place: Place) => {
-    if (!missing(place) || node === emptyReturn) return;
+    if (!missing(place) || node === emptyReturn || (typeof place === 'string' && expected(node, place))) return;
     if (throws(node)) {
       set!.add(place);
       return;
@@ -1187,7 +1324,7 @@ function walk(
       return node.operatorToken.kind === ts.SyntaxKind.CommaToken ||
         node.operatorToken.kind === ts.SyntaxKind.EqualsToken
         ? known(node.right, self)
-        : [AmpersandAmpersandToken, BarBarToken, QuestionQuestionToken].includes(node.operatorToken.kind)
+        : lazy.includes(node.operatorToken.kind)
           ? either([node.left, node.right], self)
           : undefined;
     if (ts.isArrayLiteralExpression(node))
@@ -1411,14 +1548,14 @@ function walk(
 
   /** Run code with its arguments. */
   function run(
-    { code, self, guess, also, weak, bound }: Run,
+    { code, self, guess, also, weak, bound, call }: Run,
     given: (Known | undefined)[],
     sure = false,
     present?: ts.Symbol,
   ): void {
     if (!set || found) return;
     const args = bound ? [...bound, ...given] : given;
-    if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }) }, args));
+    if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }), ...(call && { call }) }, args));
     if (also) {
       const before = set;
       const states = [{ code, self, guess: true }, ...also].map((one): Fields => {
@@ -1434,6 +1571,7 @@ function walk(
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
     const id = [
       patched,
+      hidden.size,
       running.has(code),
       sources.size,
       ...[...set].filter((key) => typeof key === 'string'),
@@ -1453,8 +1591,16 @@ function walk(
     const active = running.has(code);
     if (active && !wide) return;
     const before = done.get(code)?.get(id);
+    const settle = () => {
+      const key = spreading.get(code);
+      if (key === undefined) return;
+      // An overload or a function type can declare another result.
+      if (!call || checker.getResolvedSignature(call)?.declaration !== code || !keepsType(call, key))
+        found ??= { node: call ?? code, key };
+    };
     if (before) {
       set = active ? both(set, before.fields) : copy(before.fields);
+      settle();
       return;
     }
     // A recursive call can keep adding arguments or building closures. Only follow a
@@ -1504,6 +1650,7 @@ function walk(
       set = both(start, set);
     }
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
+    settle();
   }
 
   /** Run code that is possibly skipped. */
@@ -1517,7 +1664,23 @@ function walk(
   function assume(given: ts.Expression, holds: boolean, self: boolean): void {
     const node = unwrap(given);
     if (ts.isPrefixUnaryExpression(node) && node.operator === ExclamationToken) assume(node.operand, !holds, self);
-    else if (ts.isIdentifier(node) && holds) {
+    else if (ts.isCallExpression(node) && holds) {
+      // Without a declaration in the class, a field of its own has a value.
+      const [object, name] = node.arguments;
+      const key = name && literal(name);
+      const d = checker.getResolvedSignature(node)?.declaration;
+      if (
+        key !== undefined &&
+        node.expression.getText() === 'Object.hasOwn' &&
+        d &&
+        platformFile(d.getSourceFile()) &&
+        known(object!, self) === 'object' &&
+        sure(object!, self) &&
+        !hidden.has(key) &&
+        !chain.some((at) => at.members.some((m) => m.name && memberKey(m.name) === key))
+      )
+        set?.add(key);
+    } else if (ts.isIdentifier(node) && holds) {
       const symbol = symbolOf(node);
       if (symbol && missing(symbol)) set?.add(held.get(symbol)!);
       if (symbol) set?.add(symbol);
@@ -1650,7 +1813,8 @@ function walk(
 
   /** Give a variable a value. A missing one is an error only where the code uses the variable. */
   function store(symbol: ts.Symbol, value: ts.Expression, self: boolean, first = false) {
-    const field = missingField(value, self);
+    const lacks = missingField(value, self);
+    const field = lacks !== undefined && expected(unwrap(value), lacks) ? undefined : lacks;
     const what = valueOf(value, self);
     if (field === undefined) {
       look(value, self);
@@ -1969,7 +2133,8 @@ function walk(
         method &&
         (method.expression.kind === ts.SyntaxKind.SuperKeyword ||
           (isThis(method.expression) && !replaced.has(method.name.text)));
-      const code = () => run(target, values, exact && !ts.isOptionalChain(node) && surely(node));
+      const direct = ts.isCallExpression(node) ? { ...target, call: node } : target;
+      const code = () => run(direct, values, exact && !ts.isOptionalChain(node) && surely(node));
       if (isAccess(callee) && known(callee.expression, self) === 'object') through(callee.expression, self, code);
       else code();
       return;
@@ -2167,7 +2332,6 @@ function walk(
       }
     } else if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
-      const lazy = [AmpersandAmpersandToken, BarBarToken, QuestionQuestionToken];
       const lazyStore = [
         ts.SyntaxKind.AmpersandAmpersandEqualsToken,
         ts.SyntaxKind.BarBarEqualsToken,
