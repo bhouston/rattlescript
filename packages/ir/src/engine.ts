@@ -3722,6 +3722,7 @@ class Execution {
             if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const sufficient =
+              fp.unchangedInteger(e.op, a, b) ??
               fp.unitImplies(e.op, a, b) ??
               (this.quantifierDepth ? undefined : fp.productOrQuotientImplies(e.op, a.z, b.z)) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
@@ -3847,6 +3848,14 @@ class Execution {
             result.nanCondition = a.integer.z.eq(0).and(b.integer.z.eq(0));
             result.ratio = true;
             if (!this.quantifierDepth) this.ratios.push([result.z, this.ratio(a.integer, b.integer, result.z)]);
+          }
+          if (result && e.op === '/' && a.integer) {
+            const divisor = fp.constant(b.z);
+            if (divisor && Number.isFinite(divisor)) result.zeroDividend = a.integer.z;
+          }
+          if (result && e.op === '+') {
+            if (a.integer && b.zeroDividend) result.shiftedInteger = { base: a.integer.z, dividend: b.zeroDividend };
+            if (b.integer && a.zeroDividend) result.shiftedInteger = { base: b.integer.z, dividend: a.zeroDividend };
           }
           if (result && e.op === '*') {
             if (b.integer) result.product = { factor: a, bound: b.integer };

@@ -41,6 +41,10 @@ export interface FloatTerm {
   integer?: IntegerTerm;
   /** The operands of a division of two safe integers. */
   quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
+  /** An integer divided by a nonzero finite literal. Its zero gives a zero quotient. */
+  zeroDividend?: Arith;
+  /** An integer plus such a quotient, compared by strict equality. */
+  shiftedInteger?: { base: Arith; dividend: Arith };
   /** The exact value base * 2^exponent of a scaled safe integer. */
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
@@ -413,6 +417,15 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
 export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
   const { scaledUnit } = term;
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+}
+
+// Adding either signed zero preserves strict equality with an integer. A
+// nonzero offset can round away too, so this only suffices for equality.
+export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  if (op !== '===') return;
+  const [sum, other] = a.shiftedInteger ? [a.shiftedInteger, b.integer] : [b.shiftedInteger, a.integer];
+  if (!sum || !other) return;
+  return sum.dividend.eq(0).and(sum.base.eq(other.z));
 }
 
 // Sufficient conditions for bounds on a product or quotient. Overflow can give positive infinity and
