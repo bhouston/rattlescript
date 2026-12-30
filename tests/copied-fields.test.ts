@@ -393,6 +393,27 @@ export class P {
       expect((await check(targets(body), 'ts')).verified, body).not.toContain('P.ok');
   });
 
+  test.each([
+    ['the value of an assignment', 'let w: { size?: number }; this.s = w = V;'],
+    ['an element', 'this.list[0] = V; this.s = this.list[0]!;'],
+    ['a setter', 'this.v = V;'],
+    ['a variable that a closure reads', 'let d: S; d = V; const g = () => d.size; this.n = g();'],
+    ['a rest pattern', 'const c = V; const { ...r } = c; this.s = r;'],
+    ['a calculated key', "const c = V; const k = 'size' as const; this.n = c[k];"],
+  ])('a new object that goes elsewhere is judged at its call: %s', async (_, body) => {
+    const source = `interface S { size: number }
+export class P {
+  s: S = { size: 1 };
+  n: number = 0;
+  list: S[] = [{ size: 1 }];
+  set v(s: S) { this.s = s; }
+  part(x: { size?: number }): void { ${body.replace('V', 'Object.assign({}, this.s, x)')} }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.s.size === 'number' && typeof this.n === 'number'; }
+}`;
+    expect((await check(source, 'ts')).verified).not.toContain('P.ok');
+  });
+
   test('a long chain of copies takes no time for each path through it', async () => {
     const copies = Array.from({ length: 24 }, (_, i) => `const c${i + 1} = { ...c${i}, ...c${i} };`).join(' ');
     const chain = (rest: string) => targets(`const c0 = { ...base, ...y }; ${copies} ${rest}`);

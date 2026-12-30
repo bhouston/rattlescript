@@ -120,23 +120,43 @@ const usesOf = (variable: ts.Identifier) =>
     (use) => use !== variable && !isLabel(use) && bindingOf(use) === variable,
   );
 
+/** Whether a use of a variable only reads members of its object by their names. */
+function readsMembers({ parent }: ts.Identifier) {
+  if (ts.isPropertyAccessExpression(parent)) return true;
+  return (
+    ts.isVariableDeclaration(parent) &&
+    ts.isObjectBindingPattern(parent.name) &&
+    parent.name.elements.every(
+      ({ dotDotDotToken, propertyName, name }) =>
+        !dotDotDotToken && ts.isIdentifier(name) && !(propertyName && ts.isComputedPropertyName(propertyName)),
+    )
+  );
+}
+
 /**
- * Whether each place that gets a new object is a store with a type, which is checked by itself: the object goes to a
- * field or a variable with a type, or to a variable that the code only reads or stores in such a place.
+ * Whether each place that gets a new object is the store of a field with a type, which is checked by itself: a statement
+ * such as `this.o = object`, also through a variable without a type that the code only reads or stores in this way.
  */
 export function onlyStored(object: ts.Expression, checker: ts.TypeChecker): boolean {
   let node = object;
   while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
   const { parent } = node;
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && !parent.type)
-    return usesOf(parent.name).every(
-      (use) => onlyStored(use, checker) || (onlyReads(use) && !ts.isSpreadAssignment(use.parent)),
+    return (
+      // Another file can read an exported variable.
+      !(ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) &&
+      usesOf(parent.name).every((use) => onlyStored(use, checker) || (readsMembers(use) && onlyReads(use)))
     );
-  if (!ts.isBinaryExpression(parent) || parent.right !== node) return false;
+  // The value of an assignment that is part of a larger expression goes to another place too.
+  if (!ts.isBinaryExpression(parent) || parent.right !== node || !ts.isExpressionStatement(parent.parent)) return false;
+  if (parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isPropertyAccessExpression(parent.left))
+    return false;
+  const field = checker.getSymbolAtLocation(parent.left.name);
   // The type of a place such as `(this.o as any).x` or a field of the type `object` says nothing about the members.
   const type = checker.getTypeAtLocation(parent.left);
   return (
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    !!field &&
+    !(field.flags & ts.SymbolFlags.Accessor) &&
     !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) &&
     checker.getPropertiesOfType(checker.getNonNullableType(type)).length > 0
   );
