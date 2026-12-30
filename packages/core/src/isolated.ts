@@ -32,6 +32,7 @@ import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractT
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
+import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
@@ -51,7 +52,7 @@ type Piece = {
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
 function closedNumericExpression(node: ts.Expression): boolean {
-  if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
+  if (ts.isNumericLiteral(node) || mathConstant(node) !== undefined) return true;
   if (ts.isParenthesizedExpression(node)) return closedNumericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return closedNumericExpression(node.operand);
