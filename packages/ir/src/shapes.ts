@@ -3,6 +3,7 @@ import {
   arrayOf,
   identities,
   isArray,
+  isNullable,
   presenceOf,
   type ArraySort,
   type Fn,
@@ -27,7 +28,11 @@ export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
     if (array)
       return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
-        (input) => (collection === 'Set' && isArray(input.sort) ? { ...input, set: true } : input),
+        (input) => ({
+          ...(outer && isNullable(outer.sort) && { when: outer }),
+          ...input,
+          ...(collection === 'Set' && isArray(input.sort) && { set: true as const }),
+        }),
       );
     const when = own ? at(own) : outer;
     return typeof sort === 'string'

@@ -256,7 +256,7 @@ export function optionalPath(
   // An array of scalars has a name like any other. See `Lowering.irName`.
   if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
-    lowering.guard(fieldOf(parent, field), node);
+    lowering.guard(fieldOf(parent, field));
     lowering.reads(name + '.' + key);
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
@@ -774,7 +774,7 @@ export function bindPath(
 ): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
-    lowering.guard(path, name);
+    lowering.guard(path);
     // Each read of an entry gives a new array, so a name for one could be compared with another.
     if (typeof path.sort !== 'string' && lowering.isMap(path)) fail(name, mapEntries);
     const values = path.array && typeof path.sort === 'string';

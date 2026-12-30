@@ -372,12 +372,13 @@ export function above(order: Order, limit: number): boolean {
 - **Arguments.** Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, give an array literal a name first, as in `const none: readonly Item[] = []`.
 - **Arrays that `push` can change.** A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
 - **Type arguments.** The type of the elements can be a type argument, as in `page: Page<Item>` for `interface Page<T> { rows: T[]; total: number }`. The argument is a scalar or one plain object type, not a numeric type such as `uint8`, a type parameter of the function, or a type with `null` or `undefined`.
+- **Missing objects.** The parameter can be `null` or `undefined`, as in `order?: Order`. Test it before a read of the array, as in `order !== undefined && order.items.length > 0`. An array in a nested record that can be missing, `order?.items` and a call that passes on such a parameter are rejected.
 - **Missing arrays.** The array can be `null` or `undefined`, as in `items?: Item[]` and `tags: string[] | null`. Test it before a read, as for [an array parameter that can be missing](../supported/values.md#arrays-and-objects-that-can-be-missing). In an `async` function, test it again after each `await`.
 - **Arrays inside elements.** Of an array inside an element, only the length can be read, as in `orders[i].items.length` and `orders.filter((order) => order.items.length > 0)` for a parameter `orders: readonly Order[]`. `orders[i].items[j]` and a loop over `orders[i].items` are rejected everywhere.
 - **Outer array of such a read.** The outer array is a parameter, or an array of its elements such as `orders.filter(...)`, `[...orders]` or `[orders[0]]`. An array built with `push`, the result of a function and an array in a field such as `shop.orders` are rejected.
 - **Elements with only arrays.** The elements of an array can have only arrays in their fields, as in `readonly { items: Item[] }[]`.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
-- **Rejected.** An array in a record that can be missing or in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- **Rejected.** An array in a tagged union, and an array of arrays. An [array with a fixed length](../supported/arrays.md#arrays-with-a-fixed-length) works. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ## Return an object with an array
 

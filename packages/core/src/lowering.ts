@@ -345,7 +345,7 @@ export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope
   };
 }
 
-/** A value that an object that can be missing holds. The tag of a parse result is the only one that a read proves. */
+/** A Map in an object that can be missing. */
 const behindMissing = (node: ts.Node) =>
   `${node.getText()} is in an object that can be missing, which is unsupported here. Give it to the function as a parameter of its own`;
 
@@ -742,15 +742,16 @@ export class Lowering {
   /** The array that a field of an object holds, as in `order.items`. */
   fieldArray(node: ts.Expression): RecordPath | undefined {
     const path = this.fieldPath(node);
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return path;
   }
 
-  /** Let each read of an array in the data of a parse result prove that there is data. This does not read it. */
-  guard({ name, array, when }: RecordPath, node: ts.Node) {
-    if (!array || !when) return;
-    if (isNullable(when.sort)) fail(node, behindMissing(node));
-    this.parsedArrays.set(name, when);
+  /**
+   * Let each read of an array in the data of a parse result, or in an object that can be missing, prove that the data or
+   * the object is there. This does not read it.
+   */
+  guard({ name, array, when }: RecordPath) {
+    if (array && when) this.parsedArrays.set(name, when);
   }
 
   /** The same as `fieldArray` for a look at what the field is. */
@@ -888,7 +889,7 @@ export class Lowering {
     const part = this.parts.get(node);
     const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
-    if (path) this.guard(path, node);
+    if (path) this.guard(path);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 

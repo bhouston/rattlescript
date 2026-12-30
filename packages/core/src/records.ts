@@ -303,6 +303,7 @@ function missing(sort: Nullable, loc: Location): Expr {
 export function padding(sort: Sort, loc: Location): Expr {
   if (isNullable(sort)) return missing(sort, loc);
   if (sort === 'unknown') return { kind: 'convert', target: sort, operand: padding('boolean', loc), loc };
+  if (isArray(sort)) return { kind: 'elements', values: [], sort, loc };
   const value = sort === 'bigint' ? 0n : sort === 'boolean' ? false : sort === 'string' ? '' : 0;
   return { kind: 'literal', loc, value, floating: sort === 'float64' || sort === 'float32' };
 }
@@ -931,7 +932,7 @@ function scalarField(
         ? `An element of an array with a fixed length must be a number, a bigint, a boolean, a string, null or undefined, not ${propType.getText()}`
         : 'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
             (checker.isArrayType(type) || checker.isTupleType(type)
-              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
+              ? '. An array in a field can be read only in a parameter that is one plain object, null or undefined and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
               : ''),
     );
   }
