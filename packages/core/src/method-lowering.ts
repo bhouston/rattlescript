@@ -4572,7 +4572,7 @@ function lowerWith(
     return member;
   }
   const member = rootDeclaration();
-  methods.checking = 'body' in member ? member : undefined;
+  methods.checking = ts.isClassElement(member) ? member : undefined;
   const root = base ?? member;
   const checked = lowerCallable(
     type,

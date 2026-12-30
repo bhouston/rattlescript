@@ -29,6 +29,7 @@ import {
   globalObject,
   memberKey,
   moduleWrites,
+  isAccess,
   literalKey,
   dataDescriptor,
   namedWrites,
@@ -2704,7 +2705,7 @@ export class Methods {
   }
 
   /** The member with a contract that is lowered now. */
-  checking: ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration | undefined;
+  checking: ts.ClassElement | undefined;
 
   private disagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
     const id = [cls.getSourceFile().fileName, cls.pos, key, this.checking?.pos].join(' ');

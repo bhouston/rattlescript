@@ -1530,7 +1530,7 @@ function giftReaders(
       ts.isSpreadAssignment(parent) ||
       (ts.isCallExpression(parent) && !!reflected(parent)) ||
       [...opened].some((type) => made.some((m) => partsOf(m).some((part) => hasShape(part, type)))) ||
-      made.some((type) =>
+      [made.at(-1)!].some((type) =>
         partsOf(type).some((part) =>
           checker.getPropertiesOfType(part).some((member) => {
             const held = checker.getTypeOfSymbol(member);
@@ -1636,7 +1636,10 @@ function giftsOf(
         if (assigned(node) || (ts.isPropertyAssignment(node) && isOwn(node.initializer))) return;
         const key = memberKey(node.name);
         const value = ts.isPropertyAssignment(node) ? node.initializer : node.name;
-        const type = checker.getTypeAtLocation(value);
+        const wanted = checker.getContextualType(value);
+        const own = checker.getTypeAtLocation(value);
+        // An error can hide that the value has another type than its member.
+        const type = wanted && !checker.isTypeAssignableTo(own, wanted) ? wanted : own;
         gifts.members.push({ key, type, ...newObject(node.parent) });
         if (key === undefined) gifts.entries.add(type);
       } else if (ts.isSpreadAssignment(node)) {
@@ -2214,8 +2217,10 @@ export function untrustedStatements(
     };
     /** The code gives members a wrong value. Any object can have such a member, so all code that reads one can get it. */
     const spreadGifts = ({ members, elements, entries }: Gifts, origin: Part) => {
-      const held = [...elements].map((type) => ['elements', type] as const);
-      held.push(...[...entries].map((type) => ['entries', type] as const));
+      const held = [
+        ...[...elements].map((type) => ['elements', type] as const),
+        ...[...entries].map((type) => ['entries', type] as const),
+      ];
       if (!members.length && !held.length) return;
       // Unlike the code that has the error, the code that reads a member can copy the value without a further name.
       const from = stores.has(origin) || !('kind' in origin) ? origin : partsOf(origin).reach;
