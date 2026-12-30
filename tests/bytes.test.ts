@@ -208,7 +208,8 @@ export function f(bytes: Uint8Array): boolean {
   [
     'a parameter for bytes or an array, and calls with both',
     size,
-    `/** @ensures result === bytes.length + xs.length */
+    `/** @requires bytes.length < 1000
+ * @ensures result === bytes.length + xs.length */
 export function f(bytes: Uint8Array, xs: readonly number[]): number { return size(bytes) + size(xs); }`,
     ['+ size(xs)', '- size(xs)'],
   ],
