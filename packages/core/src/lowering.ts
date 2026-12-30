@@ -45,6 +45,7 @@ import {
   hasDate,
   scalarUnion,
   primitive,
+  refuseCastResult,
   refuseFalsy,
   reliedOn,
   scalarAnnotation,
@@ -1098,6 +1099,7 @@ export class Lowering {
   signatureOf(node: ts.Node | undefined) {
     const name = this.functionName(node);
     const signature = name ? this.signatures.get(name) : undefined;
+    if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
     // A JSX presence flag cannot be exposed as a scalar to another function.
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');

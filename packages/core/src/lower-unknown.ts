@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { isArrayTest } from './array-reads.js';
-import { allKinds, isAny, knownSort, plain, reliedOn } from './declared-sorts.js';
-import { isArray, isGeneric, isNullable, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
+import { allKinds, castResult, isAny, knownSort, literalValues, plain, reliedOn } from './declared-sorts.js';
+import { isArray, isGeneric, isNullable, predicate, sortParts, type Expr, type Stmt, tags } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -280,12 +280,21 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     // It only keeps the type of a literal.
     if (ts.isConstTypeReference(node.type)) return value;
     const type = checker.getTypeAtLocation(node);
+    if (value.sort === 'string' && castResult(node, checker)) return value;
     // After a test, `x as number` states what the checker knows already.
     const same = value.sort === knownSort(type);
     if (value.sort !== 'unknown' && !same) fail(node, 'as is supported only on a value of type unknown or any');
-    if (!plain(type, true))
-      fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
-    return same ? value : known(lowering, node, value);
+    const own = same ? value : known(lowering, node, value);
+    if (plain(type, true)) return own;
+    const { base, ...nil } = sortParts(own.sort);
+    const name = lowering.freshCallbackBinding();
+    const values = base && !nil.null && !nil.undefined && literalValues(type);
+    const expr = values && predicate(values, { kind: 'var', name, loc }, base);
+    // A contract or a callback has no place for the proof.
+    if (!expr || lowering.proofContext(mode) || mode.inContract || mode.inCallback || mode.quantified)
+      return fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
+    const check = { expr, message: `The value can be something other than ${values.replaceAll('|', ' or ')}` };
+    return { ...own, expr: { kind: 'binding', name, value: own.expr, check, body: { kind: 'var', name, loc }, loc } };
   }
 }
 const typeofHint =
