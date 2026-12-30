@@ -154,6 +154,21 @@ test('methods read arrays of plain objects', async () => {
     if (breaks) expect([name, broken(breaks)]).toEqual([name, true]);
 }, 200_000);
 
+test('push to a record field checks the length limit even without a postcondition about length', async () => {
+  const method = 'f(): void { this.items.push({ id: 1, price: 2, name: "a", max: 3 }); }';
+  const bounded = await check(`${head}  /** @requires this.items.length < 100
+   * @ensures this.items.length === old(this.items.length) + 1 */
+  ${method}
+}`);
+  expect(bounded.messages).toEqual([]);
+  expect(bounded.verified).toContain('Cart.f');
+  const unbounded = await check(`${head}  /** @ensures true */
+  ${method}
+}`);
+  expect(unbounded.verified).not.toContain('Cart.f');
+  expect(unbounded.messages).toEqual([expect.stringContaining('Type invariant failed: uint32')]);
+});
+
 const inArray = 'The changed object can be in the array';
 test.each([
   ['a write to the receiver', 'f(items: readonly Item[]): void { this.id = items.length; }', undefined],
@@ -173,7 +188,11 @@ test.each([
     inArray,
   ],
   ['a write to an element', 'f(): void { this.items[0]!.id = 7; }', 'Assignment only supported for let locals'],
-  ['push to the field', `f(): void { this.items.push(${item}); }`, 'push is supported only on a local array'],
+  [
+    'push after reading a record',
+    `f(): void { if (this.items.some(i => i.id > 0)) this.items.push(${item}); }`,
+    'push is supported only on a local array',
+  ],
   ['a new array in the field', 'f(): number { this.items = []; return 1; }', 'Assignment only supported'],
   [
     'a new length',
