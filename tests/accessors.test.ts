@@ -10,7 +10,7 @@ let id = 0;
 function check(text: string, extension = '.js') {
   const path = join(dir, 'accessors' + id++ + extension);
   writeFileSync(path, text);
-  return verify([path], { isolated: true, numericMode: 'float64' });
+  return verify([path], { isolated: extension === '.js', numericMode: 'float64' });
 }
 async function failure(text: string) {
   return (await check(text)).diagnostics[0];
