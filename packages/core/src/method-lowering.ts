@@ -3533,9 +3533,10 @@ function lowerWith(
         ];
       }
       let stored = value();
-      if (first!.view) {
+      const { view } = first!;
+      if (view) {
         // The value can call a method that changes the array or the index, and its conversion can repeat it.
-        const { object, key: field, index, id, view } = first!;
+        const { object, key: field, index, id } = first!;
         const saved = Object.entries({ '#owner': object, '#index': index!, '#given': stored.expr });
         return [
           ...saved.map(([kind, expr]): Stmt => ({ kind: 'const', name: kind + id, expr, loc })),
