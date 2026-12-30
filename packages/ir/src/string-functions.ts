@@ -136,9 +136,15 @@ export function normalized(ctx: Context, source: Seq, form: string, assume: Assu
   return result;
 }
 
+/** The ASCII characters that are not letters. */
+const uncasedUnits = JS.createCharSet([{ min: 0, max: 0x7f }], {})
+  .without({ min: 65, max: 90 })
+  .without({ min: 97, max: 122 });
+
 /**
  * What a test of a cased string with a regular expression says about an ASCII source: that it matches
- * the expression in which each letter stands for both cases.
+ * the expression in which each letter stands for both cases. For an expression without letters and without characters
+ * outside ASCII, it says so about every source: no other text has a case form with such a character.
  */
 export function casedTest(test: Bool, { source, to }: Cased, pattern: string): Bool {
   const either = (regex: Regex): Regex => {
@@ -153,8 +159,16 @@ export function casedTest(test: Bool, { source, to }: Cased, pattern: string): B
       .union(JS.createCharSet(letters, {}));
     return { kind: 'units', units };
   };
+  const uncased = (regex: Regex): boolean =>
+    regex.kind === 'repeat'
+      ? uncased(regex.body)
+      : regex.kind === 'units'
+        ? regex.units.isSubsetOf(uncasedUnits)
+        : regex.items.every(uncased);
   const { ctx } = source;
-  return ascii(source).implies(test.eq(ctx.InRe(source, regexTerm(ctx, either(parseRegex(pattern))))));
+  const regex = parseRegex(pattern);
+  const same = test.eq(ctx.InRe(source, regexTerm(ctx, either(regex))));
+  return uncased(regex) ? same : ascii(source).implies(same);
 }
 
 /** A pattern for exactly the code units of a string. */

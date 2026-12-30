@@ -179,6 +179,8 @@ test('the facts about a change of case hold for every code point', () => {
         letters.test(r) ||
         change(r) !== r ||
         String(edges(r)) !== String(edges(s)) ||
+        // Only a character without case gives one that is not a letter in ASCII.
+        (Array.from(s).length === 1 && /[\0-@[-`{-\x7f]/.test(r) && r !== s) ||
         (ascii && (r.length !== s.length || Array.from(r).some((c) => c > '\x7f') || (!letters.test(s) && r !== s)))
       )
         broken.push(JSON.stringify(s));
@@ -736,3 +738,17 @@ export function endRange(lines: string[]): Range {
   );
   expect(await verify([file])).toMatchObject({ verified: ['endRange'], diagnostics: [] });
 }, 60000);
+
+test.each([
+  ['Upper', '^[0-9]{4}$', 's.length === 4', true],
+  ['Lower', '^[0-9]{4}$', '/^[0-9]{4}$/.test(s)', true],
+  ['Upper', '^[0-9 -]*$', 's === s.toUpperCase()', true],
+  ['Upper', '^[0-9]{4}$', 's.length === 3', false],
+  // One character can become two letters.
+  ['Upper', '^[A-Z]{2}$', 's.length === 2', false],
+  ['Upper', '^[0-9A-Z]{4}$', 's.length === 4', false],
+])('a test of to%sCase with %s says %s: %s', async (to, regex, claim, holds) => {
+  const { verified } = await check(`/** @ensures implies(result, ${claim}) */
+export function f(s: string): boolean { return /${regex}/.test(s.to${to}Case()); }`);
+  expect(verified).toEqual(holds ? ['f'] : []);
+});
