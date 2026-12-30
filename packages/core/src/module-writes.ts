@@ -152,7 +152,7 @@ export const isAccess = (node: ts.Node): node is Access =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The name of the member that an access reads, or undefined for a key known only at run time. */
-function accessKey(node: Access) {
+export function accessKey(node: Access) {
   if (ts.isPropertyAccessExpression(node)) return node.name;
   const key = node.argumentExpression;
   return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key : undefined;

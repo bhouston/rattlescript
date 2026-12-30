@@ -194,7 +194,7 @@ export class B extends A {
   });
 
   // The place of the wrong value, how a method copies it to `n`, and other members or code.
-  const reads: [place: 'xs' | 'o' | 'a', copy: string, members?: string, after?: string][] = [
+  const reads: [place: 'xs' | 'o' | 'a' | 'os' | 'added', copy: string, members?: string, after?: string][] = [
     ['xs', 'this.n = this.xs[0]!;'],
     ['xs', 'for (const x of this.xs) this.n = x;'],
     ['xs', 'for (this.n of this.xs);'],
@@ -230,6 +230,18 @@ export class B extends A {
     ['a', 'this.n = this.a.x!.v;'],
     ['a', 'this.n = this.a.x?.v ?? 0;'],
     ['a', 'const { x: { v } = { v: 1 } } = this.a; this.n = v;'],
+    ['xs', "this.d['a'] = this.xs[0]!; this.n = this.d['a']!;", 'd: Record<string, number> = {};'],
+    ['added', 'this.n = this.xs.at(-1)!;'],
+    ['added', 'for (const x of this.xs) this.n = x;'],
+    ['os', 'this.n = this.os[0]!.v;'],
+    ['os', 'for (const { v } of this.os) this.n = v;'],
+    ['xs', 'this.n = last(1, this.xs[0]!);', '', 'function last(...args: number[]): number { return args[1]!; }'],
+    [
+      'xs',
+      'this.n = first(1, this.xs[0]!);',
+      '',
+      'function first(...args: number[]): number { args.shift(); return args[0]!; }',
+    ],
   ];
   // These give a number, whatever the elements and the members are.
   const others: typeof reads = [
@@ -241,9 +253,23 @@ export class B extends A {
     ['o', 'const q = { r: 1, s: this.o.v }; this.n = q.r;'],
     ['o', 'const q = { ...this.o, v: 1 }; this.n = q.v;'],
     ['o', 'this.p = { w: this.o.v, u: 1 }; this.n = this.p.u;', 'p: { w: number; u: number } = { w: 1, u: 1 };'],
+    ['os', 'this.n = this.os[0]!.w;'],
+    ['xs', 'this.n = one(1, this.xs[0]!);', '', 'function one(...args: number[]): number { return args[0]!; }'],
   ];
-  const wrong = { xs: "(l.xs as any)[0] = 'a';", o: "(l.o as any).v = 'a';", a: "(l.a.x as any).v = 'a';" };
-  const right = { xs: 'l.xs[0] = 3;', o: 'l.o.v = 3;', a: 'l.a.x!.v = 3;' };
+  const wrong = {
+    xs: "(l.xs as any)[0] = 'a';",
+    added: "(l.xs as any).push('a');",
+    o: "(l.o as any).v = 'a';",
+    a: "(l.a.x as any).v = 'a';",
+    os: "(l.os as any).unshift({ v: 'a', w: 1 });",
+  };
+  const right = {
+    xs: 'l.xs[0] = 3;',
+    added: 'l.xs.push(3);',
+    o: 'l.o.v = 3;',
+    a: 'l.a.x!.v = 3;',
+    os: 'l.os.unshift({ v: 1, w: 1 });',
+  };
   test.each([
     ['of another type', reads, wrong, []],
     ['of the right type', reads, right, reads],
@@ -256,6 +282,7 @@ export class B extends A {
   xs: number[] = [1];
   o: { v: number } = { v: 1 };
   a: { x?: { v: number } } = { x: { v: 1 } };
+  os: { v: number; w: number }[] = [{ v: 1, w: 1 }];
   n: number = 0;
   ${members}
   up(): void { ${body} }

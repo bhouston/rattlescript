@@ -3,6 +3,7 @@ import { modifies } from './field-types.js';
 import { platformFile } from './library.js';
 import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
+import { bindingOf, namesOf } from './scopes.js';
 import { element } from './undone-checks.js';
 
 // Where a value comes from: through variables, parameters, patterns, arrays, spreads and the results of calls.
@@ -14,7 +15,11 @@ export interface Given {
   from: readonly string[];
 }
 /** A value that code gives a variable, or the member `at` of the object in it. */
-type Flow = Given & { at: readonly string[] };
+type Flow = Given & {
+  at: readonly string[];
+  /** The place of an argument in the list of a rest parameter, if it is known. */
+  index?: number | undefined;
+};
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
 
@@ -116,11 +121,11 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
   const seen = new Set<string>();
   const ids = new Map<ts.Node, number>();
   const idOf = (node: ts.Node) => ids.get(node) ?? (ids.set(node, ids.size), ids.size - 1);
-  const add = (to: ts.Declaration | undefined, given: Given, at: readonly string[] = []) => {
-    const id = to && [idOf(to), idOf(given.value), given.from, '', at].join();
+  const add = (to: ts.Declaration | undefined, given: Given, at: readonly string[] = [], index?: number) => {
+    const id = to && [idOf(to), idOf(given.value), given.from, '', at, '', index].join();
     if (!to || !id || seen.has(id)) return;
     seen.add(id);
-    flows.set(to, [...(flows.get(to) ?? []), { ...given, at }]);
+    flows.set(to, [...(flows.get(to) ?? []), { ...given, at, index }]);
     count++;
   };
   const overrides = new Map<string, Code[]>();
@@ -183,8 +188,10 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       for (const [i, arg] of args.entries())
         for (const [j, p] of parameters.entries())
           // A list can give a value to each parameter from there on.
-          if (j === i || (j < i && p.dotDotDotToken) || (j > i && args.slice(0, i + 1).some(ts.isSpreadElement)))
-            add(p, { value: spreadOf(arg), from: [] });
+          if (j === i || (j < i && p.dotDotDotToken) || (j > i && args.slice(0, i + 1).some(ts.isSpreadElement))) {
+            const isKnown = p.dotDotDotToken && !args.slice(0, i + 1).some(ts.isSpreadElement);
+            add(p, { value: spreadOf(arg), from: [] }, [], isKnown ? i - j : undefined);
+          }
     if (!library) return;
     const [receiver] = receiverOf(node);
     const name = isAccess(node.expression) && ts.isPropertyAccessExpression(node.expression) && node.expression.name;
@@ -243,6 +250,21 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     const own = !!type.symbol?.declarations?.some((d) => !platformFile(d.getSourceFile()));
     // ponytail: the type any and a Map can have each member, so this follows two there.
     return own && checker.getPropertiesOfType(type).length ? 0 : 2;
+  };
+  /** The arguments that `args[0]` can read from a rest parameter, if no code can move them to another place in the list. */
+  const argumentsAt = (node: ts.ElementAccessExpression) => {
+    const { expression: list, argumentExpression: index } = node;
+    const d = ts.isIdentifier(list) ? declarationOf(list, checker) : undefined;
+    const place = ts.isNumericLiteral(index) ? Number(index.text) : undefined;
+    if (place === undefined || !d || !ts.isParameter(d) || !d.dotDotDotToken || !ts.isIdentifier(d.name)) return;
+    const uses = namesOf(d.getSourceFile()).get(d.name.text)!;
+    const isRead = ({ parent }: ts.Node) =>
+      parent === d ||
+      (ts.isElementAccessExpression(parent) && !ts.isCallExpression(parent.parent)) ||
+      (ts.isPropertyAccessExpression(parent) && parent.name.text === 'length') ||
+      ts.isSpreadElement(parent);
+    if (!uses.every((use) => bindingOf(use) !== d.name || isRead(use))) return;
+    return (flows.get(d) ?? []).filter((flow) => flow.index === undefined || flow.index === place);
   };
   /** The reads of a member whose name is not known, or of an element. */
   const anyMember = (value: ts.Expression, path: readonly string[]): Read[] => [
@@ -325,6 +347,8 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     }
     if (!isAccess(node)) return [];
     const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+    const given = ts.isElementAccessExpression(node) ? argumentsAt(node) : undefined;
+    if (given) return given.map(({ value, from }): Read => [value, [...from, ...path]]);
     const isElement = ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression);
     if (isElement || key === undefined || inDictionary(typeOf(node.expression), key))
       return anyMember(node.expression, path);
@@ -344,7 +368,27 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
     ];
   };
 
-  return (
+  const origins = new Map<ts.Expression, ts.Expression[]>();
+  /** The expressions that give a value, on the way from its origin to a place. */
+  const originsOf = (value: ts.Expression): ts.Expression[] => {
+    const cached = origins.get(value);
+    if (cached) return cached;
+    const found: ts.Expression[] = [];
+    const reads: Read[] = [[value, []]];
+    const visited = new Set<string>();
+    for (const [given, path] of reads) {
+      const node = ts.isExpression(given) ? unwrap(given) : given;
+      const id = [idOf(node), ...path].join();
+      if (visited.has(id) || (path.length && path.length > depthOf(typeOf(node), path[0]!))) continue;
+      visited.add(id);
+      if (!path.length && ts.isExpression(node)) found.push(node);
+      reads.push(...sourcesOf(node, path));
+    }
+    origins.set(value, found);
+    return found;
+  };
+
+  const copied = (
     wrong: WrongField,
     /** Whether a class has a field of a name that some code gives a value of another type, also in an object in it. */
     hasWrong: (name: string) => boolean,
@@ -419,4 +463,5 @@ export function copiedValues(files: readonly ts.SourceFile[], checker: ts.TypeCh
       for (const id of visited) clean.add(id);
     };
   };
+  return { copied, originsOf };
 }
