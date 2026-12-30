@@ -61,6 +61,8 @@ We scanned the production source and tried specific contracts on 22 functions an
 
 The [draft predicates](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) read an imported symbol, which isolated checking cannot resolve. The state selectors `latest` and `getFinalValue` return object references. Contracts using strings in their place would miss the production values, so those selectors remain outside the count.
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 7 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 4.
+
 ## Run it yourself
 
 From the [Immer study branch](https://github.com/bhouston/immer/tree/verifyscript-contracts), run the following with the VerifyScript CLI on your path.
