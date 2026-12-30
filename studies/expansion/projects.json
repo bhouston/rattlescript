@@ -101,7 +101,7 @@
     "ref": "ae440d2a89060cc000785300482604c041f19426",
     "manager": "pnpm@12.16.1",
     "args": [],
-    "upstream": [
+    "upstreamProofs": [
       "validPort",
       "parsePort",
       "validTimeout",

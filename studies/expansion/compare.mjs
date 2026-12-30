@@ -45,12 +45,12 @@ function verify(label, params = args) {
   return report;
 }
 
-if (projects[name].upstream) {
+if (projects[name].upstreamProofs) {
   const report = verify('upstream');
   deepStrictEqual(report.diagnostics, []);
-  deepStrictEqual(report.verified.toSorted(), projects[name].upstream.toSorted());
+  deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
-  deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstream.toSorted());
+  deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
 } else if (projects[name].proofs) {
   checkInventory(cwd, projects[name], verify('fork'));
   // These supplementary checks omit the return statement. Keep their
