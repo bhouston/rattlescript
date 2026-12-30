@@ -34,6 +34,39 @@ import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 // each function interprets it in its own numeric mode with the usual checks.
 export type Constants = Set<ts.Declaration>;
 
+// Only plain properties of the global object. A default, rest or computed
+// name could run code when the module initializes.
+export function mathPattern(d: ts.VariableDeclaration) {
+  const receiver = d.initializer;
+  if (
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isObjectBindingPattern(d.name) ||
+    !receiver ||
+    !ts.isIdentifier(receiver) ||
+    receiver.text !== 'Math' ||
+    bindingsOf(receiver).length ||
+    !d.name.elements.every(
+      (e) =>
+        !e.dotDotDotToken &&
+        !e.initializer &&
+        ts.isIdentifier(e.name) &&
+        (!e.propertyName || ts.isIdentifier(e.propertyName)),
+    )
+  )
+    return;
+  return { receiver, elements: d.name.elements };
+}
+
+export function mathBinding(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (!ts.isIdentifier(node)) return;
+  const entry = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!entry || !ts.isBindingElement(entry) || !constants.has(entry)) return;
+  const d = entry.parent.parent;
+  if (!ts.isVariableDeclaration(d)) return;
+  const pattern = mathPattern(d);
+  if (pattern) return { receiver: pattern.receiver, method: (entry.propertyName ?? entry.name).getText() };
+}
+
 /** The constant that a name or a member of a module such as `m.LIMIT` means, also through imports and re-exports. */
 export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
   if (ts.isPropertyAccessExpression(node)) {
@@ -42,7 +75,7 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
     if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
   } else if (!ts.isIdentifier(node)) return;
   const declaration = resolveSymbol(node, checker)?.valueDeclaration;
-  return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
+  return declaration && ts.isVariableDeclaration(declaration) && constants.has(declaration) ? declaration : undefined;
 }
 
 // Resolve only numeric literals. A literal *type* can lie (a cast or a declaration
@@ -818,6 +851,11 @@ export function constant(
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
+    const math = mathPattern(d);
+    if (math && !lost && !d.type && !ts.getJSDocType(d) && globalObject(math.receiver, checker)) {
+      for (const entry of math.elements) constants.add(entry);
+      continue;
+    }
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants) ||

@@ -254,6 +254,7 @@ import {
   loadsNothing,
   moduleValue,
   namedConstant,
+  mathBinding,
   resolveSymbol,
   typeImport,
   unstableArrow,
@@ -682,6 +683,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const matched = matchRead(lowering, node, scope);
   if (matched) return matched;
   const loc = location(node);
+  const math = mathBinding(node, checker, constants);
+  if (math && float64 && Object.hasOwn(Math, math.method)) {
+    const value = Math[math.method as keyof Math];
+    if (typeof value === 'number') return { sort: 'float64', expr: { kind: 'literal', loc, floating: true, value } };
+  }
   const named = namedConstant(node, checker, constants);
   if (named) {
     wholeTable(lowering, node);
