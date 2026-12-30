@@ -656,7 +656,7 @@ test.each([
   ['return xs.every((x) => !xs.slice(1).some((y) => y.a > x.a)) ? 1 : 2;', 'in a contract or a callback'],
   ['requires(xs.slice(1).some((x) => x.a > 0)); return 1;', 'in a contract or a callback'],
   ['return xs.indexOf({ a: 1, b: 2 });', 'Expected an object of an array here'],
-  ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
+  ['return xs.concat(xs).length;', 'Array method concat is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
   ['let ys = xs.slice(1); ys = xs.slice(); return ys.length;', 'Array locals must be const'],
   ['const ys = xs.slice(1); ys.push(xs[0]); return ys.length;', 'push is supported only on a local array'],
