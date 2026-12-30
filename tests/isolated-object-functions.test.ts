@@ -264,3 +264,18 @@ test('one function reads an imported class and calls an imported helper', async 
   expect(await check(both)).toEqual({ verified: ['readX'], messages: [] });
   expect((await check(both.replace('p.x, 4', 'p.x, 5'))).messages).toContain('Postcondition failed');
 });
+
+test('a function with a class parameter returns a new object (#1633)', async () => {
+  const copy = (body: string) => `/** @import { Point } from './point.js' */
+  /** @param {Point} p
+   * @returns {{ readonly x: number, readonly set: boolean }}
+   * @ensures Object.is(result.x, old(p.x)) && result.set */
+  export function copy(p) { ${body} }`;
+  const bump = point.replace('  }\n}', '  }\n  /** @returns {boolean} */\n  bump() { this.x = 5; return true; }\n}');
+  expect(await check(copy('return { x: p.x, set: true };'), bump)).toEqual({ verified: ['copy'], messages: [] });
+  expect(await check(copy('return { x: p.x, set: p.bump() };'), bump)).toEqual({ verified: ['copy'], messages: [] });
+  for (const wrong of ['return { x: 0, set: true };', 'p.bump(); return { x: p.x, set: true };'])
+    expect(await check(copy(wrong), bump)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  // The object of the caller is no new one.
+  expect(await check(copy('return p;'), bump)).toEqual({ verified: [], messages: ['Return a fresh object literal'] });
+});
