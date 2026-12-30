@@ -129,7 +129,7 @@ The checker tests each type at verified call sites, annotated local writes and r
 - A module constant with such a type needs a value of that type. Only `--isolated` checks and class methods that import the constant accept the type. Elsewhere, leave it out.
 - Use `readonly uint8[]` for a dense, stable array of bytes. The verifier checks the element constraint across the whole array at calls. These annotations do not describe a mutable typed array or its storage conversions.
 - When the checker cannot enforce a range on a local array or object, it rejects the annotation, as in `const xs: uint8[] = []` and an alias such as `const color: { readonly r: uint8 } = input`. Use `int[]` or `{ r: int }` and check the range where you need it. A range declared on a parameter or result is still checked.
-- A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry, and checked exports also test the entries at run time. For mutable collections, declare `int` or `number` and test the value where the range matters.
+- A checked top-level function can accept a `ReadonlyMap<string, uint8>` or a `ReadonlySet<uint32>`. Its caller must prove the range for every entry, and checked exports also test the entries at run time. A local made with `new Map<string, uint8>()` or `new Set<uint32>()` proves the range of each key and value written with `set` or `add`, including replacements. A lookup or deletion can use a key outside that range. Use a readonly collection parameter to promise a range to a caller.
 
 ### Class methods and editors
 
@@ -278,7 +278,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 ### Supported operations
 
 - `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.
-- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0` except for a direct sum of squares `Math.sqrt(a ** 2 + b ** 2)`. In that form either square can be NaN, which propagates to the result. Contracts can also use square root on negative inputs, which yields NaN.
 - `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.

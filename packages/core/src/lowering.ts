@@ -437,6 +437,8 @@ export class Lowering {
   /** The IR names of the local Maps and Sets in scope. */
   bucket?: ts.Identifier;
   readonly collections = new Set<string>();
+  /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
+  readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
@@ -638,6 +640,7 @@ export class Lowering {
     this.allocated.delete(name);
     this.newArrays.delete(name);
     this.collections.delete(name);
+    this.collectionRanges.delete(name);
     this.dates.delete(name);
     for (const array of this.optionalArrays.keys())
       if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))

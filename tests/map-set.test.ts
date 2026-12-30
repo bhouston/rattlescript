@@ -353,25 +353,22 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
   }
 }, 120_000);
 
-test.each([
-  ['mutable parameter', "export function f(m: Map<string, T>): boolean { return m.has('a'); }"],
-  ['nullable value', "export function f(): void { const m = new Map<string, T | null>(); m.set('a', 1); }"],
-  ['declared local', "export function f(): void { const m: Map<string, T> = new Map(); m.set('a', 1); }"],
-  ['key', "export function f(): void { const m = new Map<T, string>(); m.set(1, 'a'); }"],
-  ['element of a Set', 'export function f(): void { const m = new Set<T>(); m.add(1); }'],
-])('a range is rejected in the type of a %s', async (_, code) => {
-  const source = (type: string) =>
-    `import type { FiniteNumber, int, uint8 } from '@verifyscript/core';\n${code.replace(/\bT\b/, type)}`;
-  expect(await check(source('int'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
-  for (const [range, instead] of [
-    ['uint8', 'int'],
-    ['FiniteNumber', 'number'],
-  ] as const) {
-    const report = await check(source(range), 'ts');
-    expect(report.verified).toEqual([]);
-    expect(report.diagnostics[0]!.message).toContain(`cannot have the range of ${range}. Declare ${instead} `);
-  }
-});
+test.each([['mutable parameter', "export function f(m: Map<string, T>): boolean { return m.has('a'); }"]])(
+  'a range is rejected in the type of a %s',
+  async (_, code) => {
+    const source = (type: string) =>
+      `import type { FiniteNumber, int, uint8 } from '@verifyscript/core';\n${code.replace(/\bT\b/, type)}`;
+    expect(await check(source('int'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+    for (const [range, instead] of [
+      ['uint8', 'int'],
+      ['FiniteNumber', 'number'],
+    ] as const) {
+      const report = await check(source(range), 'ts');
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics[0]!.message).toContain(`cannot have the range of ${range}. Declare ${instead} `);
+    }
+  },
+);
 
 test('a range is checked in the JSDoc type of a readonly Map', async () => {
   const source = `/** @param {ReadonlyMap<string, uint8>} m
@@ -566,4 +563,43 @@ test('a collection in an array exposes only its size', async () => {
   const source = `/** @ensures result */
 export function f(xs: readonly Set<string>[]): boolean { return xs[0]!.has('x'); }`;
   expect((await messages(source, 'ts')).join()).toContain('Only size can be read');
+});
+
+test.each([
+  ['nullable value', "const m = new Map<string, T | null>(); m.set('a', null); m.set('a', V);"],
+  ['declared local', "const m: Map<string, T> = new Map(); m.set('a', V);"],
+  ['key', "const m = new Map<T, string>(); m.set(V, 'a');"],
+  ['element of a Set', 'const m = new Set<T>(); m.add(V);'],
+])('checks each ranged local collection store for %s', async (_, body) => {
+  const source = (type: string, value: string) => `import type { FiniteNumber, int, uint8 } from '@verifyscript/core';
+export function f(): void { ${body.replace(/\bT\b/, type).replace('V', value)} }`;
+  for (const [type, bad] of [
+    ['int', '0.5'],
+    ['uint8', '256'],
+    ['FiniteNumber', 'Infinity'],
+  ] as const) {
+    expect(await check(source(type, '1'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+    const report = await check(source(type, bad), 'ts');
+    expect(report.verified).toEqual([]);
+    if (type !== 'int') expect(report.diagnostics[0]?.message).toContain(type);
+  }
+});
+
+test('both collection annotations constrain writes but do not restrict lookups', async () => {
+  const source = (value: string) => `import type { uint8,uint32 } from '@verifyscript/core';
+ export function f():void { const m: Set<uint8> = new Set<uint32>(); m.add(${value}); m.delete(256); }`;
+  expect(await check(source('1'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  for (const value of ['256', '-1']) expect((await check(source(value), 'ts')).verified).toEqual([]);
+});
+
+test.each([
+  ['float32', '0.1'],
+  ['uint32', '-1'],
+])('checks a replacement of a local Map %s value', async (type, wrong) => {
+  const source = (value: string) => `import type { ${type} } from '@verifyscript/core';
+ export function f():number { const m = new Map<string,${type}>(); m.set('x',1); m.set('x',${value}); return m.get('x')!; }`;
+  expect((await check(source('2'), 'ts')).verified).toEqual(['f']);
+  const bad = await check(source(wrong), 'ts');
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics[0]?.message).toContain(type);
 });

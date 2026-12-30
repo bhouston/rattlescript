@@ -1034,7 +1034,8 @@ export function collectionSort(
   args: readonly ts.TypeNode[] | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
-): { sort: CollectionSort; readonly: boolean } | undefined {
+  local = false,
+): { sort: CollectionSort; readonly: boolean; ranges: (string | undefined)[] } | undefined {
   const text = ts.isIdentifier(name) ? name.text : '';
   const map = text === 'Map' || text === 'ReadonlyMap';
   const binding = checker.getSymbolAtLocation(name)?.declarations?.[0];
@@ -1044,8 +1045,9 @@ export function collectionSort(
       name,
       `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
     );
-  const [key, value] = args.map((a, i) => collectionPart(a, i, checker, policy));
+  const [key, value] = args.map((a, i) => collectionPart(a, i, checker, policy, local));
   return {
+    ranges: args.map((a) => numericAnnotationName(scalarAnnotation(a), checker)),
     sort: (map ? `Map<${key!},${value as string}>` : `Set<${key!}>`) as CollectionSort,
     readonly: text.startsWith('Readonly'),
   };
@@ -1077,9 +1079,14 @@ function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, poli
   return nullable(sort, nil);
 }
 
-export function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
+export function annotatedCollection(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  local = false,
+) {
   return type && ts.isTypeReferenceNode(type)
-    ? collectionSort(type.typeName, type.typeArguments, checker, policy)
+    ? collectionSort(type.typeName, type.typeArguments, checker, policy, local)
     : undefined;
 }
 
