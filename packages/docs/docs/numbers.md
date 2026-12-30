@@ -278,7 +278,7 @@ The selected default applies to imported functions too. With `--isolated`, `--mi
 ### Supported operations
 
 - `+`, `-`, `*`, `/`, comparisons, numeric `Object.is`, `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger`, `Math.abs`, `Math.sign`, and nonempty `Math.min` and `Math.max`.
-- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0`. Contracts can also use square root on negative inputs, which yields NaN.
+- `Math.sqrt(x)`, modeled as correctly rounded IEEE 754 square root. Executable code requires `x >= 0` except for a direct sum of squares `Math.sqrt(a ** 2 + b ** 2)`. In that form either square can be NaN, which propagates to the result. Contracts can also use square root on negative inputs, which yields NaN.
 - `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round`, in binary64. `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - The global `isNaN(x)` and `isFinite(x)`, which are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y`, which evaluates the fallback for either signed zero or NaN.

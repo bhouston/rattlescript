@@ -75,7 +75,7 @@ npm run verify
 
 ## Limits to further coverage
 
-Two arithmetic operations prevent checks of geometry helpers. `normalizeAngle` uses a floating-point remainder with divisor 180. `distanceBetweenPoints` squares floating-point differences with `** 2` ([#1425](https://github.com/bhouston/verifyscript/issues/1425)). The checker also cannot establish the string literal union claimed by the type predicate `isValidTextAnchor`.
+For finite inputs, the double remainder in `normalizeAngle` gives a value from 0 inclusive to 180 exclusive. The distance in `distanceBetweenPoints` is nonnegative or NaN. Infinite coordinates can give NaN even when the points are equal. The [geometry checks](https://github.com/bhouston/verifyscript/blob/main/tests/remainder-regressions.test.ts) exercise both helpers in isolation. The checker cannot establish the string literal union claimed by the type predicate `isValidTextAnchor`.
 
 ### Component checks
 
