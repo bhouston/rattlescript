@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 // Counted for loops lower to `let i = a; while (test) { body; update }` and
@@ -307,7 +307,7 @@ test.each([
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
   ['for (const x of xs) invariant(x >= 0);', "Unknown or unsupported variable 'x'"],
   ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
-  ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],
+  ['for (n++; n < 2; n++) {}', 'Expected a let declaration or an assignment such as i = 0 in the for initializer'],
   ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],
 ])('rejects %s', async (loop, message) => {
   const report = await check(`export function f(xs: readonly number[]): number {
@@ -316,6 +316,71 @@ test.each([
       return n;
     }`);
   expect(report.diagnostics.map((d) => d.message)).toEqual([message]);
+});
+
+describe('a counter that is declared above the loop', () => {
+  // Isolated mode reads a plain JavaScript file and treats numbers as binary64 unless they only count.
+  const run = async (claim: string, body: string, types = '@param {readonly number[]} xs') => {
+    const file = fixture(
+      `/** ${types}\n * @returns {number}\n * @ensures ${claim}\n */\nexport function f(xs) {\n${body}\n}\n`,
+      'js',
+    );
+    const { verified, diagnostics } = await verify([file], { isolated: true });
+    return diagnostics.length ? diagnostics.map((d) => d.message.split('. ')[0]) : verified;
+  };
+  const search = 'let i;\nfor (i = 0; i < xs.length; i++) if (xs[i] === 3) break;\nreturn i;';
+
+  test.each([
+    ['keeps its last value', 'result === xs.length', 'let i;\nfor (i = 0; i < xs.length; i++) {}\nreturn i;'],
+    ['keeps its value after a break', '0 <= result && result <= xs.length', search],
+    ['points at the element that stopped the loop', 'result === xs.length || xs[result] === 3', search],
+    ['is one of several', 'result === xs.length', 'let i, n;\nfor (i = 0, n = xs.length; i < n; i++) {}\nreturn i;'],
+    ['had another value', 'result === xs.length', 'let i = 7;\nfor (i = 0; i < xs.length; i++) {}\nreturn i;'],
+    [
+      'is a var that two loops use',
+      'result === xs.length',
+      'var i;\nfor (i = 0; i < 2; i++) {}\nfor (i = 0; i < xs.length; i++) {}\nreturn i;',
+    ],
+    [
+      'counts an inner loop',
+      'result === 2',
+      'let i, j;\nfor (i = 0; i < 2; i++) for (j = 0; j < xs.length; j++) if (j > 2) break;\nreturn i;',
+    ],
+  ])('%s', async (_, claim, body) => {
+    expect(await run(claim, body)).toEqual(['f']);
+  });
+
+  test.each([
+    [
+      'the last value is not the last index',
+      'result === xs.length - 1',
+      'let i;\nfor (i = 0; i < xs.length; i++) {}\nreturn i;',
+    ],
+    ['a break can stop the loop early', 'result === xs.length', search],
+    ['the loop starts again', 'result === 7', 'let i = 7;\nfor (i = 0; i < xs.length; i++) {}\nreturn i;'],
+  ])('fails because %s', async (_, claim, body) => {
+    expect(await run(claim, body)).toEqual(['Postcondition failed']);
+  });
+
+  test('is a bigint', async () => {
+    const body = 'let i;\nfor (i = 0n; i < xs; i++) {}\nreturn i === xs ? 1 : 0;';
+    const types = '@param {bigint} xs\n * @requires xs >= 0n';
+    expect(await run('result === 1', body, types)).toEqual(['f']);
+    expect(await run('result === 0', body, types)).toEqual(['Postcondition failed']);
+  });
+
+  test('is undefined where no assignment has run', async () => {
+    const body = 'let i;\nconst unset = i === undefined;\ni = 4;\nreturn unset ? 1 : 0;';
+    expect(await run('result === 1', body)).toEqual(['f']);
+    expect(await run('result === 0', body)).toEqual(['Postcondition failed']);
+    const maybe = 'let i;\nif (xs.length > 2) i = 4;\nreturn i === undefined ? 1 : 0;';
+    expect(await run('result === 0', maybe)).toEqual(['Postcondition failed']);
+  });
+
+  test('can hold a fraction or a missing value', async () => {
+    expect(await run('result === 1', 'let i;\ni = 0.5;\nreturn i + i;')).toEqual(['f']);
+    expect(await run('result === 1', 'let i;\ni = 0;\ni = 0.5;\nreturn i;')).toEqual(['Postcondition failed']);
+  });
 });
 
 test('native clauses attach to for loops and the emitted JavaScript keeps them', async () => {
