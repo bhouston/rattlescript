@@ -17,6 +17,7 @@ module.exports = {
           label: 'Case studies',
           link: { type: 'doc', id: 'case-studies/index' },
           items: [
+            'case-studies/animejs',
             'case-studies/axios',
             'case-studies/axios-eventsource',
             'case-studies/chartjs',
@@ -57,6 +58,7 @@ module.exports = {
             'case-studies/pixijs',
             'case-studies/qs',
             'case-studies/ramda',
+            'case-studies/react-three-fiber',
             'case-studies/recharts',
             'case-studies/simple-statistics',
             'case-studies/tanstack-router-ga4',
