@@ -2,7 +2,7 @@
 // node entry.mjs <repo> <clone> <owner/repo> <base> <root>[,<root>] -- <vsc check arguments>
 import { execFileSync, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { relative } from 'node:path';
 
 import { checkInventory, inventory } from './inventory.mjs';
 
@@ -15,7 +15,9 @@ const cwd = realpathSync(directory);
 const git = (...params) => execFileSync('git', params, { cwd, encoding: 'utf8' }).trim();
 if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('Commit the changes in the clone first');
 
-const cli = resolve(process.env.VS ?? resolve(import.meta.dirname, '../..'), 'packages/cli/dist/cli.js');
+// VSC is the cli.js of the installed release.
+const cli = process.env.VSC;
+if (!cli) throw new Error('Set VSC to node_modules/verifyscript/dist/cli.js of the installed release');
 const { stdout, stderr } = spawnSync(process.execPath, [cli, 'check', '--json', ...args], {
   cwd,
   encoding: 'utf8',

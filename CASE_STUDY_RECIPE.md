@@ -36,18 +36,25 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
    git -C <clone> rev-parse HEAD   # the base commit
    ```
 
-3. Build one VerifyScript checkout that nobody edits during the study, and give every worker its path as `VS`.
+3. **Use the latest official release of VerifyScript from npm, never a build from this repository.** Readers have to get the same results. Install it in an empty folder, and give every worker that path as `VS`. Check out the release's tag in another folder, and give its path as `VS_SOURCE`, for reading the documentation that matches the release.
+
+   ```sh
+   npm install --ignore-scripts verifyscript@latest @verifyscript/core@latest
+   ```
+
+   Use the same release for all projects of a round.
+
 4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
 
-A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VS` and the folder for the results.
+A worker's prompt needs only this file, the project, its page slug, the clone, the base commit, `VS`, `VS_SOURCE` and the folder for the results.
 
 ## Worker: study one project
 
-`vsc` below stands for `node $VS/packages/cli/dist/cli.js`. Use the git command that your prompt names.
+`vsc` below stands for `$VS/node_modules/.bin/vsc`, the official release. If the release does not have a command, an option or a function that this recipe names, skip that step and say so in the results. Never use a build from the repository instead. Use the git command that your prompt names.
 
 ### 1. Learn the tools and the project
 
-- Read `$VS/skills/verifyscript/SKILL.md`, [Use it with AI agents](packages/docs/docs/ai-agents.md) and [Will it work on my code?](packages/docs/docs/supported.md). Read one finished page, such as [Ramda](packages/docs/docs/case-studies/ramda.md) for JavaScript or [es-toolkit](packages/docs/docs/case-studies/es-toolkit.md) for TypeScript.
+- Read `skills/verifyscript/SKILL.md`, [Use it with AI agents](packages/docs/docs/ai-agents.md) and [Will it work on my code?](packages/docs/docs/supported.md) in `$VS_SOURCE`. Read one finished page, such as [Ramda](packages/docs/docs/case-studies/ramda.md) for JavaScript or [es-toolkit](packages/docs/docs/case-studies/es-toolkit.md) for TypeScript.
 - Where a finished page and this recipe differ, follow the recipe.
 - Install the project's dependencies with `--ignore-scripts` and run its tests before changing anything. Record the result.
 - Keep an unmodified copy of the base commit outside the clone. Every bug has to reproduce there.
@@ -143,7 +150,7 @@ Do not repair bugs on the branch. Narrow the contract with a `@requires` that na
 
 ### 7. Finish the branch
 
-- Add `VERIFYSCRIPT.md` with the command, the expected number of verified functions and a short description of what the checks cover.
+- Add `VERIFYSCRIPT.md` with the command, such as `npx verifyscript@<version> check --isolated <files>`, the expected number of verified functions and a short description of what the checks cover.
 - Run the check once more. It must end with no diagnostics. Run the project's tests and compare them with the first run.
 - Commit the contracts and rewrites separately, with messages such as `test: add VerifyScript contracts for <Project>`. Read the messages again for backlinks. Push the branch.
 
@@ -152,7 +159,7 @@ Do not repair bugs on the branch. Narrow the contract with a `@requires` that na
 Create the entry for the study runner after the last push:
 
 ```sh
-node $VS_DOCS/studies/expansion/entry.mjs <repo> <clone> <owner>/<repo> <base> <root>[,<root>] -- --isolated <files> > <results>/<slug>.entry.json
+VSC=$VS/node_modules/verifyscript/dist/cli.js node $VS_DOCS/studies/expansion/entry.mjs <repo> <clone> <owner>/<repo> <base> <root>[,<root>] -- --isolated <files> > <results>/<slug>.entry.json
 ```
 
 `VS_DOCS` is the checkout that receives the report. The roots are the folders with production code. Leave out generated files, bundled dependencies and examples.
@@ -202,12 +209,15 @@ sidebar_label: <Project>
 ## Scope
 
 ## Run it yourself
+
+Last checked with VerifyScript <version>.
 ```
 
 - The first table lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
 - Give the most interesting bugs, up to five, a section of their own.
 - Leave out the section on suspected bugs if there are none.
 - Without a confirmed bug, write `We found no bugs.` in place of the table, or `We found no confirmed bugs.` if there are suspected ones.
+- Under “Run it yourself”, name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
 - `<N>` and `<total>` come from the entry. Write them as `54 of 1,606`.
 - Link to files on the study branch, by branch name.
 - The limitations table covers every function that is not verified, with the most common cause first. The coordinator adds the issue links.
@@ -228,6 +238,8 @@ Write `<results>/<slug>.json`:
   "repo": "",
   "base": "",
   "ref": "",
+  "verifyscript": "the release, such as 0.0.22",
+  "skipped_steps": [""],
   "tests": { "before": "", "after": "" },
   "verified": 0,
   "total": 0,
@@ -264,7 +276,7 @@ End with a short message: the counts, the limitations that block the most functi
 3. Add the entry to [projects.json](studies/expansion/projects.json) and run `node studies/expansion/compare.mjs <repo> <fresh checkout of ref>`.
 4. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to the index, sorted by number of bugs. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
 5. **File every wrong proof and limitation as an issue in `bhouston/verifyscript`.** Wrong proofs come first.
-   - Run the reproduction against the current `main`.
+   - Run the reproduction against the release and the current `main`. If `main` already fixes it, do not open an issue. The report still describes the release.
    - Search open and closed issues for the message, the syntax and the cause. If one matches, add the new case there only if it shows something new. Do not open a duplicate.
    - Otherwise open an issue with the reproduction, the output, the expected output and the number of functions it blocks. Never link to the original project's issues or pull requests.
    - Link the issue in the report's table.
