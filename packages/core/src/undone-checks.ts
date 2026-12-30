@@ -4,7 +4,7 @@ import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
-import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
+import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { commentReturnType, commentType } from './syntax.js';
 
@@ -62,6 +62,25 @@ const contents = (value: ts.ObjectLiteralExpression) =>
           : [],
   );
 
+/** What to write after a value in an object, or in the arguments of `Object.assign`, so that its member is not `undefined`. */
+function wayOut(value: ts.Expression, name: string, before: readonly ts.Node[], checker: ts.TypeChecker) {
+  const short = (node: ts.Node): node is ts.Expression =>
+    ts.isIdentifier(node) ||
+    (ts.isPropertyAccessExpression(node) && (isThis(node.expression) || short(node.expression)));
+  const has = (part: ts.Node) => {
+    const member = checker.getPropertyOfType(checker.getTypeAtLocation(part), name);
+    return short(part) && !!member && !(member.flags & ts.SymbolFlags.Optional);
+  };
+  const other = before.findLast(has);
+  if (!/^[\w$]+$/.test(name) || !short(value)) return `Write the member ${name} after it, with a default`;
+  const type = checker.getTypeAtLocation(value);
+  const given = `${value.getText()}${checker.getNonNullableType(type) === type ? '.' : '?.'}${name}`;
+  return other
+    ? `Write ${name}: ${given} ?? ${other.getText()}.${name} after it`
+    : `Write ${name} after it with a default, as in ${name}: ${given} ?? value`;
+}
+const isThis = (node: ts.Node) => node.kind === ts.SyntaxKind.ThisKeyword;
+
 /**
  * The members of a new object that a spread or `Object.assign` can give `undefined`, although their type does not say so,
  * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
@@ -70,48 +89,66 @@ function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
   const found = new Map<string, string>();
   const parts = ts.isObjectLiteralExpression(object)
     ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))
-    : ts.isCallExpression(object) && object.expression.getText() === 'Object.assign'
-      ? object.arguments
+    : reflected(object) === 'assign'
+      ? (object as ts.CallExpression).arguments
       : [];
   const own = parts.length ? checker.getTypeAtLocation(object) : undefined;
   const place = own && (checker.getContextualType(object) ?? own);
+  const isAny = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
+  const canBeUnset = (type: ts.Type) => !isAny(type) && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
     const [first, second] = [place!, own!].map((type) => {
       const member = checker.getPropertyOfType(checker.getNonNullableType(type), name);
       return member && checker.getTypeOfSymbol(member);
     });
-    return first && first.flags & ts.TypeFlags.Any ? second : first;
+    return !first || isAny(first) ? second : first;
   };
+  // In the type of `test ? { size: 1 } : {}`, TypeScript adds `size?: undefined` to the second literal.
+  const isAdded = (member: ts.Symbol) =>
+    checker.getTypeOfSymbol(member) === checker.getUndefinedType() &&
+    !!member.declarations?.some((d) => ts.isObjectLiteralElementLike(d));
   const replaced = new Set<string>();
-  const add = (value: ts.Expression) => {
+  const add = (value: ts.Expression, before: readonly ts.Node[]) => {
     const node = unwrap(value);
     if (ts.isConditionalExpression(node)) {
-      add(node.whenTrue);
-      add(node.whenFalse);
+      add(node.whenTrue, before);
+      add(node.whenFalse, before);
       return;
     }
+    const lose = (name: string, what = 'undefined') => {
+      const to = declared(name);
+      if (!to || isAny(to) || replaced.has(name) || found.has(name)) return;
+      if (what === 'undefined' && canBeUnset(to)) return;
+      const way = what === 'undefined' ? wayOut(node, name, before, checker) : `Write the member ${name} after it`;
+      found.set(name, `${node.getText()} can have ${what} in its member ${name}. ${way}`);
+    };
     const given = checker.getTypeAtLocation(node);
-    for (const part of given.isUnion() ? given.types : [given])
+    for (const part of given.isUnion() ? given.types : [given]) {
       for (const member of checker.getPropertiesOfType(part)) {
-        const { name } = member;
-        // TypeScript adds a member without a declaration to the type of a literal, for that of another branch.
-        if (!(member.flags & ts.SymbolFlags.Optional) || !member.declarations || replaced.has(name)) continue;
+        if (isAdded(member)) continue;
         const values = checker.getTypeOfSymbol(member);
-        const to = declared(name);
         // With `exactOptionalPropertyTypes`, a member that can be left out has no `undefined` in its type.
-        if (!to || !(values.isUnion() ? values.types : [values]).includes(checker.getUndefinedType())) continue;
-        if (checker.isTypeAssignableTo(checker.getUndefinedType(), to)) continue;
-        found.set(name, `${node.getText()} can have undefined in its member ${name}`);
+        const unset = (values.isUnion() ? values.types : [values]).includes(checker.getUndefinedType());
+        if (unset || (member.flags & ts.SymbolFlags.Optional && isAny(values))) lose(member.name);
       }
+      // TypeScript does not compare the values of a `Record<string, T>` with the members before it.
+      const values = checker.getIndexTypeOfType(part, ts.IndexKind.String);
+      if (!values || isAny(values)) continue;
+      for (const { name } of checker.getPropertiesOfType(own!)) {
+        const to = !checker.getPropertyOfType(part, name) && declared(name);
+        if (to && !checker.isTypeAssignableTo(values, to))
+          lose(name, canBeUnset(values) ? 'undefined' : `a value of type ${checker.typeToString(values)}`);
+      }
+    }
   };
-  for (const part of [...parts].reverse()) {
-    if (ts.isExpression(part)) add(part);
-    // A later member replaces one before it.
+  for (const [i, part] of [...parts.entries()].reverse()) {
+    if (ts.isExpression(part)) add(part, parts.slice(0, i));
+    // A later member replaces one before it. That of `test ? { size: 1 } : {}` does not, and its type has `undefined`.
     const names = ts.isExpression(part)
       ? checker
           .getPropertiesOfType(checker.getTypeAtLocation(part))
-          .filter(({ flags }) => !(flags & ts.SymbolFlags.Optional))
+          .filter((m) => !(m.flags & ts.SymbolFlags.Optional) && !canBeUnset(checker.getTypeOfSymbol(m)))
           .map(({ name }) => name)
       : [memberKey(part.name!) ?? []].flat();
     for (const name of names) replaced.add(name);
@@ -126,7 +163,8 @@ export function lostMember(value: ts.Expression, path: readonly string[], checke
     const members = rest.length ? undefined : lostMembers(read, checker);
     const lost = name === undefined ? members?.values().next().value : members?.get(name);
     if (lost) return lost;
-    const { symbol, object } = fieldRead(read, checker) ?? {};
+    const { symbol, object: from } = fieldRead(read, checker) ?? {};
+    const object = from && ts.isParameter(from) ? from.initializer : from;
     const property =
       rest.length && ts.isObjectLiteralExpression(read)
         ? read.properties.find((p) => p.name && memberKey(p.name) === name)
@@ -153,8 +191,11 @@ function sources(
   seen.add(value);
   const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen, left, arrays));
   // A cast is trusted.
-  if (ts.isParenthesizedExpression(value) && !commentType(value)) return inner(value.expression);
+  if (ts.isSatisfiesExpression(value) || (ts.isParenthesizedExpression(value) && !commentType(value)))
+    return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
+  const same = ts.isCallExpression(value) && returnedArgument(value, checker);
+  if (same) return [value, ...inner(same)];
   // The left side of these gives no null.
   if (ts.isBinaryExpression(value) && ['??', '||', '??=', '||='].includes(value.operatorToken.getText()))
     return left ? inner(value.left, value.right) : inner(value.right);
@@ -165,13 +206,16 @@ function sources(
     return [',', '='].includes(operator) ? inner(value.right) : [];
   }
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
-  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !commentType(variable))
+  // The initializer of a parameter or in a pattern is a default.
+  const holds =
+    variable && (ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable));
+  if (holds && variable.initializer && !(ts.isVariableDeclaration(variable) && commentType(variable)))
     return [value, ...inner(variable.initializer)];
   // `const [n] = [q.n]`
   if (variable && ts.isBindingElement(variable) && ts.isArrayBindingPattern(variable.parent)) {
     const { initializer: list } = variable.parent.parent;
     const item = list && ts.isArrayLiteralExpression(list) && list.elements[variable.parent.elements.indexOf(variable)];
-    if (item && !variable.initializer) return [value, ...inner(item)];
+    if (item) return [value, ...inner(item)];
   }
   const array = heldArray(value, checker);
   if (array) {
@@ -182,6 +226,15 @@ function sources(
   // `const o = { n: q.n }; o.n`
   const property = literalProperty(value, checker);
   return property ? [value, ...inner(property)] : [value];
+}
+
+/** The argument that a function without a body here returns, as its type says: `Object.freeze<T>(o: T): Readonly<T>`. */
+function returnedArgument(call: ts.CallExpression, checker: ts.TypeChecker) {
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  if (!declaration || ts.isJSDocSignature(declaration) || ('body' in declaration && declaration.body)) return;
+  const result = declaration.type?.getText().replace(/^Readonly<(\w+)>$/, '$1');
+  if (!declaration.typeParameters?.some(({ name }) => name.text === result)) return;
+  return call.arguments[declaration.parameters.findIndex(({ type }) => type?.getText() === result)];
 }
 
 /** The array of which an expression reads an element: `xs[i]`, or `n` after `const [n] = xs` or in `for (const n of xs)`. */
@@ -516,6 +569,11 @@ export function unsetNames(
     memberCount++;
   };
   let before: number;
+  /** The parameter in the code. A call of a generic function has one of its own, with the types of the call. */
+  const written = (parameter: ts.Symbol | undefined) => {
+    const d = parameter?.valueDeclaration;
+    return (d && ts.isParameter(d) && ts.isIdentifier(d.name) && checker.getSymbolAtLocation(d.name)) || parameter;
+  };
   const add = (symbol: ts.Symbol | undefined, message: string | undefined) => {
     if (!symbol || !message || passed.has(symbol)) return;
     // TypeScript checks a store of a variable that can be undefined. It finds the type of `let n;` from its stores.
@@ -547,7 +605,7 @@ export function unsetNames(
         if (param) callbacks.set(param, (callbacks.get(param) ?? new Set()).add(fn));
       }
       const message = unsetSource(arg, context);
-      const taker = context.wrong ? undefined : checker.getResolvedSignature(node)?.parameters[i];
+      const taker = context.wrong ? undefined : written(checker.getResolvedSignature(node)?.parameters[i]);
       const pattern = taker?.valueDeclaration;
       const holder = pattern && ts.isParameter(pattern) && !ts.isIdentifier(pattern.name) ? pattern : taker;
       for (const read of holder ? sources(arg, checker) : [])
@@ -594,7 +652,9 @@ export function unsetNames(
       }
       if (!message) continue;
       const params = checker.getResolvedSignature(node)?.parameters;
-      const parameter = params?.[i] ?? params?.at(-1);
+      const taken = params?.[i] ?? params?.at(-1);
+      // A generic class such as a pool gets objects of many classes, so a field without a value is not followed into it.
+      const parameter = !context.wrong && lostMember(arg, [], checker) ? written(taken) : taken;
       const d = parameter?.valueDeclaration;
       // A default replaces undefined.
       if (!parameter || !d || !ts.isParameter(d) || d.initializer) continue;
@@ -618,7 +678,7 @@ export function unsetNames(
           }
         continue;
       }
-      remember(parameter, String(i - params!.indexOf(parameter)), message);
+      remember(parameter, String(i - params!.length + 1), message);
     }
   };
   // A function can pass its parameter to another one.
