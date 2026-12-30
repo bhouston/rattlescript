@@ -4596,6 +4596,37 @@ const storedGetters: [store: string, members: string, outside?: string][] = [
     "t: Tree = { v: 1, b: make('s') };",
     'function make<X>(x: X) { return { get a() { return Math.random(); }, x }; }',
   ],
+  [
+    'a getter of a type parameter',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X) { return { get a() { return f(); } }; }',
+  ],
+  [
+    'a generic function with a declared result',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'function lazy<X>(f: () => X): { readonly a: X } { return { get a(): X { return f(); } }; }',
+  ],
+  [
+    'a function that gets its type parameter from its context',
+    't: Tree = { v: 1, b: lazy(() => Math.random()) };',
+    'const lazy: <X>(f: () => X) => { readonly a: X } = (f) => ({ get a() { return f(); } });',
+  ],
+  [
+    'a generic class',
+    't: Tree = { v: 1, b: new Lazy(() => Math.random()).view() };',
+    'class Lazy<X> { constructor(public f: () => X) {} view() { const { f } = this; return { get a() { return f(); } }; } }',
+  ],
+  [
+    'a member of the type this',
+    't: { b: { a: number; owner: Sub } } = { b: new Sub().view() };',
+    `class Owner { view() { return { get a() { return Math.random(); }, owner: this }; } }
+class Sub extends Owner { z: number = 1; }`,
+  ],
+  [
+    'Object.defineProperty in a generic function',
+    't: Tree = { v: 1, b: lazy([1, 2], () => Math.random()) };',
+    "function lazy<X>(xs: X[], f: () => X) { return Object.defineProperty({ a: xs[0]! }, 'a', { get: f }); }",
+  ],
   ['Object.freeze', 't: Tree = { v: 1, b: Object.freeze(M) };'],
   ['an element', 't: Tree = { v: 1, b: [M][0]! };'],
   ['a variable of type any', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { const o: any = M; this.t.b = o; }'],
@@ -4677,6 +4708,10 @@ test.each([
   ['a getter of another type', "export const x = { get a() { return 'x'; } };"],
   ['a getter of another type with one more member', "export const x = { get a() { return 'x'; }, unit: 'px' };"],
   ['a getter for another member', 'export const x = { a: 1, get q() { return 1; } };'],
+  [
+    'a getter for another member in a generic function',
+    'export function lazy<X>(f: () => X) { return { a: 1, get q() { return f(); } }; }',
+  ],
   [
     'a value with one more member',
     "const x = { a: 1, unit: 'px' }; export function g(c: C): void { c.t = { v: 1, b: x }; }",

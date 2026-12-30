@@ -644,7 +644,19 @@ export function wrongStores(
   };
   /** An accessor of an object that can have a type which declares the member as data, from a literal or a definition. */
   const accessorIn = (key: string, fits: (object: FieldChange['object']) => boolean) => {
+    // Callers of a generic function see its object with other types than the code there. A function can also get its type
+    // parameters from its context, which getTypeAtLocation looks at.
+    const generic = (node: ts.Node) =>
+      ts.isClassLike(node)
+        ? ts.getEffectiveTypeParameterDeclarations(node).length > 0
+        : ts.isFunctionLike(node) &&
+          !!checker.getTypeAtLocation(node) &&
+          !!checker.getSignatureFromDeclaration(node)?.typeParameters;
     const mayStand = (object: ts.Expression) => {
+      if (ts.findAncestor(object, generic)) return true;
+      // The type `this` of a class is a type parameter too, as in `{ get a() { ... }, owner: this }`.
+      const members = checker.getPropertiesOfType(checker.getTypeAtLocation(object));
+      if (members.some((member) => checker.getTypeOfSymbol(member).flags & ts.TypeFlags.TypeParameter)) return true;
       // A cast such as `{ get a() { ... } } as unknown as B` gives the object another type.
       let outer = object;
       while (wrapper(outer.parent)) outer = outer.parent;
