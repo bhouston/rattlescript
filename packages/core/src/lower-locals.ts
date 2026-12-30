@@ -41,7 +41,7 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { matchLocal } from './lower-matches.js';
-import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { bindRecord, changedRecord, elementAssign, mergedLocal, ofRecord, recordLocal } from './lower-records.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -52,7 +52,7 @@ import {
   objectLocal,
   unnamed,
 } from './record-results.js';
-import { splitLocal, splitPattern } from './lower-strings.js';
+import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
@@ -98,7 +98,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
-    const matches = !ghost && matchLocal(lowering, d, scope);
+    const matches = !ghost && (patternLocal(lowering, d, scope) ?? matchLocal(lowering, d, scope));
     if (matches) return matches;
     const note = d.type ?? ts.getJSDocType(d);
     const record =
@@ -107,6 +107,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
         (d.initializer &&
           (parsedLocal(lowering, d, scope) ??
             missingLocal(lowering, d, scope) ??
+            mergedLocal(lowering, d, scope) ??
             objectLocal(lowering, d, scope) ??
             createdLocal(lowering, d, scope) ??
             recordLocal(lowering, d, scope))));

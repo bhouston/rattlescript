@@ -12,7 +12,7 @@ This page lists the types that a checked function can use and shows how to handl
 | `number`                      | Supported   | Real JavaScript numbers, with fractions, NaN and infinities                                                                                          |
 | `int` (safe integers)         | Supported   | A [type name](../numbers.md) for contracts                                                                                                           |
 | `bigint`                      | Supported   | Exact. Division needs a divisor that is not zero. [Conversions](../numbers.md#bigint-shifts-and-conversions) work where they are exact.              |
-| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is.                                                                                                              |
+| `boolean`                     | Supported   | `Boolean(x)` is true where `if (x)` is. With `<`, `<=`, `>` and `>=` between two booleans, `false` is 0 and `true` is 1.                             |
 | `string`                      | Partial     | [Supported operations](../strings.md#supported-operations)                                                                                           |
 | Regular expressions           | Partial     | A [subset of patterns](../strings.md#regular-expressions)                                                                                            |
 | `null` and `undefined`        | Partial     | [Beside a scalar](#values-that-can-be-null-or-undefined), and for [arrays and objects](#arrays-and-objects-that-can-be-missing)                      |
@@ -420,7 +420,7 @@ export function numbers(xs: readonly unknown[]): unknown[] {
 - For an array of a type parameter `T` that is passed as `readonly unknown[]`, the proof no longer knows that two different values of `T` are different.
 - The proof knows nothing about the fields of an element, also after a cast. An element can be the array itself.
 - A [function of a package](../contracts.md#contracts-of-packages) can take a `readonly unknown[]`, but not return an array of any values.
-- An array of arrays such as `unknown[][]`, and such an array in an element of an array, a class or a function that [changes an object](../vts/records.md#change-a-record), are unsupported. It can be [in a field of an object parameter](../vts/records.md#read-an-array-in-a-field), and an argument then needs a field with elements of the same type.
+- An array of arrays of any values, as in `unknown[][]`, and an array of any values in an element of an array, a class or a function that [changes an object](../vts/records.md#change-a-record), are unsupported. It can be [in a field of an object parameter](../vts/records.md#read-an-array-in-a-field), and an argument then needs a field with elements of the same type.
 
 ### Conversions of a value of any type
 

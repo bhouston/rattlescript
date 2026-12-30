@@ -33,6 +33,12 @@ export function compilesTo(source: string, target: string) {
   return compiled !== source && (compiled === target || compiled === target + 'x');
 }
 
+/** The TypeScript file that compiles to a JavaScript file. */
+export const typescriptSource = (script: string) =>
+  ['.ts', '.tsx', '.mts', '.cts']
+    .map((extension) => script.replace(/\.[cm]?jsx?$/, extension))
+    .find((source) => compilesTo(source, script) && ts.sys.fileExists(source));
+
 /** Whether an import names a file by its place, as in `./b`, `..` or `../a/b.js`. */
 export const relativePath = (name: string) => /^\.\.?(?:\/|$)/.test(name);
 
@@ -124,12 +130,16 @@ export function sourceCandidates(path: string): string[] {
 
 /**
  * The JavaScript file that a relative import in the file `from` loads. A path without an extension must have one meaning
- * for every tool. A file named with its extension need not exist. Node reads the characters of a URL in a path.
+ * for every tool. A file named with its extension need not exist. If only the TypeScript source of that file exists, the
+ * result is the path of its JavaScript form. Node reads the characters of a URL in a path.
  */
 export function importedScript(from: string, name: string): string | undefined {
   if (!relativePath(name) || /[%?#\\]/.test(name)) return;
   const path = resolve(dirname(from), name);
-  if (javascriptFile.test(name)) return path;
+  if (javascriptFile.test(name)) {
+    const source = ts.sys.fileExists(path) ? undefined : typescriptSource(path);
+    return source ? source + '.js' : path;
+  }
   const target = [path, resolve(path, 'index')]
     .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))
     .find((file) => ts.sys.fileExists(file));

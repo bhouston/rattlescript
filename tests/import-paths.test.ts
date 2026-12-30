@@ -169,6 +169,91 @@ test('mapping a package or a different file leaves the import alone', async () =
   expect(report).toMatchObject({ verified: ['f', 'id'], messages: [] });
 });
 
+test('a JavaScript file imports a TypeScript file by its .js name', async () => {
+  const files = (claim: number): Files => ({
+    'src/a.ts': "export * from './c.js';",
+    'src/c.js': `import { id } from './b.js';
+import { Point } from './point.js';
+/**
+ * @returns {number}
+ * @ensures result === ${claim}
+ */
+export function f() { return id(); }
+export class Line {
+  /** @param {Point} end */
+  constructor(end) {
+    /** @type {Point} */
+    this.end = end;
+  }
+  /** @ensures this.end.x === ${claim} */
+  move() { this.end.set(1); }
+}
+`,
+    'src/b.ts': id(1),
+    'src/point.ts': `export class Point {
+  x: number = 0;
+  /** @ensures Object.is(this.x, x) */
+  set(x: number): void { this.x = x; }
+}
+`,
+  });
+  const options = { allowJs: true };
+  expect(await check(files(1), options)).toMatchObject({
+    verified: ['Line.move', 'Point.set', 'f', 'id'],
+    messages: [],
+  });
+  expect(await check(files(2), options)).toMatchObject({
+    verified: ['Point.set', 'id'],
+    messages: ['Postcondition failed', 'Postcondition failed'],
+  });
+  const rival = await check({ ...files(1), 'src/b.js': js }, options);
+  expect(rival.verified).not.toContain('f');
+  expect(rival.messages.join()).toMatch(/'.\/b.js' can mean src\/b.ts or src\/b.js/);
+});
+
+test('code in a JavaScript file can break the facts about a class in a TypeScript file', async () => {
+  const report = async (code: string) =>
+    check(
+      {
+        'src/a.ts': "export * from './c.js';",
+        'src/c.js': `import { Count } from './count.js';\n${code}\n`,
+        'src/count.ts': `/** @invariant this.n >= 0 */
+export class Count {
+  n: number = 0;
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+export class Use {
+  c: Count = new Count();
+  /** @ensures result >= 0 */
+  run(): number { return this.c.get(); }
+}
+`,
+      },
+      { allowJs: true },
+    );
+  expect((await report('export const one = () => new Count();')).verified).toContain('Use.run');
+  const write = await report('/** @param {Count} c */\nexport function bad(c) { c.n = -1; }');
+  expect(write.verified).toEqual(['Count.constructor']);
+  expect(write.messages.join()).toContain('field n is changed in line 3 of c.js');
+  const patched = await report('Count.prototype.get = function () { return -1; };');
+  expect(patched.verified).not.toContain('Use.run');
+  const derived = await report('export class Sub extends Count { get() { return -1; } }');
+  expect(derived.verified).not.toContain('Use.run');
+});
+
+test('an isolated check names the TypeScript file that an import leads to', async () => {
+  const dir = join(root, String(++count));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'b.ts'), id(1));
+  writeFileSync(join(dir, 'a.js'), use('./b.js').replace(': number', ''));
+  const { verified, diagnostics } = await verify([join(dir, 'a.js')], { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    `--isolated reads only JavaScript files, and this import leads to ${join(dir, 'b.ts')}. Check the file without --isolated`,
+  ]);
+});
+
 test('an import with an extension names both files too', async () => {
   const report = await check({ 'src/a.ts': use('./b.js'), 'src/b.ts': id(1), 'src/b.js': js });
   expect(report.verified).toEqual([]);
@@ -411,4 +496,41 @@ test('two scripts beside a declaration file are ambiguous', async () => {
   const report = await check(files);
   expect(report.verified).not.toContain('quadruple');
   expect(report.messages.join()).toContain('Ambiguous relative import');
+});
+
+test('an imported file without types stops only the functions that need them', async () => {
+  const untyped = 'const formats = {\n  text(value) { return String(value); },\n};\nexport default formats;\n';
+  const files = {
+    'src/b.js': untyped,
+    'src/a.ts': `import formats from './b.js';
+export const defaults = { callback: formats.text };
+/** @ensures result === x */
+export function same(x: string): string { return x; }`,
+  };
+  expect(await check(files, { allowJs: true })).toMatchObject({ verified: ['same'], messages: [] });
+  const used = `${files['src/a.ts']}
+/** @ensures result === '1' */
+export function one(): string { return formats.text(1); }`;
+  const report = await check({ ...files, 'src/a.ts': used }, { allowJs: true });
+  expect(report).toMatchObject({ verified: ['same'], messages: [expect.stringContaining('formats is an imported')] });
+  // A file that the command names keeps the errors.
+  const named = await check({ 'src/a.ts': 'export const f = (v) => v;\n' + id(1) });
+  expect(named).toMatchObject({ verified: [], messages: [expect.stringContaining('TS7006')] });
+});
+
+test.each([
+  // A value of another type.
+  ["export const n: number = 'a';", /TS2322/],
+  ['export const n = 1;\nexport const f = (v) => v;\nMath.abs = () => -7;', /Math may be replaced/],
+  // The type of the element is unknown, not missing.
+  ['export const n = 1;\nconst o = { a: 1 };\nexport const get = (k: string) => o[k];', /TS7053/],
+])('an imported file without types still has to be right: %s', async (code, message) => {
+  const report = await check({
+    'src/b.ts': code,
+    'src/a.ts': `import { n } from './b';
+/** @ensures result >= 0 */
+export function size(x: number): number { return Math.abs(Number.isFinite(x) ? x : n); }`,
+  });
+  expect(report.verified).not.toContain('size');
+  expect(report.messages.join()).toMatch(message);
 });

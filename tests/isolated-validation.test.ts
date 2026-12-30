@@ -112,6 +112,17 @@ test.each([
   expect(await check(source)).toMatchObject({ message });
 });
 
+test('accepts an own function with the name escape, but no call of the built-in', async () => {
+  const text = '/** @param {string} x\n * @returns {string}\n * @ensures ';
+  const own = text + "result === x + ';' */\nexport default function escape(x) { return x + ';'; }\n";
+  const use = text + "result === x + ';' */\nexport function use(x) { return escape(x); }";
+  expect(await check(own + use)).toEqual({ verified: ['escape', 'use'] });
+  expect(await check(own + use.replace("+ ';'", "+ '!'"))).toMatchObject({ message: 'Postcondition failed' });
+  const string = text + "typeof result === 'string' */\nexport function use(x) { return escape(x); }";
+  for (const code of [string, "import { escape } from './other.js';\n" + string])
+    expect(await check(code)).toMatchObject({ message: expect.stringMatching(/^Only direct calls|^Shadowed library/) });
+});
+
 test.each([['@param {uint8|Other} x', 'x', 'Expected the declared class']])(
   'prevents specialized projections from dropping constraints: %s',
   async (tag, expr, message) => {

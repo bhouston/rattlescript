@@ -107,6 +107,35 @@ export function suffix(n: number): string {
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
+## Arrays of arrays
+
+A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
+
+```ts
+/**
+ * @requires ring.length >= 1
+ * @requires ring.every((point) => point.length === 2)
+ * @ensures Object.is(result, ring[0][0])
+ */
+export function firstX(ring: number[][]): number {
+  return ring[0][0];
+}
+```
+
+- `const [x, y] = ring[i]` and `for (const [x, y] of ring)` give names to the elements of a row, and `const point = ring[i]` gives one to the row.
+- `every`, `some`, `find`, `findIndex`, `map`, `reduce` and the other methods for [arrays of objects](#arrays-of-objects) visit the rows.
+- `ring[0] === ring[1]` compares two rows by identity. The same row has the same elements in both places.
+- A call passes the whole array to a checked function with the same type of rows.
+
+**Limits.**
+
+- The function can only read the array and its rows.
+- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- A call cannot pass an array literal of arrays.
+- The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
+- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
+
 ## Arrays of one type or another
 
 A parameter can be a union of arrays, such as `number[] | number[][]` or `string[] | number[]`. The proof knows that all elements are of one kind, and it proves a type predicate about the array.
@@ -267,7 +296,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 **Limits.**
 
-- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
+- Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 256 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
 - All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
 - Rejected in a table: a spread in an array, a `Set` or a `Map`, a spread of anything but an earlier table of the file, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
@@ -298,6 +327,7 @@ export function flip(range: Range): Range {
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
+- A function without a declared result can return `[x, 0] as const`. If it returns several such arrays, they need the same length and one type at each index. The literal values are not known to a caller unless the contract says so.
 - A call can take a new array of them, as in `countRanges([[x, 1], range])`. The same goes for objects, as in `total([{ price: 1 }])`. Give an array with a spread a name first. If the array has several elements, also give the result of each call in it a name.
 - The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
