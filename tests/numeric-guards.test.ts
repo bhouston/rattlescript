@@ -133,3 +133,29 @@ export async function f(p: ${type}): Promise<boolean> {
   expect(report.verified).toEqual([]);
   expect(report.messages.length).toBeGreaterThan(0);
 });
+
+test('a conditional update after any condition (#2016)', async () => {
+  const lower = (claim: string, condition: string, arms = 'v -= 1 : v') =>
+    check(`/** @ensures ${claim} */
+export function lower(value: number, on: boolean, n: number | undefined): number {
+  let v = value;
+  return ${condition} ? ${arms};
+}`);
+  const right: [string, string, string?][] = [
+    ['Object.is(result, on ? value - 1 : value)', 'on'],
+    ['Object.is(result, on ? value : value - 1)', '!on'],
+    ['Object.is(result, on ? value : value - 1)', 'on', 'v : --v'],
+    // The arms change the variable that the condition reads.
+    ['Object.is(result, value ? value - 1 : value)', 'v'],
+    ['Object.is(result, on && value > 0 ? value - 1 : value + 1)', 'on && v > 0', 'v -= 1 : v += 1'],
+    ['Object.is(result, on || value > 0 ? value - 1 : value + 1)', '(on || v > 0)', 'v -= 1 : v += 1'],
+    ['Object.is(result, n !== undefined && n > value ? value - 1 : value)', 'n !== undefined && n > v'],
+  ];
+  for (const [claim, condition, arms] of right) {
+    expect(await lower(claim, condition, arms)).toEqual({ verified: ['lower'], messages: [] });
+    const wrong = await lower(`!(${claim})`, condition, arms);
+    expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  }
+  expect((await lower('value !== 1 || result === 0', 'on')).messages).toEqual(['Postcondition failed']);
+  expect((await lower('true', 'on && (v -= 1) > 0')).messages).toEqual([expect.stringContaining('-=')]);
+});
