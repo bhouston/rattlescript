@@ -257,12 +257,11 @@ export function wrongStores(
     while (ts.isParenthesizedExpression(operand) && !ts.getJSDocType(operand)) operand = operand.expression;
     if (operand !== unwrap(operand)) return false;
     const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
-    const same = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) && checker.isTypeAssignableTo(b, a);
     const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
     return (
       given!.length > 1 &&
-      chosen!.every((part) => !(part.flags & ts.TypeFlags.Any) && given!.some((other) => same(part, other))) &&
-      given!.every((part) => !isNil(part) || chosen!.some((other) => same(part, other)))
+      chosen!.every((part) => given!.includes(part)) &&
+      given!.every((part) => !isNil(part) || chosen!.includes(part))
     );
   };
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
@@ -575,8 +574,10 @@ export function wrongStores(
     const mayBe = (object: FieldChange['object'], anyKey = false) => {
       // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field.
       const from = ts.isClassLike(object) ? object : origin(object);
-      const { flags } = checker.getTypeAtLocation(from);
-      const hidden = from !== object && !(anyKey && flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown));
+      const type = checker.getTypeAtLocation(from);
+      // The type of `this` is a type parameter too, with the class as its constraint.
+      const unknown = !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+      const hidden = from !== object && !(anyKey && unknown);
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
@@ -603,7 +604,6 @@ export function wrongStores(
           if (through.isClass() || !outside.maySame(through, checker.getTypeAtLocation(cls))) continue;
         }
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
-        if (from?.[0] === element && choosesPart(placeValue(store))) continue;
         const misfits = (found.misfits ??= find(source));
         // The declared type of the base constructor can hide the actual base from TypeScript.
         // Compare a subclass initializer with the field that the checked method reads.
@@ -643,10 +643,14 @@ export function wrongStores(
             ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
             : undefined;
         const misfit =
-          wrong ??
-          override ??
-          hidden ??
-          (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
+          from?.[0] === element && choosesPart(value)
+            ? undefined
+            : (wrong ??
+              override ??
+              hidden ??
+              (hiding(store)
+                ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
+                : undefined));
         const copy = path?.length ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
@@ -695,7 +699,11 @@ export function wrongStores(
     const stores = changed.flatMap((store) => {
       const { node } = changedElement(store);
       const values = addedValues(node) ?? [placeValue({ node, object: store.object }) ?? []].flat();
-      return values.map((value) => ({ store, value: ts.isSpreadElement(value) ? value.expression : value }));
+      return values.map((given) => {
+        const value = ts.isSpreadElement(given) ? given.expression : given;
+        // The cast hides nothing else that is wrong with the value.
+        return { store, value: choosesPart(value) ? unwrap(value) : value };
+      });
     });
     let before: number;
     do {

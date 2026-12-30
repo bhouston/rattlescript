@@ -199,6 +199,8 @@ export class B extends A {
     const file = join(folder, 'm.ts');
     const program = (cast: string, given = 'number[] | Point[] | (number[] | Point[])[]') => `
 interface Point { x: number; y: number }
+export class Wrong { v: number[] | string[] = [1]; }
+export function store(q: Wrong): void { (q as any).v = [true]; }
 export class Bounds {
   x: number = 0;
   /** @ensures result === true */
@@ -240,6 +242,8 @@ export class Polygon {
       ['flat as number[]', 'unknown'],
       ['flat as number[]', '(number | string)[]'],
       ['flat as number[]', '(number | string)[] | Point[]'],
+      ['flat as number[]', 'any[] | string[]'],
+      ['flat.v as number[]', 'Wrong'],
     ] as const)
       expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
   });

@@ -577,15 +577,24 @@ test.each<[string, string[], string[]]>([
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
 });
 
-test('a calculated key on an object of a type parameter says neither the object nor the field', async () => {
-  const store = (change: string) =>
+test('a calculated key on an object of a type parameter without a constraint does not count', async () => {
+  const store = (change: string, own = '') =>
     run({
-      'main.ts': `import './b.js';\nexport class L {\n  f: number = 1;\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === 'number'; }\n}\n`,
-      'b.ts': `import { L } from './main.js';\nexport class Parts<T> { parts!: T; add(name: string, l: L): void { ${change}; } }\n`,
+      'main.ts': `import './b.js';\nexport class L {\n  f: number = 1;\n  ${own}\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === 'number'; }\n}\n`,
+      'b.ts': `import { L } from './main.js';\nexport class Own<T extends L> { own!: T; }\nexport class Parts<T> { parts!: T; add<M extends L>(name: string, l: L, m: M, u: unknown): void { ${change}; } }\n`,
     });
   expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['L.read']);
-  for (const change of ["(l as any)[name] = 'a'", "(this.parts as any).f = 'a'"])
+  for (const change of [
+    "(l as any)[name] = 'a'",
+    "(m as any)[name] = 'a'",
+    "(u as any)[name] = 'a'",
+    "(new Own<M>().own as any)[name] = 'a'",
+    "for (const key in l) (l as any)[key] = 'a'",
+    "(this.parts as any).f = 'a'",
+  ])
     expect((await store(change)).verified, change).toEqual([]);
+  for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
+    expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).toEqual([]);
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {
