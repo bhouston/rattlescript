@@ -258,8 +258,13 @@ export function wrongStores(
     if (operand !== unwrap(operand)) return false;
     const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
     const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    // The type any says nothing about what the cast leaves out.
+    const written = [operand, node].map((at) =>
+      checker.typeToString(checker.getTypeAtLocation(at), at, ts.TypeFormatFlags.NoTruncation),
+    );
     return (
       given!.length > 1 &&
+      !written.some((type) => /\bany\b/.test(type)) &&
       chosen!.every((part) => given!.includes(part)) &&
       given!.every((part) => !isNil(part) || chosen!.includes(part))
     );
@@ -572,11 +577,11 @@ export function wrongStores(
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
     const mayBe = (object: FieldChange['object'], anyKey = false) => {
-      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field.
+      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field of an interface.
       const from = ts.isClassLike(object) ? object : origin(object);
       const type = checker.getTypeAtLocation(from);
       // The type of `this` is a type parameter too, with the class as its constraint.
-      const unknown = !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+      const unknown = !cls && !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
       const hidden = from !== object && !(anyKey && unknown);
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))

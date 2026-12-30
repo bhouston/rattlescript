@@ -577,24 +577,43 @@ test.each<[string, string[], string[]]>([
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
 });
 
-test('a calculated key on an object of a type parameter without a constraint does not count', async () => {
+test('counts a calculated key behind a cast, but not on an unknown object for a field of an interface', async () => {
   const store = (change: string, own = '') =>
     run({
-      'main.ts': `import './b.js';\nexport class L {\n  f: number = 1;\n  ${own}\n  /** @ensures result === true */\n  read(): boolean { return typeof this.f === 'number'; }\n}\n`,
-      'b.ts': `import { L } from './main.js';\nexport class Own<T extends L> { own!: T; }\nexport class Parts<T> { parts!: T; add<M extends L>(name: string, l: L, m: M, u: unknown): void { ${change}; } }\n`,
+      'main.ts': `import './b.js';
+export interface Size { f: number }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return typeof s.f === 'number'; }
+}
+export class L {
+  f: number = 1;
+  ${own}
+  /** @ensures result === true */
+  read(): boolean { return typeof this.f === 'number'; }
+}
+`,
+      'b.ts': `import { L, type Size } from './main.js';
+export class Own<T extends L> { own!: T; }
+export class Parts<T> {
+  parts!: T;
+  add<M extends L, S extends Size>(name: string, l: L, m: M, u: unknown, s: S): void { ${change}; }
+}
+`,
     });
-  expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['L.read']);
+  expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['Reader.size']);
   for (const change of [
     "(l as any)[name] = 'a'",
     "(m as any)[name] = 'a'",
     "(u as any)[name] = 'a'",
+    "(s as any)[name] = 'a'",
     "(new Own<M>().own as any)[name] = 'a'",
     "for (const key in l) (l as any)[key] = 'a'",
     "(this.parts as any).f = 'a'",
   ])
     expect((await store(change)).verified, change).toEqual([]);
   for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
-    expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).toEqual([]);
+    expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {

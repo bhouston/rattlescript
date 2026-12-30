@@ -243,6 +243,8 @@ export class Polygon {
       ['flat as number[]', '(number | string)[]'],
       ['flat as number[]', '(number | string)[] | Point[]'],
       ['flat as number[]', 'any[] | string[]'],
+      ['flat as any[]', 'any[] | string[]'],
+      ['flat as number[]', 'number[] | string[] | undefined'],
       ['flat.v as number[]', 'Wrong'],
     ] as const)
       expect(await verified(cast, given), `${cast} of ${given}`).toEqual([]);
