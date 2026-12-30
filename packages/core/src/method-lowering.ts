@@ -431,6 +431,55 @@ function localUses({ parent }: ts.Expression, method: Callable, checker: ts.Type
   return found;
 }
 
+/** `this.key = value;`, where the value is a name. */
+function keptStore(node: ts.Node) {
+  const store = ts.isExpressionStatement(node) ? node.expression : undefined;
+  return store &&
+    ts.isBinaryExpression(store) &&
+    store.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(store.left) &&
+    store.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.isIdentifier(store.right)
+    ? { target: store.left, value: store.right }
+    : undefined;
+}
+
+/**
+ * Whether a constructor only keeps a parameter, as in `this.items = items;`. Such an array needs no value in a proof,
+ * which then knows nothing about the field and cannot use it.
+ */
+function keptIn(constructor: Callable, { name, dotDotDotToken }: ts.ParameterDeclaration): boolean {
+  const other = (node: ts.Node) =>
+    ts.isIdentifier(node) &&
+    node !== name &&
+    node.text === name.getText() &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+    keptStore(node.parent.parent)?.value !== node;
+  return ts.isIdentifier(name) && !dotDotDotToken && !some(constructor, other);
+}
+
+/**
+ * The argument for a parameter that a constructor only keeps: a new array of literals, null or undefined. Another array
+ * could change through the new object, which the caller would not see.
+ */
+function keptArgument(call: ts.Node, arg: ts.Expression | undefined, param: ts.ParameterDeclaration): Expr {
+  const type = ts.getJSDocType(param)!;
+  const literal = (node: ts.Expression): boolean =>
+    ts.isLiteralExpression(node) || (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand));
+  const none = arg?.kind === ts.SyntaxKind.NullKeyword;
+  const fits = !arg
+    ? canBeOmitted(param)
+    : none
+      ? unionMembers(type).includes('null')
+      : ts.isArrayLiteralExpression(arg) && arg.elements.every(literal);
+  if (!fits)
+    fail(
+      arg ?? call,
+      `The constructor only keeps ${param.name.getText()}, so nothing is known about the array. Pass null if its type ${type.getText()} has it, or a new array of literals, as in [1, 2]`,
+    );
+  return { kind: 'literal', value: !!arg && !none, loc: location(arg ?? call) };
+}
+
 /** Keep just plain scalars. Nothing checks numeric refinements on stores through another reference. */
 function storedScalars(declared: ts.TypeNode, number: 'number' | 'float64') {
   const type =
@@ -582,6 +631,8 @@ function lowerWith(
   /** The fields of browser objects that each body and its contract use. */
   const pages = new Map<Fn, PageFields>();
   const heap: HeapField[] = [];
+  /** The fields that keep an argument of which nothing is known. See `keptIn`. */
+  const keptFields = new Map<string, ts.Node>();
   /** A read of the size of an object without a known class, which can be a map. */
   let sized: ts.Node | undefined;
   /** Whether the method changes a map in a field or makes one. */
@@ -597,6 +648,8 @@ function lowerWith(
     views: Views;
     result?: Declared;
     part?: Part;
+    /** The names of the parameters that a constructor only keeps. See `keptIn`. */
+    kept: Set<string>;
   }
   /** Only the contract is lowered: for a call that can run an override, or to check one, which is `runs`. */
   type Part = { overrides: Overridable[] } | { runs: Overridable };
@@ -1545,6 +1598,7 @@ function lowerWith(
     const accesses: Access[] = [];
     let nullable = false;
     const promises: NonNullable<Fn['functions']> = {};
+    const kept: Body['kept'] = new Set();
     for (const [i, param] of method.parameters.entries()) {
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
       if (promise) {
@@ -1583,6 +1637,14 @@ function lowerWith(
         present(annotation);
       const original = ts.getJSDocType(param);
       const baseType = original && present(original);
+      const keeps =
+        constructs && !part && !fallback && annotation && !hasBase(declaration.parent as ts.ClassDeclaration);
+      if (keeps && arrayType(present(annotation), checker) && keptIn(declaration, declaration.parameters[i]!)) {
+        const name = param.name.getText();
+        kept.add(name);
+        params.push({ name: presenceOf(name), sort: 'boolean', object: true });
+        continue;
+      }
       if (missingCollection && baseType && plain(baseType)) {
         const general = { ...policy, method: false, mixed: true };
         const set = setSort(missingCollection, checker, general);
@@ -1766,7 +1828,7 @@ function lowerWith(
         layout)
     )
       fail(method, 'A @trusted method can take only scalar arguments and return a scalar or void');
-    const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part };
+    const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part, kept };
     lowered.push(entry);
     accessed.set(fn, accesses);
     const page: PageFields = new Map();
@@ -3300,7 +3362,9 @@ function lowerWith(
           isVoidZero(arg) ||
           (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
         const nil = !initializer && annotated(target, param)?.declared?.nil;
-        if (omitted && (optionalScalar(param) || nil === 'undefined')) return { omitted };
+        // `keptArgument` refuses the omission of a parameter that has to be there.
+        const mayKeep = ts.isConstructorDeclaration(target) && !initializer && canBeOmitted(param);
+        if (omitted && (optionalScalar(param) || nil === 'undefined' || mayKeep)) return { omitted };
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         if (part && omitted)
@@ -3343,6 +3407,8 @@ function lowerWith(
       const fixedArgs = rest < 0 ? args : args.slice(0, rest);
       const actuals = fixedArgs.map(({ arg, omitted }, i): Expr => {
         const { name, sort: kind } = formals[i]!;
+        const parameter = target.parameters[i]!;
+        if (entry.kept.has(parameter.name.getText())) return keptArgument(node, arg, parameter);
         if (
           isArray(kind) &&
           ts.isFunctionDeclaration(target) &&
@@ -3962,6 +4028,15 @@ function lowerWith(
 
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      const keeping = kept.size && keptStore(node);
+      if (keeping && kept.has(keeping.value.text)) {
+        const { name } = keeping.target;
+        if (methods.accessor(type, name.text, true) || methods.setter(type, name.text))
+          fail(name, `Accessor ${type.name}.${name.text} cannot be written or listed as a field`);
+        keptFields.set(name.text, name);
+        accesses.push({ root: 'this', key: name.text, kind: 'write', type });
+        return [];
+      }
       if (
         ts.isExpressionStatement(node) &&
         ts.isCallExpression(node.expression) &&
@@ -4456,6 +4531,9 @@ function lowerWith(
   for (const [key, node] of absent)
     if (heap.some(({ name: other }) => other === key))
       fail(node, 'The field ' + key + ' is null here but a number elsewhere');
+  for (const [key, node] of keptFields)
+    if (heap.some(({ name: other }) => other.replace(/^#\w+\./, '').split('.')[0] === key))
+      fail(node, `The array in the field ${key} is unknown after the constructor, and the check uses it`);
   // Other code can store another object there during an `await`.
   if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)
