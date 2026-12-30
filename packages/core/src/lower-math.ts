@@ -168,6 +168,12 @@ export function mathCall(
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
+    const [one, two] = values.map(({ sort, kinds }) => (kinds ? undefined : sortParts(sort).base));
+    // Only NaN and -0 make a difference between Object.is and ===.
+    if (one === two && (one === 'string' || one === 'bigint' || one === 'boolean')) {
+      const [a, b] = node.arguments as unknown as [ts.Expression, ts.Expression];
+      return scalarBinary(node, loc, '===', a, values[0]!, b, values[1]!, float64, mixed, fail);
+    }
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
     const unknown = values.some(({ sort }) => sort === 'unknown');
     if (!float64 && !generic && !unknown) return;

@@ -273,16 +273,35 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
 function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
-  const receiver =
-    ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    target &&
-    ts.isElementAccessExpression(target)
-      ? target.expression
-      : arrayChange(node)
-        ? ((node as ts.CallExpression).expression as ts.PropertyAccessExpression).expression
-        : undefined;
-  if (!receiver || !ts.isIdentifier(receiver)) return false;
+  if (target && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    const targets = ts.isArrayLiteralExpression(target) ? target.elements.map(unwrap) : [target];
+    return targets.some(
+      (at) => ts.isElementAccessExpression(at) && storesInto(fn, node, at.expression, checker, projected, true),
+    );
+  }
+  return (
+    arrayChange(node) &&
+    storesInto(
+      fn,
+      node,
+      ((node as ts.CallExpression).expression as ts.PropertyAccessExpression).expression,
+      checker,
+      projected,
+      false,
+    )
+  );
+}
+
+/** Whether the receiver of a store is a parameter with a dictionary, or a dense array without `readonly`. */
+function storesInto(
+  fn: Callable,
+  node: ts.Node,
+  receiver: ts.Expression,
+  checker: ts.TypeChecker,
+  projected: boolean,
+  assigned: boolean,
+) {
+  if (!ts.isIdentifier(receiver)) return false;
   const param = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
   if (
     !param ||
@@ -296,7 +315,7 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
     return false;
   // An isolated callback is checked as part of its caller, with readonly parameters.
   if (projected && ts.findAncestor(node, ts.isFunctionLike) !== fn) return false;
-  if (target && dictionary(param, checker)) return true;
+  if (assigned && dictionary(param, checker)) return true;
   const type = checker.getTypeAtLocation(param);
   const annotation = arrayType(parameterType(param, checker), checker);
   if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
