@@ -745,7 +745,7 @@ export function wrongStores(
         // `Object.create(null) as T` has no members, so it counts as an object with a required one only if code reads it
         // as such an object.
         const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
-        const fresh = dynamic && required && (cls || isUnknown(store.object)) && freshDictionary(store.object);
+        const fresh = dynamic && required && (!!cls || isUnknown(store.object)) && freshDictionary(store.object);
         if (fresh && !readsAs(store.object as ts.Expression, fits)) continue;
         if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
