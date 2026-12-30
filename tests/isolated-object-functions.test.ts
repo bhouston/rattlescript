@@ -264,3 +264,64 @@ test('one function reads an imported class and calls an imported helper', async 
   expect(await check(both)).toEqual({ verified: ['readX'], messages: [] });
   expect((await check(both.replace('p.x, 4', 'p.x, 5'))).messages).toContain('Postcondition failed');
 });
+
+test('a function with a class parameter returns a new object (#1633)', async () => {
+  const copy = (body: string) => `/** @import { Point } from './point.js' */
+  /** @param {Point} p
+   * @returns {{ readonly x: number, readonly set: boolean }}
+   * @ensures Object.is(result.x, old(p.x)) && result.set */
+  export function copy(p) { ${body} }`;
+  const bump = point.replace('  }\n}', '  }\n  /** @returns {boolean} */\n  bump() { this.x = 5; return true; }\n}');
+  expect(await check(copy('return { x: p.x, set: true };'), bump)).toEqual({ verified: ['copy'], messages: [] });
+  expect(await check(copy('return { x: p.x, set: p.bump() };'), bump)).toEqual({ verified: ['copy'], messages: [] });
+  for (const wrong of ['return { x: 0, set: true };', 'p.bump(); return { x: p.x, set: true };'])
+    expect(await check(copy(wrong), bump)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  // The object of the caller is no new one.
+  expect(await check(copy('return p;'), bump)).toEqual({ verified: [], messages: ['Return a fresh object literal'] });
+});
+
+const reset = `import { Point } from './point.js';
+  /** @param {Point} p
+   * @returns {void}
+   * @ensures p.x === 0 */
+  export function reset(p) { p.x = 0; }
+`;
+test.each([
+  ['the call and a write after it', 'p.y = 1; reset(p);', 'p.x === 0 && p.y === 1', 'p.x === 1'],
+  ['a value read before the call', 'const x = p.x; reset(p); p.y = x;', 'Object.is(p.y, old(p.x))', 'p.y === p.x'],
+  ['a call in a branch', 'p.x = 1; if (p.y > 0) reset(p);', 'p.x === (p.y > 0 ? 0 : 1)', 'p.x === 1'],
+])('a function calls one that changes its argument: %s (#1629)', async (_, body, right, wrong) => {
+  const caller = (claim: string) => `${reset}
+  /** @param {Point} p
+   * @returns {void}
+   * @ensures ${claim} */
+  export function caller(p) { ${body} }`;
+  const xy = point.replace('this.x = 0;', 'this.x = 0; this.y = 0;');
+  expect(await check(caller(right), xy)).toEqual({ verified: ['reset', 'caller'], messages: [] });
+  expect(await check(caller(wrong), xy)).toEqual({ verified: ['reset'], messages: ['Postcondition failed'] });
+});
+
+test('a call that changes one argument can change another one that is the same object (#1629)', async () => {
+  const caller = (requires: string) => `${reset}
+  /** @param {Point} a
+   * @param {Point} b
+   * ${requires}
+   * @ensures Object.is(b.x, old(b.x)) */
+  export function first(a, b) { reset(a); }`;
+  expect(await check(caller('@requires a !== b'))).toEqual({ verified: ['reset', 'first'], messages: [] });
+  expect(await check(caller(''))).toEqual({ verified: ['reset'], messages: ['Postcondition failed'] });
+});
+
+test('a call as a statement proves the precondition and refuses recursion (#1629)', async () => {
+  const caller = (body: string) => `${reset.replace('@returns {void}', '@returns {void}\n * @requires p.x > 0')}
+  /** @param {Point} p
+   * @returns {void}
+   * @ensures p.x === 0 */
+  export function caller(p) { ${body} }`;
+  expect(await check(caller('p.x = 1; reset(p);'))).toEqual({ verified: ['reset', 'caller'], messages: [] });
+  expect(await check(caller('reset(p);'))).toEqual({
+    verified: ['reset'],
+    messages: ['Precondition failed calling reset'],
+  });
+  expect(await check(caller('caller(p);'))).toEqual({ verified: ['reset'], messages: ['Recursive method call'] });
+});

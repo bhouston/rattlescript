@@ -50,7 +50,7 @@ import { contract, convert, executable, nothing, type Lowering } from './lowerin
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
-import { checkArrayBinding, localDeclaration } from './var-scope.js';
+import { assignedFirst, checkArrayBinding, localDeclaration } from './var-scope.js';
 import { parsedLocal } from './schema-parses.js';
 
 // Scalar writes have obligations. A local array or record may instead share
@@ -108,6 +108,35 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
+      const call = unwrap(d.initializer);
+      const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
+      if (result && result.arrayResult && !result.missing && !result.rows) {
+        const before: Stmt[] = [];
+        const array = arrayValue(
+          lowering,
+          call,
+          scope,
+          executable,
+          undefined,
+          false,
+          chained(lowering, scope, before),
+        )!;
+        const name = lowering.freshCallbackBinding();
+        before.push({ kind: 'const', name, expr: array.expr, loc: location(call) });
+        for (const [i, item] of d.name.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+            return fail(item, 'A pattern for an array result needs plain names without defaults or rest');
+          const local = lowering.introduce(item.name, scope, true);
+          scope.set(local, elementSort(array.sort));
+          const loc = location(item);
+          const index: Expr = { kind: 'literal', value: i, loc };
+          before.push({ kind: 'const', name: local, loc, calls: true, expr: { kind: 'index', name, index, loc } });
+        }
+        return before;
+      }
+    }
     const fields = !ghost && (genericPattern(lowering, d, scope) ?? defaultsPattern(lowering, d, scope));
     if (fields) return fields;
     const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
@@ -172,16 +201,22 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     // The first element does not show that others can have another type, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
     const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
-    const target = wide ? plain : arraySort(note, checker, policy);
+    const replaceable =
+      flags === ts.NodeFlags.Let &&
+      ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
+      symbol &&
+      lowering.assigned(symbol).length > 0;
+    const target = wide || replaceable ? plain : arraySort(note, checker, policy);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
-      checkArrayBinding(d);
+      if (!replaceable) checkArrayBinding(d);
+      else lowering.newArrays.add(name);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
@@ -257,7 +292,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
 
 /** A local that starts as undefined. Each read where TypeScript leaves undefined out has to prove that it has a value. */
 function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier, scope: Scope, ghost: boolean): Stmt {
-  const { checker, policy } = lowering;
+  const { checker, policy, float64, mixed } = lowering;
   // A method has no undefined values.
   if (ghost || !lowering.nullable)
     return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
@@ -272,13 +307,29 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
       : scalarSort(checker.getBaseTypeOfLiteralType(type), d, note, checker, policy, true);
   const declare = (): never =>
     fail(d, 'Declare the type of a local that starts without a value, such as number | string');
-  const found = types.map(sortOf).reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
+  const sorts = types.map(sortOf);
+  const found = sorts.reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
   const name = lowering.introduce(id, scope, true);
-  const { base, ...nil } = sortParts(found);
-  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
-  scope.set(name, sort);
+  // An assignment to several locals looks for the name here.
   lowering.unset.add(name);
   const loc = location(d);
+  const { base, ...nil } = sortParts(found);
+  if (base && (numeric(base) || base === 'bigint') && !sorts.some(isNullable) && assignedFirst(d, id, checker)) {
+    const { floats, whole, names } = lowering.numbers;
+    // As for `let i = 0`, how the function uses the local decides whether it is an integer.
+    const open = numeric(base) && (mixed || !float64) && !numericAnnotationName(note, checker);
+    if (open) names.set(d, name);
+    const sort = !open ? base : whole.has(d) ? 'number' : floats.has(d) ? 'float64' : note ? base : 'number';
+    scope.set(name, sort);
+    // Nothing reads this value.
+    const zero: Typed =
+      sort === 'bigint'
+        ? { sort, expr: { kind: 'literal', value: 0n, loc } }
+        : { sort: 'number', expr: { kind: 'literal', value: 0, loc } };
+    return { loc, kind: 'let', name, expr: convert(zero, sort, d) };
+  }
+  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
+  scope.set(name, sort);
   return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 
@@ -329,7 +380,12 @@ export function assign(
       pairs?.every(({ target }) => {
         const decl = localDeclaration(target, checker);
         return (
-          decl && ts.isVariableDeclaration(decl) && !decl.initializer && lowering.unset.has(lowering.nameOf(target))
+          decl &&
+          ts.isVariableDeclaration(decl) &&
+          ((ts.isArrayLiteralExpression(left) &&
+            ts.isVariableDeclarationList(decl.parent) &&
+            !!(decl.parent.flags & ts.NodeFlags.Let)) ||
+            (!decl.initializer && lowering.unset.has(lowering.nameOf(target))))
         );
       })
     ) {
@@ -420,6 +476,22 @@ export function assign(
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+  if (
+    isArray(sort) &&
+    binding &&
+    ts.isVariableDeclaration(binding) &&
+    ts.isVariableDeclarationList(binding.parent) &&
+    binding.parent.flags & ts.NodeFlags.Let &&
+    binding.initializer &&
+    ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+    !saved &&
+    assignment &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isArrayLiteralExpression(unwrap(assignment.right))
+  ) {
+    const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    return [{ kind: 'assign', name, expr: value.expr, loc }];
+  }
   if (sort === 'object') fail(left, 'Expected a let local');
   if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
   if (
@@ -427,7 +499,7 @@ export function assign(
     isArray(sort) ||
     !binding ||
     // Postconditions read parameters at entry, so reassigning one is a plain local update.
-    (!(ts.isParameter(parameter!) && parameter.parent === declaration && !left.text.includes('$')) &&
+    (!(ts.isParameter(parameter!) && parameter.parent === declaration) &&
       (!ts.isVariableDeclaration(binding) ||
         !ts.isVariableDeclarationList(binding.parent) ||
         !!(binding.parent.flags & ts.NodeFlags.Const)))

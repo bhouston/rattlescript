@@ -303,15 +303,19 @@ test.each([
     '/** @ensures true */ async f(): Promise<void> { const x = await this.clear(); }',
     'A void method has no value',
   ],
-  ['this in a postcondition', '/** @ensures this.n === 1n */ async f(): Promise<void> { this.n = 1n; }', 'old(...)'],
+  [
+    'this in a postcondition',
+    '/** @ensures this.n === 1n */ async f(): Promise<void> { await null; this.n = 1n; }',
+    'old(...)',
+  ],
   [
     'a path that leaves old in a postcondition',
-    '/** @ensures result === old(this.child).v */ async f(): Promise<bigint> { return this.child.v; }',
+    '/** @ensures result === old(this.child).v */ async f(): Promise<bigint> { await null; return this.child.v; }',
     'around the whole path',
   ],
   [
     'a parameter field in a postcondition',
-    '/** @ensures c.v === 1n */ async f(c: Child): Promise<void> { c.v = 1n; }',
+    '/** @ensures c.v === 1n */ async f(c: Child): Promise<void> { await null; c.v = 1n; }',
     'old(...)',
   ],
   [
@@ -332,7 +336,7 @@ test.each([
   ['a call of itself', '/** @ensures true */ async f(): Promise<void> { await this.f(); }', 'Recursive method call'],
   [
     'snapshot of an object',
-    '/** @snapshot a = this.child\n* @ensures result === a.v */ async f(): Promise<bigint> { return this.n; }',
+    '/** @snapshot a = this.child\n* @ensures result === a.v */ async f(): Promise<bigint> { await null; return this.n; }',
     'can only snapshot a scalar',
   ],
   [
@@ -394,12 +398,12 @@ export class Cart {
   ${async}other(${params}): ${type} { ${wait}return ${items}[0]!.price; }
 }`;
   expect(await check(text('', 'number', ''))).toMatchObject({ verified: ['Cart.first', 'Cart.other'], messages: [] });
-  for (const wait of ['', 'await null; ']) {
-    const { verified, messages } = await check(text('async ', 'Promise<number>', wait));
-    expect(verified).toEqual([]);
-    expect(messages).toHaveLength(2);
-    for (const message of messages) expect(message).toContain('unsupported in an async method');
-  }
+  // Without an await, the method has returned before other code runs.
+  expect((await check(text('async ', 'Promise<number>', ''))).verified).toEqual(['Cart.first', 'Cart.other']);
+  const { verified, messages } = await check(text('async ', 'Promise<number>', 'await null; '));
+  expect(verified).toEqual([]);
+  expect(messages).toHaveLength(2);
+  for (const message of messages) expect(message).toContain('unsupported in an async method');
 
   const cart = { items: [{ price: 1 }] };
   const { Cart } = evaluate(
@@ -764,4 +768,93 @@ test('the length of an array field can change during an await', async () => {
   box.xs.push(42);
   expect(await saved).toBe(0);
   expect(await stale).toBe(1);
+});
+
+// Such a method has run to its end when the call returns.
+const store = (body: string) =>
+  check(`interface Item { id: number; name: string }
+/** @invariant this.count >= 0 */
+export class Store {
+  count = 0;
+  ${body}
+}`);
+
+test.each([
+  ['a field', 'this.count === old(this.count) + 1', '(item: Item): Promise<void> { this.count += 1; }'],
+  ['a parameter', 'item.id === 3', '(item: Item): Promise<void> { item.id = 3; }'],
+  ['an inline parameter', 'Object.is(result, item.id)', '(item: { id: number }): Promise<number> { return item.id; }'],
+  ['no objects', 'result.length === 0', '(): Promise<Item[]> { return []; }'],
+  ['a new object', 'result[0].id === 1', "(): Promise<Item[]> { return [{ id: 1, name: 'a' }]; }"],
+])('an async method without await can state %s', async (_, claim, code) => {
+  const text = (ensures: string) => `/** @requires this.count < 5 && Number.isInteger(this.count)
+   * @ensures ${ensures} */
+  async f${code}`;
+  expect(await store(text(claim))).toMatchObject({ verified: ['Store.constructor', 'Store.f'], messages: [] });
+  const wrong = await store(text(`!(${claim})`));
+  expect(wrong.verified).not.toContain('Store.f');
+  expect(wrong.messages).toEqual([failed]);
+});
+
+test.each([
+  ['an await', 'this.count === 1', '(): Promise<void> { this.count = 1; await null; }', 'old(...)'],
+  ['a returned call', 'result === this.count', '(): Promise<number> { return this.g(); }', 'old(...)'],
+  [
+    'a returned promise',
+    'result === this.count',
+    '(p: Promise<number>, b: boolean): Promise<number> { return b ? p : 1; }',
+    'old(...)',
+  ],
+  ['an object parameter', 'true', '(item: Item): Promise<void> { await null; item.id = 1; }', 'item is unsupported'],
+  [
+    'objects of a parameter in the result',
+    'result.length === 1',
+    '(items: Item[]): Promise<Item[]> { const item = items[0]; return [item]; }',
+    'cannot use other arrays of objects',
+  ],
+  [
+    'for await',
+    'this.count === 1',
+    '(): Promise<void> { this.count = 1; for await (const x of [1, 2]) { } }',
+    'for await is unsupported here',
+  ],
+  [
+    'a nested async function',
+    'this.count === 1',
+    '(): Promise<void> { this.count = 1; const g = async () => { await null; this.count = 2; }; g(); }',
+    'An async function inside a checked function is unsupported',
+  ],
+])('an async method with %s keeps the limits of a wait', async (_, claim, code, message) => {
+  const { verified, messages } = await store(`/** @ensures true */
+  async g(): Promise<number> { await null; return this.count; }
+  /** @ensures ${claim} */
+  async f${code}`);
+  expect(verified).toEqual(['Store.constructor', 'Store.g']);
+  expect(messages.join()).toContain(message);
+});
+
+test('the caller of an async method without await still forgets the fields', async () => {
+  const { verified, messages } = await store(`/** @ensures this.count === 1 */
+  async g(): Promise<void> { this.count = 1; }
+  /** @ensures result === 1 */
+  async f(): Promise<number> { await this.g(); return this.count; }`);
+  expect({ verified, messages }).toEqual({ verified: ['Store.constructor', 'Store.g'], messages: [failed] });
+});
+
+test('a postcondition of an async method without await says nothing where it throws', async () => {
+  const text = (last: string) => `/** @requires Number.isFinite(n)
+   * @ensures this.count === n && n >= 0 */
+  async set(n: number): Promise<void> { if (n < 0) throw new Error('no'); this.count = n; }
+  /** @requires Number.isFinite(n)
+   * @ensures result === 1 || result === ${last} */
+  async f(n: number): Promise<number> { try { await this.set(n); return 1; } catch { return 2; } }`;
+  const both = ['Store.constructor', 'Store.set', 'Store.f'];
+  expect(await store(text('2'))).toMatchObject({ verified: both, messages: [] });
+  expect(await store(text('1'))).toMatchObject({ verified: both.slice(0, 2), messages: [failed] });
+});
+
+test('an async method without await cannot break the invariant before it throws', async () => {
+  const { verified, messages } = await store(`/** @ensures true */
+  async f(b: boolean): Promise<void> { this.count = -1; if (b) throw new Error('no'); this.count = 0; }`);
+  expect(verified).toEqual(['Store.constructor']);
+  expect(messages).toEqual(['The class invariant of Store can be broken where this throws']);
 });

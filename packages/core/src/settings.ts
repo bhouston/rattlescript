@@ -9,7 +9,7 @@ export interface Settings extends Omit<Options, 'isolated' | 'numericMode'>, Eng
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */
   float64: boolean;
-  /** Use binary64 with integer indices and lengths in every function, or only in those with an array in their signature. With `results`, a result that is an object with an array counts too. */
+  /** Use binary64 with integer indices and lengths in every function, or only in those with an array or a library object in their signature. With `results`, a result that is an object with an array counts too. */
   mixed: boolean | 'arrays' | 'results';
   queryResourceLimit: number;
 }

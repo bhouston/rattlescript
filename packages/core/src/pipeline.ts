@@ -7,14 +7,19 @@ import {
   type Review,
   type ContractSummary,
   dependencies,
+  isArray,
+  isCollection,
+  isGeneric,
   mayThrow,
   solve,
+  sortParts,
   declaredName,
   displayName,
   statements as allStatements,
   type Diagnostic,
   type Fn,
   type Location,
+  type Param,
   type ProofDiagnostic,
 } from '@verifyscript/ir';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -37,8 +42,8 @@ import {
 import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
 import { sourceProgram } from './class-types.js';
-import type { CheckedSignature } from './lowering.js';
-import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
+import { declaredFunction, type CheckedSignature } from './lowering.js';
+import { diagnostic, loadProgram, type ClassInputs, type LinkedFunctions, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTags, inClause, inReplacedParam } from './jsdoc.js';
 import { entryOnly, strayEntryValues } from './entry-value.js';
@@ -50,7 +55,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
-import { leaveCallers } from './isolated.js';
+import { importsHelper, leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
@@ -280,7 +285,7 @@ function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagno
 // comment declares counts for the whole file.
 function functionOf(source: ts.SourceFile, position: number) {
   const found = source.statements.find((s) => s.pos <= position && position < s.end);
-  if (!found || !(ts.isFunctionDeclaration(found) || boundArrow(found))) return;
+  if (!found || !(ts.isFunctionDeclaration(found) || importsHelper(found) || boundArrow(found))) return;
   const doc = (found as ts.Node & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1);
   const declares = doc?.tags?.some((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag));
   return position >= (doc ?? found).getStart() && !declares ? found : undefined;
@@ -406,10 +411,12 @@ function checkTypes(
     }
     const errors = typeErrors(program, source);
     const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
+    // The projection of the other file has no such function, and says why. Only the functions that call it need it.
+    const missing = (i: number) => !!owners[i] && importsHelper(owners[i]);
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     for (const [i, error] of errors.entries()) {
       const problem = typeError(error, parsedSource(file)?.imported);
-      diagnostics.push(problem);
+      if (!contained || !missing(i)) diagnostics.push(problem);
       if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
@@ -628,6 +635,7 @@ async function checkGroup(
       policy,
       wider,
       contractHelpers,
+      linkedFunctions = [],
     } of methods) {
       const [method, ...callees] = found.map(linked);
       const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
@@ -668,6 +676,15 @@ async function checkGroup(
         });
         continue;
       }
+      const needed = linkedFunctions.filter((signature) => signatures.get(signature.fn.name)?.fn !== signature.fn);
+      const taken = needed.find((signature) => signatures.has(signature.fn.name));
+      if (taken) {
+        unsupported.add(fn.name);
+        diagnostics.push({ ...fn.loc, message: 'Two functions in the program are called ' + taken.fn.name });
+        continue;
+      }
+      for (const signature of needed) signatures.set(signature.fn.name, signature);
+      expanded.push(...needed.map((signature) => signature.fn));
       const all = [fn, ...callees];
       // Each expanded method has its own heap, but shares the source contract and approval of its declaration.
       const contracts = all.map((each, i) => {
@@ -751,10 +768,8 @@ async function checkGroup(
       return 'Expected an explicit postcondition other than true for ' + summary.name;
   };
   // As in solve's verified list, omit expanded calls and additional contracts of an override.
-  config.onChecked?.(
-    functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides && !(config.classesOnly && fn.lemma)).length,
-  );
-  const { verified: proven, diagnostics: failures } = await solve(functions, config, {
+  config.onChecked?.(functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides && !fn.linked).length);
+  const { verified, diagnostics: failures } = await solve(functions, config, {
     pass,
     review: review && { ...review, summarize },
     evidence: goals,
@@ -763,8 +778,6 @@ async function checkGroup(
     unsupported,
     wider: lowered.wider,
   });
-  // A class pass reproves the linked lemmas but the ordinary pass already reported them.
-  const verified = config.classesOnly ? proven.filter((name) => !signatures.get(name)?.fn.lemma) : proven;
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
   return {
@@ -943,7 +956,7 @@ async function checkProgram(
   },
 ): Promise<Checked> {
   const { pass, tests, clauses } = collectors;
-  if (collectors.replay && !config.projected) config.captureReplay = true;
+  if (collectors.replay && !classes) config.captureReplay = true;
   if (clauses) {
     config.clauseGoals = new Map();
     if (!classes) for (const path of paths) clauses.read(path);
@@ -956,7 +969,7 @@ async function checkProgram(
     classes,
     proposal,
     trackFields: describe || !!pass,
-    keepOriginals: !!tests,
+    keepOriginals: !!tests || !!collectors.replay,
     ...(config.contractsOnly &&
       !config.projected && {
         acceptErrors: (program, files) => {
@@ -1042,7 +1055,7 @@ async function checkProgram(
     );
     if (collectors.loops)
       for (const fn of group.functions) {
-        if (fn.expanded || fn.trusted) continue;
+        if (fn.expanded || fn.trusted || fn.linked) continue;
         for (const s of allStatements(fn.body)) {
           if (s.kind !== 'while' || !(s.inferred.invariant || s.inferred.decreases)) continue;
           const at = parsedSource(s.loc.file)?.original({ ...s.loc, message: '' }) ?? s.loc;
@@ -1077,7 +1090,8 @@ async function checkProgram(
       for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
   }
   if (clauses && config.clauseGoals) {
-    for (const goals of config.clauseGoals.values()) {
+    for (const [fn, goals] of config.clauseGoals) {
+      if (fn.linked) continue;
       for (const goal of goals) {
         const at =
           parsedSource(goal.file)?.original({ file: goal.file, line: goal.line, column: goal.column, message: '' }) ??
@@ -1099,15 +1113,24 @@ async function checkProgram(
   });
   original.push(...suppressed);
   // Keep the mapped diagnostic as the key, but use the checked location to find the failing clause.
-  if (collectors.replay && !config.projected) {
+  if (collectors.replay && !classes) {
     const failures = new Map(groups.flatMap((g) => g.failures.map((d) => [d, g.functions] as const)));
     for (const [index, d] of found.entries()) {
       const mapped = original[index]!;
       const functions = failures.get(d);
       if (!functions || mapped.kind !== 'postcondition') continue;
+      const text = loaded.originals.get(d.file);
       const plan = loaded.native.has(resolve(d.file))
         ? { reason: 'native-module' }
-        : replayPlan(program.getSourceFile(d.file)!, functions, d);
+        : sourceOfMethod(d.file)
+          ? { reason: 'unsupported-isolated-method' }
+          : replayPlan(
+              program.getSourceFile(d.file)!,
+              functions,
+              d,
+              // The projection of an isolated check leaves out the exports of a CommonJS file.
+              text === undefined ? undefined : ts.createSourceFile(d.file, text, ts.ScriptTarget.ES2022),
+            );
       collectors.replay.set(mapped, plan);
     }
   }
@@ -1118,6 +1141,82 @@ async function checkProgram(
     );
   if (!kinds) for (const d of original) delete d.kind;
   return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running, apart, mayBe } };
+}
+
+/** The signature of a function with `@trusted`, whose declaration then has its place in the original source. */
+function inSource(signature: CheckedSignature, { parsedSource }: LoadedProgram): CheckedSignature | undefined {
+  const { trusted } = signature;
+  if (!trusted) return;
+  const pos = parsedSource(resolve(trusted.file))?.original({ ...trusted, message: '' }) ?? trusted;
+  return { ...signature, trusted: { ...trusted, line: pos.line, column: pos.column } };
+}
+
+/** Find the functions of the ordinary pass that the methods call, by their names in the original files. */
+function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked']>): LinkedFunctions {
+  const { program, checker } = loaded;
+  return (file, name) => {
+    const source = program.getSourceFile(file);
+    const symbol = source && checker.resolveName(name, source, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false);
+    const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const id = declaredFunction(target, names);
+    const group = groups.find(({ signatures }) => id !== undefined && signatures.has(id));
+    const signature = group?.signatures.get(id!);
+    if (!group || !signature) return `${name} is not a checked function`;
+    if (signature.trusted) return 'A method can call only a synchronous @trusted function declared in its own file';
+    if (!group.verified.includes(id!)) return 'Unverified callee ' + name;
+    const needed = new Map([[id!, signature]]);
+    for (const { fn } of needed.values())
+      for (const callee of [...dependencies(fn).keys(), ...(fn.passes ?? []).map((given) => given.name)]) {
+        const found = group.signatures.get(callee);
+        if (!found) return 'Unverified callee ' + callee;
+        if (!needed.has(callee)) needed.set(callee, found.trusted ? (inSource(found, loaded) ?? found) : found);
+      }
+    const { fn } = signature;
+    const declaration = target!.declarations!.find((node) => names.get(node) === id)!;
+    const { parameters } = (ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration) as
+      | ts.FunctionDeclaration
+      | ts.ArrowFunction;
+    const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    if (
+      other ||
+      signature.nativeQueuePush ||
+      signature.uncallable ||
+      [...needed.values()].some(({ objects }) => objects.size) ||
+      ![fn.sort, ...fn.params.map(({ sort }) => sort)].every(isScalar) ||
+      fn.params.length !== parameters.length ||
+      fn.params.some((param, i) => param.name !== parameters[i]!.name.getText() || parameters[i]!.dotDotDotToken)
+    )
+      return `A method can call ${name} only if its parameters and its result are numbers, bigints, strings, booleans, null, undefined or unknown`;
+    for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
+    return { target: signature, needed: [...needed.values()], parameters };
+  };
+}
+
+/** What a function has that only takes and returns scalars. Such a function cannot reach the objects of its caller. */
+const scalarParts = new Set<string>([
+  'name',
+  'loc',
+  'params',
+  'sort',
+  'requires',
+  'ensures',
+  'body',
+  'decreases',
+  'void',
+  'inline',
+  'passes',
+  'locals',
+  'effectKey',
+  'linked',
+] satisfies (keyof Fn)[]);
+function isScalar(sort: Param['sort']) {
+  if (isArray(sort) || isCollection(sort)) return false;
+  const { base } = sortParts(sort);
+  return (
+    !base ||
+    isGeneric(base) ||
+    ['number', 'float64', 'float32', 'bigint', 'boolean', 'string', 'unknown'].includes(base)
+  );
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
@@ -1135,6 +1234,7 @@ function classInputs(
   overriders: ReadonlyMap<string, readonly Overrider[]>,
   builtinWrites: BuiltinWrite[],
   mayBe: MayBe,
+  linked: LinkedFunctions,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -1263,6 +1363,7 @@ function classInputs(
       seenAs: seenAs(sources, checker),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
+      linked: (file, name) => linked(written(resolve(file)), name),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,
   };
@@ -1321,11 +1422,11 @@ async function checkClasses(
       const group = previous.groups.find((g) => g.files.includes(path));
       const signature = group?.signatures.get(name);
       if (!group || !signature || resolve(signature.fn.loc.file) !== path) return;
-      if (signature.fn.lemma && group.verified.includes(name)) return signature;
-      if (!group.trusted.includes(name) || !signature.trusted) return;
-      const trusted = signature.trusted;
-      const pos = previous.loaded.parsedSource(path)?.original({ ...trusted, message: '' }) ?? trusted;
-      return { ...signature, trusted: { ...trusted, line: pos.line, column: pos.column } };
+      if (signature.fn.lemma && group.verified.includes(name)) {
+        signature.fn.linked = true;
+        return signature;
+      }
+      return group.trusted.includes(name) ? inSource(signature, previous.loaded) : undefined;
     },
     classes,
     firstCase,
@@ -1589,6 +1690,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => [...group.overriders])),
     checked.groups.flatMap((group) => group.builtinWrites),
     checked.mayBe,
+    linkedFunctions(checked),
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();

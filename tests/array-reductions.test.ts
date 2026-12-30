@@ -99,7 +99,7 @@ test.each([
   [scan, 'Array<number>', 'Array<int>', 'Expected an array of float64 values'],
   [scan, 'someAtLeast(data', 'someAtLeast(other', 'TS2304'],
   [scan, 'someAtLeast(data', 'someAtLeast([1]', 'Expected an array of float64 values'],
-  [scan, 'for(', 'data[0]=1; for(', 'is changed here'],
+  [scan, 'for(', 'data[0]=1; for(', 'data is an object that this function or its callers can change'],
   [scan, 'return false', 'return noNaN(data)', 'noNaN is proof-only'],
   [min, '@requires noNaN(items)', '', postcondition],
   [min, 'j<n', 'j<=n', bounds],

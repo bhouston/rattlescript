@@ -137,11 +137,6 @@ test.each<[string, Record<string, string>, object]>([
     {},
   ],
   [
-    'a declaration',
-    { 'math.d.mts': 'export function b(): bigint;', 'math.mjs': plain('b', '3n'), 'main.mts': use('./math.mjs') },
-    {},
-  ],
-  [
     'an alias',
     { 'lib/math.mts': typed('b', '2n'), 'lib/math.mjs': plain('b', '3n'), 'main.mts': use('@/math.mjs') },
     { paths: { '@/*': ['./lib/*'] } },
@@ -152,7 +147,15 @@ test.each<[string, Record<string, string>, object]>([
 ])('rejects an import that means %s', async (_, files, options) => {
   const { verified, messages } = await check(files, options);
   expect(verified).not.toContain('f');
-  expect(messages.join('\n')).toMatch(/main\.mts: (?:Ambiguous|TS2307)|\.d\.mts: Expected a TypeScript or/);
+  expect(messages.join('\n')).toMatch(/main\.mts: (?:Ambiguous|TS2307)/);
+});
+
+test('an import means the script beside a declaration', async () => {
+  const files = { 'math.d.mts': 'export function b(): bigint;', 'math.mjs': plain('b', '3n') };
+  expect(await check({ ...files, 'main.mts': use('./math.mjs') })).toMatchObject({
+    verified: ['b'],
+    messages: ['main.mts: Postcondition failed'],
+  });
 });
 
 test('an alias can name the exact TypeScript file', async () => {

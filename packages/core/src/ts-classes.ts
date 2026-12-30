@@ -6,7 +6,7 @@ import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, storing } from './module-writes.js';
-import { resolveSymbol } from './module-scope.js';
+import { boundArrow, resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { enumValue } from './refused-features.js';
 
@@ -264,6 +264,12 @@ function context(
     else if (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name) && !(s.flags & ts.NodeFlags.GlobalAugmentation))
       named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
   }
+  // The ordinary pass checks the functions of the file, and calls link to them.
+  for (const s of source.statements) {
+    const name = ts.isFunctionDeclaration(s) ? s.name : boundArrow(s)?.name;
+    if (name && !trustedBody(s) && !ts.getJSDocTags(s).some(({ tagName }) => /^(?:lemma|spec)$/.test(tagName.text)))
+      unresolved.add(name.text);
+  }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   if (others.size) text += `import { ${[...others].join(', ')} } from '${otherClass}';\n`;
   text += derived(source, keptClasses(source));
@@ -424,6 +430,12 @@ export function classesAsJavaScript(
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);
           remove(member.type, member.type.getFullStart() - 1);
+        } else if (!dropped && member.initializer) {
+          // TypeScript gives such a field this type and checks every store.
+          const { kind } = member.initializer;
+          if (kind === ts.SyntaxKind.TrueKeyword || kind === ts.SyntaxKind.FalseKeyword)
+            document(member, ['@type {boolean}']);
+          else if (ts.isStringLiteral(member.initializer)) document(member, ['@type {string}']);
         }
         continue;
       }

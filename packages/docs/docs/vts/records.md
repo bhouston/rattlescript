@@ -40,9 +40,9 @@ export function largerHalf(n: bigint): bigint
 
 **Limits.**
 
-- Declare the result inline with `readonly` fields of type `bigint`, `boolean`, `string`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned.
+- Declare the result in place, as here, or with the name of an interface or an alias. A field can have the type `bigint`, `boolean`, `string`, `number`, `int`, `float64` or `float32`, with or without `readonly`. In JavaScript, write `@returns {{ low: bigint, high: bigint }}` or name the type with `@typedef`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned.
 - A tagged result has the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, as in `!result.ok || result.value >= 0n`.
-- Bind the call directly to an inferred `const` and read fields by name. Whole-record aliasing, writes, spreads, getters and nested records are excluded.
+- Return the call from a function with such a result, or bind it directly to an inferred `const` and read fields by name. Whole-record aliasing, writes, spreads, getters and nested records are excluded.
 - Nested records are allowed in a result [beside `null`](../supported/values.md#arrays-and-objects-that-can-be-missing), one [with a named type](collections.md#read-an-array-of-records) and one [that holds an array](#return-an-object-with-an-array), which follow their own rules.
 - The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them.
 - Scalar replacement review skips record results.
@@ -217,6 +217,7 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 - **Other parameters and result.** The other parameters are numbers, bigints, booleans, strings, or arrays of those. An [async function](../supported/async.md) can also change an array parameter directly. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
 - **Comparisons.** If TypeScript reports TS2367 for a comparison of two parameters, use `!Object.is(a, b)` to test that they differ.
 - **Loops.** A loop needs an `@invariant` for each field that code after it relies on. A loop with calls, an `await` or writes through changing references can forget the field in all objects, so state what the loop leaves unchanged in its invariant, or move the calculation into a helper that takes and returns the field value.
+- **With `--isolated`.** The rules are the same. If a class in the files of the run has an `@invariant`, the function cannot change a field that the invariant reads, or any array, because its parameter could be an instance. Declare the parameter [with the class](../classes/isolated.md#check-a-function-with-a-class-argument) instead.
 - **Contracts.** `old` works only in `@ensures`, or in an `ensures` clause of a `.vts` file.
 - **Assumptions.** The proof assumes that every field is an own data property, that the object is not frozen and that no object is the prototype of another.
 - `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.

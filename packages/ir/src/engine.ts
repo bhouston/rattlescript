@@ -546,6 +546,29 @@ const quiet = new Set<Expr['kind']>([
   'store',
 ]);
 
+// Each disjunct supplies an exact value under which to check the same
+// consequent. Keep the guard, including any other conjuncts, in each case.
+function specializeText(guard: Bool, claim: Bool): Bool | undefined {
+  const { ctx } = guard;
+  let remaining = 8;
+  const specialize = (condition: Bool): Bool | undefined => {
+    if (--remaining < 0) return;
+    if (ctx.isOr(condition)) {
+      const parts = (condition.children() as Bool[]).map(specialize);
+      if (parts.every((part): part is Bool => !!part)) return ctx.And(...parts);
+      return;
+    }
+    const terms = ctx.isAnd(condition) ? (condition.children() as Bool[]) : [condition];
+    for (const term of terms) {
+      if (!ctx.isEq(term)) continue;
+      const [key, value] = term.children();
+      if (ctx.isString(key) && ctx.isConst(key) && ctx.isString(value) && constantText(value) !== undefined)
+        return condition.implies(ctx.substitute(claim, [key, value]) as Bool);
+    }
+  };
+  return specialize(guard);
+}
+
 /**
  * The test with each condition of the path replaced by its value. The result of a return is then the same term
  * as the branch of `@ensures result === (test ? a : b)` that belongs to it, however hard the arithmetic is.
@@ -1338,6 +1361,7 @@ class Execution {
   private usesDates = false;
   private readonly hexLiterals = new Set<string>();
   private readonly decimalLiterals = new Set<string>();
+  private readonly caseLiterals = new Set<string>();
   private readonly utcLiterals = new Map<string, number>();
   /** A bounded set of integer thresholds for truncated setters and rounded interpolation. */
   private readonly comparisonBounds = new Set<number>([0]);
@@ -3541,6 +3565,10 @@ class Execution {
             const value = floatingLiteral(guard.right);
             if (term?.sort === 'float64' && (value === 0 || value === 1)) right = fp.specialize(right, term.z, value);
           }
+          if (e.op === '||' && this.inClause && this.ctx.isNot(left)) {
+            const specialized = specializeText(left.children()[0] as Bool, right);
+            if (specialized) right = specialized;
+          }
           const both = [...(known ?? []), ...(apart(other)[side] ?? [])];
           return bool(e.op === '&&' ? left.and(right) : left.or(right), both.length ? { [side]: both } : undefined);
         }
@@ -4349,6 +4377,12 @@ class Execution {
             value: result,
           };
         if (e.method === 'toLowerCase' || e.method === 'toUpperCase') {
+          // Convert the entire literal so contextual mappings and expansions are preserved.
+          for (const value of this.caseLiterals) {
+            const known = (args[0]!.z as Seq).eq(stringLiteral(this.ctx, value));
+            const mapped = e.method === 'toLowerCase' ? value.toLowerCase() : value.toUpperCase();
+            lemma(known.implies((result.z as Seq).eq(stringLiteral(this.ctx, mapped))));
+          }
           this.cased.set(result.z.id(), {
             source: args[0]!.z as Seq,
             to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
@@ -4356,6 +4390,8 @@ class Execution {
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
           this.fresh++;
         }
+        // The same holds for the tables of a normal form.
+        if (e.method === 'normalize') this.fresh++;
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -4961,10 +4997,15 @@ class Execution {
         this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
       }
-      if ((stmt.kind === 'let' || stmt.kind === 'assign') && stmt.expr.kind === 'array') {
+      if (
+        (stmt.kind === 'let' || stmt.kind === 'assign') &&
+        (stmt.expr.kind === 'array' || stmt.expr.kind === 'elements' || stmt.expr.kind === 'join')
+      ) {
         // A rebindable reference to a readonly array follows control flow
         // in the environment, independently of its presence flag.
-        env.set(stmt.name, { sort: 'shared', array: this.arrayValue(stmt.expr, env, path) });
+        const array = this.arrayValue(stmt.expr, env, path);
+        path = this.step.returned ?? path;
+        env.set(stmt.name, { sort: 'shared', array });
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
@@ -5187,11 +5228,18 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
-    // ECMA-262 ParseInt allows approximation after 20 significant digits. Keep only safe integers in either radix.
     if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
       const text = env.get(spec.params[0]!.name);
       const radix = env.get(spec.params[1]!.name);
-      if (text?.sort === 'string' && radix?.sort === 'float64')
+      if (text?.sort === 'string' && radix?.sort === 'float64') {
+        // A decimal digit after an optional sign makes the decimal prefix nonempty.
+        const prefix = this.ctx.InRe(text.z, regexTerm(this.ctx, parseRegex('/^[+-]?[0-9]/')));
+        const decimalBase = radix.z.eq(this.ctx.Float.val(10, radix.z.sort));
+        this.queries.push({
+          source: { kind: 'external', name: spec.name },
+          assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
+        });
+        // ECMA-262 ParseInt allows approximation after 20 significant digits. Keep only safe integers in either radix.
         for (const [base, literals] of [
           [10, this.decimalLiterals],
           [16, this.hexLiterals],
@@ -5206,6 +5254,7 @@ class Execution {
               assume: when.implies(result.z.eq(value)),
             });
           }
+      }
     }
     if (abstractTrig && !this.quantifierDepth)
       for (const param of spec.params) {
@@ -5908,6 +5957,14 @@ class Execution {
         Number.isSafeInteger(Number(e.value))
       )
         this.decimalLiterals.add(e.value);
+      if (
+        e.kind === 'literal' &&
+        typeof e.value === 'string' &&
+        this.caseLiterals.size < 16 &&
+        e.value.length <= 200 &&
+        Array.from(e.value).some((c) => c > '\x7f')
+      )
+        this.caseLiterals.add(e.value);
       if (
         e.kind === 'literal' &&
         typeof e.value === 'string' &&
@@ -6703,7 +6760,7 @@ async function solveAlone(
       verified.add(members);
       if (needed) for (const name of names) limited.add(name);
       for (const [name, items] of goals) evidence!.set(name, items);
-      report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded).map((fn) => fn.name));
+      report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded && !fn.linked).map((fn) => fn.name));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
       report.diagnostics.push({ ...error.loc, message: error.message });
@@ -6719,7 +6776,7 @@ async function solveAlone(
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     const reported = new Set(report.verified);
     for (const fn of functions) {
-      if (fn.trusted) continue;
+      if (fn.trusted || fn.linked) continue;
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
       const covered =

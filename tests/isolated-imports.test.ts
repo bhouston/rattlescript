@@ -103,7 +103,9 @@ test.each([
   ['Circular numeric import', 'const a = b; const b = a; export { a as WebGLCoordinateSystem };'],
   ['Circular numeric import', "export { System as WebGLCoordinateSystem } from './main.js';"],
   ['Mutable numeric import', 'export let WebGLCoordinateSystem = 2000;'],
-  ['Mutable numeric import', 'var system = 2000; export { system as WebGLCoordinateSystem };'],
+  ['Mutable numeric import', 'var system = 2000; export { system as WebGLCoordinateSystem }; system = 2001;'],
+  ['Mutable numeric import', 'var system = 2000; var system = 2001; export { system as WebGLCoordinateSystem };'],
+  ['Mutable numeric import', "import './other.js'; export var WebGLCoordinateSystem = 2000;"],
   ['Mutable numeric import', 'let system = 2000; export const WebGLCoordinateSystem = system;'],
   ['Expected a closed numeric import', 'export const WebGLCoordinateSystem = Number("2000");'],
   ['Expected a closed numeric import', 'export const WebGLCoordinateSystem = globalThis.system;'],
@@ -114,6 +116,18 @@ test.each([
     const result = await check({ 'constants.js': values, 'other.js': other, 'main.js': first + body });
     expect(result.verified).toEqual([]);
     expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
+  }
+});
+
+test.each([
+  'var system = 2000; export { system as WebGLCoordinateSystem };',
+  'export var WebGLCoordinateSystem = 2000;',
+])('reads an imported var that nothing assigns again: %s', async (values) => {
+  for (const body of [getter, fn]) {
+    const files = (code: string) => ({ 'constants.js': values, 'main.js': first + code });
+    expect(await check(files(body))).toMatchObject({ verified: { length: 1 }, diagnostics: [] });
+    const wrong = await check(files(body.replace('result === 2000', 'result === 2001')));
+    expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   }
 });
 
@@ -371,4 +385,126 @@ export class User {
     expect(diagnostics[0]!.message).toMatch(
       /^Top\.kind is overridden in (?:Sub|Other\. Other is a sibling of Base below Top|a class expression)$/,
     );
+});
+
+const addSelf = `/** @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures result === x + x */
+`;
+const quadruple = `import double from './double.js';
+/** @param {number} x
+ * @returns {number}
+ * @requires x === 2
+ * @ensures result === 8 */
+export function quadruple(x) { return double(double(x)); }`;
+
+test.each([
+  ['a declaration', { 'double.js': addSelf + 'export default function double(x) { return x + x; }' }],
+  ['no name', { 'double.js': addSelf + 'export default function (x) { return x + x; }' }],
+  ['a separate export', { 'double.js': addSelf + 'function twice(x) { return x + x; }\nexport default twice;' }],
+  [
+    'a re-export',
+    {
+      'double.js': "export { twice as default } from './twice.js';",
+      'twice.js': addSelf + 'export function twice(x) { return x + x; }',
+    },
+  ],
+])('follows a default import of a helper with %s', async (_, files) => {
+  expect(await check({ ...files, 'main.js': quadruple })).toMatchObject({ verified: ['quadruple'], diagnostics: [] });
+  const wrong = await check({ ...files, 'main.js': quadruple.replace('=== 8', '=== 9') });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+test('a parameter or a local hides a default import', async () => {
+  const main = quadruple.replace('return', 'const double = (/** @type {number} */ n) => n; return');
+  const { verified } = await check({
+    'double.js': addSelf + 'export default function (x) { return x + x; }',
+    'main.js': main,
+  });
+  expect(verified).toEqual([]);
+});
+
+test.each([
+  ['export default 2000;', undefined],
+  ['const gl = 2000; export default gl;', undefined],
+  ['const gl = 2000; export { gl as default };', undefined],
+  ['let gl = 2000; export { gl as default };', 'Mutable numeric import'],
+  ['export default 2001;', 'Postcondition failed'],
+  ['export default { gl: 2000 };', 'Expected a closed numeric import'],
+])('a default import of a constant: %s', async (values, message) => {
+  for (const body of [getter, fn]) {
+    const main = "import System from './constants.js';\n" + body;
+    const { verified, diagnostics } = await check({ 'constants.js': values, 'main.js': main });
+    expect(verified).toHaveLength(message ? 0 : 1);
+    expect(diagnostics.map((d) => d.message)).toEqual(message ? [expect.stringContaining(message)] : []);
+  }
+});
+
+test('a class can have a default import', async () => {
+  const files = {
+    'box.js': `export default class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 1;
+  }
+}`,
+    'main.js': `import Box from './box.js';
+/** @param {Box} a
+ * @param {Box} b
+ * @requires a !== b
+ * @ensures b.n === old(b.n) || Number.isNaN(b.n) */
+export function clear(a, b) { a.n = 0; }
+/** @returns {number}
+ * @ensures result === 1 */
+export function fresh() { const box = new Box(); return box.n; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['clear', 'fresh'], diagnostics: [] });
+  files['main.js'] = files['main.js'].replace(' * @requires a !== b\n', '').replace('=== 1', '=== 2');
+  expect((await check(files)).verified).toEqual([]);
+});
+
+const twice = `/** @param {number} x
+ * @returns {number}
+ * @requires !Number.isNaN(x)
+ * @ensures twice: result === x + x */
+export function double(x) { return x + x; }
+export class Box {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+  }
+  /** @ensures same: Object.is(result, this.n)
+   * @returns {number} */
+  get() { return this.n; }
+}`;
+const usesTwice = `import { double, Box } from './double.js';
+/** @param {number} x
+ * @returns {number}
+ * @requires x === 2
+ * @ensures result === 4 */
+export function f(x) { return double(x); }
+/** @param {Box} box
+ * @returns {number}
+ * @ensures Object.is(result, box.n) */
+export function read(box) { return box.get(); }`;
+
+test('a postcondition of an imported helper or method can have a name', async () => {
+  expect(await check({ 'double.js': twice, 'main.js': usesTwice })).toMatchObject({
+    verified: expect.arrayContaining(['f', 'read']),
+    diagnostics: [],
+  });
+  const wrong = usesTwice.replace('=== 4', '=== 5').replace('Object.is(result, box.n)', 'result === box.n');
+  const { verified, diagnostics } = await check({ 'double.js': twice, 'main.js': wrong });
+  expect(verified).not.toContain('f');
+  expect(verified).not.toContain('read');
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test('two postconditions of an imported helper cannot share a name', async () => {
+  const double = twice.replace(' */\nexport function', '\n * @ensures twice: true */\nexport function');
+  const { verified, diagnostics } = await check({ 'double.js': double, 'main.js': usesTwice });
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]?.message).toContain('Duplicate postcondition name: twice');
 });

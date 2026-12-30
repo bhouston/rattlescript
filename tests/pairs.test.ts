@@ -341,14 +341,12 @@ test('checked exports refuse a pair', async () => {
   );
 });
 
-test('--isolated reads a pair, but gives none', async () => {
+test('--isolated reads and returns pairs', async () => {
   const own = (result: string, value: string) => `/** @param {readonly [number, number] | null} r
  * @returns {${result}}
  * @ensures ${result === 'number' ? 'result === (r === null ? 0 : 2)' : 'true'} */
 export function f(r) { return ${value}; }`;
   const run = (text: string) => verify([save(text, '.js')], { isolated: true });
   expect(await run(own('number', 'r?.length ?? 0'))).toMatchObject({ verified: ['f'], diagnostics: [] });
-  const { verified, diagnostics } = await run(own('[number, number]', '[1, 2]'));
-  expect(verified).toEqual([]);
-  expect(diagnostics.map((d) => d.message).join()).toContain('Expected bigint, number, boolean or string');
+  expect(await run(own('[number, number]', '[1, 2]'))).toMatchObject({ verified: ['f'], diagnostics: [] });
 });

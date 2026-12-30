@@ -1,6 +1,6 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile, methodFile } from './extensions.js';
+import { declarationFile, describedScript, javascriptFile, mapped, methodFile } from './extensions.js';
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
@@ -159,6 +159,7 @@ export class MethodSources {
     readonly indirectStores?: ClassInputs['indirectStores'],
     /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
     readonly mayWrite?: ClassInputs['mayWrite'],
+    readonly linked?: ClassInputs['linked'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
@@ -189,11 +190,11 @@ export class MethodSources {
 
   // This lookup only decides whether to keep a named import in the projection.
   // The projected program must resolve the binding and verify its proof.
-  contractExports(file: ts.SourceFile, specifier: string, lemma = false) {
+  lemmaExports(file: ts.SourceFile, specifier: string) {
     const names = new Set<string>();
     if (!/^\.{1,2}\//.test(specifier)) return names;
-    const path = ts.resolveModuleName(specifier, file.fileName, this.options, this.host).resolvedModule
-      ?.resolvedFileName;
+    const { resolvedModule: found } = ts.resolveModuleName(specifier, file.fileName, this.options, this.host);
+    const path = describedScript(found, file.fileName, specifier) ?? found?.resolvedFileName;
     if (!path || !javascriptFile.test(path)) return names;
     for (const fn of this.load(path)?.statements ?? []) {
       if (
@@ -201,14 +202,50 @@ export class MethodSources {
         fn.name &&
         fn.body &&
         fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
-        ts
-          .getJSDocTags(fn)
-          .some((t) => (lemma ? t.tagName.text === 'lemma' : ['ensures', 'trusted'].includes(t.tagName.text)))
+        ts.getJSDocTags(fn).some((t) => t.tagName.text === 'lemma')
       )
         names.add(fn.name.text);
     }
+    if (names.size) this.lemmaFiles.add(resolve(path));
     return names;
   }
+
+  /** The functions of each file that the projections of other files call. */
+  readonly wanted = new Map<string, Set<string>>();
+  private readonly importers = new Map<string, Set<string>>();
+  /** Files whose projection failed as a whole. */
+  private readonly refused = new Set<string>();
+
+  /** Ask the projection of a file for a function that another projection calls. */
+  want(file: string, name: string, importer: string) {
+    const path = resolve(file);
+    this.wanted.set(path, (this.wanted.get(path) ?? new Set()).add(name));
+    this.importers.set(path, (this.importers.get(path) ?? new Set()).add(resolve(importer)));
+  }
+
+  /** Leave the file out of other projections, since its problem would stop them too. Returns these files. */
+  refuse(file: string): Iterable<string> {
+    this.refused.add(file);
+    this.wanted.delete(file);
+    return this.importers.get(file) ?? [];
+  }
+
+  /** Whether a projection can import another file: the import can have no other meaning. */
+  canImport(file: string, importer: string) {
+    const path = resolve(file);
+    if (path === resolve(importer) || this.refused.has(path) || !javascriptFile.test(path) || mapped(path))
+      return false;
+    const name = './' + basename(path);
+    const found = ts.resolveModuleName(name, path, this.options, this.host).resolvedModule?.resolvedFileName;
+    // The projection of a script is read even if a declaration file is beside it.
+    return !!found && (resolve(found) === path || declarationFile.test(found));
+  }
+
+  /** Whether a file is read only for the functions that others want. */
+  onlyWanted(file: string) {
+    return !this.inputs.includes(resolve(file)) && !this.lemmaFiles.has(resolve(file));
+  }
+  private readonly lemmaFiles = new Set<string>();
 
   read(file: ts.SourceFile): MethodSource {
     const known = this.files.get(file);

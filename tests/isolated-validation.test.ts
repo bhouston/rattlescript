@@ -97,19 +97,13 @@ test.each([
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
   [
     '/** @ensures true */ function f$(){return 1}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
+    'A member name with $, a reserved name or an escape outside a string is unsupported in an isolated function',
   ],
-  [
-    '/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
-  ],
-  [
-    '/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
-  ],
+  ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', "TS2304 Cannot find name 'y$'."],
+  ['/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}', "TS2304 Cannot find name 'y$'."],
   [
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
+    'A member name with $, a reserved name or an escape outside a string is unsupported in an isolated function',
   ],
   ['/** @snapshot before */ function f(){return 0}', 'Expected a JSDoc contract in isolated mode'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
@@ -195,6 +189,8 @@ test.each([
   ['const K = 3n + 1n;', '4n'],
   ['const K = Math.max(3, 1);', '3'],
   ['const K = 3 ** 1;', '3'],
+  ['const K = Math.abs(-4) + Math.sign(9);', '5'],
+  ['/** @type {number} */ const K = Math.abs(-Number.MAX_SAFE_INTEGER);', '9007199254740991'],
 ])('isolated assertions retain %s', async (declarations, value) => {
   const run = (op: string) =>
     check(`${declarations}
@@ -206,6 +202,28 @@ test.each([
   }`);
   expect(await run('===')).toEqual({ verified: ['f'] });
   expect(await run('!==')).toMatchObject({ message: expect.stringMatching(/assertion/i) });
+});
+test('an isolated function reads a constant that is calculated with Math functions', async () => {
+  const source = (value: string, ensures: string) => `const ROOT = ${value};
+/**
+ * @param {number} x
+ * @returns {number}
+ * @ensures ${ensures}
+ */
+export function scale(x) { return x * ROOT; }`;
+  const root = 'Math.sqrt(2 * Math.PI)';
+  const run = (value: string, ensures: string) => check(source(value, ensures), true);
+  expect(await run(root, 'implies(x === 0, result === 0)')).toEqual({ verified: ['scale'] });
+  expect(await run(root, 'implies(x === 1, result > 2.506 && result < 2.507)')).toEqual({ verified: ['scale'] });
+  for (const wrong of ['implies(x === 0, result === 1)', 'implies(x === 1, result > 2.507)', 'result >= x'])
+    expect(await run(root, wrong)).toMatchObject({ message: 'Postcondition failed' });
+  // Engines can give another last digit for these, and another value for each run of Math.random.
+  for (const value of ['Math.exp(1)', 'Math.sin(1) * 2', 'Math.pow(2, 0.5)', 'Math.random()'])
+    expect(await run(value, 'implies(x === 0, result === 0)')).toMatchObject({
+      message: expect.stringContaining('ROOT is a module constant whose value is unknown here'),
+    });
+  for (const change of ['Math.sqrt = () => 1;\n', 'const Math = { sqrt: () => 1, PI: 3 };\n'])
+    expect(await check(change + source(root, 'true'), true)).toHaveProperty('message');
 });
 test('an isolated function can call an unshadowed parseFloat alias', async () => {
   expect(

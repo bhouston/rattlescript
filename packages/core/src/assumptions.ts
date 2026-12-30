@@ -109,8 +109,11 @@ export function collectAssumptions(
   const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
   // The methods that no pack declares, such as the `parse` of a schema.
   const others = new Map<string, TrustedDeclaration>();
-  // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too.
-  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded || fn.overrides).map(([name]) => name);
+  // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too. A linked
+  // function is in the report of another pass.
+  const expanded = [...signatures]
+    .filter(([, { fn }]) => fn.expanded || fn.overrides || fn.linked)
+    .map(([name]) => name);
   for (const name of [...verified, ...expanded]) {
     const { fn, objects } = signatures.get(name)!;
     const trusted = new Set<string>();
@@ -187,7 +190,7 @@ export function collectAssumptions(
             refinement: cases.map((one) => `${one.refinement} if ${one.when.tag} is ${tagValues(one.when)}`).join(', '),
           }),
           ...(when && { when: `${when.tag} is ${tagValues(when)}` }),
-          sort,
+          sort: fn.rowInputs?.includes(parameter) ? 'float64[][]' : sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
         ...(fn.page ? fn.heap! : []).map(({ name: property, sort, refinement }) => ({

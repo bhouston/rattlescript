@@ -34,6 +34,39 @@ import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 // each function interprets it in its own numeric mode with the usual checks.
 export type Constants = Set<ts.Declaration>;
 
+// Only plain properties of the global object. A default, rest or computed
+// name could run code when the module initializes.
+export function mathPattern(d: ts.VariableDeclaration) {
+  const receiver = d.initializer;
+  if (
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isObjectBindingPattern(d.name) ||
+    !receiver ||
+    !ts.isIdentifier(receiver) ||
+    receiver.text !== 'Math' ||
+    bindingsOf(receiver).length ||
+    !d.name.elements.every(
+      (e) =>
+        !e.dotDotDotToken &&
+        !e.initializer &&
+        ts.isIdentifier(e.name) &&
+        (!e.propertyName || ts.isIdentifier(e.propertyName)),
+    )
+  )
+    return;
+  return { receiver, elements: d.name.elements };
+}
+
+export function mathBinding(node: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (!ts.isIdentifier(node)) return;
+  const entry = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!entry || !ts.isBindingElement(entry) || !constants.has(entry)) return;
+  const d = entry.parent.parent;
+  if (!ts.isVariableDeclaration(d)) return;
+  const pattern = mathPattern(d);
+  if (pattern) return { receiver: pattern.receiver, method: (entry.propertyName ?? entry.name).getText() };
+}
+
 /** The constant that a name or a member of a module such as `m.LIMIT` means, also through imports and re-exports. */
 export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
   if (ts.isPropertyAccessExpression(node)) {
@@ -42,7 +75,7 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
     if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
   } else if (!ts.isIdentifier(node)) return;
   const declaration = resolveSymbol(node, checker)?.valueDeclaration;
-  return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
+  return declaration && ts.isVariableDeclaration(declaration) && constants.has(declaration) ? declaration : undefined;
 }
 
 // Resolve only numeric literals. A literal *type* can lie (a cast or a declaration
@@ -52,8 +85,8 @@ function moduleTable(
   checker: ts.TypeChecker,
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
-) {
-  return tableOf(d, (key) => {
+): Table | string | undefined {
+  const numericKey = (key: ts.Expression) => {
     let value = unwrap(key);
     if (ts.isIdentifier(value)) {
       const declaration = resolveSymbol(value, checker)?.valueDeclaration;
@@ -86,7 +119,19 @@ function moduleTable(
     if (!ts.isNumericLiteral(digits)) return;
     const n = Number(digits.text);
     return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
+  };
+  return tableOf(d, numericKey, (value) => {
+    const file = namedConstant(value, checker, constants)?.getSourceFile();
+    return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+}
+
+/** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
+function constantField(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return false;
+  const table = constantTable(unwrap(node.expression), checker, constants);
+  const field = table?.kind === 'object' && table.entries.findLast(({ name }) => name === node.name.text);
+  return !!field && closed(field.value, checker, constants);
 }
 
 /** The contents of a constant that is a lookup table. */
@@ -201,7 +246,7 @@ const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, const
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
-  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
     ' ',
   ),
 );
@@ -654,7 +699,7 @@ export function closed(
       recurse(node.right)
     );
   }
-  if (imports && namedConstant(node, checker, constants)) return true;
+  if (imports && (namedConstant(node, checker, constants) || constantField(node, checker, constants))) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
@@ -818,6 +863,11 @@ export function constant(
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
+    const math = mathPattern(d);
+    if (math && !lost && !d.type && !ts.getJSDocType(d) && globalObject(math.receiver, checker)) {
+      for (const entry of math.elements) constants.add(entry);
+      continue;
+    }
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants) ||
@@ -886,6 +936,10 @@ export function moduleSpecifier(node: ts.Node) {
         : undefined;
   return module && ts.isStringLiteral(module) ? module : undefined;
 }
+
+/** Whether a declaration is a named or default import, whose name means one export of a module. */
+export const importsOne = (node: ts.Node): node is ts.ImportSpecifier | ts.ImportClause =>
+  ts.isImportSpecifier(node) || ts.isImportClause(node);
 
 /** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
 export function loadsNothing(node: ts.Node, verbatim: boolean) {
