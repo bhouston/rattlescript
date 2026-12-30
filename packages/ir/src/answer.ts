@@ -978,16 +978,16 @@ export class Answering {
           else quick.release();
           if (status === 'unknown') {
             status = await restated(facts);
+            const circuit = status === 'unknown' && !problem.sets && onlyFloats(facts);
             if (status === 'unknown' && !q.expectSat) {
               // A square root circuit can exhaust the solver before a final retry.
-              if (facts.some((f) => f.sexpr().includes('(fp.sqrt ')))
-                status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
+              if (circuit) status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
               else tryCongruence = true;
             }
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
-            else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
+            else if (status === 'unknown' && circuit) {
               translated = true;
               status = await search([...solver.assertions()], allowed);
             }
