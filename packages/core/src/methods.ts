@@ -52,7 +52,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
-import { contains } from './var-scope.js';
+import { contains, varProblem } from './var-scope.js';
 import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
@@ -916,7 +916,7 @@ export class Methods {
     }
   }
 
-  // The value of a module-level name. Only a const can be trusted to keep its
+  // The value of a module-level name. Only a const, or a var that nothing changes, can be trusted to keep its
   // initial value, and only a closed initializer is known without running code.
   private moduleNumber(
     source: ts.SourceFile,
@@ -930,7 +930,9 @@ export class Methods {
       if (!ts.isVariableStatement(stmt)) continue;
       const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name);
       if (!decl) continue;
-      if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) throw new Error('Mutable numeric import ' + name);
+      const { flags } = stmt.declarationList;
+      if (!(flags & ts.NodeFlags.Const) && (flags & ts.NodeFlags.BlockScoped || varProblem(decl)))
+        throw new Error('Mutable numeric import ' + name);
       const value =
         decl.initializer && ts.isIdentifier(decl.initializer)
           ? this.moduleNumber(source, decl.initializer.text, modules, aliases)

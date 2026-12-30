@@ -24,7 +24,7 @@ import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, unstableArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
-import { stableModuleVar } from './var-scope.js';
+import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -203,6 +203,14 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
   );
 }
 
+/** Why a `var` of the module is no constant. */
+function changedVar(d: ts.VariableDeclaration): string | undefined {
+  const name = d.name.getText();
+  if (moduleWrites(d.getSourceFile()).globals.has(name))
+    return `The file assigns to ${name} as a property of the global object, so the top-level var ${name} is no constant`;
+  return varProblem(d);
+}
+
 // Copy numeric initializers, including the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
 // same places. `host` has the comment of the function.
@@ -242,12 +250,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   const earlier = new Set<ts.VariableDeclaration>();
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt)) continue;
-    for (const d of stmt.declarationList.declarations) {
-      if (
-        !(stmt.declarationList.flags & ts.NodeFlags.Const) &&
-        !(d.initializer && ts.isNumericLiteral(d.initializer) && stableModuleVar(d))
-      )
+    const { flags, declarations } = stmt.declarationList;
+    if (flags & ts.NodeFlags.BlockScoped && !(flags & ts.NodeFlags.Const)) continue;
+    for (const d of declarations) {
+      const changed = !(flags & ts.NodeFlags.BlockScoped) && changedVar(d);
+      if (changed) {
+        if (names.has(d.name.getText()) && d.initializer && constantExpression(d.initializer, earlier))
+          throw new Error(changed);
         continue;
+      }
       if (names.has(d.name.getText()) && privateTest(d, stmt)) {
         parts.push({ origin: d.getStart(), text: copied(d) + 'export {};\n' });
         continue;
