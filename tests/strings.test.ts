@@ -323,7 +323,6 @@ test('counterexamples print escaped JS string literals', async () => {
 });
 
 test.each([
-  ['s.normalize()', 'String method normalize is unsupported'],
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
   ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
   ['s.replace(/a|b/, "c")', 'Unsupported regular expression /a|b/: alternatives'],

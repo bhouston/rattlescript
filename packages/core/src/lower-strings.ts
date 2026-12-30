@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {
   isArray,
   nullable,
+  normalForms,
   numberFormats,
   sortParts,
   type ArraySort,
@@ -54,6 +55,7 @@ const stringMethods: Partial<Record<StringMethod, { args: Sort[]; required: numb
   trimEnd: { args: [], required: 0, result: 'string' },
   toLowerCase: { args: [], required: 0, result: 'string' },
   toUpperCase: { args: [], required: 0, result: 'string' },
+  normalize: { args: ['string'], required: 0, result: 'string' },
 };
 
 /** The value of a string literal in the source, or of a constant that is one. */
@@ -737,6 +739,11 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   }
   if (name.startsWith('pad') && call.arguments[1] && written(lowering, call.arguments[1])?.length !== 1)
     fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
+  if (name === 'normalize' && call.arguments[0] && !normalForms.includes(written(lowering, call.arguments[0]) ?? ''))
+    fail(
+      call.arguments[0],
+      `String method normalize needs one of the string literals ${normalForms.join(', ')} as the form. Any other text throws a RangeError`,
+    );
   const count = name === 'repeat' ? literalIndex(call.arguments[0]!, maxRepeat) : undefined;
   if (name === 'repeat' && count === undefined && written(lowering, access.expression) === undefined)
     fail(node, `repeat needs a string literal to repeat, or a literal count of at most ${maxRepeat}`);

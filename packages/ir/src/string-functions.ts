@@ -107,6 +107,19 @@ export function cased(ctx: Context, { source, to }: Cased, assume: Assume): Seq 
 }
 
 /**
+ * §22.1.3.15. The Unicode tables decide the result and can make it shorter or longer, so only facts that hold for every
+ * string are known. A test checks them for every code point.
+ */
+export function normalized(ctx: Context, source: Seq, form: string, assume: Assume): Seq {
+  const change = declare(ctx, 'normalize' + form);
+  const result = change(source);
+  assume(change(result).eq(result));
+  assume(ascii(source).implies(result.eq(source)));
+  assume(result.length().eq(0).eq(source.length().eq(0)));
+  return result;
+}
+
+/**
  * What a test of a cased string with a regular expression says about an ASCII source: that it matches
  * the expression in which each letter stands for both cases.
  */
