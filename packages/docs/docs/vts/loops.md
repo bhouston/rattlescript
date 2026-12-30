@@ -92,7 +92,7 @@ This is the Houdini algorithm. The verifier checks every guess on entry and acro
 - When a proof still fails, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 - A NaN element fails every comparison, so over `number` data a postcondition about a maximum or a search can be false. Use `int` elements or account for NaN in the contract.
 - Exact sums are guessed only for `bigint` and for safe integers such as `int`. A `number` accumulator with a literal step such as `s += 0.1` gets only `s >= s0`, because a rounded sum can equal its previous value.
-- The exact value of a sum of array elements needs a recursive specification, which VerifyScript cannot guess. Use [`reduce` with an invariant](collections.md#fold-an-array-with-reduce) or write the loop invariant.
+- For an exact sum of a `bigint` array, write `@ensures result === xs.reduce((s, x) => s + x, 0n)`. For a float64 array, use `@ensures Object.is(result, xs.reduce((s, x) => s + x, 0))`. A forward loop starting at zero can then verify without a written invariant. Each addition rounds in order, so reversing the array can change the floating result. Other folds may need [an invariant](collections.md#fold-an-array-with-reduce).
 
 ## Loop with for and for...of
 

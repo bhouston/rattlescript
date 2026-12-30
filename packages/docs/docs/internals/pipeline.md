@@ -149,6 +149,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
 - A pass that another one follows must preserve the invariants and decrease the measure. Under `while (true)` the measure must be at or above zero there. Any other loop checks that at the start of each pass.
 
+**Exact array sums.** For a contract with a zero seed and a callback that just adds the next element, `reduce` in `lower-arrays.ts` sets the count to the array length. Loop inference substitutes the current index for that length. `Execution.prefix` gives the empty prefix its seed and relates each nonempty prefix to its predecessor using bigint or rounded float64 addition. The engine checks this relation as a candidate invariant for the loop. It assumes no associativity.
+
 **Repeated attempts.** `solveAlone` can check one function more than once:
 
 - `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.
