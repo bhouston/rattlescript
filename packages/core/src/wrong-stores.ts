@@ -31,6 +31,7 @@ import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './
 import { bindingOf, namesOf } from './scopes.js';
 import { testedCast } from './tested-casts.js';
 import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { arrayElements, widerArrays } from './wider-arrays.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -559,6 +560,17 @@ export function wrongStores(
     }
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
+  /** The problem of what the code gives an element, or what a call such as `xs.push(1)` adds to an array. */
+  const misfitAt = (place: ts.Expression, target: ts.Type) => {
+    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : addedValues(place);
+    if (!values) return replacedBy(place, placeValue({ node: place, object: place }), target);
+    const added = values.map((value) => {
+      const type = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
+      return ts.isSpreadElement(value) ? (memberType(type, undefined) ?? checker.getUnknownType()) : type;
+    });
+    return added.map((type) => mismatch(type, target)).find((found) => found);
+  };
+  const widened = widerArrays([...files, ...apart], checker, misfitAt);
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
@@ -872,6 +884,13 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    // A copy of a member, such as a length, has no element in it.
+    for (const type of target && (!from?.length || from[0] === element) ? arrayElements(target, checker) : []) {
+      const found = widened(type);
+      if (!found) continue;
+      const [store, name] = [found.store, found.widening].map((node) => placeOf(node.getSourceFile(), node.getStart()));
+      return `Field ${key} is given a value of another type in line ${store!.line} of ${basename(store!.file)}: ${found.message}. An array of ${checker.typeToString(type)} gets a wider type in line ${name!.line} of ${basename(name!.file)}, which allows the store. Give that code a copy, as in [...xs], or declare its type as readonly if it only reads the array`;
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;

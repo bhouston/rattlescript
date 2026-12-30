@@ -1,0 +1,136 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// TypeScript accepts a `number[]` as a `(number | string)[]`, so a store through the wider type gives `xs` a text.
+const directory = mkdtempSync(join(tmpdir(), 'verifyscript-wider-arrays-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let count = 0;
+
+const source = (code: string, use: string) => `type Wide = (number | string)[];
+export class P {
+  xs: number[] = [];
+  n: number = 0;
+  constructor(v: number[]) { this.xs = v; }
+  up(): void { this.n = this.xs[0]!; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}
+${code}
+export function run(): boolean {
+  const a = [1, 2];
+  const p = new P(a);
+  ${use}
+  p.up();
+  return p.claim();
+}
+`;
+async function check(text: string) {
+  const { outputText } = ts.transpileModule(text, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  });
+  const { run } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputText));
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'm.ts');
+  writeFileSync(file, text);
+  const { verified, diagnostics } = await verify([file]);
+  return { holds: run(), verified: verified.includes('P.claim'), messages: diagnostics.map((d) => d.message) };
+}
+const put = (body: string) => `function put(w: Wide): void { ${body} }`;
+const wrong = "w[0] = 'a';";
+const putAny = "function put(w: (number | boolean | string)[]): void { w[0] = 'a'; }";
+
+test.each<[name: string, code: string, use: string]>([
+  ['a parameter', put(wrong), 'put(a);'],
+  ['the field itself', put(wrong), 'put(p.xs);'],
+  ['a local', '', `const w: Wide = a; ${wrong}`],
+  ['an assignment', '', `let w: Wide; w = a; ${wrong}`],
+  ['a cast', '', "(p.xs as Wide)[0] = 'a';"],
+  ['a method of an object that is new', `class Q { put(w: Wide): void { ${wrong} } }`, 'new Q().put(a);'],
+  ['a field with the wider type', 'class Q { constructor(public w: Wide) {} }', "new Q(a).w[0] = 'a';"],
+  ['an object with the array in it', `function put({ w }: { w: Wide }): void { ${wrong} }`, 'put({ w: a });'],
+  ['the object of the field', `function put(o: { xs: Wide }): void { const w = o.xs; ${wrong} }`, 'put(p);'],
+  ['a type parameter', 'function put<T>(w: T[], x: T): void { w[0] = x; }', "put<number | string>(a, 'a');"],
+  [
+    'a type parameter with a constraint',
+    `function put<T extends Wide>(v: T): void { const w: Wide = v; ${wrong} }`,
+    'put(a);',
+  ],
+  ['a function type', `const g: (w: number[]) => void = (w: Wide) => { ${wrong} };`, 'g(a);'],
+  ['a callback', put(wrong), '[a].forEach(put);'],
+  ['a spread argument', `function put(...[w]: [Wide]): void { ${wrong} }`, 'put(...([a] as [number[]]));'],
+  ['a map', '', "const m = new Map<string, Wide>([['a', a]]); m.get('a')![0] = 'a';"],
+  ['a result', 'function wide(w: number[]): Wide { return w; }', "wide(a)[0] = 'a';"],
+  ['two steps', `function q(w: (number | boolean)[]): void { put(w); }\n${putAny}`, 'q(a);'],
+  ['another method that changes it', put("w.splice(0, 1, 'a');"), 'put(a);'],
+  ['a pattern', put("[w[0]] = ['a'];"), 'put(a);'],
+  ['a loop', put("for (w[0] of ['a']) {}"), 'put(a);'],
+  ['Object.assign', put("Object.assign(w, ['a']);"), 'put(a);'],
+  ['another name in the function', put("const z = w; z[0] = 'a';"), 'put(a);'],
+  ['the last parameter of a callback', put("w.forEach((_x, _i, all) => { all[0] = 'a'; });"), 'put(a);'],
+  [
+    'an override of a method that only reads',
+    `class Q { put(w: Wide): number { return w.length; } }
+class R extends Q { override put(w: Wide): number { ${wrong} return 1; } }`,
+    'const q: Q = new R(); q.put(a);',
+  ],
+])('a store through a wider type is found: %s', async (_, code, use) => {
+  expect(await check(source(code, use))).toMatchObject({ holds: false, verified: false });
+});
+
+test('the first form of #2344, and a claim that reads the element itself', async () => {
+  const both = source('', '').replace('(v: number[]) {', `(v: number[], w: Wide) { ${wrong}`);
+  expect(await check(both.replace('new P(a)', 'new P(a, a)'))).toMatchObject({ holds: false, verified: false });
+  expect(await check(both.replace('new P(a)', 'new P([1], [1])'))).toMatchObject({ holds: true, verified: true });
+  const direct = source(put(wrong), 'put(a);').replace(
+    "typeof this.n === 'number'",
+    "this.xs.length === 0 || typeof this.xs[0] === 'number'",
+  );
+  const { messages, ...rest } = await check(direct);
+  expect(rest).toEqual({ holds: false, verified: false });
+  expect(messages.join()).toContain('An array of number gets a wider type in line 14 of m.ts');
+});
+
+test('an array inside another one', async () => {
+  const nested = (use: string) =>
+    source('', use).replaceAll('number[]', 'number[][]').replace('[0]!;', '[0]![0]!;').replace('[1, 2]', '[[1], [2]]');
+  for (const from of ['a', 'a.slice()', '[...a]'])
+    expect(await check(nested(`const w: Wide[] = ${from}; w[0]![0] = 'a';`)), from).toMatchObject({
+      holds: false,
+      verified: false,
+    });
+  expect(await check(nested("const w: Wide[] = a.slice(); w[0] = ['a'];"))).toMatchObject({ holds: true });
+});
+
+test.each<[name: string, code: string, use: string]>([
+  ['a readonly parameter', 'function put(w: readonly (number | string)[]): string { return w.join(); }', 'put(a);'],
+  [
+    'a parameter that the function only reads',
+    `const names: Wide = [];
+function size(w: Wide): number { return w.length; }
+function put(w: Wide): string {
+  let s = w.map(String).join() + size(w);
+  for (const x of w) s += x;
+  w.forEach((x) => { s += x; });
+  names.push('a');
+  return s + w[0];
+}`,
+    'put(a);',
+  ],
+  ['a method that only reads', 'class Q { size(w: Wide): number { return w.length; } }', 'new Q().size(a);'],
+  ['a copy', put(wrong), 'put([...a]); put(a.slice()); put([1]);'],
+  [
+    'a new array with one name',
+    `${put(wrong)}\nfunction make(): Wide { const o: number[] = []; o.push(1); return o; }`,
+    'put(make());',
+  ],
+  ['a swap', put('const t = w[0]!; w[0] = w[1]!; w[1] = t; [w[0], w[1]] = [w[1]!, w[0]!];'), 'put(a);'],
+  ['a value that fits', put('w[0] = 2;'), 'put(a);'],
+  ['another array', "function put(w: (boolean | string)[]): void { w[0] = 'a'; }", 'const b = [true]; put(b);'],
+])('correct code is accepted: %s', async (_, code, use) => {
+  expect(await check(source(code, use))).toMatchObject({ holds: true, verified: true });
+});
