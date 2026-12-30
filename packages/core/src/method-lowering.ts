@@ -2621,9 +2621,9 @@ function lowerWith(
       const object = lowering.expression(node.expression, scope, mode);
       const type = object.object?.type;
       const getter = type && methods.accessor(type, node.name.text, true);
-      if (!getter && type?.record && nullableDomain(type.record.get(node.name.text))) {
+      if (type && !getter && nullableDomain(methods.fieldTypeNode(type, node.name.text))?.numeric) {
         const read = nullableField(object, node.name.text, node, mode);
-        if (read?.declared && read.domain.numeric) {
+        if (read?.declared) {
           const sort = nullableSort(read.declared.sort, read.domain);
           return any({ sort, expr: scalarValue(read, sort) });
         }
@@ -2908,7 +2908,11 @@ function lowerWith(
       if (!a?.domain && !b?.domain && !(a && b)) return;
       const is = (side: Nullish, value: bigint) => test('===', side.kind, { kind: 'literal', value, loc });
       const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
-      const holds = (side: Nullish) => test('&&', not(is(side, 0n)), not(is(side, 1n)));
+      // Of null and undefined, the field holds only what its type lists. `scalarValue` relies on that too.
+      const holds = ({ domain, ...side }: Nullish) =>
+        domain?.null === domain?.undefined
+          ? test('&&', not(is(side, 0n)), not(is(side, 1n)))
+          : not(is(side, domain!.null ? 0n : 1n));
       const comparedSort = a?.domain?.text || b?.domain?.text ? 'string' : plainSort;
       const payload = (value: Typed | undefined, side: ts.Expression) =>
         value

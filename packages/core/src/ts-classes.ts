@@ -92,15 +92,18 @@ function structural(name: string, node: ts.Declaration, local: boolean): string 
 /**
  * Whether the type checker finds the same errors in a field without this `!`, which does nothing at run time. A method
  * must prove that the value is there either way. An element of an array is never undefined for the type checker.
+ * A number that can be missing keeps the `!`, which says there that arithmetic needs its value.
  */
-function idle(node: ts.NonNullExpression): boolean {
+function idle(node: ts.NonNullExpression, checker: ts.TypeChecker): boolean {
   const { expression, parent } = node;
   if (ts.isElementAccessExpression(expression)) return true;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) return true;
   if (ts.isCallExpression(parent)) return parent.expression === node;
   // These give the value itself, which can still be stored.
   const passesOn = [...storing, '??', '||', '&&', ','];
-  return ts.isBinaryExpression(parent) && !passesOn.includes(parent.operatorToken.getText());
+  if (!ts.isBinaryExpression(parent) || passesOn.includes(parent.operatorToken.getText())) return false;
+  const present = checker.getNonNullableType(checker.getTypeAtLocation(expression));
+  return !(present.flags & ts.TypeFlags.NumberLike);
 }
 
 // Derived classes by the names of their members, which may override those of a
@@ -391,7 +394,7 @@ export function classesAsJavaScript(
   }
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
   function typeSyntax(node: ts.Node) {
-    if (ts.isNonNullExpression(node) && idle(node)) remove(node, node.expression.end);
+    if (ts.isNonNullExpression(node) && idle(node, checker)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
         ts.isTaggedTemplateExpression(node) ||
