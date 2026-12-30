@@ -31,7 +31,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | `concat` and others                                                                | Unsupported | Use spread instead of `concat`. `at` works on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                                 |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                  |
 | `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                        |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](#typed-arrays).                                                                                                                                  |
+| Typed arrays                                                                       | Partial     | [Elements of a field of a class](../classes/fields.md#use-a-typed-array-in-a-field) and some [buffer patterns](#typed-arrays).                                          |
 
 ## Swap two elements
 
@@ -272,7 +272,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal, also in the tables that a spread copies. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length
@@ -309,7 +309,7 @@ export function flip(range: Range): Range {
 
 ## Typed arrays
 
-Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript) are supported.
+Methods can [read and write the elements of a typed array in a field](../classes/fields.md#use-a-typed-array-in-a-field). Some [specific buffer patterns](../api.md#strided-writes-in-isolated-javascript) are supported.
 
 **Limits.**
 

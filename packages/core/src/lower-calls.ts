@@ -40,7 +40,7 @@ import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
-import { functionArgument, isScalar } from './local-functions.js';
+import { changesArgument, functionArgument, isScalar } from './local-functions.js';
 import { collectionFields, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
@@ -82,7 +82,7 @@ import {
 import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
-import { givesPromise, isAsync, refuseUnawaited } from './lower-await.js';
+import { fromParse, givesPromise, immutable, isAsync, reachesTrusted, refuseUnawaited } from './lower-await.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
 // captures, exceptions, calls or writes. The solver still has to prove growth.
@@ -581,30 +581,53 @@ function checkObjectCall(lowering: Lowering, node: ts.CallExpression, target: Si
   if (problem) fail(node, problem);
 }
 
-/** The fields of a library object that the called function reads, as those of the object that the caller passes. */
-function libraryArgument(lowering: Lowering, arg: ts.Expression, input: string, { fn }: Signature): Expr[] {
-  const { objects, fieldsRead, guards } = lowering;
-  const path = objectPath(lowering, arg);
-  if (!path) return fail(arg, `Expected a library object, such as a parameter, for ${input}`);
-  if (guards.get(path)?.length)
+/** The path of a library object that a call passes for `input`. */
+function libraryArgument(lowering: Lowering, node: ts.CallExpression, arg: ts.Expression | undefined, input: string) {
+  const path = arg && objectPath(lowering, arg);
+  if (!path) return fail(arg ?? node, `Expected a library object, such as a parameter, for ${input}`);
+  if (lowering.guards.get(path)?.length)
     fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
-  return fn.params.flatMap(({ name, sort }): Expr[] => {
-    if (!name.startsWith(input + '.')) return [];
-    const flag = name.endsWith(' !== null') ? ' !== null' : '';
-    const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
-    let owner = path;
-    for (const key of keys)
-      if (objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
-      else owner += '.' + key;
-    const own = lowering.fn.params.find((p) => p.name === owner + flag);
-    if (own?.sort !== sort)
-      return fail(
-        arg,
-        `${declaredName(fn.name)} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`,
-      );
-    fieldsRead.add(owner + flag);
-    return [{ kind: 'var', name: owner + flag, loc: location(arg) }];
-  });
+  return { arg, input, path };
+}
+
+/** The input `name` of the called function as that of the library object that the caller passes. */
+function libraryField(
+  lowering: Lowering,
+  { arg, input, path }: ReturnType<typeof libraryArgument>,
+  { name, sort }: Param,
+  callee: string,
+): Expr {
+  const flag = name.endsWith(' !== null') ? ' !== null' : '';
+  const keys = name.slice(input.length + 1, flag ? -flag.length : undefined).split('.');
+  let owner = path;
+  for (const key of keys)
+    if (lowering.objects.get(owner)?.objects.has(key)) owner = nestedPath(lowering, owner, key, arg);
+    else owner += '.' + key;
+  const own = lowering.fn.params.find((p) => p.name === owner + flag);
+  if (own?.sort !== sort)
+    return fail(arg, `${callee} reads ${keys.join('.')}, which the contract of ${arg.getText()} does not have`);
+  lowering.fieldsRead.add(owner + flag);
+  return { kind: 'var', name: owner + flag, loc: location(arg) };
+}
+
+/**
+ * Refuse to pass the result of a parse, or a part of it, to a function that runs a trusted one with a change of its
+ * argument. The caller keeps what it knows of the result while it waits.
+ */
+function refuseKept(lowering: Lowering, node: ts.CallExpression, target: Signature) {
+  const { checker } = lowering;
+  const kept = (at: ts.Node): ts.Node | undefined =>
+    ts.isExpression(at) && !immutable(checker.getTypeAtLocation(at)) && fromParse(at, checker)
+      ? at
+      : ts.forEachChild(at, kept);
+  const given = node.arguments.map(kept).find((at) => at);
+  const changes = (each: Signature) => changesArgument(each.declaration as CheckedFunction, checker);
+  const name = given && reachesTrusted(lowering, target, changes);
+  if (name)
+    fail(
+      given,
+      `${name} is trusted and changes an argument, and ${given.getText()} is expected to stay as it is parsed`,
+    );
 }
 
 // A call by name: a proof operation, the callback parameter or a verified function.
@@ -645,7 +668,10 @@ export function functionCall(
       fail(node, `Cannot check ${declaredName(fn.name)} because ${declaredName(callee)} has no checked signature`);
     return fail(node, 'Only direct calls to verified functions are supported');
   }
-  if (givesPromise(target.declaration)) refuseUnawaited(lowering, node);
+  if (givesPromise(target.declaration)) {
+    refuseUnawaited(lowering, node);
+    refuseKept(lowering, node, target);
+  }
   if (target.uncallable)
     fail(
       node,
@@ -1166,10 +1192,21 @@ export function functionCall(
     const value = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
     return [supplied(i, arg, value, sort)];
   });
-  const fields = [...target.objects.keys()].flatMap((input) =>
-    libraryArgument(lowering, node.arguments[offset + inputs.indexOf(input)]!, input, target),
-  );
-  const passed = [...args, ...unread, ...fields];
+  // The fields of a library object can stand anywhere between the other inputs, so each one is found by its name.
+  if (target.objects.size) {
+    const given = inputs.flatMap((input, i) =>
+      target.objects.has(input) ? [libraryArgument(lowering, node, node.arguments[i + offset], input)] : [],
+    );
+    const others = args.splice(0);
+    for (const param of target.fn.params) {
+      const object = given.find(({ input }) => param.name.startsWith(input + '.'));
+      const value = object ? libraryField(lowering, object, param, declaredName(target.fn.name)) : others.shift();
+      args.push(value ?? fail(node, 'Unsupported parameters'));
+    }
+    if (others.length) fail(node, 'Unsupported parameters');
+  }
+  // What no input takes comes last.
+  const passed = [...args, ...unread];
   const bindings = [...indices].map(([index, { name, value }]) => {
     lowering.updates.delete(index);
     const at = passed.reduce(

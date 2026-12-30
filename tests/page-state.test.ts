@@ -27,8 +27,8 @@ export function ${name}(${params.map(([, key]) => key).join(', ')}) { ${body} }
 `;
 
 let id = 0;
-async function run(source: string, isolated = false) {
-  const file = join(dir, `page${++id}.js`);
+async function run(source: string, isolated = false, type = 'js') {
+  const file = join(dir, `page${++id}.${type}`);
   writeFileSync(file, source);
   const { verified, diagnostics } = await verify([file], { compilerOptions: dom, isolated });
   return { verified, messages: diagnostics.map((d) => d.message) };
@@ -424,6 +424,84 @@ describe('a method that writes to a browser object', () => {
     expect(verified).not.toContain('Pen.draw');
     expect(messages).toContain(stale);
   });
+  // [the class with $ for the claim, a true claim, a claim about the value after the write]
+  test.each([
+    [
+      'a pattern',
+      `ctx: CanvasRenderingContext2D;
+      constructor(ctx: CanvasRenderingContext2D) { this.ctx = ctx; }
+      /** @ensures $ */
+      f(): number { const { lineWidth } = this.ctx; this.ctx.lineWidth = 0; return lineWidth; }`,
+      'Object.is(result, old(this.ctx.lineWidth))',
+      `ctx: CanvasRenderingContext2D;
+      constructor(ctx: CanvasRenderingContext2D) { this.ctx = ctx; }
+      /** @ensures result === 0 */
+      f(): number { this.ctx.lineWidth = 0; const { lineWidth } = this.ctx; return lineWidth; }`,
+    ],
+    [
+      'an assignment of one value to two fields',
+      `/** @ensures $ */
+      f(a: CanvasRenderingContext2D, b: CanvasRenderingContext2D): void { a.lineWidth = b.lineWidth = this.n = 2; }`,
+      'this.n === 2',
+      `/** @ensures result === 2 */
+      f(a: CanvasRenderingContext2D, b: CanvasRenderingContext2D): number {
+        a.lineWidth = b.lineWidth = 2; return a.lineWidth; }`,
+    ],
+    [
+      'a list that a const names',
+      `/** @requires s.selectedOptions.length === 1
+       * @ensures $ */
+      f(s: HTMLSelectElement): number {
+        const o = s.selectedOptions; const size = o.length; s.selectedIndex = -1; return size; }`,
+      'result === 1',
+      `/** @requires s.selectedOptions.length === 1
+       * @ensures result === 1 */
+      f(s: HTMLSelectElement): number { const o = s.selectedOptions; s.selectedIndex = -1; return o.length; }`,
+    ],
+    [
+      'an element that the browser converts',
+      `/** @requires d.data.length === 4
+       * @ensures $ */
+      f(d: ImageData): void { d.data[0] = 300; this.n = 2; }`,
+      'this.n === 2',
+      `/** @requires d.data.length === 4
+       * @ensures d.data[0] === 300 */
+      f(d: ImageData): void { d.data[0] = 300; }`,
+    ],
+    [
+      'a field whose type hides the browser object',
+      `line: { lineWidth: number };
+      constructor(line: { lineWidth: number }) { this.line = line; }
+      /** @ensures $ */
+      f(): void { this.line.lineWidth = -1; }`,
+      'this.line.lineWidth === -1',
+      `line: { lineWidth: number };
+      constructor(context: CanvasRenderingContext2D) { this.line = context; }
+      /** @ensures this.line.lineWidth === -1 */
+      f(): void { this.line.lineWidth = -1; }`,
+    ],
+  ])('a method cannot rely on what it wrote to a browser object: %s', async (_, right, claim, wrong) => {
+    const check = async (members: string) => {
+      const file = join(dir, `c${++id}.ts`);
+      writeFileSync(file, `export class C { n: number = 1;\n${members}\n}`);
+      const { verified, diagnostics } = await verify([file], { compilerOptions: dom });
+      return { verified, messages: diagnostics.map((d) => d.message) };
+    };
+    expect(await check(right.replace('$', claim))).toEqual({ verified: ['C.f'], messages: [] });
+    expect(await check(wrong)).toEqual({ verified: [], messages: [stale] });
+  });
+  test('a JavaScript class that keeps a browser object in a field without a type', async () => {
+    const pens = (claim: string) =>
+      run(`export class Pen {
+  /** @param {CanvasRenderingContext2D} context */
+  constructor(context) { this.context = context; }
+  /** @ensures ${claim} */
+  f() { this.context.lineWidth = -1; }
+}
+`);
+    expect(await pens('true')).toEqual({ verified: ['Pen.f'], messages: [] });
+    expect(await pens('this.context.lineWidth === -1')).toEqual({ verified: [], messages: [stale] });
+  });
   test('an invariant cannot rely on the value that a method writes', async () => {
     const file = join(dir, 'invariant.ts');
     writeFileSync(
@@ -458,5 +536,84 @@ export class Box {
     const { verified, messages } = await drawn(0);
     expect(verified).not.toContain('f');
     expect(messages).toEqual(['Postcondition failed']);
+    const taken = (body: string) =>
+      run(
+        "import { one } from './one.js';\n" +
+          js(
+            [context],
+            'ensures result === 0 || result !== 0',
+            `const k = one(2); ${body} return lineWidth;`,
+            'f',
+            'number',
+          ),
+        true,
+      );
+    expect((await taken('const { lineWidth } = context; context.lineWidth = 0;')).messages).toEqual([]);
+    expect((await taken('context.lineWidth = 0; const { lineWidth } = context;')).verified).not.toContain('f');
+  });
+});
+
+// The fields of a library object are inputs of their own, in any place between the others.
+describe('the arguments of a call that passes a library object', () => {
+  const [ctx, rect] = ['c: CanvasRenderingContext2D', 'r: DOMRectReadOnly'];
+  const one = `/** @ensures c.lineWidth === 1 && result === 1 */
+    function one(${ctx}): number { c.lineWidth = 1; return 1; }\n`;
+  const left = (body: string) => `/** @requires r.x > 0
+    * @ensures result === r.x */
+    function left(${rect}, unused: (() => void) | number): number ${body}\n`;
+  const both = `function both(k: number, ${rect}, { a }: { a: number }, s: DOMRectReadOnly, text: string,
+    xs: readonly number[], ...ys: number[]): number { return k * r.x + a - s.y + xs.length + ys.length; }\n`;
+  test.each([
+    [
+      'an arrow function that writes',
+      `${one}const via = (${ctx}): number => one(c);\n`,
+      `/** @requires c.lineWidth === 5\n * @ensures CLAIM */ export function f(${ctx}): number { const r = via(c); return r; }`,
+      ['result === 1', 'c.lineWidth === 5'],
+    ],
+    [
+      'a function inside one that writes',
+      one,
+      `/** @requires c.lineWidth === 5\n * @ensures CLAIM */
+      export function f(${ctx}): number { const width = () => c.lineWidth; const r = one(c); return width(); }`,
+      ['result === 1', 'result === 5'],
+    ],
+    [
+      'an arrow function with another input',
+      `const via = (${rect}, n: number): number => r.x + n;\n`,
+      `/** @requires r.x === 5\n * @ensures CLAIM */ export function f(${rect}): number { return via(r, 7); }`,
+      ['result === 12', 'result === 14'],
+    ],
+    [
+      'an argument that nothing reads',
+      left('{ return r.x; }'),
+      `/** @requires r.x === 5 && n === 7\n * @ensures CLAIM */
+      export function f(${rect}, n: number): number { return left(r, n + 0); }`,
+      ['result === 5', 'result === 7'],
+    ],
+    [
+      'inputs of every form',
+      both,
+      `/** @requires r.x === 5 && s.y === 2 && xs.length === 1\n * @ensures CLAIM */
+      export function f(${rect}, s: DOMRectReadOnly, xs: readonly number[]): number {
+        return both(3, r, { a: 4 }, s, 'b', xs, 8, 9); }`,
+      ['result === 20', 'result === 8'],
+    ],
+  ])('%s', async (_, called, caller, [right, wrong]) => {
+    const check = (claim: string) => run(called + caller.replace('CLAIM', claim), false, 'ts');
+    expect(await check(right!)).toMatchObject({ messages: [] });
+    const { verified, messages } = await check(wrong!);
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual(['Postcondition failed']);
+  });
+  test.each([
+    ['a checked function', left('{ return r.x; }')],
+    ['a function with @trusted', left('{ return r.x; }').replace('/**', '/** @trusted\n *')],
+  ])('an argument that nothing reads hides no requirement of %s', async (_, called) => {
+    const caller = (x: number) => `/** @requires r.x === ${x} && n === 7 */
+      export function f(${rect}, n: number): number { const width = left(r, n + 0); return width; }`;
+    expect(await run(called + caller(5), false, 'ts')).toMatchObject({ messages: [] });
+    expect(await run(called + caller(-5), false, 'ts')).toMatchObject({
+      messages: ['Precondition failed calling left'],
+    });
   });
 });

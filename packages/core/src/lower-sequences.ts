@@ -6,6 +6,7 @@ import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
 import { hasMethodCall } from './methods.js';
 import type { Typed } from './scalar.js';
+import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 
 const maxLength = 0xffffffff;
@@ -144,6 +145,16 @@ export function sequenceFact(
   return boolean(binary('===', contents, range));
 }
 
+/** A new length, which has to be at most the old one. A longer array has holes at the end, and its type says otherwise. */
+export const shorter = (name: string, value: Expr, old: Expr): Expr =>
+  checked(
+    name,
+    value,
+    binary('<=', value, old),
+    'The new length of the array can be larger than the old one, which leaves holes. Add elements with push instead',
+    value.loc,
+  );
+
 /** A statement that changes a sequence: a push, a shift or an assignment to the length. */
 export function sequenceEffect(
   lowering: Lowering,
@@ -174,14 +185,9 @@ export function sequenceEffect(
   } else if (method === 'shift' && !args.length) {
     change('shift', []);
     const nonempty = binary('>', length, literal(0, length));
-    const shorter = binary('-', length, literal(1, length));
+    const less = binary('-', length, literal(1, length));
     statements.push(
-      write(
-        array,
-        'length',
-        { kind: 'conditional', test: nonempty, yes: shorter, else: literal(0, length), loc },
-        slot,
-      ),
+      write(array, 'length', { kind: 'conditional', test: nonempty, yes: less, else: literal(0, length), loc }, slot),
     );
   } else if (method === 'length') {
     if (hasMethodCall(args[0]!)) fail(args[0]!, 'Method calls in the new length of an array are unsupported');
@@ -190,11 +196,7 @@ export function sequenceEffect(
     const expr = binary('&&', binary('<=', literal(0, length), value), binary('<=', value, literal(maxLength, length)));
     statements.push({ kind: 'assert', expr, refinement: 'uint32', loc });
     change('resize', [value]);
-    // A longer array has holes at the end.
-    statements.push(
-      write(array, '#array ordinary', binary('<=', value, length), slot),
-      write(array, 'length', value, slot),
-    );
+    statements.push(write(array, 'length', shorter(lowering.freshCallbackBinding(), value, length), slot));
   } else return fail(node, 'Expected push(...records), shift() or an assignment to the length');
   return statements;
 }

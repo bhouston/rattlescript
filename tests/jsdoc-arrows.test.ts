@@ -113,7 +113,7 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     ['a var', tags + 'export var f = (a) => a;', 'Expected a contract'],
     ['several bindings', tags + 'export const f = (a) => a, one = 1;', 'Expected a contract'],
     ['a generator', tags + 'export const f = function* (a) { return a; };', 'Expected a contract'],
-    ['a nested arrow', 'export const o = {\n' + tags + 'f: (a) => a };', 'Expected a contract'],
+    ['a nested arrow', 'export const o = { p: {\n' + tags + 'f: (a) => a } };', 'Expected a contract'],
     ['a comment inside the declaration', 'export const f = ' + tags + '(a) => a;', 'Expected a contract'],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [

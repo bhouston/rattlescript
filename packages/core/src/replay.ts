@@ -77,10 +77,11 @@ import { writeFileSync } from 'node:fs';
 import { inspect } from 'node:util';
 const inputs = ${plan.structured ? renderInputs(plan.structured) : '[]'};
 function observe(subject) {
+  ${plan.setup ?? ''}
   if (!(${plan.guard})) return { status: 'precondition-failed' };
   let result;
   try {
-    result = subject(${plan.args});
+    result = subject${plan.setup === undefined ? '' : '.call'}(${plan.args});
   } catch (error) {
     return { status: error instanceof ReferenceError ? 'error' : 'threw', reason: String(error) };
   }
@@ -93,7 +94,8 @@ try {
   const module = await import(${JSON.stringify(pathToFileURL(file).href)});
   const subject = ${JSON.stringify(plan.path)}.reduce((value, key) => value?.[key], module);
   if (typeof subject !== 'function') throw new Error('Missing function export');
-  if (${plan.path[0] === 'default'} && subject.name !== ${JSON.stringify(plan.name)}) throw new Error('The module exports another function');
+  if (${plan.code === undefined ? `${plan.path[0] === 'default'} && subject.name !== ${JSON.stringify(plan.name)}` : `Function.prototype.toString.call(subject) !== ${JSON.stringify(plan.code)}`})
+    throw new Error('The module exports another function');
   writeFileSync(3, JSON.stringify(observe(subject)));
 } catch (error) {
   writeFileSync(3, JSON.stringify({ status: 'error', reason: String(error) }));

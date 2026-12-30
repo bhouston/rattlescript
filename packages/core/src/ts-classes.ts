@@ -8,6 +8,7 @@ import { contractClass, isStaticMember, otherClass, plainClass } from './methods
 import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
+import { viewNamed } from './lower-views.js';
 import { enumValue } from './refused-features.js';
 
 /** A closed return expression is safe to evaluate at a call that omits an argument.
@@ -436,6 +437,15 @@ export function classesAsJavaScript(
           if (kind === ts.SyntaxKind.TrueKeyword || kind === ts.SyntaxKind.FalseKeyword)
             document(member, ['@type {boolean}']);
           else if (ts.isStringLiteral(member.initializer)) document(member, ['@type {string}']);
+          else {
+            const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
+              cls.members.indexOf(member)
+            ]!;
+            const symbol = checker.getTypeAtLocation(same).getSymbol();
+            const view = viewNamed(symbol?.name);
+            if (view && checker.resolveName(view, undefined, ts.SymbolFlags.Type, false) === symbol)
+              document(member, ['@type {' + view + '}']);
+          }
         }
         continue;
       }

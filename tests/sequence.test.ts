@@ -198,7 +198,8 @@ const failed = 'Postcondition failed';
 const broken = 'The constructor of Queue does not establish the class invariant';
 const called = 'Precondition failed calling Lists.add';
 const uint32 = 'Type invariant failed: uint32';
-const ordinary = 'Type invariant failed: writableRanges';
+const longer =
+  'The new length of the array can be larger than the old one, which leaves holes. Add elements with push instead';
 test.each([
   [
     'an array that can be the other one',
@@ -214,8 +215,8 @@ test.each([
   ['a loop', [...room, '@ensures appended(this.xs, {v:1})'], loop, failed],
   ['no room', ['@requires writableRanges(this.xs)', '@ensures true'], 'this.xs.push({v:1});', uint32],
   ['a negative length', [...room, '@ensures true'], 'this.xs.length = -1;', uint32],
-  ['a push after holes', [...room, '@ensures true'], 'this.xs.length = 20; this.xs.push({v:1});', ordinary],
-  ['holes', [...room, '@ensures writableRanges(this.xs)'], 'this.xs.length = 20;', failed],
+  ['a push after holes', [...room, '@ensures true'], 'this.xs.length = 20; this.xs.push({v:1});', longer],
+  ['holes', [...room, '@ensures writableRanges(this.xs)'], 'this.xs.length = 20;', longer],
   ['a call without room', ['@requires writableRanges(this.xs)', '@ensures true'], 'this.add();', called],
   ['a new array for the same one', [...room, '@ensures this.xs === old(this.xs)'], 'this.xs = [];', failed],
   ['a record in a new array', [...room, '@ensures this.xs.length === 1'], 'this.xs = [];', failed],
@@ -225,7 +226,7 @@ test.each([
     'this.xs = []; this.xs.push({v:1});',
     'The field #array contents can have no value at entry',
   ],
-  ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', called],
+  ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', longer],
   ['an array push without a length bound', ['@ensures true'], 'this.xs.push({v:1});', uint32],
 ])('finds the error with %s', async (_, tags, body, message) => {
   const report = await check(marked(lists(tags, 'run()', body, add)));
@@ -263,7 +264,7 @@ test.each([
   [
     [...room, '@requires this.zs.length === 1', '@ensures this.zs[0] === old(this.zs[0])'],
     'this.xs.length = 0;',
-    'Array elements in a method that changes the length of an array are unsupported',
+    'An element of an array is read here, but the method changes an array of records. Its elements are unknown',
   ],
 ])('explains what is unsupported: %s %s', async (tags, body, message) => {
   const members = `
