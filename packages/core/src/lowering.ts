@@ -475,10 +475,10 @@ export class Lowering {
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /**
-   * The constants with the result of `s.match(pattern)`, by the local that has the text of the match. With `places` it is
-   * a known pattern, and the local has the whole input.
+   * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
+   * match and its groups that are known.
    */
-  readonly firstMatches = new Map<ts.Symbol, { name: string; places?: (Place | undefined)[] }>();
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[] }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */

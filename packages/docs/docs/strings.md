@@ -287,8 +287,9 @@ export function year(date: string): string {
 ```
 
 - Use the result as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. The verifier proves that there is a match for `match[1]`.
-- A group can be read if everything between it and `^`, or between it and `$`, has a fixed width. If only one side does, the group needs a fixed width too. So all groups of `/^(\d{4})-(\d{2})$/` can be read, and none of `/^(a+)(b+)$/`.
-- An optional group, as in `/^(a)?b$/`, and a group inside another one cannot be read. Named groups, `index`, `length` and the `g` flag are unsupported.
+- The text of a group is exact if everything between it and `^`, and between it and `$`, has a fixed width. If only one side does, the group needs a fixed width too. So all groups of `/^(\d{4})-(\d{2})$/` are exact, and none of `/^(a+)(b+)$/`.
+- Every other group is only known to be a part of the text or `undefined`, so write `match[1] ?? ''`. That includes an optional group, as in `/^(a)?b$/`, and a group inside another one. A match without a fixed place is a part of the text.
+- Named groups, `index`, `length` and the `g` flag are unsupported.
 - A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(match[1], 10)`, as with `/^UTC([+-]\d{1,2})$/`.
 
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
@@ -317,11 +318,22 @@ export function firstMatch(text: string, pattern: RegExp): string | null {
 }
 ```
 
-- Store the result in a `const`. Use it as a condition, compare it with `null`, or read `match[0]` or `match?.[0]`. The groups, `index` and `length` depend on the pattern and its flags, so a read of them is an error.
-- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. For the same reason, `test` and `exec` are unsupported on such a pattern. So are its properties, and `replace`, `split`, `search` and `matchAll` with it.
-- A frozen pattern with the `g` or `y` flag makes `match` throw, so `match` counts as a call that can throw.
+- Store the result of `text.match(pattern)` or `pattern.exec(text)` in a `const`. Use it as a condition, compare it with `null`, or read `match[0]`, `match[1]` or `match?.[1]`. Each other element than the first is a part of the text or `undefined`, so write `match[1] ?? ''`. The `index` and `length` are unsupported.
+- `pattern.test(text)` is an unknown boolean. `text.replace(pattern, by)` and `text.replaceAll(pattern, by)` give an unknown string, which is not longer than `text` if `by` is `''`. The replacement cannot be a function.
+- Two calls with the same pattern can have different answers, because a call with the `g` or `y` flag changes `lastIndex`. So these calls are unsupported in contracts and callbacks.
+- Each of these calls can throw, as with a frozen pattern that has the `g` flag.
+- The properties of such a pattern, and `split`, `search` and `matchAll` with it, are unsupported.
 - The proof assumes that the pattern comes from a literal or `new RegExp`. An object of a class that extends `RegExp` can have an `exec` of its own.
 - A checked function can pass on its own pattern or a literal, as in `firstMatch(text, /a+/)`. It cannot pass a [top-level constant](#name-a-regular-expression).
+
+A pattern from `new RegExp` with a text that is not constant is just as unknown. The constructor can throw a `SyntaxError`:
+
+```ts
+/** @ensures result.length <= text.length */
+export function strip(text: string, letters: string): string {
+  return text.replace(new RegExp(`[${letters}]+`, 'g'), '');
+}
+```
 
 ### Read each match
 

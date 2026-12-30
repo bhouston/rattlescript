@@ -69,6 +69,10 @@ function written({ checker, constants }: Lowering, node: ts.Expression | undefin
   return value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) ? value.text : undefined;
 }
 
+/** Whether an expression is a `new RegExp` whose arguments are constants. */
+export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
+  ts.isNewExpression(node) && !!node.arguments?.every((arg) => written(lowering, arg) !== undefined);
+
 // A read of one part of `s.split(',')` is a read of the string. Each part before it costs a search. Only another use of
 // the array needs all parts, of which less is known.
 const maxPart = 8;
