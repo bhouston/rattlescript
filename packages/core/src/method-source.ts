@@ -77,19 +77,24 @@ function mayFit(
 }
 
 /**
- * Whether the node at a place is an object literal that only leaves out fields which can be undefined. The JavaScript
+ * Whether a place has, or gets, an object literal that only leaves out fields which can be undefined. The JavaScript
  * form of an interface cannot say that a field is optional. Another object can have such a field with any value, which
  * its type does not show, so its error stays.
  */
 function leavesOutUndefined(source: ts.SourceFile, start: number, end: number, checker: ts.TypeChecker): boolean {
-  const visit = (node: ts.Node): ts.ObjectLiteralExpression | undefined => {
+  const at = (node: ts.Node) => node.getStart() === start && node.end === end;
+  const visit = (node: ts.Node): ts.Expression | undefined => {
     if (node.pos > start || node.end < end) return;
-    return ts.isObjectLiteralExpression(node) && node.getStart() === start && node.end === end
-      ? node
-      : ts.forEachChild(node, visit);
+    if (ts.isObjectLiteralExpression(node) && at(node)) return node;
+    // TypeScript reports a missing field at the target.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && at(node.left))
+      return node.right;
+    if (ts.isPropertyDeclaration(node) && at(node.name)) return node.initializer;
+    return ts.forEachChild(node, visit);
   };
   const literal = visit(source);
-  const type = literal && checker.getContextualType(literal);
+  if (!literal || !ts.isObjectLiteralExpression(literal)) return false;
+  const type = checker.getContextualType(literal);
   if (!type || type.isUnion() || literal.properties.some((p) => !p.name || ts.isComputedPropertyName(p.name)))
     return false;
   const given = checker.getTypeAtLocation(literal);

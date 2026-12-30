@@ -261,3 +261,27 @@ export class Best {
   expect(await text(1)).toEqual(proved);
   expect(await text(0)).toEqual({ ok: false, messages: ['Precondition failed calling Best invariant at exit'] });
 });
+
+test('a field can be set to an object without an optional field (#1990)', async () => {
+  const read = (
+    store: string,
+    claim = 'Object.is(result, this.item.score)',
+    id = 'id?: number',
+    initial = '{ score: 1 }',
+  ) =>
+    run(`interface Item { ${id}; score: number }
+interface Scored { score: number }
+export class Best {
+  item: Item = ${initial};
+  set(scored: Scored): void { ${store} }
+  /** @ensures ${claim} */
+  f(): number { return this.item.score; }
+}`);
+  expect(await read('')).toEqual(proved);
+  expect(await read('this.item = { score: 2 };')).toEqual(proved);
+  expect(await read('', 'result === 1')).toEqual(refuted);
+  expect((await read('', undefined, 'id: number')).messages[0]).toContain("Property 'id' is missing");
+  expect((await read('this.item = { score: 2, id: "a" } as never;', undefined)).ok).toBe(false);
+  for (const store of ['this.item = scored;', 'this.item = { ...scored };'])
+    expect(await read(store)).toEqual({ ok: false, messages: [expect.stringContaining("Property 'id' is missing")] });
+});
