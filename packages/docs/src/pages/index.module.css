@@ -55,7 +55,7 @@
   border-top: 0;
 }
 .agentSetup .agentPrompt {
-  margin-bottom: 0;
+  margin-bottom: 1rem;
 }
 .agentPrompt code {
   white-space: pre-wrap;

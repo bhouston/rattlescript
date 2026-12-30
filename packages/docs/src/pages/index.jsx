@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import CodeBlock from '@theme/CodeBlock';
@@ -37,6 +37,24 @@ function Terminal({ label, command, children }) {
         {children}
       </code>
     </pre>
+  );
+}
+
+function CopyPrompt() {
+  const [label, setLabel] = useState('Copy prompt');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(agentPrompt);
+      setLabel('Copied');
+    } catch {
+      setLabel('Select the prompt above to copy it');
+    }
+    setTimeout(() => setLabel('Copy prompt'), 2000);
+  }
+  return (
+    <button type="button" className="button button--primary button--lg" onClick={copy}>
+      <span aria-live="polite">{label}</span>
+    </button>
   );
 }
 
@@ -262,6 +280,7 @@ export default function Home() {
           <CodeBlock language="text" className={styles.agentPrompt}>
             {agentPrompt}
           </CodeBlock>
+          <CopyPrompt />
         </section>
 
         <section aria-labelledby="difference">
