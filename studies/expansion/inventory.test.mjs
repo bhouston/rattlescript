@@ -102,5 +102,9 @@ test('fork manifests, reports, index and homepage agree', () => {
   expect(index).toContain(mature);
   expect(index).toContain(`These ${users.projects} projects check`);
   expect(index).toContain(`${users.bugs} bugs in ${users.buggy} of them`);
-  expect(readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8')).toContain(mature);
+  const home = readFileSync(join(docs, 'src/pages/index.jsx'), 'utf8');
+  expect(home).toContain(`${forks.projects} popular open-source projects`);
+  expect(home).toContain(
+    `${forks.bugs} bugs affecting ${forks.functions} functions and methods</strong> in ${forks.buggy} of them`,
+  );
 });

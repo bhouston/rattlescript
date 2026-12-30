@@ -77,7 +77,7 @@ test('suggests the type that a precondition describes if the solver gives up', a
   const limit = { queryResourceLimit: 2000 };
   const claim = (requires: string) =>
     check(
-      `/** @requires ${requires}\n * @ensures (x * x + 1) * x > x * x * x - 1 && Math.sqrt(x * x) >= 0 */
+      `/** @requires ${requires}\n * @ensures x < 0 || (x * x + 1) * x >= x * x * x */
       export function f(x: number): number { return x; }`,
       'ts',
       limit,

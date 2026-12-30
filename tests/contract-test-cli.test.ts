@@ -7,9 +7,23 @@ import { test, expect, afterAll } from 'vitest';
 const dir = mkdtempSync(join(tmpdir(), 'generated-contract-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function run(file: string, ...flags: string[]) {
+  return runWith('12', file, ...flags);
+}
+function runWith(inputs: string, file: string, ...flags: string[]) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ['--import', 'tsx', 'packages/cli/src/cli.ts', 'test', join(dir, file), '--inputs', '12', '--seed', '77', ...flags],
+    [
+      '--import',
+      'tsx',
+      'packages/cli/src/cli.ts',
+      'test',
+      join(dir, file),
+      '--inputs',
+      inputs,
+      '--seed',
+      '77',
+      ...flags,
+    ],
     { encoding: 'utf8' },
   );
   expect(stderr).toBe('');
@@ -125,4 +139,29 @@ export function alias(a: number[], b: number[]){return a !== b}`,
   expect(result.stdout).toContain('puzzle');
   expect(result.stdout).toContain('b === a');
   expect(result.stdout).toContain('-9876543210123456789n');
+});
+
+test('draws numbers inside the limits of the preconditions', () => {
+  writeFileSync(
+    join(dir, 'lerp.js'),
+    `/** @param {number} a
+ * @param {number} b
+ * @param {number} t
+ * @requires 0 <= a && a <= b
+ * @requires (b <= 1000 && 0 <= t && t <= 1)
+ * @ensures result <= b */
+export function lerp(a, b, t) { return a + (b - a) * t; }
+/** @param {number} i
+ * @param {number} n
+ * @requires Number.isInteger(i) && -3 <= i && i < n && n <= 7
+ * @ensures Number.isInteger(result) && result < 7 */
+export function index(i, n) { return i; }`,
+  );
+  const { status, stdout } = runWith('5000', 'lerp.js');
+  expect(status).toBe(1);
+  const [, a, b, t, result] = /lerp  failed \[ (.*), (.*), (.*) \] @ensures result <= b result = (\S+)/.exec(stdout)!;
+  expect(t).toBe('1');
+  expect(Number(a) + (Number(b) - Number(a)) * 1).toBe(Number(result));
+  expect(Number(result)).toBeGreaterThan(Number(b));
+  expect(stdout).toContain('index  no failure in 5000 inputs');
 });

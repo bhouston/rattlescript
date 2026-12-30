@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
-import { numericSample } from '../packages/ir/src/numeric-samples.js';
+import { numbersWithin } from '../packages/ir/src/generated-inputs.js';
+import { boundedSamples, numericSample } from '../packages/ir/src/numeric-samples.js';
 import type { Expr, Fn } from '../packages/ir/src/ir.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'numeric-samples-'));
@@ -53,11 +54,69 @@ test('seeded samples reach an open interval and skip unsupported expressions', (
     body: [{ kind: 'return', expr: bin('-', x, literal(1)), loc }],
     ensures: [{ result: 'r', expr: bin('>=', { kind: 'var', name: 'r', loc }, literal(0)) }],
   };
-  expect(numericSample(fn, false)).toBeUndefined();
-  const sample = numericSample(fn, true);
+  expect(numericSample(fn)).toBeUndefined();
+  const [sample] = boundedSamples(fn, loc);
   expect(sample?.[0]).toBeGreaterThan(0.1);
   expect(sample?.[0]).toBeLessThan(0.9);
-  expect(numericSample(fn, true)).toEqual(sample);
-  fn.requires = [bin('%', x, x)];
-  expect(numericSample(fn, true)).toBeUndefined();
+  expect(boundedSamples(fn, loc)).toEqual([sample]);
+  expect(boundedSamples(fn, { ...loc, line: 2 })).toEqual([]);
+  expect(boundedSamples({ ...fn, requires: [bin('%', x, x)] }, loc)).toEqual([]);
 });
+
+test('draws numbers inside limits, also between parameters', () => {
+  const names = ['c', 'b', 'a', 'i'];
+  const limits = [
+    { left: 'a', op: '<', right: 'b' },
+    { left: 'c', op: '>=', right: 'b' },
+    { left: 'c', op: '<', right: 10 },
+    { left: 0, op: '<', right: 'a' },
+    { left: 'i', op: '>', right: 'a' },
+    { left: 'i', op: '<=', right: 12.5 },
+  ];
+  const draw = numbersWithin(names, limits, new Set(['i']), 7);
+  const rows = Array.from({ length: 500 }, draw);
+  for (const [c, b, a, i] of rows as [number, number, number, number][]) {
+    expect(0 < a && a < b && b <= c && c < 10 && a < i && i <= 12).toBe(true);
+    expect(Number.isInteger(i)).toBe(true);
+  }
+  // The values next to a strict limit, with others that differ
+  expect(rows.filter(([c]) => c === 9.999999999999998).length).toBeGreaterThan(10);
+  expect(rows.some(([, , a]) => a === Number.MIN_VALUE)).toBe(true);
+  expect(new Set(rows.map(([c]) => c)).size).toBeGreaterThan(300);
+  const again = numbersWithin(names, limits, new Set(['i']), 7);
+  expect(Array.from({ length: 500 }, again)).toEqual(rows);
+});
+
+test('finds a violation that needs one number at its limit and random others', async () => {
+  const path = join(directory, 'limits.js');
+  const parameters = `/** @param {number} a
+ * @param {number} b
+ * @param {number} t
+ * @returns {number}
+ * @requires 0 <= a && a <= b && b <= 1000 && 0 <= t && t <= 1`;
+  writeFileSync(
+    path,
+    `${parameters}
+ * @ensures result >= 0
+ * @ensures result <= b */
+export function steps(a, b, t) {
+  if (t < 0.25) return a;
+  const d = b - a;
+  let r = d * t;
+  r = a + r;
+  return r;
+}
+${parameters}
+ * @ensures a <= result && result <= b */
+export function clamped(a, b, t) { return Math.min(b, Math.max(a, a + (b - a) * t)); }`,
+  );
+  const { verified, diagnostics } = await verify([path]);
+  expect(verified).toEqual(['clamped']);
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', line: 7, counterexample: { t: '1' } }]);
+  const { a, b, t, $result } = Object.fromEntries(
+    Object.entries(diagnostics[0]!.counterexample!).map(([name, value]) => [name, Number(value)]),
+  ) as Record<'a' | 'b' | 't' | '$result', number>;
+  expect(diagnostics[0]!.abstract).toBeUndefined();
+  expect(a + (b - a) * t).toBe($result);
+  expect($result).toBeGreaterThan(b);
+}, 120_000);

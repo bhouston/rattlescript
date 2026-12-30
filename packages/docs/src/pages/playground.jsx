@@ -326,10 +326,6 @@ export default function Playground() {
               </button>
               <span className={styles.note}>Ctrl+Enter or ⌘+Enter to check</span>
             </div>
-            <p className={styles.note}>
-              VerifyScript checks your code in your browser without uploading or running it. The first check downloads
-              about 11 MB.
-            </p>
             <p role="status" className={styles.note}>
               {notice}
             </p>
@@ -372,11 +368,6 @@ export default function Playground() {
             )}
           </div>
         </div>
-        <p className={styles.note}>
-          The playground checks one file with the default settings of <code>vsc check</code>. Read{' '}
-          <Link to="/docs/verification">what a passing check means</Link> before relying on it.{' '}
-          <a href={base + 'licenses.txt'}>Third-party licenses</a>
-        </p>
       </main>
     </Layout>
   );
