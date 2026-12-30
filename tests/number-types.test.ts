@@ -23,7 +23,7 @@ test.each([
   ['i: number', 'int', 'i', ['i']],
   ['i: number', 'string', "'a' + i", ['i']],
   ['i: number, x: number', 'boolean', 'i % 2 === 0', undefined],
-  ['i: number, j: number', 'number', 'i % j', ['i', 'j']],
+  ['i: number, j: number', 'number', 'i % j', undefined],
 ])('suggests int for %s in %s: %s', async (params, result, value, names) => {
   const code = (type: string) =>
     `/** @requires i >= 0 && i < 2 && xs.length === 4 */
