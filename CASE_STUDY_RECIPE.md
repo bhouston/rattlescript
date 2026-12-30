@@ -33,6 +33,8 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
 
 ## Coordinator: prepare
 
+The issues with the label [case study](https://github.com/bhouston/verifyscript/issues?q=is%3Aissue%20label%3A%22case%20study%22) list the studies to do. Open one for each project before its study starts. Link this recipe in it, and say that the study uses the latest published release of VerifyScript.
+
 1. Choose projects that are widely used, maintained, permissively licensed and rich in pure logic: arithmetic, indexing, parsing, dates, geometry. Skip projects that are mostly DOM, network or regular expressions. Check [projects.json](studies/expansion/projects.json) for ones we have.
 2. For each project, create the fork and a clone, and block pushes to the original:
 
@@ -52,7 +54,7 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
    npm install --ignore-scripts verifyscript@latest @verifyscript/core@latest
    ```
 
-   Use the same release for all projects of a round.
+   Look up the latest release when each study starts. A study that is under way finishes with the release that it started with.
 
 4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
 
@@ -293,3 +295,4 @@ End with a short message: the counts, the limitations that block the most functi
    - Otherwise open an issue with the reproduction, the output, the expected output and the number of functions it blocks. Never link to the original project's issues or pull requests.
    - Link the issue in the report's table.
 6. Build the docs, then open one pull request in `bhouston/verifyscript`. The rule about backlinks applies to its description too.
+7. After the merge, update the website and check the page there. Then complete the checklist in the study's issue and close it.
