@@ -8,6 +8,8 @@ import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 interface Place {
   from: Set<Place>;
   to: Set<Place>;
+  /** Whether it has the type `any`. Such a name can hold everything, so it would join arrays that have nothing in common. */
+  isAny: boolean;
 }
 
 /** The places of the array that an expression gives, and of the arrays in it, as in an array of arrays or a `Map`. */
@@ -40,6 +42,7 @@ const adding = new Set(['add', 'fill', 'push', 'set', 'splice', 'unshift']);
 const { StringLike, NumberLike, BigIntLike, BooleanLike, ESSymbolLike, VoidLike, Null, Never } = ts.TypeFlags;
 const plain = StringLike | NumberLike | BigIntLike | BooleanLike | ESSymbolLike | VoidLike | Null | Never;
 const anything = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+const isAnyType = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
 const partsOf = (type: ts.Type) => (type.isUnionOrIntersection() ? type.types : [type]);
 const isPlain = (type: ts.Type): boolean =>
   !!(type.flags & plain) || (type.isUnionOrIntersection() && partsOf(type).some((part) => !!(part.flags & StringLike)));
@@ -138,8 +141,14 @@ export function sharedArrays(
   const at = (node: ts.Node) => {
     const known = places.get(node);
     if (known) return known;
-    const place = (): Place => ({ from: new Set(), to: new Set() });
-    const made = { own: [place()], inner: [place()] };
+    const place = (isAny: boolean): Place => ({ from: new Set(), to: new Set(), isAny });
+    const type = typeAt(node);
+    const contents = contentsOf(type, checker);
+    const isUntyped = isAnyType(type);
+    const made = {
+      own: [place(isUntyped)],
+      inner: [place(isUntyped || (contents.length > 0 && contents.every(isAnyType)))],
+    };
     places.set(node, made);
     return made;
   };
@@ -497,7 +506,7 @@ export function sharedArrays(
 
   const reach = (start: readonly Place[], way: 'from' | 'to') => {
     const found = new Set(start);
-    for (const place of found) for (const next of place[way]) found.add(next);
+    for (const place of found) for (const next of place[way]) if (!next.isAny) found.add(next);
     return found;
   };
   let isVisited = false;
@@ -522,9 +531,9 @@ export function sharedArrays(
             // An array of numbers can get the type `(number | string)[]`, but not `string[]`.
             if (element.flags & anything || !partsOf(element).every((one) => stored.some((type) => fits(one, type))))
               continue;
+            // TypeScript checks a store under the same type. An array of `T` gets values of the types that code gives `T`.
+            if (stored.every((type) => !isAnyType(type) && fits(type, element))) continue;
             const wrong = misfit(element);
-            // An array of `T` gets values of the types that the code gives `T`.
-            if (wrong && isOpen && stored.every((type) => fits(type, element))) continue;
             if (wrong) return { store: node, element, message: wrong.message };
           }
         }
