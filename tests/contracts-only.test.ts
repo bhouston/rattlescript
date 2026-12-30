@@ -844,6 +844,9 @@ test.each([
   ['an arrow function of another class', other('set = (s: Small, k: number): void => { s.n = k; };')],
   ['a static method of another class', other('static set(s: Small, k: number): void { s.n = k; }')],
   ['an increment', smallWith('up(): void { this.n++; }')],
+  ...['this.n += 1;', '(this.n) += 1;', 'this.n! += 1;', '(this.n as number) += 1;', '(this.n as any)++;'].map(
+    (change): [string, string] => [change, smallWith(`up(): void { ${change} }`)],
+  ),
   ['a parameter with another value', smallWith('set(k: uint8): void { k = k * 2; this.n = k; }')],
   ...[
     '({ k } = q);',
@@ -883,6 +886,7 @@ test.each([
 
 test.each([
   ['a constant', 'set(): void { this.n = 255; }'],
+  ['a constant in a place with a cast', 'set(): void { (this.n as number) = 255; (this.n) ||= 5; }'],
   ['a parameter of the type', 'set(k: uint8, b: boolean): void { this.n = b ? k : 9; }'],
   [
     'a parameter that a pattern only names or reads',

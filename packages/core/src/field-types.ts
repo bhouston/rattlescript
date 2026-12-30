@@ -187,11 +187,22 @@ export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
   }
   if (ts.isShorthandPropertyAssignment(node)) return node.name;
   const { parent } = node;
+  if (wrapper(parent)) return placeValue({ node: parent, object: parent });
   // In `({ a: this.x = 1 } = o)`, the value is only a default.
   if (!modifies(parent) || parent.left !== node || isPattern(parent)) return;
   // Every other operator stores a number.
   const operator = parent.operatorToken.getText();
   return storing.has(operator) || operator === '+=' ? parent.right : undefined;
+}
+
+/** The operator of a place that calculates the new value from the old one, as in `this.x++` and `this.x -= 1`. */
+export function calculates(node: ts.Node): string | undefined {
+  const { parent } = node;
+  if (wrapper(parent)) return calculates(parent);
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+    return ts.tokenToString(parent.operator);
+  const operator = modifies(parent) && parent.left === node ? parent.operatorToken.getText() : '=';
+  return storing.has(operator) ? undefined : operator;
 }
 
 function describedValue(descriptor: ts.Expression): ts.Expression | undefined {
