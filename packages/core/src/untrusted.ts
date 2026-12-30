@@ -4,7 +4,8 @@ import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
-import { location } from './unsupported.js';
+import { isNewObject, namedWrites } from './module-writes.js';
+import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
 // wrong. So can an overload that a project adds to a built-in method. A proof relies on types, so nothing that depends on such code can be
@@ -1026,6 +1027,97 @@ function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean)
   return found;
 }
 
+/**
+ * Whether no value from other code can get into what the checked members of a class use: scalar parameters, and fields
+ * that are private and start as a literal or as a new Map or Set whose keys and values can have any type. The class gives
+ * such a field only literals, counts it or adds text to it, and nothing else writes to a member of that name.
+ */
+function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: readonly ts.SourceFile[]): boolean {
+  if (
+    !typescriptFile.test(cls.getSourceFile().fileName) ||
+    cls.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) ||
+    ts.getDecorators(cls)?.length ||
+    ts.getJSDocTags(cls).length
+  )
+    return false;
+  const platform = (node: ts.Node) =>
+    !!symbolAt(node, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
+  const generic = (type: ts.Type) => !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+  const kept = new Set<string>();
+  for (const member of cls.members) {
+    if (!ts.isPropertyDeclaration(member) || !member.initializer || !ts.isIdentifier(member.name)) continue;
+    const { initializer: value } = member;
+    const flags = ts.getCombinedModifierFlags(member);
+    if (!(flags & ts.ModifierFlags.Private) || flags & ts.ModifierFlags.Static || ts.getDecorators(member)?.length)
+      continue;
+    const collection =
+      ts.isNewExpression(value) &&
+      !value.arguments?.length &&
+      ['Map', 'Set'].includes(value.expression.getText()) &&
+      platform(value.expression) &&
+      checker.getTypeArguments(checker.getTypeAtLocation(value) as ts.TypeReference).every(generic);
+    if (collection || literalValue(value)) kept.add(member.name.text);
+  }
+  visitAll(cls, (node) => {
+    if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || !kept.has(node.text)) return;
+    const { parent } = node;
+    if (ts.isPropertyDeclaration(parent) && parent.name === node) return;
+    const { parent: store } = parent;
+    const fixed =
+      (ts.isBinaryExpression(store) &&
+        (literalValue(store.right) || ts.isTemplateExpression(store.right)) &&
+        [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken].includes(store.operatorToken.kind)) ||
+      ts.isPrefixUnaryExpression(store) ||
+      ts.isPostfixUnaryExpression(store);
+    if (!ts.isPropertyAccessExpression(parent) || parent.name !== node || (assigned(parent) && !fixed))
+      kept.delete(node.text);
+  });
+  const type = checker.getTypeAtLocation(cls);
+  const mayBe = (object: ts.Expression) => {
+    const other = checker.getTypeAtLocation(object);
+    // A store in an object of type `any` is assumed to fit, as everywhere.
+    if (other.flags & ts.TypeFlags.Any || isNewObject(object)) return false;
+    return checker.isTypeAssignableTo(type, other) || checker.isTypeAssignableTo(other, type);
+  };
+  for (const file of files) {
+    let writes: ReturnType<typeof namedWrites>;
+    try {
+      writes = namedWrites(file);
+    } catch (e) {
+      // It changes a built-in object, which stops the check later.
+      if (e instanceof Unsupported) return false;
+      throw e;
+    }
+    const { foreign, redefined, unnamed } = writes;
+    if (unnamed.some(mayBe)) return false;
+    for (const name of kept)
+      for (const object of [...(foreign.get(name) ?? []), ...(redefined.get(name) ?? [])])
+        if (!ts.findAncestor(object, (node) => node === cls) && mayBe(object)) kept.delete(name);
+  }
+  return cls.members.filter(hasContractTag).every((member) => {
+    let own = ts.isMethodDeclaration(member) || ts.isAccessor(member);
+    visitAll(member, (node) => {
+      if (ts.isJSDoc(node))
+        own &&= [...node.getText().matchAll(/([\w$]+)\s*(?:\.\s*([\w$]+)|\[)/g)].every(([, object, name = '']) =>
+          object === 'this' ? kept.has(name) : ['Object', 'Math', 'Number'].includes(object!),
+        );
+      else if (node.kind === ts.SyntaxKind.ThisKeyword)
+        own &&= ts.isPropertyAccessExpression(node.parent) && kept.has(node.parent.name.text);
+      else if (
+        ts.isIdentifier(node) &&
+        node !== member.name &&
+        !(node.flags & ts.NodeFlags.JSDoc) &&
+        !ts.isPartOfTypeNode(node) &&
+        !kept.has(node.text)
+      ) {
+        const given = checker.getTypeAtLocation(node);
+        own &&= scalarType(given) || generic(given) || platform(node);
+      }
+    });
+    return own;
+  });
+}
+
 /** Whether a statement makes an object or a variable that all code of the program shares. */
 function sharesObject(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => sharesObject(d, checker));
@@ -1361,7 +1453,9 @@ export function untrustedStatements(
     return all;
   };
   const checked = new Map<ts.Node, Set<ts.Node> | undefined>(
-    queue.flatMap((s) => (ts.isClassDeclaration(s) && hasContractTag(s) ? [[s, undefined]] : [])),
+    queue.flatMap((s) =>
+      ts.isClassDeclaration(s) && hasContractTag(s) && !keepsFields(s, checker, files) ? [[s, undefined]] : [],
+    ),
   );
   const sharedBy = (cls: ts.Node) => {
     const known =

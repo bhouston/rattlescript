@@ -278,7 +278,8 @@ export function classBinding(name: ts.Node) {
 }
 
 /** Whether an expression is an object literal, or a constant that holds one. */
-function isNewObject(given: ts.Expression) {
+/** Whether an object is an object literal, also through the name of a constant. */
+export function isNewObject(given: ts.Expression) {
   const node = unwrap(given);
   const declared = ts.isIdentifier(node) ? bindingOf(node)?.parent : undefined;
   const constant =

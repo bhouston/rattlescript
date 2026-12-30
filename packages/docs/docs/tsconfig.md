@@ -236,6 +236,8 @@ This holds for a TypeScript class without a base class, type parameters, decorat
 
 A store in a field of `this` with a number, a string or a boolean, as in `start`, does not reject the class. An argument of `console`, `Math`, `Number`, `String` or `Boolean` does not either. A function that takes a `Loader` and stores the result of `build` in its `name` does.
 
+A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`.
+
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
 `vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, with these exceptions:

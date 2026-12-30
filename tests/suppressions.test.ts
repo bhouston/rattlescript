@@ -649,3 +649,53 @@ test.each<[string, string, boolean, Options['compilerOptions']?]>([
     expect(verified).toEqual(holds ? ['L.bad'] : []);
   },
 );
+
+// Each field is private and starts as a literal or a new Map, except in the last class.
+const closed = (field: string, code: string, claim = "typeof this.n === 'number'", param = '') =>
+  `export class L { ${field}\n${code}\n/** @ensures result === true */\nbad(${param}): boolean { return ${claim}; }\n}\n`;
+const counter = 'private n: number = 0;';
+test.each<[string, string, string, boolean]>([
+  ['a number that it only counts', closed(counter, 'set(x: number): void { if (x > 0) this.n++; }'), 'l.set(x);', true],
+  [
+    'a text that it only adds to',
+    closed("private s = '';", 'set(x: number): void { this.s += `${x}`; }', "typeof this.s === 'string'"),
+    'l.set(x);',
+    true,
+  ],
+  ['a store of a parameter', closed(counter, 'set(x: number): void { this.n = x; }'), 'l.set(x);', false],
+  ['a sum with a parameter', closed(counter, 'set(x: number): void { this.n += x; }'), 'l.set(x);', false],
+  ['a pattern', closed(counter, 'set(x: number): void { [this.n] = [x]; }'), 'l.set(x);', false],
+  ['a name in a string', closed(counter, "set(x: number): void { this['n'] = x; }"), 'l.set(x);', false],
+  ['Object.assign', closed(counter, 'set(n: number): void { Object.assign(this, { n }); }'), 'l.set(x);', false],
+  ['Object.assign elsewhere', closed(counter, ''), 'Object.assign(l, o);', false],
+  ['a store in an object of the type of the class', closed(counter, ''), '// @ts-ignore\n l.n = x;', false],
+  ['a public field', closed('n: number = 0;', ''), 'l.n = x;', false],
+  [
+    'an object parameter',
+    closed(counter, '', "typeof b.n === 'number'", 'b: { n: number }'),
+    'l.bad({ n: x });',
+    false,
+  ],
+])('a class with a field that no other code can give a value: %s', async (_, code, use, holds) => {
+  const start = `export function start(l: L, o: object): void { const x = build(); ${use} }\n`;
+  const { verified } = await check({
+    'a.ts': `function build(): number {\n  // @ts-ignore\n  return BUILD_NUMBER;\n}\n${code}${start}`,
+  });
+  expect(verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a private Map with keys and values of any type keeps its size', async () => {
+  const cache = (types: string) => `export class L${types} { private cache = new Map<K, V>();
+set(k: K, v: V): void { this.cache.set(k, v); }
+/** @ensures Object.is(result, this.cache.size) */
+size(): number { return this.cache.size; }\n}\n`;
+  const run = (code: string) =>
+    check({
+      'a.ts': `type N = number;\n${code}export function start(l: L<string, number>, u: unknown): void {
+  // @ts-ignore
+  const x: number = u;
+  l.set('a', x);\n}\n`,
+    });
+  expect((await run(cache('<K, V>'))).verified).toEqual(['L.size']);
+  expect((await run(cache('<K, V extends N>'))).verified).toEqual([]);
+});
