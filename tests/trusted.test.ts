@@ -1,16 +1,18 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import { printReport } from '../packages/cli/src/cli-shared.js';
 import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-trusted-'));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+// `zod` resolves only from the repository.
+const folder = resolve(mkdtempSync('trusted-'));
+afterAll(() => [root, folder].forEach((path) => rmSync(path, { recursive: true, force: true })));
 
 let count = 0;
-function project(files: Record<string, string>) {
-  const dir = join(root, String(count++));
+function project(files: Record<string, string>, base = root) {
+  const dir = join(base, String(count++));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
@@ -1786,5 +1788,78 @@ export function keep(d) { zap(d); return d.getTime(); }
     expect(result.problems.join()).toContain(
       `Cannot trust zap: it changes ${target}, and a trusted function cannot change an argument`,
     );
+  }
+});
+
+test('an async trusted function can change only what its caller forgets at the await', async () => {
+  const source = (type: string, change: string, body: string, params = '') => `import { z } from 'zod';
+const S = z.object({ n: z.number().min(5) });
+/** @trusted
+ * @requires true */
+async function zap(x: ${type}): Promise<void> { ${change} }
+async function pass(x: { readonly n: number }): Promise<void> { await PASS(x); }
+/** @ensures result */
+export async function f(${params}): Promise<boolean> { ${body} }
+`;
+  const run = async (type: string, change: string, body: string, params?: string) => {
+    // `pass` is there only if it can call `zap`.
+    const pass = (line: string) => (body.includes('pass(') ? line.replace('PASS', 'zap') : '');
+    const code = source(type, change, body, params).replace(/^async function pass.*\n/m, pass);
+    const { verified, diagnostics } = await verify(project({ 'a.ts': code }, folder));
+    return { verified, problems: diagnostics.map((d) => d.message) };
+  };
+  // An array, a Map or a Set that the caller made keeps its values, so each of these claims would be a wrong proof.
+  for (const [type, change, body] of [
+    ['readonly number[]', '(x as number[]).fill(0);', 'const xs = [5]; await zap(xs); return xs[0] === 5;'],
+    ['readonly number[]', '(x as number[]).pop();', 'const xs = [5]; await zap(xs); return xs.length === 1;'],
+    ['readonly number[]', "Reflect.set(x, 'length', 0);", 'const xs = [5]; await zap(xs); return xs.length === 1;'],
+    ['readonly number[]', 'Object.assign(x, [0]);', 'const xs = [5]; await zap(xs); return xs[0] === 5;'],
+    [
+      'ReadonlyMap<string, number>',
+      '(x as Map<string, number>).clear();',
+      "const m = new Map<string, number>(); m.set('a', 5); await zap(m); return m.get('a') === 5;",
+    ],
+    [
+      'ReadonlySet<string>',
+      "(x as Set<string>).delete('a');",
+      "const s = new Set<string>(); s.add('a'); await zap(s); return s.has('a');",
+    ],
+    ['unknown', "Reflect.set(x as { n: number }, 'length', 0);", 'await zap(1); return true;'],
+    ['object', "Reflect.set(x, 'length', 0);", 'return true;'],
+  ] as const) {
+    const { verified, problems } = await run(type, change, body);
+    expect(problems.join(), change).toContain('Cannot trust zap: it changes ');
+    expect(verified, change).toEqual(body === 'return true;' ? ['f'] : []);
+  }
+  // A caller forgets the fields of an object, and cannot read a Date or a typed array after an await.
+  const record = ['{ readonly n: number }', "Reflect.set(x, 'n', 0);"] as const;
+  expect(await run(...record, 'await zap(x); return true;', 'x: { readonly n: number }')).toMatchObject({
+    verified: ['f'],
+    problems: [],
+  });
+  for (const [type, change, read] of [
+    [...record, 'x.n'],
+    ['Date', 'x.setTime(0);', 'x.getTime()'],
+    ['Uint8Array', 'x.fill(1);', 'x.length'],
+  ] as const) {
+    const { verified, problems } = await run(
+      type,
+      change,
+      `const before = ${read}; await zap(x); return before === ${read};`,
+      `x: ${type}`,
+    );
+    expect(verified, type).toEqual([]);
+    expect(problems.join(), type).not.toContain('Cannot trust');
+    expect(problems, type).toHaveLength(1);
+  }
+  // The result of a parse stays as it is.
+  for (const call of ['zap', 'pass']) {
+    const body = `const s = S.parse(x); await ${call}(s); return s.n >= 5;`;
+    const { verified, problems } = await run(...record, body, 'x: unknown');
+    expect(verified, call).not.toContain('f');
+    expect(problems.join(), call).toContain(
+      'zap is trusted and changes an argument, and s is expected to stay as it is parsed',
+    );
+    expect((await run(record[0], 'JSON.stringify(x);', body, 'x: unknown')).verified, call).toContain('f');
   }
 });
