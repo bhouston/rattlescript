@@ -204,6 +204,8 @@ export function escapeChar(char: string): string {
 - `SIZES[name] ?? 0` gives a function for an inherited name such as `'toString'`, and `name in SIZES` is true for it. For an unknown string, ask `Object.hasOwn(SIZES, name)` first, require it with `@requires`, or use a `Map`. A number as a key needs none of this.
 - `has`, `get` and `includes` find `NaN` and treat `0` and `-0` as equal. If a key occurs twice, the last one counts.
 - Object keys may be computed from a safe integer literal or a `const` initialized to one, including a constant imported from the project, as in `{ [ZIP]: 16 }`.
+- An object can copy earlier constant objects of its file, as in `Object.freeze({ ...BASE, digits: 2 })`. The last field with a name counts.
+- `T.name` can be the [default of a parameter](functions.md#parameter-defaults), also in a pattern such as `{ digits = T.digits }`.
 - In JavaScript, an object that is read with a string needs a type, such as `/** @type {Record<string, number>} */`.
 
 An object with defaults can stand in for an options parameter that is missing:
@@ -227,11 +229,11 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 - Keys and values are literals or other [constant expressions](files.md#imports-and-exports), and there are at most 128 entries. Every read becomes a comparison with each entry, so a large table takes the solver longer.
 - All keys of a table need one type, and so do all values. Only an object whose fields are read by name, as in `T.small`, can mix them.
-- Rejected in a table: a spread, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
+- Rejected in a table: a spread in an array, a `Set` or a `Map`, a spread of anything but an earlier table of the file, any other computed name, a getter, a method, `__proto__`, a table built from another array, as in `new Set(OTHER)`, and `null`, `undefined` or a unary `+` as entries.
 - Code that can change the table or pass it on, such as `T.add(3)`, `T.a = 5`, `const alias = T` or `use(T)`, makes the contents unknown, and the error names that line. So does an `export`.
 - `Object.freeze({ small: 1 })` and `Object.freeze([2, 3])` allow all of this. They do not protect a `Set` or a `Map`, so do not export those.
 - Writing to a value, as in `T[k][m] = v`, is always rejected, because `T['__proto__']` is the prototype of every object.
-- With `--isolated`, tables work in functions and class methods if every entry is a literal. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
+- With `--isolated`, tables work in functions and class methods if every entry is a literal and there is no spread. A function cannot read a table with `$` or an escape such as `\n` in its text. Methods of a class in a TypeScript file cannot read a table.
 - Another package cannot use a contract that reads a table.
 
 ## Arrays with a fixed length

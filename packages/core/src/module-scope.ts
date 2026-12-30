@@ -85,8 +85,8 @@ function moduleTable(
   checker: ts.TypeChecker,
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
-) {
-  return tableOf(d, (key) => {
+): Table | string | undefined {
+  const numericKey = (key: ts.Expression) => {
     let value = unwrap(key);
     if (ts.isIdentifier(value)) {
       const declaration = resolveSymbol(value, checker)?.valueDeclaration;
@@ -119,7 +119,19 @@ function moduleTable(
     if (!ts.isNumericLiteral(digits)) return;
     const n = Number(digits.text);
     return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
+  };
+  return tableOf(d, numericKey, (value) => {
+    const file = namedConstant(value, checker, constants)?.getSourceFile();
+    return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+}
+
+/** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
+function constantField(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): boolean {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return false;
+  const table = constantTable(unwrap(node.expression), checker, constants);
+  const field = table?.kind === 'object' && table.entries.findLast(({ name }) => name === node.name.text);
+  return !!field && closed(field.value, checker, constants);
 }
 
 /** The contents of a constant that is a lookup table. */
@@ -687,7 +699,7 @@ export function closed(
       recurse(node.right)
     );
   }
-  if (imports && namedConstant(node, checker, constants)) return true;
+  if (imports && (namedConstant(node, checker, constants) || constantField(node, checker, constants))) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (

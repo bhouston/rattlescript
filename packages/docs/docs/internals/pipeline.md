@@ -125,7 +125,7 @@ For a string-or-array result, `returned` checks each return arm against its type
 
 **A result that is one object.** If the result type is written in place with scalar `readonly` fields and every `return` gives an object literal, the result is a list of fields (`recordFields` in `records.ts`). No other name can lead to such an object. In any other case `recordResult` in `record-results.ts` returns the object as the only element of an array, which has its fields and its identity. An isolated function with such a result uses mixed mode.
 
-**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a named field of a constant object whose value is known. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
