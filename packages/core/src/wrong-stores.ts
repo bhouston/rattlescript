@@ -186,7 +186,7 @@ function addedValues({ parent }: ts.Node) {
 function memberAt(source: ts.SourceFile, { start, end }: { start: number; end: number }): string | undefined {
   const find = (node: ts.Node): string | undefined => {
     const inner = ts.forEachChild(node, (child) => (child.pos <= start && end <= child.end ? find(child) : undefined));
-    if (inner !== undefined || node.getStart() !== start || node.end !== end) return inner;
+    if (inner !== undefined || node.end !== end || node.getStart() !== start) return inner;
     if (isAccess(node)) return accessKey(node)?.text;
     const { parent } = node;
     return ts.isObjectLiteralElementLike(parent) && parent.name === node ? memberKey(parent.name) : undefined;
@@ -735,7 +735,8 @@ export function wrongStores(
             ? mismatch(checker.getTypeAtLocation(member.initializer), target)
             : undefined;
         const wrong = isApart.has(source)
-          ? misfitOf(
+          ? misfitOf(store.node, misfits, placeValue(store)) &&
+            misfitOf(
               store.node,
               misfits.filter((misfit) => !unread(misfit, store.node)),
               placeValue(store),
@@ -903,7 +904,8 @@ export function wrongStores(
  */
 function unread({ start, end }: Pick<Misfit, 'start' | 'end'>, store: ts.Node): boolean {
   const visit = (node: ts.Node): boolean => {
-    if (node.getStart() > start || end > node.end) return false;
+    // The start needs a scan of the text, so the comparisons without one come first.
+    if (end > node.end || node.pos > start || node.getStart() > start) return false;
     const constant = ts.isPropertyAssignment(node) && node.parent.parent;
     return (
       (constant && ts.isVariableDeclaration(constant) && neverRead(constant, memberKey(node.name), store)) ||

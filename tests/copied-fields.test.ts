@@ -304,7 +304,6 @@ ${after}`,
   ok(): boolean { return ${fields.map((name) => `typeof this.${name} === 'number'`).join(' && ')}; }`;
     const program = (body: string) => `type Opt = { size: number };
 function make(x: Partial<Opt>): Opt { return { size: 1, ...x }; }
-class Q { o: Opt; constructor(o: Opt) { this.o = o; } }
 export class C {
   w: Opt = { size: 1 };
   n: number = 0;
@@ -335,9 +334,6 @@ export class P {
       'this.take({ ...this.options, ...x });',
       'this.read({ ...this.options, ...x });',
       'this.list.push({ ...this.options, ...x }); this.n = this.list[0]!.size;',
-      'const q: Opt = { ...this.options }; Object.assign(q, x); this.options = q;',
-      'const q: Opt = { ...this.options }; Object.assign(q, x); this.n = q.size;',
-      'this.options = new Q({ ...this.options, ...x }).o;',
     ])
       expect((await check(program(body), 'ts')).verified, body).toEqual([]);
     for (const body of [
@@ -355,6 +351,55 @@ export class P {
     expect((await check(spread, 'ts', exact)).verified).toEqual(['C.ok', 'P.ok']);
     const wide = spread.replace('y: { size?: number }', 'y: { size?: number | undefined }');
     expect((await check(wide, 'ts', exact)).verified).toEqual(['C.ok']);
+  });
+
+  test('a member that a spread leaves undefined, on its way through other code (#2168)', async () => {
+    // What a method runs with a value that has the type { size: number }, and the other code that it uses.
+    const ways: [body: string, members?: string, code?: string][] = [
+      ['const q: Opt = VALUE; this.n = q.size;'],
+      ['const q: Opt = { size: 1 }; Object.assign(q, VALUE); this.n = q.size;'],
+      ['this.options = new Q(VALUE).o;', '', 'class Q { o: Opt; constructor(o: Opt) { this.o = o; } }'],
+      ['this.n = this.make(VALUE).o.size;', 'make(o: Opt): { o: Opt } { return { o }; }'],
+      [
+        'outer(this, VALUE);',
+        '',
+        'function outer(l: L, o: Opt) { inner(l, o); } function inner(l: L, o: Opt) { l.n = o.size; }',
+      ],
+      ['this.a(VALUE);', 'a(o: Opt): void { this.b(o); } b(o: Opt): void { this.options = o; }'],
+      ['this.take({ a: VALUE });', 'take(o: { a: Opt }): void { this.options = o.a; }'],
+      ['this.take({ a: VALUE });', 'take({ a: { size } }: { a: Opt }): void { this.n = size; }'],
+      ['for (const o of [VALUE]) this.options = o;'],
+      ['for (const { size } of [VALUE]) this.n = size;'],
+      ['[VALUE].forEach((o) => { this.options = o; });'],
+      ['this.options = await Promise.resolve(VALUE);'],
+      ['this.options = await later(VALUE);', '', 'async function later(o: Opt): Promise<Opt> { return o; }'],
+    ];
+    const verified = async (value: string) => {
+      const folder = join(directory, String(++count));
+      mkdirSync(folder);
+      const files = ways.map(([body, members = '', code = ''], i) => {
+        const file = join(folder, `l${i}.ts`);
+        writeFileSync(
+          file,
+          `type Opt = { size: number };
+type L = L${i};
+${code}
+export class L${i} {
+  options: Opt = { size: 1 };
+  n: number = 0;
+  ${members}
+  async part(x: Partial<Opt>): Promise<void> { ${body.replace('VALUE', value)} }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number' && typeof this.options.size === 'number'; }
+}`,
+        );
+        return file;
+      });
+      const result = await verify(files);
+      return ways.filter((_, i) => result.verified.includes(`L${i}.claim`));
+    };
+    expect(await verified('({ ...this.options, ...x })')).toEqual([]);
+    expect(await verified('({ ...x, ...this.options })')).toEqual(ways);
   });
 
   test('an element is not followed out of an array that a cast picks from a union', async () => {
