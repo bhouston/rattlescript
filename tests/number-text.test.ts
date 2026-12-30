@@ -52,3 +52,11 @@ test('an impossible model is no failure', async () => {
   expect(await check("implies(text.length === 1 && text.startsWith('5'), result === 6)")).toBe('Postcondition failed');
   expect(await check('result >= 0')).toMatch(/^(Postcondition failed|Inconclusive)$/);
 });
+
+test.each([false, true])('unary plus on a string is Number (isolated %s)', async (isolated) => {
+  const plus = (claim: string) => check(claim, '+text', isolated);
+  expect(await plus("implies(text === '', result === 0)")).toBe('subject');
+  expect(await plus("implies(text === '5', result === 5)")).toBe('subject');
+  expect(await plus("implies(text === '5', result === 6)")).toBe('Postcondition failed');
+  expect(await plus('result === result')).toBe('Postcondition failed');
+});
