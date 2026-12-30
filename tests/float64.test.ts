@@ -520,3 +520,36 @@ function secondsToMillis(seconds, scale) {
   expect(result.diagnostics).toEqual([]);
   expect(result.verified).toEqual(['secondsToMillis']);
 });
+
+test('normalizing a clamped sample retains its endpoints and range', async () => {
+  const source = `/**
+ * @numeric float64
+ * @requires Number.isFinite(b)
+ * @ensures 0 <= result && result <= 1
+ * @ensures b > 0 || result === 0
+ * @ensures b < 255 || result === 1
+ */
+export function dequantizeU8ToFloat(b: number): number {
+  return Math.max(0, Math.min(255, b)) / 255;
+}`;
+  const report = await verify([fixture(source, 'ts')], { numericMode: 'safe-integer' });
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['dequantizeU8ToFloat']);
+});
+
+test('a normalized range still excludes NaN, a negative quotient and an outlier', async () => {
+  const report = await check(`
+    function invalid(): number ensures result <= 1;
+    { return Math.max(0, Math.min(255, NaN)) / 255; }
+    function negative(): number ensures result >= 0;
+    { return Math.max(0, Math.min(255, 255)) / -255; }
+    function outside(): number ensures result <= 1;
+    { return Math.max(510, Math.min(255, 0)) / 255; }
+    function choice(b: boolean): number ensures result <= 1;
+    { return (b ? Math.min(255, 1) : 510) / 255; }
+    function zero(): number ensures result <= 1;
+    { return Math.min(0, -1) / -0; }
+  `);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['NaN', '-1', '2', '2', 'Infinity']);
+});

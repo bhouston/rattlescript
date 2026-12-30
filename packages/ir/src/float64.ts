@@ -22,6 +22,8 @@ export interface FloatTerm {
   sort: 'float64';
   z: FP;
   nonnegativeOrNaN?: boolean;
+  /** A constant upper bound from extrema or selection, unless the value is NaN. */
+  upperBoundOrNaN?: number;
   atMostOneOrNaN?: boolean;
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
@@ -559,16 +561,21 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       if (right.binary32 && constant(a) === 2) return doubled(product, b);
       return { ...floating(product), nanCondition: productNaN() };
     }
-    case '/':
-      // Classifying a quotient does not require solving a 53-bit division.
+    case '/': {
+      // Division by a positive finite constant is monotone. Rounding preserves the exact endpoints 0/d and d/d.
+      const divisor = constant(b);
+      const positive = divisor !== undefined && divisor > 0 && Number.isFinite(divisor);
       // Keep the actual rounded quotient for every value-dependent query.
       return {
         ...floating(a.div(rounding, b)),
+        nonnegativeOrNaN: positive && left.nonnegativeOrNaN,
+        atMostOneOrNaN: positive && left.upperBoundOrNaN !== undefined && left.upperBoundOrNaN <= divisor,
         nanCondition: classify('isNaN', left)
           .or(classify('isNaN', right))
           .or(a.isZero().and(b.isZero()))
           .or(a.isInf().and(b.isInf())),
       };
+    }
     case '%': {
       const divisor = constant(b);
       if (divisor === undefined || !(divisor > 0 && divisor < Infinity)) return;
@@ -957,7 +964,7 @@ export function interpolationFacts(op: string, x: FP, y: FP, z: FP): Bool[] | un
   ];
 }
 
-// Track just the unit bounds for clamped coordinates. For min an upper
+// Track bounds for clamped coordinates. For min an upper
 // bound on one input suffices, while a lower bound must hold for all inputs.
 // The dual conditions apply to max. Every bound excludes NaN separately.
 export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: FloatTerm[]) {
@@ -967,7 +974,13 @@ export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: Fl
   const lower = (x: FloatTerm) => !!x.atLeastMinusOneOrNaN || nonnegative(x) || x.z.eqIdentity(one.neg());
   const upper = (x: FloatTerm) =>
     !!x.atMostOneOrNaN || x.z.eqIdentity(one.neg()) || x.z.eqIdentity(one) || x.z.eqIdentity(zero);
+  const tightest = op === 'min' ? Math.min : Math.max;
+  const bound = terms.reduce(
+    (limit, x) => tightest(limit, x.upperBoundOrNaN ?? constant(x.z) ?? Infinity),
+    op === 'min' ? Infinity : -Infinity,
+  );
   return {
+    ...(Number.isFinite(bound) && { upperBoundOrNaN: bound }),
     nonnegativeOrNaN: op === 'max' ? terms.some(nonnegative) : terms.every(nonnegative),
     atMostOneOrNaN: op === 'min' ? terms.some(upper) : terms.every(upper),
     atLeastMinusOneOrNaN: op === 'max' ? terms.some(lower) : terms.every(lower),
