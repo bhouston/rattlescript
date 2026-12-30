@@ -411,11 +411,17 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
-// A sufficient condition for a nonnegative product or quotient. Overflow can give positive infinity and
+// Sufficient conditions for bounds on a product or quotient. Overflow can give positive infinity and
 // underflow can give a signed zero. Neither changes the comparison. Exclude the operations that produce NaN.
-export function nonnegativeImplies(op: string, a: FP, b: FP): Bool | undefined {
+export function productOrQuotientImplies(op: string, a: FP, b: FP): Bool | undefined {
   if (op !== '>=' && op !== '<=') return;
   const [value, lower] = op === '>=' ? [a, b] : [b, a];
+  // Multiplication is monotone on [0, 1], and both endpoints are exactly representable.
+  if (roundedProduct(lower) && constant(value) === 1) {
+    const x = lower.arg(1) as FP;
+    const y = lower.arg(2) as FP;
+    if (value.ctx.isConst(x) && value.ctx.isConst(y)) return x.ge(0).and(x.le(1)).and(y.ge(0)).and(y.le(1));
+  }
   if (!value.ctx.isApp(value)) return;
   const kind = value.decl().kind();
   if ((kind !== Op.Z3_OP_FPA_MUL && kind !== Op.Z3_OP_FPA_DIV) || constant(lower) !== 0) return;
