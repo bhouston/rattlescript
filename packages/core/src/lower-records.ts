@@ -1705,7 +1705,8 @@ export function arraysFor(
   node: ts.Expression,
   { name, sort }: RecordPath,
   wanted: Shape,
-  missing: (field: string, sort: ArraySort) => never,
+  /** Gives the array for a field that has none of this sort, or fails. */
+  missing: (field: string, sort: ArraySort) => Expr,
 ): Expr[] {
   const loc = location(node);
   const given = fieldArrays(name, sort as Shape);

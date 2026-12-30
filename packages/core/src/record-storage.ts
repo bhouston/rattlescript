@@ -45,6 +45,7 @@ import {
   localLists,
 } from './lowering.js';
 import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentType } from './records.js';
+import { convert } from './scalar.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
@@ -130,7 +131,7 @@ function orMissing({ checker }: Lowering, sort: Shape, array: ts.Node): Shape {
 const isMissing = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
   node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope);
 
-const objectFields = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) =>
+export const objectFields = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) =>
   elementFields(inferred(lowering, node, scope, mode), node);
 
 /** What each array in `fieldArrays` gets for one object. In a callback, `place` is the position of the new object. */
@@ -167,14 +168,54 @@ function stored(
   return [...values, maybe ? { kind: 'conditional', test: there(lowering, path, loc), yes: id, else: fresh, loc } : id];
 }
 
-/** The arrays of a path in the order of `fieldArrays` for another shape. */
+/** The arrays of a path in the order of `fieldArrays` for another shape. An integer of one object fits a field with any number. */
 export const arraysOf = (lowering: Lowering, node: ts.Expression, path: RecordPath, wanted: Shape, what: string) =>
-  arraysFor(lowering, node, path, wanted, (field, sort) =>
-    fail(
+  arraysFor(lowering, node, path, wanted, (field, sort) => {
+    const own = fieldArrays(path.name, path.sort as Shape).find(({ name }) => name === `${path.name}[].${field}`);
+    if (!path.array && own?.sort === 'number[]' && sort === 'float64[]') {
+      const loc = location(node);
+      const element = lowering.freshCallbackBinding();
+      const body = convert({ sort: 'number', expr: { kind: 'var', name: element, loc } }, 'float64', node, fail);
+      return { kind: 'iterate', method: 'map', name: own.name, element, body, sort, loc };
+    }
+    return fail(
       node,
       `${what} need a field ${field} of type ${elementSort(sort)}. Declare it with the same type in both places`,
-    ),
+    );
+  });
+
+/** The same shape where each integer can be any number. */
+export const anyNumbers = (shape: Shape): Shape =>
+  shape.map((field) =>
+    typeof field.sort !== 'string'
+      ? { ...field, sort: anyNumbers(field.sort) }
+      : field.sort === 'number' && !field.refinement
+        ? { ...field, sort: 'float64' }
+        : field,
   );
+
+/** Whether an object has another number where the shape has an integer. */
+export function needsAnyNumber(lowering: Lowering, given: ts.Expression, shape: Shape, scope: Scope): boolean {
+  const node = strip(given);
+  if (!ts.isObjectLiteralExpression(node)) {
+    const path = recordPath(lowering, node, scope, executable);
+    if (!path || path.array || typeof path.sort === 'string') return false;
+    const other = (own: Shape, wanted: Shape): boolean =>
+      wanted.some(({ name, sort }) => {
+        const found = own.find((field) => field.name === name)?.sort;
+        if (typeof sort === 'string' || typeof found === 'string') return sort === 'number' && found === 'float64';
+        return !!found && other(found, sort);
+      });
+    return other(path.sort, shape);
+  }
+  return node.properties.some((p) => {
+    const value = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : undefined;
+    const sort = shape.find(({ name }) => name === p.name?.getText())?.sort;
+    if (!value || !sort) return false;
+    if (typeof sort !== 'string') return needsAnyNumber(lowering, value, sort, scope);
+    return sort === 'number' && lowering.expression(value, scope, executable).sort === 'float64';
+  });
+}
 
 /** What the declared types of the fields say about each object in an array. */
 export const ranges = (name: string, shape: Shape, loc: Location) =>

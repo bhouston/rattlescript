@@ -89,6 +89,8 @@ import {
   recordShape,
 } from './records.js';
 import {
+  anyNumbers,
+  arraysOf as fieldsOf,
   checkRanges,
   declaredObjects,
   elementsLike,
@@ -97,6 +99,8 @@ import {
   listed,
   mapped,
   moveTo,
+  needsAnyNumber,
+  objectFields,
   pushObjects,
   sortedPositions,
   type Declared,
@@ -1184,12 +1188,18 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const maps =
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
   const declared = maps || ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init);
+  // A later object has another number where this one has an integer. See `moveLocal`.
+  const widened = lowering.numbers.floats.has(d) && ts.isObjectLiteralExpression(init);
   const value = created(
     lowering,
     init,
     changes ? name + 'first' : name,
     scope,
-    declared ? declaredObjects(lowering, d) : undefined,
+    widened
+      ? { sort: anyNumbers(objectFields(lowering, init, scope, executable)) }
+      : declared
+        ? declaredObjects(lowering, d)
+        : undefined,
   );
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (!fixed && symbol && !value?.path.array) {
@@ -1329,6 +1339,14 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
     const arms = returnedArms(lowering, value, inner, move);
     if (arms) return arms;
     if (isUndefined(lowering, value, inner)) return moveTo(lowering, to.path, undefined, node, inner);
+    // Lower the function again, with a local that holds any number.
+    if (!to.declared.type && needsAnyNumber(lowering, value, to.declared.sort, inner)) {
+      const d = symbol!.valueDeclaration as ts.VariableDeclaration;
+      if (lowering.float64 && !lowering.numbers.floats.has(d)) {
+        lowering.numbers.widened.add(d);
+        return [];
+      }
+    }
     const own = hidden(lowering, 'part');
     const made = created(lowering, value, own, inner, to.declared);
     const path = made?.path ?? optionalPath(lowering, value, inner, executable);
@@ -1617,12 +1635,7 @@ export function returnedRecords(
     path = { ...source, name: only };
   }
   if (!value?.checked) checkFields(checker, node, type, array);
-  const fields = arraysFor(lowering, node, path, result.sort, (field, sort) =>
-    fail(
-      node,
-      `The returned objects need a field ${field} of type ${elementSort(sort)}. Declare it with the same type in both places`,
-    ),
-  );
+  const fields = fieldsOf(lowering, node, path, result.sort, 'The returned objects');
   return [...made, { kind: 'return', loc, expr: { kind: 'length', name: firstField(path).name, loc }, fields }];
 }
 
