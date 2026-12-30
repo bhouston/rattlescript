@@ -36,6 +36,21 @@ vsc check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
+### Name files with globs
+
+`check`, `build`, `replay`, `suggest` and `vsc test` accept globs in place of file names. Put them in quotes, so that the shell does not expand them in its own way:
+
+```sh
+vsc check 'src/**/*.ts'
+vsc check --isolated 'src/**/*.{js,mjs}'
+```
+
+- `**` matches folders at any depth. It leaves out `node_modules`, unless the pattern names that folder.
+- A glob matches only JavaScript, TypeScript and `.vts` files, so `'src/**'` works too.
+- A path that exists is read as it is written, so `app/[id]/page.ts` needs no escapes.
+- A glob that matches no source file is an error, with exit code 2.
+- `cmd.exe` on Windows does not remove single quotes. Use double quotes there, and `\"src/**/*.ts\"` in a `package.json` script.
+
 ## Build `.vts` modules
 
 `vsc build` checks `.vts` modules and writes a `.js` and a `.d.ts` file for each one.

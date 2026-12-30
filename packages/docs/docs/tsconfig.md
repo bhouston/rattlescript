@@ -7,6 +7,7 @@ vsc check                      # check the project of the nearest tsconfig.json
 vsc check --project packages/a # check another project, by file or folder
 vsc check --all                # also check the functions without a contract
 vsc check src/price.ts         # check one file with the options of its project
+vsc check 'src/**/*.ts'        # check the files that a glob matches
 vsc build                      # compile the .vts files of the project
 ```
 
@@ -60,6 +61,7 @@ Files that import each other are checked together. Names follow the scoping rule
 
 With files, `vsc` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file.
 
+- [Globs](cli-guide.md#name-files-with-globs) such as `'src/**/*.ts'` name several files.
 - Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 - Without a `tsconfig.json`, name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 - `--watch` also checks again when `tsconfig.json` or a declaration file of an imported package changes, or a file is added to the project.
