@@ -28,7 +28,9 @@ import {
   refuseObjects,
   refuseRestricted,
   scalarAnnotation,
+  canBeFalse,
   scalarUnion,
+  takesScalar,
   type Policy,
 } from './declared-sorts.js';
 import type { ArraySort, Expr, Field, Location, Nullable, Shape, Sort } from '@verifyscript/ir';
@@ -1462,6 +1464,8 @@ export function objectUnion(
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
   const [held] = objects;
   if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
+  // A scalar in the place of the object would have another typeof.
+  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
   const kinds = scalarUnion(given, nilOf(given), false, false, held);
   const members = kinds ? membersOf(type!, checker) : [];
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);

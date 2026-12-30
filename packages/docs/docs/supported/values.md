@@ -269,7 +269,7 @@ export function pointFor(n: number): { x: number } | false {
 
 **Limits.**
 
-- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). The proof assumes that the object is not a function.
+- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). It needs a required field, and TypeScript must accept no scalar for it, as it does for `{ length: number }`. The proof assumes that the object is not a function.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object.
 - Fields, elements of an array, parameters of methods, functions with `@trusted` and [runtime checks](../jsdoc.md#check-calls-at-run-time) do not support such a type.
 

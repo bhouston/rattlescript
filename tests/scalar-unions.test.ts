@@ -1138,6 +1138,23 @@ test.each([
   expect(verified).toEqual(ok ? ['f'] : []);
 });
 
+// TypeScript accepts a string or a symbol for these object types, so a value of the type can be one.
+test.each([
+  '{ length: number } | number',
+  "{ length: number } | 'auto'",
+  '{ length?: number } | number',
+  '{ description: string | undefined } | number',
+  '{ description?: string } | boolean',
+  '{ capture?: boolean } | boolean',
+])('refuses a scalar for an object in %s', async (type) => {
+  const { verified, messages } = await check(`/** @ensures result */
+export function f(x: ${type}): boolean { return typeof x !== 'string'; }
+/** @ensures true */
+export function g(n: number): ${type} { return 1 as never; }`);
+  expect(verified).toEqual([]);
+  expect(messages.length).toBeGreaterThan(0);
+});
+
 test('unsupported places for a scalar or an object', async () => {
   const { verified, messages } = await check(`type O = { a: number } | number;
 export function two(o: O | { q: string }): number { return 1; }
