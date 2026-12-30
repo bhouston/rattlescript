@@ -1382,7 +1382,7 @@ test.each([
   ['const r = [{ id: 1, price: 1 }]; r[0].id = 2; return r[0].id;', 'Make a new object'],
   ['const r = [{ id: 1, price: 1 }]; r.push(xs[0]); r.pop(); return r.length;', 'pop'],
   // Objects whose fields are not plain values, and arrays with other elements.
-  ['const o = { ...xs[0], id: 1 }; return o.id;', 'Expected a named data field'],
+  ['const o = { ...xs[0], id: 1 }; return o.id;', 'Spread an object parameter or a const with an object by its name'],
   ['const o = { get id() { return 1; }, price: 1 }; return o.id;', 'Expected a named data field'],
   ['const zs = xs.map((x) => ({ ...x, id: 1 })); return zs.length;', 'Expected a named data field'],
   ['const zs = [xs[0], , xs[1]]; return zs.length;', 'hole'],

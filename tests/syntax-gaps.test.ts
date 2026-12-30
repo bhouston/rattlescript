@@ -54,7 +54,7 @@ test('an omitted argument takes its default, and the body holds for every passed
   ).toEqual({ verified: ['add', 'omitted', 'passed'], messages: ['Postcondition failed', 'Postcondition failed'] });
 });
 
-test('a record parameter can precede a defaulted parameter, but cannot have a default itself', async () => {
+test('a record parameter can precede a defaulted parameter, and can have a constant default itself', async () => {
   expect(
     await check(`
       type P = { readonly x: number; readonly y: number };
@@ -66,12 +66,17 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
       export function omitted(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x + 3); return shift(p); }
       export function wrong(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x); return shift(p); }`),
   ).toEqual({ verified: ['shift', 'omitted'], messages: ['Postcondition failed'] });
-  const { messages } = await check(
-    'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
-  );
-  expect(messages).toEqual([
-    'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
-  ]);
+  const own = (value: string) =>
+    check(
+      `type P = { readonly x: number };\nexport function f(a: number, p: P = { x: ${value} }): number { return p.x; }`,
+    );
+  expect(await own('1')).toEqual({ verified: ['f'], messages: [] });
+  expect(await own('a')).toEqual({
+    verified: [],
+    messages: [
+      'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
+    ],
+  });
 });
 
 test('a default is checked even when no verified caller omits it', async () => {
@@ -248,22 +253,96 @@ test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', 
   });
 });
 
-test.each(['min', 'max'])('points out the unsupported spread in Math.%s', async (method) => {
+test.each([
+  ['min', '<=', 'Infinity', '||'],
+  ['max', '>=', '-Infinity', '&&'],
+])('Math.%s of a spread array follows JavaScript', async (method, order, empty, joined) => {
+  const code = (requires: string, ensures: string) =>
+    check(
+      `/** @requires ${requires}
+     * @ensures ${ensures} */
+    export function best(xs: readonly number[]): number { return Math.${method}(...xs); }`,
+      'mixed',
+    );
+  const every = 'xs.every((x) => !Number.isNaN(x))';
+  const zeros = 'xs.length === 2 && xs[0] === 0 && xs[1] === 0';
+  const minus = `(Object.is(xs[0], -0) ${joined} Object.is(xs[1], -0))`;
+  for (const [requires, ensures] of [
+    ['true', `xs.every((x) => Number.isNaN(result) || result ${order} x)`],
+    ['xs.length === 0', `result === ${empty}`],
+    ['xs.some((x) => Number.isNaN(x))', 'Number.isNaN(result)'],
+    [every, '!Number.isNaN(result)'],
+    [`xs.length > 0 && ${every}`, 'xs.some((x) => Object.is(x, result))'],
+    [zeros, `Object.is(result, -0) === ${minus}`],
+  ] as const)
+    expect(await code(requires, ensures), ensures).toEqual({ verified: ['best'], messages: [] });
+  for (const [requires, ensures] of [
+    ['true', `xs.every((x) => result ${order} x)`],
+    ['true', `xs.every((x) => Number.isNaN(result) || result ${order[0]} x)`],
+    ['xs.every((x) => Number.isFinite(x))', 'Number.isFinite(result)'],
+    [every, 'xs.some((x) => x === result)'],
+    ['xs.length === 1', '!Number.isNaN(result)'],
+    [zeros, 'Object.is(result, 0)'],
+    [zeros, 'Object.is(result, -0)'],
+    ['xs.length > 20', 'false'],
+  ] as const)
+    expect(await code(requires, ensures), ensures).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('Math.min and Math.max of a spread array of integers', async () => {
   const report = await check(
-    `
-    /** @ensures values.length !== 0 || !result */
-    export function usable(values: readonly number[]): boolean {
-      if (values.length === 0) return false;
-      return Math.${method}(...values) > 0;
-    }`,
+    `import type { int } from '@verifyscript/core';
+    /** @ensures xs.length === 0 ? result === 0 : xs.every((x) => result >= x) && xs.some((x) => x === result) */
+    export function largest(xs: readonly int[]): int { return xs.length === 0 ? 0 : Math.max(...xs); }
+    /** @ensures result <= 7 && xs.every((x) => result <= x) */
+    export function last(xs: readonly int[]): int { return Math.min(...xs, 7); }
+    /** @ensures true */
+    export function infinite(xs: readonly int[]): int { return Math.max(...xs); }
+    /** @ensures xs.some((x) => x === result) */
+    export function other(xs: readonly int[]): int { return Math.min(7, ...xs); }
+    /** @requires xs.length > 0
+     * @ensures !Object.is(result, -0) */
+    export function minus(xs: readonly int[]): int { return Math.max(...xs); }`,
     'mixed',
   );
   expect(report).toEqual({
-    verified: [],
-    messages: [
-      `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
-    ],
+    verified: ['largest', 'last'],
+    messages: ['Conversion to int requires a safe integer', 'Postcondition failed', 'Postcondition failed'],
   });
+});
+
+test('a spread array in Math.min and Math.max has limits', async () => {
+  for (const [body, message] of [
+    ['return Math.max(...xs, ...ys);', 'Math.max supports one spread argument. Call it once for each array'],
+    ['return Math.min(...xs, next(ys));', 'Store this value in a const before the call, or put it before the spread'],
+    // JavaScript runs the call first, and it can change what a later argument reads.
+    ['return Math.min(...[next(ys), 7], ys.length);', 'The code in the spread runs before this argument'],
+    ['return ys.map((y) => Math.max(y, ...xs)).length;', 'Impure array callback'],
+  ] as const) {
+    const { verified, messages } = await check(
+      `export function next(xs: readonly number[]): number { return xs.length; }
+    export function f(xs: readonly number[], ys: readonly number[]): number { ${body} }`,
+      'mixed',
+    );
+    expect(verified, body).toEqual(['next']);
+    expect(messages.join(), body).toContain(message);
+  }
+  const source = `/** @ensures result === Math.min(...xs) */
+    export function f(xs: readonly number[]): number { return Math.min(...xs); }`;
+  const stated = 'State what holds for all elements, as in xs.every((x) => result <= x)';
+  expect((await check(source, 'mixed')).messages.join()).toContain(stated);
+  // An engine can refuse so many arguments.
+  const caught = await check(
+    `/** @ensures result !== 5 */
+    export function f(xs: readonly number[]): number {
+      try { return Math.max(...xs) > 0 ? 1 : 0; } catch { return 5; }
+    }`,
+    'mixed',
+  );
+  expect(caught.messages).toEqual(['Postcondition failed']);
+  // Safe integers have no infinity.
+  const integers = await check('export function f(xs: readonly number[]): number { return Math.min(...xs); }');
+  expect(integers.messages).toEqual(['Math.min of an empty array is infinite. Pass a number before the spread']);
 });
 
 test('Math.max spreads a bounded dense array after its fixed arguments', async () => {
@@ -294,22 +373,20 @@ test('Math.max spreads a bounded dense array after its fixed arguments', async (
   });
 });
 
-test('Math.max checks the total argument count including fixed arguments', async () => {
+test('Math.max with fixed arguments takes an array of any length', async () => {
   expect(
-    await check(`
-    /** @ensures result >= 0 */
+    await check(
+      `
+    /** @ensures result >= 0 || Number.isNaN(result) */
     export function unbounded(xs: readonly number[]): number { return Math.max(0, ...xs); }
-    /** @ensures result >= 0 */
-    export function tooMany(): number { return Math.max(0, 1, ...[1,2,3,4,5,6,7,8]); }
     /** @ensures result === 8 */
-    export function boundary(): number { return Math.max(0, 1, ...[2,3,4,5,6,7,8]); }
-  `),
-  ).toEqual({
-    verified: ['boundary'],
-    messages: Array(2).fill(
-      'Math.max spread requires at most 9 arguments in total. Bound the array length or use a loop',
+    export function literal(): number { return Math.max(0, 1, ...[1, 2, 3, 4, 5, 6, 7, 8]); }
+    /** @ensures result >= 0 */
+    export function wrong(xs: readonly number[]): number { return Math.max(0, ...xs); }
+  `,
+      'mixed',
     ),
-  });
+  ).toEqual({ verified: ['unbounded', 'literal'], messages: ['Postcondition failed'] });
 });
 
 test('binary64 Math.min and Math.max order zeros and propagate NaN', async () => {

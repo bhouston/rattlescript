@@ -365,3 +365,69 @@ export function probe(data:readonly bigint[]): bigint { return read(data); }`;
   expect(wrong.verified).toEqual([]);
   expect(wrong.messages).toContain('Array index out of bounds');
 });
+
+const read = `type O = { n?: number; s?: string };
+/** @ensures Object.is(result, o.n ?? 7) */
+function read(o: O = {}): number { return o.n ?? 7; }
+/** @ensures Object.is(result, p.a) */
+function given(p: { a: number; b: string } = { a: 3, b: 'x' }): number { return p.a; }
+/** @requires p.a > 5
+ * @ensures Object.is(result, p.a) */
+function large(p: { a: number } = { a: 9 }): number { return p.a; }
+`;
+test.each([
+  ['read()', 7],
+  ['read(undefined)', 7],
+  ['read({ n: 5 })', 5],
+  ['given()', 3],
+  ['large()', 9],
+])('an object as the default: %s', async (call, value) => {
+  const code = (result: number) =>
+    `${read}/** @ensures result === ${result} */\nexport function probe(): number { return ${call}; }`;
+  expect(run(code(value))).toBe(value);
+  expect(await check(code(value))).toEqual({ verified: ['read', 'given', 'large', 'probe'], messages: '' });
+  const { verified, messages } = await check(code(value + 1));
+  expect(verified).toEqual(['read', 'given', 'large']);
+  expect(messages).toContain('Postcondition failed');
+});
+
+const onlyKnown = 'Only a parameter that is one object with known fields can have an object as its default';
+test.each([
+  // The function also gets other objects than its default.
+  ['o: { n?: number } = {}', 'o.n === undefined', 'Postcondition failed'],
+  ['o: { n: number } = { n: 1 }', 'o.n === 1', 'Postcondition failed'],
+  // The value of the default itself is checked.
+  ['o: { n: uint8 } = { n: 300 }', 'o.n <= 255', 'Type invariant failed: uint8'],
+  ['o: { n: number } = { n: Math.random() }', 'true', constant],
+  ['a: number, o: { n: number } = { n: a }', 'true', constant],
+  ['o: { n?: number } | null = {}', 'true', onlyKnown],
+  ['o: unknown = {}', 'true', onlyKnown],
+])('rejects f(%s) with the claim %s', async (parameters, claim, message) => {
+  const { verified, messages } = await check(
+    `${int}/** @ensures ${claim} */\nexport function f(${parameters}): void {}`,
+  );
+  expect(messages).toContain(message);
+  expect(verified).toEqual([]);
+});
+
+test('the default of an object has to meet the precondition where a call leaves it out', async () => {
+  const { verified, messages } = await check(
+    `/** @requires (p.a ?? 0) > 5 */\nfunction f(p: { a?: number } = {}): void {}\nexport function g(): void { f(); }`,
+  );
+  expect(verified).not.toContain('g');
+  expect(messages).toContain('Precondition failed calling f');
+});
+
+test('an object as the default in an isolated function', async () => {
+  const path = join(dir, 'options.js');
+  writeFileSync(
+    path,
+    `/**
+ * @param {{ final?: boolean }} [options]
+ * @returns {string}
+ * @ensures implies(options.final === true, result === 'final')
+ */
+export function mode(options = {}) { return options.final ? 'final' : 'initial'; }`,
+  );
+  expect((await verify([path], { isolated: true })).verified).toEqual(['mode']);
+});

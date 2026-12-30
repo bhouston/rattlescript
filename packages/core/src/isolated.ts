@@ -13,6 +13,8 @@ import {
   typedef,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
+import { arrayChange } from './object-array-writes.js';
+import { listTextCalls } from './lower-arrays.js';
 import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { onlyTested, privateRows, tableOf, tableProblem, type Table } from './constant-tables.js';
@@ -43,6 +45,7 @@ import { pageObjects } from './library.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { commentReturnType, commentType } from './syntax.js';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -112,7 +115,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   }
   const locals = [...used].map((field) => {
     const declaration = fields.get(field)!;
-    const type = jsdocNumericName(ts.getJSDocType(declaration));
+    const type = jsdocNumericName(commentType(declaration));
     return {
       origin: declaration.getStart(),
       text:
@@ -132,6 +135,13 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
+const plainTypes = new Set([ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword]);
+const isBoolean = (node: ts.Node) =>
+  node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
+/** Whether code has a name with a $ or an escape, which a projection reserves. A text can have both. */
+const hasReservedName = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) && /[$\\]/.test(node.getText())) || !!ts.forEachChild(node, hasReservedName);
+
 const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
 
 /**
@@ -146,11 +156,7 @@ function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
   });
   if (typeof table !== 'object') return table;
   const literal = (node: ts.Expression) =>
-    closedNumericExpression(node) ||
-    ts.isStringLiteralLike(node) ||
-    ts.isBigIntLiteral(node) ||
-    node.kind === ts.SyntaxKind.TrueKeyword ||
-    node.kind === ts.SyntaxKind.FalseKeyword;
+    closedNumericExpression(node) || ts.isStringLiteralLike(node) || ts.isBigIntLiteral(node) || isBoolean(node);
   // Native files keep their own declaration rules. Only a JavaScript
   // projection needs to establish row privacy before dropping other functions.
   const problem = tableProblem(
@@ -176,7 +182,7 @@ function isolatedTable(d: ts.VariableDeclaration): Table | string | undefined {
 function bigintConstant(d: ts.VariableDeclaration): boolean {
   const value = d.initializer;
   const digits = value && ts.isPrefixUnaryExpression(value) && value.operator === minus ? value.operand : value;
-  return !!digits && ts.isBigIntLiteral(digits) && !ts.getJSDocType(d) && !ts.getJSDocSatisfiesTag(d);
+  return !!digits && ts.isBigIntLiteral(digits) && !commentType(d) && !ts.getJSDocSatisfiesTag(d);
 }
 const minus = ts.SyntaxKind.MinusToken;
 
@@ -184,7 +190,8 @@ const minus = ts.SyntaxKind.MinusToken;
 // constants and unshadowed built-ins may contribute to its value.
 function constantExpression(node: ts.Expression, earlier: Set<ts.VariableDeclaration>): boolean {
   const accepts = (value: ts.Expression): boolean => constantExpression(value, earlier);
-  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)) return true;
+  if (ts.isNumericLiteral(node) || ts.isBigIntLiteral(node) || ts.isStringLiteralLike(node) || isBoolean(node))
+    return true;
   if (ts.isPropertyAccessExpression(node) && node.getText() === 'Array.isArray' && ts.isIdentifier(node.expression))
     return !bindingsOf(node.expression).length && !moduleWrites(node.getSourceFile()).properties.has('isArray');
   if (ts.isIdentifier(node)) {
@@ -230,7 +237,7 @@ function privateTest(d: ts.VariableDeclaration, stmt: ts.VariableStatement) {
   return !names.has('eval') && names.get(d.name.text)!.every((id) => id === d.name || onlyTested(id));
 }
 
-// Copy numeric initializers, including the numbers of imported consts. The copies stand
+// Copy the initializers of scalar constants, and the numbers of imported consts. The copies stand
 // outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
 // same places. `host` has the comment of the function.
 function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): Piece[] {
@@ -279,7 +286,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
         continue;
       }
       const math = mathPattern(d);
-      if (math && !ts.getJSDocType(d) && !/[$\\]/.test(d.getText())) {
+      if (math && !commentType(d) && !/[$\\]/.test(d.getText())) {
         for (const entry of math.elements) {
           const key = (entry.propertyName ?? entry.name).getText();
           if (names.has(entry.name.getText()) && !moduleWrites(stmt.getSourceFile()).properties.has(key))
@@ -293,12 +300,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       const problem = names.has(d.name.getText()) && isolatedTable(d);
       if (typeof problem === 'string')
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
-      if (
-        ts.isIdentifier(d.name) &&
-        d.initializer &&
-        !/[$\\]/.test(d.getText()) &&
-        constantExpression(d.initializer, earlier)
-      )
+      if (ts.isIdentifier(d.name) && d.initializer && !hasReservedName(d) && constantExpression(d.initializer, earlier))
         earlier.add(d);
     }
   }
@@ -309,9 +311,9 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
     const stmt = d.parent.parent as ts.VariableStatement;
     const value = d.initializer!;
     const closed = closedNumericExpression(value);
-    // Copying drops a type. Only a plain number says nothing that has to be checked.
-    const type = ts.getJSDocType(d);
-    const typed = (type && type.kind !== ts.SyntaxKind.NumberKeyword) || ts.getJSDocSatisfiesTag(d);
+    // Copying drops a type. Only a type such as number or string says nothing that has to be checked.
+    const type = commentType(d);
+    const typed = (type && !plainTypes.has(type.kind)) || ts.getJSDocSatisfiesTag(d);
     if (!closed && !bigintConstant(d) && typed) continue;
     const claim = closed ? constantClaim(d, value.getText()) : lostStatementType(stmt);
     if (claim) throw new Error(claim);
@@ -391,8 +393,7 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
         stateful.add(fn);
       ts.forEachChild(node, signature);
     }
-    for (const type of [...fn.parameters.map((p) => ts.getJSDocType(p)), ts.getJSDocReturnType(fn)])
-      if (type) signature(type);
+    for (const type of [...fn.parameters.map((p) => commentType(p)), commentReturnType(fn)]) if (type) signature(type);
     if (trusted) continue;
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
@@ -559,7 +560,7 @@ function objectType(node: ts.Expression, methods: Methods): ts.TypeNode | undefi
   }
   const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
   if (!declaration) return;
-  if (ts.isParameter(declaration)) return ts.getJSDocType(declaration);
+  if (ts.isParameter(declaration)) return commentType(declaration);
   return ts.isVariableDeclaration(declaration) &&
     declaration.parent.flags & ts.NodeFlags.Const &&
     declaration.initializer &&
@@ -588,12 +589,7 @@ function keepClasses(fn: CheckedFunction, methods: Methods) {
       if (problem) fail(target, problem);
     }
     // Any array can be the one in a field.
-    if (
-      callee &&
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'push' &&
-      fromParameter(callee.expression)
-    )
+    if (callee && ts.isPropertyAccessExpression(callee) && arrayChange(node) && fromParameter(callee.expression))
       changes.push({ node: callee, key: undefined });
     ts.forEachChild(node, visit);
   };
@@ -801,12 +797,13 @@ function project(
     const { fileName } = helper.getSourceFile();
     if (!helper.name || !/^\w+$/.test(helper.name.text) || !methodSources.canImport(fileName, source.fileName)) return;
     // The function checker reads the types of a parameter from its declaration only.
-    if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? ts.getJSDocType(p))) return;
+    if (!helper.parameters.every((p) => p.initializer ?? p.dotDotDotToken ?? commentType(p))) return;
     if (objectFunctions(helper.getSourceFile(), direct).stateful.has(helper)) return;
     const path = relative(dirname(source.fileName), fileName).replaceAll('\\', '/');
     const specifier = JSON.stringify(path.startsWith('../') ? path : './' + path);
     return { helper, text: `import { ${exportedAs(helper.name.text)} as ${name.text} } from ${specifier};\n` };
   }
+  let replacesText = false;
   /** The text of a function, with the constants and the imported helpers that it uses. */
   function functionPieces(statement: ts.Statement, arrow?: ts.ArrowFunction): Piece[] {
     const body = trustedBody(statement);
@@ -815,7 +812,9 @@ function project(
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
     if (ts.isFunctionDeclaration(statement)) stable(statement);
-    standardCalls(statement, moduleWrites(source).properties);
+    const { properties } = moduleWrites(source);
+    standardCalls(statement, properties);
+    replacesText = listTextCalls.some((name) => properties.has(name));
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
     keepClasses(fn, methods);
@@ -1021,7 +1020,7 @@ function project(
         if (!clauses.length && tags.length) throw new Error('Field permissions require a method contract');
         const views =
           clauses.some((tag) => viewClause.test(String(tag.comment))) ||
-          method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
+          method.parameters.some((p) => commentType(p)?.getText() === 'Float64Array');
         if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
         if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
         const { functions } = lower(statement.name, method);
@@ -1105,7 +1104,7 @@ function project(
   for (const { declarationList } of source.statements.filter(ts.isVariableStatement).toReversed())
     for (const d of declarationList.declarations.toReversed())
       if (words.has(d.name.getText()) && typeof isolatedTable(d) === 'object') {
-        const type = ts.getJSDocType(d);
+        const type = commentType(d);
         const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
         tables.push({ origin: d.getStart(), text });
         for (const word of text.match(/\w+/g)!) words.add(word);
@@ -1208,6 +1207,7 @@ function project(
     isolatedTags,
     imported,
     dependencyCalls,
+    replacesText,
     original: (d) => original(parsed.original(d)),
   };
 }

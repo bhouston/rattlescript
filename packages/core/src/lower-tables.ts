@@ -1,8 +1,9 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import { privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
+import { arrowIn, privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
 import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPair } from '@verifyscript/ir';
+import { inline } from './local-functions.js';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './value-search.js';
 import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
@@ -17,7 +18,9 @@ import {
 } from './module-scope.js';
 import { propertyKey as fieldKey } from './records.js';
 import { common, numeric, type Typed } from './scalar.js';
+import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
+import { commentType } from './syntax.js';
 
 // Reads of a lookup table in a module constant. Its contents are known, so a read is a comparison with each entry.
 
@@ -160,6 +163,33 @@ export function tableRead(
   }
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+    const holder = tableIn(lowering, callee.expression, mode);
+    if (holder?.kind === 'object' && holder.entries.some(({ value }) => arrowIn(value))) {
+      if (callee.questionDotToken) misuse(holder.at, holder);
+      const run = (name: string) => {
+        // The last entry with a key is the one that counts.
+        const field = holder.entries.findLast((entry) => entry.name === name);
+        const fn = field && arrowIn(field.value);
+        if (!fn || fn.getSourceFile() !== node.getSourceFile())
+          return fail(node, `${holder.at.getText()} has no arrow function ${name} in this file`);
+        return inline(lowering, node, fn, scope, mode, {});
+      };
+      if (ts.isPropertyAccessExpression(callee)) return run(callee.name.text);
+      const at = callee.argumentExpression;
+      return once(lowering, propertyKey(at), (key) => {
+        const names = [...new Set(holder.entries.map(({ name }) => name!))];
+        const tests = names.map((name) => isName(name, [at, key]));
+        const arms = names.map(run);
+        const sort = arms.reduce((all, arm) => common(all, arm.sort, node, fail), arms[0]!.sort);
+        const expr = arms.reduceRight<Expr | undefined>((rest, arm, i) => {
+          const yes = convert(arm, sort, node);
+          return rest ? { kind: 'conditional', loc, test: tests[i]!, yes, else: rest } : yes;
+        }, undefined)!;
+        const message = `${at.getText()} must name a function of ${holder.at.getText()}`;
+        return { sort, expr: checked(lowering.freshCallbackBinding(), expr, any(tests), message, loc) };
+      });
+    }
     if (!ts.isPropertyAccessExpression(callee)) return;
     const method = callee.name.text;
     const [argument] = node.arguments;
@@ -291,7 +321,7 @@ export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, s
     return fail(choice.left, 'Expected the name of an object with fields to the left of ??');
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, 'Names for the fields of an object must be const');
-  const note = d.type ?? ts.getJSDocType(d);
+  const note = d.type ?? commentType(d);
   if (note) fail(note, 'Omit the type of this pattern. The objects have the types of the fields');
   const test = hasObject(lowering, choice.left, scope, executable);
   return d.name.elements.map((element): Stmt => {
