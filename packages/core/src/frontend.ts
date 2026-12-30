@@ -2819,7 +2819,7 @@ export function lower(
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
                   }) ||
-                    array(resultType(node, checker)) ||
+                    array(resultType(node, checker), 'parameter') ||
                     (forceMixed === 'results' && givesArrays(node, checker))))
               : forceMixed,
         );
