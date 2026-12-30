@@ -420,7 +420,7 @@ export function numbers(xs: readonly unknown[]): unknown[] {
 - For an array of a type parameter `T` that is passed as `readonly unknown[]`, the proof no longer knows that two different values of `T` are different.
 - The proof knows nothing about the fields of an element, also after a cast. An element can be the array itself.
 - A [function of a package](../contracts.md#contracts-of-packages) can take a `readonly unknown[]`, but not return an array of any values.
-- An array of arrays such as `unknown[][]`, and such an array in an element of an array, a class or a function that [changes an object](../vts/records.md#change-a-record), are unsupported. It can be [in a field of an object parameter](../vts/records.md#read-an-array-in-a-field), and an argument then needs a field with elements of the same type.
+- An array of arrays of any values, as in `unknown[][]`, and an array of any values in an element of an array, a class or a function that [changes an object](../vts/records.md#change-a-record), are unsupported. It can be [in a field of an object parameter](../vts/records.md#read-an-array-in-a-field), and an argument then needs a field with elements of the same type.
 
 ### Conversions of a value of any type
 

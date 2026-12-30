@@ -108,7 +108,7 @@ describe('tests and reads', () => {
 
   test.each([
     ['xs?: bigint[]', 'number', 'if (!xs) xs = []; return xs.length;'],
-    ['xs: number[][] | null', 'number', 'return 0;'],
+    ['xs: unknown[][] | null', 'number', 'return 0;'],
   ])('rejects f(%s): %s { %s }', async (param, result, body) => {
     const { ok, messages } = await one(param, result, body);
     expect(ok).toBe(false);

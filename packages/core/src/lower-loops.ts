@@ -21,6 +21,7 @@ import {
   isObjectKeys,
   mapUses,
   recordPath,
+  rowSort,
   refuseUnclaimed,
   visitedPath,
 } from './lower-records.js';
@@ -495,7 +496,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     const { checker } = lowering;
     const type = checker.getTypeAtLocation(source);
     return path
-      ? isPair(path.sort)
+      ? isPair(path.sort) || !!rowSort(path.sort)
       : checker.isArrayType(type) && checker.isTupleType(checker.getTypeArguments(type as ts.TypeReference)[0]!);
   };
   if (enumeration === 'entries') {

@@ -122,13 +122,14 @@ test.each([
   expect(messages).toEqual([expect.stringContaining(message)]);
 });
 
-test('Grid exposes its outer length but a row cannot be read as a scalar', async () => {
+test('Grid exposes its length and that of a row', async () => {
   const source = (value: string) => `${types}
   /** @ensures result === xs.length */
   export function f(xs:Grid):number{return ${value};}`;
   expect(await check(source('xs.length'))).toEqual({ verified: ['f'], messages: [] });
   expect(await check(source('0'))).toEqual(failed);
-  expect((await check(source('xs[0].length'))).messages).toEqual([expect.stringContaining('Read the matrix length')]);
+  expect(await check(source('xs.length > 0 ? xs[0].length : 0'))).toEqual(failed);
+  expect((await check(source('xs[0].length'))).messages).toContain('Array index out of bounds');
 });
 
 test('a type of the project with the name Readonly is another type', async () => {

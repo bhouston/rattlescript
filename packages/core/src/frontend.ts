@@ -61,6 +61,7 @@ import {
   presentType,
   recordShape,
   recordValues,
+  rowShape,
   valueShape,
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
@@ -2991,6 +2992,7 @@ export function lower(
                       (forceMixed === 'results' && type?.kind === ts.SyntaxKind.StringKeyword) ||
                       array(type, 'parameter') ||
                       numericRows(type) ||
+                      !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
                       readsFieldArray(p, type, checker) ||
@@ -3129,11 +3131,11 @@ export function lower(
             !external &&
             numericPolicy.mixed &&
             numericPolicy.defaultSort === 'float64' &&
-            numericRows(type)
+            numericRows(type) &&
+            checkRows(param, checker)
           ) {
             firstOrder(param, 'Nested numeric arrays');
             if (isAsync(node)) fail(param, 'A matrix needs a synchronous function');
-            checkRows(param, checker);
             rowInputs.push(id);
             params.push({ name: id, sort: 'number[]' });
             continue;
@@ -3195,7 +3197,9 @@ export function lower(
           const sizes: Shape | undefined =
             element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
-              : undefined;
+              : checked
+                ? rowShape(array, checker, numericPolicy)
+                : undefined;
           const elements =
             library || shape
               ? undefined
