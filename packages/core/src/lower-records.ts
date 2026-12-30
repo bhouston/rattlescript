@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
+import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion, takesScalar } from './declared-sorts.js';
 import {
   arrayOf,
   collectionParts,
@@ -1306,6 +1306,11 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
     fail(
       node,
       'A test whether an object has a member is unsupported in a contract, a loop condition or a callback. Compare the field with undefined',
+    );
+  if (takesScalar(checker.getNonNullableType(checker.getTypeAtLocation(object)), checker))
+    fail(
+      object,
+      'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
     );
   if (!ts.isStringLiteralLike(key!)) return fail(key!, 'Name the member with a text, as in "min" in options');
   const { text } = key;

@@ -517,6 +517,16 @@ export function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** Whether TypeScript accepts a scalar for an object type, as a string for `{ length: number }`. */
+export const takesScalar = (type: ts.Type, checker: ts.TypeChecker): boolean =>
+  [
+    checker.getStringType(),
+    checker.getNumberType(),
+    checker.getBigIntType(),
+    checker.getFalseType(),
+    checker.getESSymbolType(),
+  ].some((value) => checker.isTypeAssignableTo(value, type));
+
 export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
