@@ -187,11 +187,11 @@ test.each([
   ['', 'number', 'return ordered([2, 1]);', 'Precondition failed calling ordered'],
   ['r: R', 'number', 'return ordered(r);', 'Precondition failed calling ordered'],
   // Changes, also by another name.
-  ['r: M', 'number', 'r[0] = 1; return r[0];', 'a checked function can only read it'],
-  ['r: M', 'number', 'r[0]++; return r[0];', 'a checked function can only read it'],
-  ['r: M', 'number', 'const s = r; s[0] = 1; return r[0];', 'a checked function can only read it'],
+  ['r: M', 'number', 'r[0] = 1; (r as unknown as number[])[0] = 2; return r[0];', 'may be aliased'],
+  ['r: M', 'number', 'r[0] = 1; (r as unknown as number[]).push(2); return r.length;', 'may be aliased'],
+  ['r: M', 'number', 'r[0] = 1; return sizeOf(r);', 'Unverified callee sizeOf'],
   ['r: R', 'number', 'r = [1, 2]; return r[0];', 'a checked function can only read it'],
-  ['r: M', 'number', '[r[0], r[1]] = [r[1], r[0]]; return r[0];', 'Assignment only supported'],
+  ['r: M', 'number', '[r[0], r[1]] = [r[1], r[0]]; return r[0];', 'Write each field of the object separately'],
   ['r: M', 'number', 'r.sort(); return r[0];', 'whose behavior is unknown'],
   ['r: M', 'number', 'r.reverse(); return r[0];', 'whose behavior is unknown'],
   ['r: R', 'number', '(r as unknown as number[])[0] = 1; return r[0];', 'may be aliased'],
@@ -233,6 +233,67 @@ test.each([
   const { ok, messages } = await one(param, result, body);
   expect(ok).toBe(false);
   expect(messages.join('\n')).toContain(message);
+});
+
+// A function that assigns to an element. `s` can be the same array as `r`.
+const kept = 'Object.is(r[1], old(r[1]))';
+const swapped = 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[0]))';
+test.each([
+  ['r[0] = 1; return r[0];', `result === 1 && ${kept}`, true],
+  ['r[0] = 1; return r[0];', 'Object.is(result, old(r[0]))', false],
+  // NaN is not equal to itself.
+  ['r[0] = 1; return r[0];', 'r[1] === old(r[1])', false],
+  ['r[0] = -0; return r[0];', `Object.is(result, -0) && ${kept}`, true],
+  ['r[0] = -0; return r[0];', 'Object.is(result, 0)', false],
+  ['r[0] = NaN; return r[0];', `Number.isNaN(result) && ${kept}`, true],
+  ['r[0] = NaN; return r[0];', 'result === r[0]', false],
+  ['r[0]++; return r[0];', `Object.is(result, old(r[0]) + 1) && ${kept}`, true],
+  ['r[0]++; return r[0];', 'result === old(r[0]) + 1', false],
+  ['r[0]++; return r[0];', 'Object.is(result, old(r[0]))', false],
+  // The element can be a fraction, or too large for the sum to differ.
+  ['r[0]++; return r[0];', 'Number.isNaN(result) || Number.isInteger(result)', false],
+  ['r[0]++; return r[0];', 'Number.isNaN(result) || result > old(r[0])', false],
+  ['const q = r; q[0] = 1; return r[0];', `result === 1 && ${kept}`, true],
+  ['const q = r; q[0] = 1; return r[0];', 'Object.is(result, old(r[0]))', false],
+  ['const a = r[0]; r[0] = r[1]; r[1] = a; return 0;', swapped, true],
+  ['r[0] = r[1]; r[1] = r[0]; return 0;', swapped, false],
+  ['r[0] = r[1]; r[1] = r[0]; return 0;', 'Object.is(r[0], old(r[1])) && Object.is(r[1], old(r[1]))', true],
+  ['r[0] = 1; return s[0];', 'r === s ? result === 1 : Object.is(result, old(s[0]))', true],
+  ['r[0] = 1; return s[0];', 'Object.is(result, old(s[0]))', false],
+  ['r[0]++; s[0]++; return r[0];', 'Object.is(result, r === s ? old(r[0]) + 1 + 1 : old(r[0]) + 1)', true],
+  ['r[0]++; s[0]++; return r[0];', 'Object.is(result, old(r[0]) + 1)', false],
+])('a write to an element: %s with %s', async (body, post, ok) => {
+  const { ok: proved, messages } = await one('r: M, s: M', 'number', body, post);
+  expect({ proved, messages }).toEqual({ proved: ok, messages: ok ? [] : ['Postcondition failed'] });
+  // JavaScript has to agree.
+  const claim = post.replaceAll(/old\((\w)\[(\d)\]\)/g, '$1Before[$2]');
+  // oxlint-disable-next-line typescript/no-implied-eval -- the program of the test
+  const run = new Function(
+    'r',
+    's',
+    `const rBefore = [...r], sBefore = [...s];
+    const result = (() => { ${body} })(); return ${claim};`,
+  ) as (r: number[], s: number[]) => boolean;
+  const values = [NaN, -0, 0, 0.5, -1, 3, 1e300, Infinity];
+  const answers = values.flatMap((x) =>
+    values.flatMap((y) => {
+      const shared = [x, y];
+      return [run([x, y], [y, x]), run(shared, shared)];
+    }),
+  );
+  expect(answers.every(Boolean)).toBe(ok);
+});
+test('a write keeps the range of an element', async () => {
+  const range = (contract: string) => `import type { uint8 } from '@verifyscript/core';
+/** ${contract} */
+export function next(r: [uint8, number]): void { r[0]++; }`;
+  const failing = await verify([save(range('@ensures r[0] === old(r[0]) + 1'))]);
+  expect(failing.verified).toEqual([]);
+  expect(failing.diagnostics).toMatchObject([
+    { message: 'Type invariant failed: uint8', counterexample: { 'r.0': '255' } },
+  ]);
+  const bounded = range('@requires r[0] < 255\n * @ensures r[0] === old(r[0]) + 1 && Object.is(r[1], old(r[1]))');
+  expect(await verify([save(bounded)])).toEqual({ verified: ['next'], diagnostics: [] });
 });
 
 test('a contract cannot read past the end of a pair', async () => {
