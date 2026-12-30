@@ -96,3 +96,34 @@ test.each([false, true])('keeps the second key and an empty value, isolated=%s',
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain('Postcondition failed');
 });
+
+test('first fixed-width match across a choice of literal templates', async () => {
+  const file = join(dir, 'templates.js');
+  writeFileSync(
+    file,
+    `/** @param {int} n
+ * @param {string} key
+ * @returns {string}
+ * @requires 0 <= n
+ * @ensures implies(key === 'minutes', result === String(n) + ' मिनिटे')
+ * @ensures implies(key === 'hours', result === 'at ' + String(n) + ' %d')
+ * @ensures implies(key === 'other', result === 'none') */
+ export function format(n,key) {
+   let template='none';
+   switch(key) {
+    case 'minutes': template='%d मिनिटे'; break;
+    case 'hours': template='at %D %d'; break;
+   }
+   return template.replace(/%d/i,String(n));
+ }
+ /** @param {boolean} flag
+ * @returns {string}
+ * @ensures result === 'xy' */
+ export function wrong(flag) {
+   return (flag ? '%D%D' : 'xy').replace(/%d/i,'xy');
+ }`,
+  );
+  const report = await verify([file], { isolated: true });
+  expect(report.verified).toEqual(['format']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});

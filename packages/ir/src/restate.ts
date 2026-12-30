@@ -726,7 +726,13 @@ export function* simpleValues(ctx: Context, formulas: Bool[]): Generator<[Z3Expr
     return;
   }
   const values = inputs.length ? numbers : integers;
-  for (const x of values) yield row(chosen.map(() => x));
+  for (const x of values) {
+    const sample = row(chosen.map(() => x));
+    yield sample;
+    // Leave a string tag free when trying unit numeric fields. Its permitted
+    // values may exclude the empty string.
+    if (x === 1 && texts.length) yield sample.slice(0, chosen.length);
+  }
   // Equal inputs hide what depends on a difference.
   if (chosen.length === 2) {
     const few = values.slice(0, 7);

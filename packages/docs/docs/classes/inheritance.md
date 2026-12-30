@@ -141,3 +141,35 @@ The same rules hold for a getter: a read such as `this.shape.area` knows only th
 - If the subclass declares only a setter, a read gives `undefined`, so it is rejected. A subclass that declares only the getter of a pair is accepted.
 - A read in a contract, in `old(...)` or in a callback is rejected.
 - `super.area` is rejected. Move the code to a method, which `super` can call.
+
+### Read an overridden string literal
+
+When the base getter and every override simply return a string literal, two reads from the same object agree. The check can use this fact even in a contract and even when the base getter has no contract. The value stays unknown. For example, check this file with `vsc check --isolated`. The parameter `other` may be a `Zone` or a `SystemZone`, so neither a constant `true` nor a constant `false` would satisfy the contract of `equals`.
+
+```js
+class Zone {
+  /** @returns {string} */
+  get type() {
+    return 'none';
+  }
+}
+
+export class SystemZone extends Zone {
+  /**
+   * @returns {string}
+   * @ensures result === "system"
+   */
+  get type() {
+    return 'system';
+  }
+
+  /**
+   * @param {Zone} other
+   * @returns {boolean}
+   * @ensures result === (other.type === "system")
+   */
+  equals(other) {
+    return other.type === 'system';
+  }
+}
+```

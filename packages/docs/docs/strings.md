@@ -95,6 +95,24 @@ Test for the missing part with a condition, `!`, `===` or `??`, or prove that it
 - A local without a type annotation can hold the missing part if later code tests the local.
 - A class method has no `undefined` values, so there the part must always exist.
 
+## Split a constant into a lookup table
+
+A module can split a string literal once and read the resulting table by index. Here the precondition rules out a missing entry. The checker also knows which string occupies the first position.
+
+```js
+const months = 'Jan_Feb_Mar'.split('_');
+
+/**
+ * @param {int} index
+ * @returns {string}
+ * @requires 0 <= index && index < 3
+ * @ensures implies(index === 0, result === 'Jan')
+ */
+export function monthName(index) {
+  return months[index];
+}
+```
+
 ## Parts of a split
 
 A split has an exact result for these reads, directly or through a `const`:
