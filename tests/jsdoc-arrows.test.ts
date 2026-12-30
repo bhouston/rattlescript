@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { verify, type Options } from '../packages/core/src/verify.js';
+import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-jsdoc-arrows-'));
 afterAll(() => rmSync(dir, { force: true, recursive: true }));
@@ -295,4 +295,80 @@ export const swapped = (a: bigint, b: bigint): { readonly low: bigint; readonly 
   expect(report.diagnostics.map((d) => [d.message, at(source, d)])).toEqual([
     ['Postcondition failed', 'result.low === b */'],
   ]);
+});
+
+describe('a function that is the fallback for a built-in', () => {
+  const contract = (ensures: string) => `/** @param {number} x\n * @returns {number}\n * @ensures ${ensures} */\n`;
+  const positive = contract('implies(x > 0, result === 1)');
+  const body = 'function (x) {\n  if (x > 0) return 1;\n  return x < 0 ? -1 : 0;\n};\n';
+
+  test.each([{}, { isolated: true }])('has a contract that holds for both (%o)', async (options) => {
+    const use = positive + 'export const use = (x) => sign(x);\n';
+    for (const head of ['Math.sign || ', 'Math.sign ?? ', 'Math.sign||', 'Math.sign ||\n  ']) {
+      const report = await check(`${positive}export const sign = ${head}${body}${use}`, options);
+      expect(report.diagnostics).toEqual([]);
+      expect(report.verified).toEqual(['sign', 'use']);
+    }
+  });
+
+  test.each([
+    ['only the built-in', 'implies(x > 0, result === 1)', 'function (x) { return 2; }'],
+    ['only the function', 'result === 1', 'function (x) { return 1; }'],
+  ])('fails if the contract holds for %s', async (_, ensures, fn) => {
+    const source = `${contract(ensures)}export const sign = Math.sign || ${fn};\n`;
+    for (const options of [{}, { isolated: true }]) {
+      const report = await check(source, options);
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+      expect(at(source, report.diagnostics[0]!)).toContain(ensures);
+    }
+  });
+
+  test.each([
+    ['Math.sign && function (x) { return 1; }', /Expected a contract tag/],
+    ['Math.sign || function (Math) { return 1; }', /Expected a contract tag/],
+    ['Math.sign || function own(x) { return own(x); }', /Expected a contract tag/],
+    ['Math.other || function (x) { return 1; }', /TS2339/],
+    ['Math.sign || function (x) { return 1; };\nMath.sign = () => 5', /Math may be replaced|Shadowed intrinsics/],
+  ])('is refused: %s', async (code, message) => {
+    const report = await check(`${contract('true')}export const f = ${code};\n`);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(message);
+  });
+});
+
+describe('checked exports (#2144)', () => {
+  const contract = '@param {number} x\n * @returns {number}\n * @requires x > 0\n * @ensures result === x\n */\n';
+  const build = (source: string) => {
+    const file = join(dir, `example${++id}.js`);
+    writeFileSync(file, source);
+    return compile([file], { checkedExports: true });
+  };
+
+  test.each([
+    ['a function expression', 'export const sign = function (x) { return x; };', 'sign'],
+    ['one with a name of its own', 'export const sign = function own(x) { return x; };', 'sign'],
+    ['one in a var', 'export var sign = function (x) { return x; };', 'sign'],
+    ['one with another exported name', 'const sign = function (x) { return x; };\nexport { sign as other };', 'other'],
+    ['one that is the default export', 'const sign = function (x) { return x; };\nexport default sign;', 'default'],
+    ['an arrow that is the default export', 'export default (x) => x;', 'default'],
+  ])('check the calls of %s', async (_, code, name) => {
+    const { diagnostics, outputs } = await build(`/** ${contract}${code}`);
+    expect(diagnostics).toEqual([]);
+    const module = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+    );
+    expect(module[name](2)).toBe(2);
+    expect(() => module[name](-1)).toThrow('precondition failed');
+    expect(() => module[name]('2')).toThrow('invalid argument x');
+  });
+
+  test('report a method of an exported object, which gets no check', async () => {
+    const source = `const api = {\n/** ${contract}sign(x) { return x; } };\n`;
+    const report = await build(source + 'export { api };');
+    expect(report.diagnostics.map((d) => d.message)).toEqual([
+      'Checked exports cannot check calls of api.sign. Declare it as a function and export that',
+    ]);
+    expect(report.outputs).toEqual([]);
+  });
 });

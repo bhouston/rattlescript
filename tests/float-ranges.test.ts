@@ -78,3 +78,39 @@ export function same(n: int): number { return absolute(n); }`;
   const n = Number(diagnostics[0]!.counterexample!.n);
   expect(Object.is(Math.abs(n), n)).toBe(false);
 });
+
+test('a call whose result is linear in small integers gives an integer', async () => {
+  const source = `import type { uint8 } from '@verifyscript/core';
+/** @ensures result === a * 256 + b */
+export function pair(a: uint8, b: uint8): number { return a * 256 + b; }
+/**
+ * @requires v.length >= 4
+ * @ensures 0 <= result && result <= 131070
+ */
+export function list(v: readonly uint8[]): number { return pair(v[0]!, v[1]!) + pair(v[2]!, v[3]!); }
+/** @ensures result <= 131069 */
+export function top(a: uint8, b: uint8, c: uint8, d: uint8): number { return pair(a, b) + pair(c, d); }
+/** @ensures result === a * -1 */
+export function negated(a: uint8): number { return a * -1; }
+/** @ensures !Object.is(result, -0) */
+export function zero(a: uint8): number { return negated(a); }
+/**
+ * @requires Number.isInteger(a) && 0 <= a && a <= 4294967295
+ * @ensures result === a * 4194304
+ */
+export function large(a: number): number { return a * 4194304; }
+/**
+ * @requires Number.isInteger(a) && 0 <= a && a <= 4294967295
+ * @ensures Number.isSafeInteger(result)
+ */
+export function unsafe(a: number): number { return large(a); }`;
+  const file = join(directory, 'linear.ts');
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['pair', 'list', 'negated', 'large']);
+  expect(diagnostics.map(({ message, counterexample }) => [message, counterexample?.$result])).toEqual([
+    ['Postcondition failed', '131070'],
+    ['Postcondition failed', '-0'],
+    ['Postcondition failed', expect.any(String)],
+  ]);
+});

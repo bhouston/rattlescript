@@ -250,7 +250,7 @@ VerifyScript still proves each `@requires` at every call, and reports a call for
 **Where the tag can stand**
 
 - On a top-level function declaration with a body, or a `const` or [stable `let`](supported/functions.md#let-arrows) with an arrow function, in a TypeScript or JavaScript file.
-- The function needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
+- The function needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`. In TypeScript, write the type after the parameters, because a type in a comment has no effect there.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A synchronous instance method can have the tag. The field permissions below describe its effects.
 
