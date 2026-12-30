@@ -4,16 +4,19 @@ import type { Solver } from 'z3-solver';
 // speed or load of the machine. Each function is checked in its own context, so
 // other files do not matter either. But an edit to the function renumbers its
 // terms and can change a count by some tens of percent, so leave at least that
-// much headroom. The limits were calibrated for z3-solver 5.5.0 on
-// the test suite, `pnpm check:core` and the Three.js study. The largest proofs
-// take about 6 million steps, or 7.7 million in isolated mode. Much higher
-// limits delay the retries, which often answer sooner. Recalibrate from
-// `vsc check --trace-solver` when upgrading it.
+// much headroom. The limits were calibrated for z3-solver 5.5.0. Most proofs
+// take less than ten thousand steps, and higher limits delay the retries, which
+// often answer sooner. Some binary64 products, quotients and square roots take
+// millions, so a run can raise the limit with Options.queryResourceLimit.
+// Recalibrate from `vsc check --trace-solver` when upgrading it.
 export const resourceLimits = {
-  /** The main query, unless Options.queryResourceLimit replaces it. */
-  query: 8_000_000,
-  /** The main query in isolated mode, where aliasing makes binary64 proofs longer. */
-  isolated: 12_000_000,
+  /** Every query, unless Options.queryResourceLimit replaces it. The higher limits below apply only if that is higher. */
+  query: 1_000_000,
+  /**
+   * The search for an impossible library contract, a function that always throws or an unreachable clause. Without an
+   * answer the function is accepted, so this takes longer than a proof. A run with a limit below {@link query} uses that.
+   */
+  contradiction: 8_000_000,
   /** A guess about an array that a loop fills. One that holds rarely takes more than some ten thousand steps. */
   filled: 1_000_000,
   /** The last retry without a float64 argument, and each one that sets a float64 aside. */

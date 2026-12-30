@@ -22,6 +22,7 @@ test('checks the core helpers and their trusted ES intrinsics', async () => {
   const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
     approvedContracts: ['es'],
     numericMode: 'float64',
+    queryResourceLimit: 3_000_000,
   });
   expect(report.diagnostics).toEqual([]);
   expect(report.evidence).toHaveLength(14);

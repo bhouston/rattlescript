@@ -62,6 +62,11 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'boolean',
       describe: 'Expand direct calls to verified functions without a decreases clause',
     },
+    'query-resource-limit': {
+      type: 'number',
+      requiresArg: true,
+      describe: 'Limit the solver steps of each query (1000000 by default). Raise it for a proof that needs more',
+    },
     'fail-fast': {
       type: 'boolean',
       describe: 'Stop checking a module at its first unsupported function instead of checking the rest',
@@ -106,6 +111,7 @@ export function verificationOptions(args: SourceArguments) {
           : packs(args.approvedContracts),
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
+    queryResourceLimit: args.queryResourceLimit,
     failFast: args.failFast,
   };
   return { options, summaries };
