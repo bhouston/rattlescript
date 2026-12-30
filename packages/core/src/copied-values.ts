@@ -486,7 +486,8 @@ export function copiedValues(
         if (found) return found;
       }
     };
-    return (value: ts.Expression, from: readonly string[] = []): string | undefined => {
+    /** With `isElement`, only the elements of the array that the path reads count. */
+    return (value: ts.Expression, from: readonly string[] = [], isElement = false): string | undefined => {
       if (!canCopy(value, from)) return;
       const reads: { read: Read; isDefined: boolean }[] = [{ read: [value, from], isDefined: false }];
       let to: ts.Type | undefined = typeOf(value);
@@ -494,6 +495,7 @@ export function copiedValues(
         const member: ts.Symbol | undefined = to && checker.getPropertyOfType(to, name);
         to = member && checker.getNonNullableType(checker.getTypeOfSymbol(member));
       }
+      if (isElement && to) to = to.getNumberIndexType() ?? to.getStringIndexType() ?? to;
       const goal = to && !(to.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) ? to : undefined;
       const kind = goal && checker.typeToString(goal);
       const visited = new Set<string>();

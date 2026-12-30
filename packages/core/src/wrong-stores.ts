@@ -538,15 +538,24 @@ export function wrongStores(
   };
   /** The stores of a value that the code copies from a field with a wrong one, each with the reason, by the wrong member. */
   const copies = new Map<ts.Node, { member: string; message: string }[]>();
-  /** Why a store can give the field, or what a path of members reads from it, a copy of such a value. */
-  const copyIn = (store: ts.Node, path?: readonly string[]) => {
-    const wanted = path?.join('.');
+  /** The paths in the values of stores that `follow` still has to trace. */
+  const asked = new Map<ts.Node, Map<string, readonly string[]>>();
+  /**
+   * Why a store can give the field, or what a path of members and elements reads from it, a copy of such a value. If only a
+   * part of the path is known to be wrong, as in `o.a` for `o.a.b`, the rest of it is traced first.
+   */
+  const copyIn = (store: ts.Node, from?: readonly string[]) => {
+    const all = copies.get(store);
+    if (!all || !from) return all?.[0]?.message;
+    const names = from.filter((step) => step !== element);
+    const [wanted, key] = [names.join('.'), from.join('.')];
     const starts = (a: string, b: string) => `${a}.`.startsWith(`${b}.`);
-    return copies
-      .get(store)
-      ?.find(({ member }) =>
-        wanted && member ? starts(wanted, member) || starts(member, wanted) : wanted === undefined || wanted === member,
-      )?.message;
+    const found = all.find(({ member }) => member === key || (wanted && starts(member, wanted)));
+    if (!found && key && all.some(({ member }) => !member || starts(wanted, member))) {
+      const paths = asked.get(store) ?? new Map<string, readonly string[]>();
+      asked.set(store, paths.set(key, from));
+    }
+    return found?.message;
   };
   /**
    * The members of an object of a type, also in an object in it, each as a path. An object of a class needs none, because the
@@ -591,12 +600,7 @@ export function wrongStores(
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
         const problem = path.length ? undefined : hidden?.message;
-        const copy =
-          problem ??
-          copyIn(
-            place.node,
-            path.filter((step) => step !== element),
-          );
+        const copy = problem ?? copyIn(place.node, path);
         if (copy) found.push({ node: place.node, object, message: copy });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
@@ -830,6 +834,8 @@ export function wrongStores(
         // Each object fits a type of which all members are optional.
         if (!member || !target || type.getProperties().every((p) => p.flags & ts.SymbolFlags.Optional)) return false;
         const own = checker.getTypeOfSymbol(member);
+        // The type any fits each member, so the others have to be there too.
+        if (own.flags & ts.TypeFlags.Any && !checker.isTypeAssignableTo(type, owner)) return false;
         return checker.isTypeAssignableTo(own, target) || checker.isTypeAssignableTo(target, own);
       };
       if (fits(checker.getTypeAtLocation(origin(given)))) return true;
@@ -900,7 +906,7 @@ export function wrongStores(
             (hiding(store)
               ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
               : undefined));
-      const copy = copyIn(store.node, path);
+      const copy = copyIn(store.node, from);
       // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
       const read =
         (target && pickedStore(store, target, from)) ??
@@ -977,10 +983,9 @@ export function wrongStores(
           ),
         ].map(([member, from]) => ({ value: one, from, member })),
       ]);
-      return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map((one) => ({
-        store: store.node,
-        ...one,
-      }));
+      return (given.length ? given : givenTo(node).map((one) => ({ ...one, member: '' }))).map(
+        (one): Given & { store: ts.Node; member: string; isElement?: boolean } => ({ store: store.node, ...one }),
+      );
     });
     const { copied } = flows();
     const fields = new Map<string, ts.Symbol[]>();
@@ -1020,17 +1025,29 @@ export function wrongStores(
         if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => exactly(field)));
         return named.get(name)!;
       });
-      for (const { store, value, from, member } of stores) {
+      for (const { store, value, from, member, isElement } of stores) {
         const all = copies.get(store) ?? [];
         if (all.some((one) => one.member === member)) continue;
         const message =
           (from.length
             ? undefined
             : wrongCopy(choosesPart(value) ? unwrap(value) : value, { ...context, passed: names })) ??
-          copy(value, from);
+          copy(value, from, isElement);
         if (!message) continue;
         copies.set(store, [...all, { member, message }]);
         isNew = true;
+      }
+      for (const [store, paths] of asked) {
+        const given = stores.filter((one) => one.store === store);
+        for (const [member, from] of paths) {
+          paths.delete(member);
+          if (given.some((one) => one.member === member)) continue;
+          isNew = true;
+          const names = from.filter((step) => step !== element);
+          for (const one of given)
+            if (!one.member)
+              stores.push({ ...one, from: [...one.from, ...names], member, isElement: from.at(-1) === element });
+        }
       }
     } while (isNew);
   };
