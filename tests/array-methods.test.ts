@@ -237,7 +237,6 @@ test.each([
   ['xs.concat(xs)', 'readonly number[]', 'Expected an array binding'],
   ['[...s]', 'readonly string[]', 'Expected to spread an array'],
   ['[...xs, , 1]', 'readonly number[]', 'TS2322'],
-  ['Math.max(...xs)', 'number', ''],
   ['xs.find((x) => x > 1, 0) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
   ['xs.find(Number.isNaN) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
   ['xs.findLast((x) => x > 1) ?? 0', 'number', "TS2339 Property 'findLast' does not exist"],

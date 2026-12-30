@@ -23,6 +23,14 @@ import {
 } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
+/** Whether an expression can run other code. */
+const callsCode = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) ||
+  ts.isNewExpression(node) ||
+  ts.isAwaitExpression(node) ||
+  ts.isTaggedTemplateExpression(node) ||
+  !!ts.forEachChild(node, callsCode);
+
 // `Number.EPSILON` and other constants. Returns undefined for one without a meaning in this mode.
 export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpression): Typed | undefined {
   const { checker, libs, mixed, float64 } = lowering;
@@ -210,14 +218,17 @@ export function mathCall(
 
     const variadic = method === 'min' || method === 'max';
     const spread = variadic && node.arguments.find(ts.isSpreadElement);
-    if (
-      spread &&
-      (method !== 'max' || node.arguments.length < 2 || spread !== node.arguments.at(-1) || lowering.proofContext(mode))
-    )
+    if (spread && lowering.proofContext(mode))
       fail(
         spread,
-        `Spread arguments to Math.${method} are unsupported. Pass individual numbers, as in Math.${method}(a, b), or use a loop with Math.${method}(best, value)`,
+        `Spread arguments to Math.${method} are unsupported in a contract. State what holds for all elements, as in xs.every((x) => result ${method === 'min' ? '<=' : '>='} x)`,
       );
+    const fixed = node.arguments.filter((arg) => arg !== spread);
+    const second = spread && fixed.find(ts.isSpreadElement);
+    if (second) fail(second, `Math.${method} supports one spread argument. Call it once for each array`);
+    // The arguments are evaluated before the array, which a later one could change.
+    const late = spread && node.arguments.slice(node.arguments.indexOf(spread) + 1).find(callsCode);
+    if (late) fail(late, 'Store this value in a const before the call, or put it before the spread');
     const arity = method === 'imul' ? 2 : 1;
     if (variadic ? node.arguments.length < 1 : node.arguments.length !== arity)
       fail(node, 'Invalid argument count for Math.' + method);
@@ -247,19 +258,23 @@ export function mathCall(
         expr: { kind: 'math', loc, method, args: [convert(value, 'float64', division)] },
       };
     }
-    const fixed = spread ? node.arguments.slice(0, -1) : node.arguments;
     const operands = fixed.map((arg) => lowering.expression(arg, scope, mode));
     if (spread) {
       let source = spread.expression;
       while (ts.isParenthesizedExpression(source)) source = source.expression;
       if (!ts.isArrayLiteralExpression(source) && !checker.isArrayType(checker.getTypeAtLocation(source)))
-        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+        fail(source, `Math.${method} spread requires a dense numeric array with standard iteration`);
       const target = ts.isArrayLiteralExpression(source) ? (float64 ? 'float64[]' : 'number[]') : undefined;
       const array = arrayValue(lowering, source, scope, mode, target, true);
       if (!array || (array.sort !== 'number[]' && array.sort !== 'float64[]'))
-        fail(source, 'Math.max spread requires a dense numeric array with standard iteration');
+        fail(source, `Math.${method} spread requires a dense numeric array with standard iteration`);
+      if (!fixed.length && !float64)
+        fail(node, `Math.${method} of an empty array is infinite. Pass a number before the spread`);
       const sort =
-        array.sort === 'float64[]' || operands.some((x) => x.sort === 'float64' || x.sort === 'float32')
+        // Without another argument, an empty array gives an infinite result.
+        !fixed.length ||
+        array.sort === 'float64[]' ||
+        operands.some((x) => x.sort === 'float64' || x.sort === 'float32')
           ? 'float64'
           : 'number';
       const args = operands.map((value, i) => convert(value, sort, fixed[i]!));

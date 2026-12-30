@@ -429,7 +429,7 @@ class Validator {
         if (/^(?:is|within)/.test(e.method)) return 'boolean';
         if (e.method === 'BigInt') return 'bigint';
         if (e.quotient) return 'number';
-        return e.method !== 'Number' && sorts[0] === 'float64' ? 'float64' : undefined;
+        return e.method !== 'Number' && (!sorts.length || sorts[0] === 'float64') ? 'float64' : undefined;
       }
       case 'quantifier':
         for (const x of [e.lower, e.upper]) this.expect(x, 'number', scope, 'a bound');
