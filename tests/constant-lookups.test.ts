@@ -388,11 +388,46 @@ test('defaults stay known next to other patterns, and next to an array of anothe
 export function f(options?: { units?: number[] }): number { const { units = DEFAULTS.units } = options ?? DEFAULTS; return units.length; }
 export const g = () => { DEFAULTS.units.push(2); };`;
   expect((await files(read)).verified).not.toContain('f');
-  // An array in the same file makes the whole table unknown.
+  // The sibling array can change independently of the scalar.
   const inline = await check(defaults.replace('3 }', '3, units: [1] }') + formatter(chosen));
-  expect(inline.verified).toEqual([]);
-  expect(inline.messages.join()).toContain('The value [1] is unknown');
+  expect(inline.verified).toEqual(['f']);
 });
+
+const withArray = "const D = { units: [1], emptyValue: '-' };\n";
+const nullInput = `/** @ensures value !== null || result === (options?.emptyValue ?? '-') */
+export function f(value: number | null, options?: { emptyValue?: string }): string {
+  const { emptyValue = D.emptyValue } = options ?? D;
+  if (value === null) return emptyValue;
+  return 'number';
+}`;
+test('a mutable array beside a scalar default does not invalidate that scalar', async () => {
+  const source = withArray + nullInput + 'export const change = () => { const alias = D.units; alias.push(2); };';
+  expect((await check(source)).verified).toContain('f');
+  const f = inNode(withArray + nullInput) as (value: null, options?: { emptyValue?: string }) => string;
+  expect([f(null), f(null, {}), f(null, { emptyValue: 'x' }), f(null, { emptyValue: '' })]).toEqual([
+    '-',
+    '-',
+    'x',
+    '',
+  ]);
+  expect(
+    (await check(withArray + nullInput.replace('return emptyValue;', "return emptyValue || '-';"))).messages,
+  ).toContain('Postcondition failed');
+});
+
+test.each(['const alias = D.units; alias.push(2);', 'use(D.units);'])(
+  'a nested array is opaque after %s',
+  async (change) => {
+    const source =
+      withArray +
+      `export const change = (use: (xs:number[]) => void) => { ${change} };
+/** @ensures result === 1 */
+export function f(): number { const units = D.units; return units.length; }`;
+    const report = await check(source);
+    expect(report.verified).not.toContain('f');
+    expect(report.messages.join()).toContain('nested array');
+  },
+);
 
 test.each([
   ['a let', pattern.replace('const', 'let'), 'Names for the fields of an object must be const'],

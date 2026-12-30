@@ -220,7 +220,7 @@ export function separatorOf(options?: { separator?: string; digits?: number }): 
 
 - Each name gets the field of the object that is there. Its default replaces only `undefined`, so an empty string or a `null` stays.
 - The value to the left of `??` is the name of a parameter or a `const` with one object. The pattern belongs to a `const` without a type, and names each field without rest elements, nested patterns or computed keys.
-- A default is a [constant expression](files.md#imports-and-exports) or a field of a table, as in `DEFAULTS.separator`. Only scalar fields can be read this way.
+- A default is a [constant expression](files.md#imports-and-exports) or a field of a table, as in `DEFAULTS.separator`. Only scalar fields can be read this way. A sibling field can hold a literal array of constant expressions or an imported constant array. Its contents remain unknown because another reference could change them, even when the defaults object is frozen.
 - The pattern copies the fields, so it does not count as passing the table on. `const chosen = options ?? DEFAULTS` does.
 
 **Limits.**

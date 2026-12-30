@@ -46,6 +46,8 @@ function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
   // The operands belong to the file of the constant, so they mean what they mean there.
   if (!table) return;
   const value = (e: ts.Expression) => {
+    if (ts.isArrayLiteralExpression(e))
+      fail(given, 'The contents of a nested array can change. Pass it as a parameter instead');
     if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
       fail(
         given,
