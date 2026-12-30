@@ -97,19 +97,13 @@ test.each([
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
   [
     '/** @ensures true */ function f$(){return 1}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
+    'A member name with $, a reserved name or an escape outside a string is unsupported in an isolated function',
   ],
-  [
-    '/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
-  ],
-  [
-    '/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
-  ],
+  ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', "TS2304 Cannot find name 'y$'."],
+  ['/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}', "TS2304 Cannot find name 'y$'."],
   [
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
-    'Names and comments in an isolated function cannot contain $ or an escape',
+    'A member name with $, a reserved name or an escape outside a string is unsupported in an isolated function',
   ],
   ['/** @snapshot before */ function f(){return 0}', 'Expected a JSDoc contract in isolated mode'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
