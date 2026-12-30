@@ -945,8 +945,8 @@ class Execution {
   private readonly relaxFacts: Bool[] = [];
   private readonly vague: Bool[] = [];
   private readonly relaxed: Problem['relaxed'] = [];
-  /** The code units that the function reads, each with a free value that depends only on the text and the index. */
-  private readonly units: { code: Arith; unit: Arith; text: Seq; index: Arith }[] = [];
+  /** The code units that the function reads. */
+  private readonly units: { code: Arith; text: Seq; index: Arith }[] = [];
   /** The smallest and the largest code unit of a text that passes a test. */
   private readonly alphabets: { text: Seq; test: Bool; min: number; max: number }[] = [];
   /** Whether the function multiplies two values that are not constants. */
@@ -5070,8 +5070,7 @@ class Execution {
         );
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
-          const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index) as Arith;
-          this.units.push({ code: result.z as Arith, unit, text, index });
+          this.units.push({ code: result.z as Arith, text, index });
         }
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
@@ -6932,7 +6931,10 @@ class Execution {
     } = this;
     // A weighted sum of code units is hard together with the theory of texts, and does not need it.
     if (this.multiplies)
-      for (const { code, unit, text, index } of this.units) {
+      for (const { code, text, index } of this.units) {
+        // A free value that depends only on the text and the index. Another term that no formula uses changes the order in
+        // which Z3 searches, so it is made only here.
+        const unit = this.ctx.Function.declare('#unit', text.sort, index.sort, index.sort).call(text, index);
         relaxed.push([code, unit]);
         const known = this.alphabets.filter((each) => each.text.eqIdentity(text));
         for (const { test, min, max } of [{ test: this.ctx.Bool.val(true), min: 0, max: 0xffff }, ...known]) {
