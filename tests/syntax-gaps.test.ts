@@ -123,7 +123,7 @@ test.each([
     'Parameter defaults must be closed constant',
   ],
   [
-    'export function f(...xs: { x: string }[]): number { return 0; }',
+    'export function f(...xs: string[][]): number { return 0; }',
     'Expected bigint, number, boolean or string, found an array',
   ],
 ])('rejects %s', async (body, message) => {

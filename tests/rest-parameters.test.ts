@@ -279,3 +279,20 @@ export function probe():bigint { const a=[3n]; return ${call}; }`;
   expect(await check(code(3))).toEqual({ verified: ['first', 'probe'], messages: '' });
   expect((await check(code(4))).messages).toContain('Postcondition failed');
 });
+
+test('record rest parameters keep the fields and length of fresh objects and one named spread', async () => {
+  const code = `interface Row { readonly id: bigint; readonly label: string }
+  /** @requires xs.length > 0
+   * @ensures result === xs[0].id */
+  function first(...xs: Row[]): bigint { return xs[0]!.id; }
+  /** @ensures result === 3n */
+  export function literal(): bigint { return first({id:3n,label:'a'}, {id:4n,label:'b'}); }
+  /** @requires rows.length > 0
+   * @ensures result === rows[0].id */
+  export function spread(rows:readonly Row[]): bigint { return first(...rows); }`;
+  expect(await check(code)).toEqual({ verified: ['first', 'literal', 'spread'], messages: '' });
+  const caught = code.replace('return first(...rows);', 'try { return first(...rows); } catch { return 0n; }');
+  expect((await check(caught)).verified).not.toContain('spread');
+  expect((await check(code.replace('result === 3n', 'result === 4n'))).verified).not.toContain('literal');
+  expect((await check(code.replace('id:3n', 'get id(){return 3n;}'))).verified).not.toContain('literal');
+});

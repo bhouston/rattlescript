@@ -11,6 +11,7 @@ import {
   type Shape,
   type Sort,
   errorChecks,
+  fieldArrays,
   holdsArray,
   inputsOf,
   instantiateSort,
@@ -951,6 +952,57 @@ export function functionCall(
       return [];
     }
     if (i === rest) {
+      const rows = target.fn.records?.find((r) => r.name === input && r.array);
+      if (rows) {
+        const shape = rows.sort as Shape;
+        const suppliedRows = node.arguments.slice(rest + offset);
+        const cols = fieldArrays(input, shape);
+        const [spread] = suppliedRows;
+        if (suppliedRows.length === 1 && spread && ts.isSpreadElement(spread) && ts.isIdentifier(spread.expression)) {
+          const arrays = records(spread.expression, shape, i);
+          return arrays.map((array, j): Expr => ({
+            kind: 'join',
+            sort: cols[j]!.sort,
+            arrays: [array.kind === 'var' ? { ...array, kind: 'array' } : array],
+            loc: location(spread),
+            ...(j === 0 && { spreadArgs: true }),
+          }));
+        }
+        // Transpose only effect-free literals. A computed field could otherwise
+        // run out of order when fields become separate argument arrays.
+        const values = suppliedRows.map((arg) => {
+          if (
+            !ts.isObjectLiteralExpression(arg) ||
+            arg.properties.length !== shape.length ||
+            !arg.properties.every(
+              (p) =>
+                ts.isPropertyAssignment(p) &&
+                ts.isIdentifier(p.name) &&
+                (ts.isNumericLiteral(p.initializer) ||
+                  ts.isBigIntLiteral(p.initializer) ||
+                  ts.isStringLiteral(p.initializer) ||
+                  p.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+                  p.initializer.kind === ts.SyntaxKind.FalseKeyword),
+            )
+          )
+            return fail(
+              arg,
+              'Pass fresh record literals with scalar literal fields or spread one named array of records',
+            );
+          const fields = recordArgument(lowering, arg, shape, scope, mode);
+          if (fields.length !== cols.length - 1) return fail(arg, 'Expected one scalar per record field');
+          const identity: Expr = {
+            kind: 'apply',
+            name: '#object',
+            sort: 'bigint',
+            args: [],
+            fresh: true,
+            loc: location(arg),
+          };
+          return [...fields, identity];
+        });
+        return cols.map(({ sort }, j): Expr => ({ kind: 'elements', sort, values: values.map((row) => row[j]!), loc }));
+      }
       const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort) as ArraySort;
       const start = rest + offset;
       const remaining = node.arguments.slice(start);

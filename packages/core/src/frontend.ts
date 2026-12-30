@@ -2861,8 +2861,17 @@ export function lower(
           const id = parameterName(param, true).text;
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
-            const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
-            if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+            const rows =
+              !external &&
+              ts.isFunctionDeclaration(node) &&
+              ts.isSourceFile(node.parent) &&
+              !isAsync(node) &&
+              !proofOnly(node) &&
+              elementsShape(parameterType(param, checker), checker, numericPolicy);
+            if (!rows || !rows.every((f) => typeof f.sort === 'string' && !f.nil && !f.array && !f.when)) {
+              const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
+              if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+            }
           }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
