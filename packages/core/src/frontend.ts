@@ -2947,6 +2947,8 @@ export function lower(
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
+          if (external && union?.split('|').includes('object'))
+            fail(param, 'it takes an object, and its declaration does not show that it leaves the object unchanged');
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
