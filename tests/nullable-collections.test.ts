@@ -521,3 +521,14 @@ test('a nullable array let loses its old presence proof after a branch', async (
   expect(await run('ys?.length ?? before')).toEqual({ ok: true, messages: [] });
   expect((await run('ys!.length')).messages.join()).toContain('can be null');
 });
+
+test.each([
+  ['readonly bigint[]', '[1n]', '[2n,3n]', 'x.length'],
+  ['{ readonly value: number }', '{value:1}', '{value:2}', 'x.value'],
+])('typed unset local %s needs a value on every path', async (type, yes, no, read) => {
+  const run = (body: string, post: string) => one('b:boolean', 'number', body + ' return ' + read + ';', post);
+  const branches = `let x: ${type}; if(b)x=${yes};else x=${no};`;
+  expect(await run(branches, 'result === (b?1:2)')).toEqual({ ok: true, messages: [] });
+  expect(await run(branches, 'result === 1')).toEqual({ ok: false, messages: ['Postcondition failed'] });
+  expect((await run(`let x!: ${type}; if(b)x=${yes};`, 'true')).ok).toBe(false);
+});

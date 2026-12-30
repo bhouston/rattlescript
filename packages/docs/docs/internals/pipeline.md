@@ -99,6 +99,8 @@ For indexed writes and appends to a scalar array parameter, `indexedStore` route
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
+For destructuring assignment into scalar locals declared without an initializer, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps.
+
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result.
@@ -107,9 +109,13 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **A scalar or an array.** For a parameter `c: string | readonly string[]`, `arrayUnion` in [records.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/records.ts) gives the function two inputs: `c` with the sort `unknown`, and an array that exists only if `c` is one. `typeof`, `Array.isArray` and comparisons use the first. Where TypeScript has narrowed `c` to the array, reads use the second, and the engine must prove that `c` is an array there. The narrowing selects the input and proves nothing.
 
+For an array local declared without an initializer, `undefinedLocal` uses `missingLocal` to store its elements and a separate presence flag. The flag starts as undefined even when the declared type omits it. Reading the array requires a proof of presence.
+
 For a string-or-array result, `returned` checks each return arm against its type. The engine evaluates every operation of the array expression before converting it to a tagged value of sort `unknown`. It retains the array tag and leaves identity unconstrained. A contract can distinguish the two cases and compare the string, but cannot inspect the array contents.
 
 **Properties of a global.** For `window.gtag`, `pageSignature` in [page-globals.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/page-globals.ts) gives the function one more input, a reference to `window` that can be absent. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds its properties, each with the sort `unknown`. The declared type, or `undefined`, is a fact at entry and an obligation at each write. No statement of the body may run code that is not lowered, because that could change a property.
+
+**Argument forwarding.** `pageSignature` recognizes a strict, parameterless function whose sole action is `window.queue.push(arguments)`. It records the ordinary-array assumption as `nativeQueuePush`. Missing globals, absent queues and maximum-length arrays take exceptional paths. For normal returns, `forms` keeps the queue identity and computes its new length from the entry length. The appended slot and the native arguments object share a reference, a count and the same unknown value at each observed literal index. A missing argument remains unconstrained. No other use of the queue elements or escape of the arguments object is modeled.
 
 **Local match iterators.** For a supported `const it = s.matchAll(/a+/g)`, `matchLocal` in [lower-matches.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-matches.ts) saves the original string in a mutable local. Before each statement that always evaluates `it.next()` once, `matchReads` saves the first match and assigns the remaining suffix to that local. Both operations use the same decomposition in `firstMatch`. Since the pattern must consume at least one code unit, an empty match means the iterator is done. An unchecked read of `m.value[0]` must prove that a match exists.
 
@@ -134,6 +140,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 **Dictionary writes.** For a mutable `Record<string, T>`, `object-writes.ts` uses two heap fields keyed by object identity and string. One stores the value. The other records a write so a read cannot assume that an arbitrary key was present on entry. The key is evaluated once and checked against `__proto__`.
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the comparison in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
+
+**Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
 
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
@@ -185,6 +193,16 @@ The solver does not connect a suffix with the slice of the same length. For a st
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
 
+**Easier forms.** Z3 turns a float64 into bits and each operation on it into a circuit, which can take millions of steps for a simple claim. So a query about floats gets 30,000 steps at first. If that gives no answer, [restate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/restate.ts) supplies other forms, each with a small limit:
+
+1. Simple values, such as 1 or 0, for the float64 inputs, the integers that become a float64 and the strings. These can only find a counterexample or an input for the preconditions.
+2. An unknown value for each term that is calculated from a float. This can only establish a proof, for a goal that does not depend on the floats.
+3. The same claims in terms that Z3 decides without a circuit. Comparisons of converted integers become comparisons of integers, `a - b >= 0` becomes `a >= b` with the cases for NaN and infinity, and a square root is negative for no input.
+4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
+5. For a query that is only about float64 values and bits, a new solver, which translates the whole query once.
+
+Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
+
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
@@ -197,7 +215,7 @@ A call can return its `number` argument unchanged on some paths, as `implies(low
 
 A floating-point remainder by a literal is exact where the encoding is small: for powers of two, and for dividends below twice the divisor. For other inputs it is an uninterpreted function of the operands, cut to the range that every remainder has. `x ** 2` is an uninterpreted function too, except for the inputs that ECMAScript fixes. A proof then holds for every such function, and so for the real one, while a counterexample can be abstract. The bounds of a remainder, and of its sum with a literal, are first used in place of the rounded subtraction and addition.
 
-**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs. The check that some input satisfies the preconditions tries simple inputs, such as 1 for each number. It can also set the calls of a function without an exact model, such as `Math.tan`, to 1, because the solver may choose their value.
+**Sample inputs.** `numeric-samples` evaluates supported expressions on candidate numbers. `record-samples` builds short arrays with one column per numeric field and picks indices from the generated length. It checks the preconditions before sending the candidate to `answer`. Z3 must still satisfy the original counterexample query with the candidate fixed. The checker never imports the user's module to try these inputs. The check that some input satisfies the preconditions tries 1 for each number first. It can also set the calls of a function without an exact model, such as `Math.tan`, to 1, because the solver may choose their value.
 
 ## 6. Report or compile
 
@@ -211,13 +229,15 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 - `emit` in [emit.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/emit.ts) erases contracts and proof-only code from the `.vts` module and prints JavaScript and declarations.
 - [contract-docs.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-docs.ts) prints each contract as JSDoc tags for both outputs.
-- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote.
+- With `--checked-exports`, `guardExports` in [guards.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/guards.ts) adds runtime checks on exported functions. It prints them from the lowered contract, so they have the meaning that was proved. It also takes `.ts` and `.js` modules, which `emitSources` compiles from the text that the user wrote. Its JavaScript transform removes a module-local lemma only when no identifier outside its proof names it or refers to `eval`. This keeps exports and possible runtime references intact.
 
 ## Methods and classes
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
+
+When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors. It assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
 
@@ -252,5 +272,7 @@ For an isolated function with a string parameter, the default numeric policy use
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
 
 ### Object identities in maps
+
+For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.

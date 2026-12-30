@@ -28,7 +28,7 @@ export interface QueryTiming extends Location {
   /** Description of the condition being checked. */
   message: string;
   /** Procedure used for this attempt. */
-  strategy: 'boolean' | 'sample' | 'solver' | 'retry' | 'simplify';
+  strategy: 'boolean' | 'sample' | 'solver' | 'restated' | 'retry' | 'simplify';
   /** Deterministic limit in Z3 resource units. */
   resourceLimit: number;
   /** Z3 resource units used. Includes the work of other checks running in this process. */

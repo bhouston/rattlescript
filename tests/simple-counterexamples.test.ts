@@ -224,6 +224,8 @@ test('a simpler number does not replace an array that prints in full', async () 
       requires xs.length === 1 ? k > 1e300 : (k === 1 || k === 2) && xs.length === 100;
       ensures result; { return k === 1; }`,
     {
+      // This leaves out the easier forms of the query, which would answer before the retry.
+      queryResourceLimit: 30_000,
       onQuery(q) {
         queries.push(q);
         // Without an answer from the main query, the retry with at most three elements finds the violation.

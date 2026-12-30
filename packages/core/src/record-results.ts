@@ -677,7 +677,8 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   if (d.initializer && lowering.fieldPath(d.initializer)?.when) return;
   const note = d.type ?? ts.getJSDocType(d);
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
-  const nil = nilOf(type);
+  // A declaration without an initializer still starts as undefined, even with a definite assignment assertion.
+  const nil = d.initializer ? nilOf(type) : { ...nilOf(type), undefined: true };
   if (!(nil.null || nil.undefined) || !checker.isArrayType(checker.getNonNullableType(type))) return;
   const present = presentType(note, checker);
   const shape = elementsShape(present, checker, policy);
@@ -1232,7 +1233,6 @@ export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, sc
   if (lowering.checker.isArrayType(lowering.checker.getNonNullableType(actual))) {
     if (
       !d.initializer &&
-      nilOf(actual).undefined &&
       arraySort(presentType(type, lowering.checker), lowering.checker, lowering.policy, 'parameter')
     )
       return missingLocal(lowering, d, scope);

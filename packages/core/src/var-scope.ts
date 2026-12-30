@@ -49,7 +49,9 @@ const inside = (node: ts.Node, outer: ts.Node) => node.pos >= outer.pos && node.
  * and `checkVars` makes sure that only one of them has the use in its scope.
  */
 export function localDeclaration(use: ts.Node, checker: ts.TypeChecker): ts.Declaration | undefined {
-  const symbol = checker.getSymbolAtLocation(use);
+  const symbol = ts.isShorthandPropertyAssignment(use.parent)
+    ? checker.getShorthandAssignmentValueSymbol(use.parent)
+    : checker.getSymbolAtLocation(use);
   return (
     symbol?.declarations?.find((d) => ts.isVariableDeclaration(d) && inside(use, scopeOf(d))) ??
     symbol?.valueDeclaration
@@ -92,8 +94,19 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
   const name = d.name.text;
   const scope = scopeOf(d);
   const others = declarationsOf(d.name, checker).filter((other) => other !== d);
-  const apart = (other: ts.Declaration) =>
-    ts.isVariableDeclaration(other) && !!other.initializer && !inside(other, scope) && !inside(d, scopeOf(other));
+  const apart = (other: ts.Declaration) => {
+    if (!ts.isVariableDeclaration(other) || inside(other, scope) || inside(d, scopeOf(other))) return false;
+    if (d.initializer && other.initializer) return true;
+    // Two unset declarations cannot observe one another when only one can run.
+    return (
+      !d.initializer &&
+      !other.initializer &&
+      ts.isBlock(scope) &&
+      ts.isIfStatement(scope.parent) &&
+      scopeOf(other).parent === scope.parent &&
+      ts.isBlock(scopeOf(other))
+    );
+  };
   if (name === 'arguments' || !others.every(apart)) fail(d, repeated(name));
   const outer = ts.isForStatement(scope) ? scope.parent : scope;
   const loop = (node: ts.Node) => (node === within ? 'quit' : ts.isIterationStatement(node, false));
