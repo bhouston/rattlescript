@@ -345,6 +345,29 @@ export function wrongStores(
   /** The problem of a store whose cast can hide it from TypeScript. */
   const hiddenMismatch = (store: FieldChange, target: ts.Type) =>
     replaces(store.node) ? replacedBy(store.node, placeValue(store), target) : hiddenElement(store, target);
+  /** The problem of what a path of members reads from the value that a store gives a field or an element in it. */
+  const storedMismatch = (store: FieldChange, target: ts.Type, from: readonly string[], misfit: Misfit | undefined) => {
+    const value = placeValue(store);
+    if (replaces(store.node))
+      return value ? mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, from) : misfit;
+    const { node, keys } = changedElement(store);
+    const values = addedValues(node);
+    if (values) keys.push(undefined);
+    let type: ts.Type | undefined = target;
+    for (const [i, key] of keys.entries()) {
+      // The store is to another member.
+      if (key !== undefined && from[i] !== undefined && from[i] !== element && from[i] !== key) return;
+      type = type && memberType(checker.getNonNullableType(type), key);
+    }
+    const added = values?.map((one) => {
+      const given = checker.getTypeAtLocation(ts.isSpreadElement(one) ? one.expression : one);
+      return ts.isSpreadElement(one) ? memberType(given, undefined) : given;
+    });
+    const given = added ?? storedTypes(node);
+    if (!type || !given || from.length <= keys.length) return misfit;
+    const place = type;
+    return given.map((one) => one && mismatchAt(one, place, from.slice(keys.length))).find((found) => found);
+  };
   const replacedBy = (place: ts.Node, value: ts.Expression | undefined, target: ts.Type) => {
     const operator = calculates(place);
     const stored = operator ? [] : (storedTypes(place) ?? [checker.getUnknownType()]);
@@ -700,12 +723,7 @@ export function wrongStores(
                 : undefined));
         const copy = copyIn(store.node, path);
         // The error of a value does not say which of its members is wrong. A wrong element can be the one that is copied.
-        const read =
-          path && misfit && target && value && replaces(store.node)
-            ? mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, from!)
-            : path && !target
-              ? undefined
-              : misfit;
+        const read = !path || !misfit ? misfit : target && storedMismatch(store, target, from!, misfit);
         if (!read && !copy) continue;
         const place = placeOf(source, store.node.getStart());
         const where = `in line ${place.line} of ${basename(place.file)}`;
