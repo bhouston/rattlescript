@@ -204,20 +204,26 @@ export interface HostCall {
   input: Seq | FP;
   result: Seq | FP;
   value: (input: string | number) => string | number | undefined;
+  /** An input that has this result. */
+  inverse?: (result: number) => string;
 }
 
 /** The right results of the calls that a model has wrong. Each holds only for the input that the model has. */
-function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; right: Bool }[] {
+function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; right: Bool; other?: Bool }[] {
   const read = (z: Seq | FP) => (ctx.isFP(z) ? fp.modelFloat(ctx, model, z) : textOf(model.eval(z, true) as Seq));
   const is = (z: Seq | FP, value: string | number): Bool =>
     ctx.isFP(z)
       ? (z.eq(ctx.Float.val(value as number, ctx.Float.sort64())) as Bool)
       : z.eq(stringLiteral(ctx, value as string));
-  return calls.flatMap(({ input, result, value }) => {
+  return calls.flatMap(({ input, result, value, inverse }) => {
     const given = read(input);
     const right = given === undefined ? undefined : value(given);
-    if (given === undefined || right === undefined || Object.is(read(result), right)) return [];
-    return [{ is: is(input, given), right: is(result, right) }];
+    const found = read(result);
+    if (given === undefined || right === undefined || Object.is(found, right)) return [];
+    const text = typeof found === 'number' ? inverse?.(found) : undefined;
+    const other =
+      text !== undefined && Object.is(value(text), found) ? is(input, text).and(is(result, found!)) : undefined;
+    return [{ is: is(input, given), right: is(result, right), other }];
   });
 }
 
@@ -1205,14 +1211,13 @@ export class Answering {
           retry = undefined;
           known.push(...right.map((call) => call.is.implies(call.right)));
           const real = [...solver.assertions(), ...known, ...(vague ? [vague.not()] : [])];
-          // The same inputs often show a failure with the right results too, and the solver finds that in few steps.
+          // The same inputs often show a failure with the right results too, and so do inputs that have the same results.
+          // The solver finds that in few steps.
           const same = right.flatMap((call) => [call.is, call.right]);
+          const other = right.map((call) => call.other ?? call.is.and(call.right));
           const steps = Math.min(budget, resourceLimits.fresh);
-          if (
-            round < 8 &&
-            ((await search([...same, ...real], steps)) === 'sat' || (await search(real, steps)) === 'sat')
-          )
-            found = modelOf(retry!);
+          for (const facts of round < 8 ? [same, other, []] : [])
+            if (!found && (await search([...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
         }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.

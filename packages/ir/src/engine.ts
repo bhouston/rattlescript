@@ -2240,7 +2240,12 @@ class Execution {
     // Text without anything but white space is 0.
     const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
     const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
-    this.hosted.push({ input: z, result: number, value: (input) => numberOf(String(input)) });
+    this.hosted.push({
+      input: z,
+      result: number,
+      value: (input) => numberOf(String(input)),
+      inverse: (x) => (Object.is(x, -0) ? '-0' : String(x)),
+    });
     return { ...fp.floating(number), parsed: true };
   }
 
