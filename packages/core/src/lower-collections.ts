@@ -9,6 +9,7 @@ import {
   isCollection,
   isNullable,
   nullable,
+  numericRefinement,
   sortParts,
   resultArrays,
   leaves,
@@ -44,15 +45,19 @@ export function newCollection(
   const constructor = init.expression.text;
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
-  const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy);
+  const declaredType = annotatedCollection(d.type ?? ts.getJSDocType(d), checker, policy, true);
   const collection =
     init.typeArguments || !declaredType
-      ? collectionSort(init.expression, init.typeArguments, checker, policy)!
+      ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!
       : declaredType;
   if (declaredType && declaredType.sort !== collection.sort) fail(d, 'Mismatched Map or Set type arguments');
   if (init.arguments?.length) fail(init, 'Create an empty Map or Set and add entries with set or add');
   scope.set(name, collection.sort);
   collections.add(name);
+  lowering.collectionRanges.set(name, [
+    collection.ranges,
+    ...(declaredType && declaredType !== collection ? [declaredType.ranges] : []),
+  ]);
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
 }
@@ -162,14 +167,36 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   if (call.questionDotToken || callee.questionDotToken || call.arguments.length !== arity)
     fail(call, `Expected ${name}.${method}(${['key', 'value'].slice(0, arity).join(', ')})`);
   const [k, v] = call.arguments;
+  // A delete only looks up its key. A set or add checks both annotations, even
+  // on replacement, and evaluates each argument once in its original position.
+  const argument = (at: ts.Expression, sort: Sort, i: number): Expr => {
+    let value = lowering.expected(at, scope, executable, sort);
+    if (method === 'delete') return value;
+    const loc = location(at);
+    for (const refinement of new Set(lowering.collectionRanges.get(name)?.map((parts) => parts[i]))) {
+      if (!refinement) continue;
+      const slot = lowering.freshCallbackBinding();
+      const expr = numericRefinement(refinement, slot, loc, false, sort);
+      if (expr)
+        value = {
+          kind: 'binding',
+          name: slot,
+          value,
+          check: { expr, refinement },
+          body: { kind: 'var', name: slot, loc },
+          loc,
+        };
+    }
+    return value;
+  };
   const loc = location(call);
   const expr: Expr = {
     kind: 'update',
     loc,
     name,
     method: method as 'set',
-    ...(k && { key: lowering.expected(k, scope, executable, key) }),
-    ...(v && { value: lowering.expected(v, scope, executable, value!) }),
+    ...(k && { key: argument(k, key, 0) }),
+    ...(v && { value: argument(v, value!, 1) }),
   };
   return [{ loc, kind: 'assign', name, expr }];
 }
