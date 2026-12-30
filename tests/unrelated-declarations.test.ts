@@ -307,7 +307,6 @@ ${abs}export class D {
       '{ function s() { return 5; } }',
       'if (now) { function s() { return 5; } }',
       'if (now) { if (now) { function s() { return 5; } } }',
-      'if (now) function s() { return 5; }',
       'for (var i = 0; i < 1; i++) { function s() { return 5; } }',
       'switch (1) { case 1: function s() { return 5; } }',
       'try { function s() { return 5; } } finally { }',
@@ -325,6 +324,17 @@ where();`;
     const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
     expect(verified).not.toContain('abs');
     expect(messages.join()).toContain('may be replaced by code that is not checked');
+  });
+  test('TypeScript refuses a function without a block with the name of a value for Error', async () => {
+    const vendor = `function go() {
+  var s = /** @type {any} */ (Error).prepareStackTrace;
+  if (Date.now() > 5) function s() { return 5; }
+  /** @type {any} */ (Error).prepareStackTrace = s;
+}
+go();`;
+    const { verified, messages } = await check({ 'a.ts': `import './vendor.cjs';\n${abs}`, 'vendor.cjs': vendor });
+    expect(verified).not.toContain('abs');
+    expect(messages.join()).toContain("Duplicate identifier 's'");
   });
   // The variable of a namespace is a property that other code can change, and a declared one belongs to other code.
   test.each([
