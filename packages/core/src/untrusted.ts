@@ -1065,6 +1065,14 @@ const scalarType = (type: ts.Type): boolean =>
 // Platform functions that keep and change nothing that they are given.
 const reads = ['console', 'Math', 'Number', 'String', 'Boolean'];
 
+/** Whether a call gives no value for a parameter that needs one. The function then gets undefined. */
+const lacksArgument = (call: ts.CallExpression | ts.NewExpression, checker: ts.TypeChecker) =>
+  !!checker
+    .getResolvedSignature(call)
+    ?.declaration?.parameters?.some(
+      (p) => ts.isParameter(p) && !p.dotDotDotToken && p.name.getText() !== 'this' && !checker.isOptionalParameter(p),
+    );
+
 /**
  * Whether code with a wrong value can put it in an object that other code has: it stores outside its own variables, or
  * gives a value to a call. A store in a scalar field of `this` that the class itself declares does not count: all code
@@ -1093,7 +1101,7 @@ function changesObjects(node: ts.Node, checker: ts.TypeChecker, member: boolean,
           ts.isIdentifier(callee) &&
           reads.includes(callee.text) &&
           symbolAt(callee, checker)?.declarations?.every((d) => platformFile(d.getSourceFile()));
-        found ||= !!n.arguments?.length && !harmless && !ts.findAncestor(n, isClause);
+        found ||= (!!n.arguments?.length || lacksArgument(n, checker)) && !harmless && !ts.findAncestor(n, isClause);
       } else if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n))
         found ||= assigned(n) && !ownScalar(n);
       else if (ts.isIdentifier(n)) found ||= assigned(n) && outside(n);

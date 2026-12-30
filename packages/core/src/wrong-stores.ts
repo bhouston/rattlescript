@@ -3,12 +3,12 @@ import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { calculates, fieldChanges, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
+import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns, typeAt } from './class-types.js';
 import { browserAttribute, classPlace, misfitOf, type ClassRef } from './methods.js';
-import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
+import { isAccess, isPattern, literalKey, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
@@ -224,12 +224,89 @@ export function wrongStores(
       if (found) return own ? found : mismatch(part, wanted);
     }
   };
+  const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
+  const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  /** The type of a member of an object, or of any element without a key. */
+  const memberType = (type: ts.Type, key: string | undefined): ts.Type | undefined => {
+    if (type.flags & ts.TypeFlags.Any) return type;
+    const property = key === undefined ? undefined : checker.getPropertyOfType(type, key);
+    if (property) return checker.getTypeOfSymbol(property);
+    if (type.flags & ts.TypeFlags.StringLike) return checker.getStringType();
+    return type.getNumberIndexType() ?? type.getStringIndexType();
+  };
+  const holdsAny = (type: ts.Type) =>
+    [type, memberType(checker.getNonNullableType(type), undefined)].some((t) => !!t && !!(t.flags & ts.TypeFlags.Any));
+  /** The object under a cast, also if a constant of the type `any` holds it. */
+  const origin = (object: ts.Expression): ts.Expression => {
+    const node = unwrap(object);
+    const from = isAny(node) ? constantBinding(node, checker)?.declaration.initializer : undefined;
+    return from ? origin(from) : node;
+  };
+  /** The types of the values that an assignment, a pattern, the head of a loop or `delete` gives a place, if they are known. */
+  const storedTypes = (node: ts.Node): ts.Type[] | undefined => {
+    const { parent } = node;
+    const members = (types: ts.Type[] | undefined, key?: string) => {
+      const found = types?.flatMap(partsOf).map((type) => memberType(type, key));
+      return found?.every((type) => type !== undefined) ? found : undefined;
+    };
+    if (wrapper(parent)) return storedTypes(parent);
+    if (ts.isDeleteExpression(parent)) return [checker.getUndefinedType()];
+    if (ts.isForInStatement(parent)) return [checker.getStringType()];
+    if (ts.isForOfStatement(parent)) return members([checker.getTypeAtLocation(parent.expression)]);
+    if (modifies(parent)) {
+      const given = [checker.getTypeAtLocation(parent.right)];
+      if (!isPattern(parent)) return given;
+      // The right side is only a default.
+      const own = storedTypes(parent)?.flatMap(partsOf);
+      return own && [...own.filter(({ flags }) => !(flags & ts.TypeFlags.Undefined)), ...given];
+    }
+    if (ts.isPropertyAssignment(parent)) return members(storedTypes(parent.parent), memberKey(parent.name));
+    if (ts.isArrayLiteralExpression(parent))
+      return members(storedTypes(parent), String(parent.elements.indexOf(node as ts.Expression)));
+    return;
+  };
+  /** The same for the change of an element, as in `(l.xs as any)[0] = 1` and `(l.xs as any).push(1)`. */
+  const hiddenElement = (store: FieldChange, target: ts.Type) => {
+    let { node } = store;
+    let type: ts.Type | undefined = target;
+    for (;;) {
+      const { parent } = node;
+      if (wrapper(parent)) node = parent;
+      else if (ts.isElementAccessExpression(parent) && parent.expression === node) {
+        type = type && memberType(checker.getNonNullableType(type), literalKey(parent.argumentExpression));
+        node = parent;
+      } else break;
+    }
+    // If the place has the type of the field, TypeScript reports a wrong value itself.
+    const own = checker.getTypeAtLocation(node);
+    if (!type || (!holdsAny(own) && checker.isTypeAssignableTo(own, type))) return;
+    const { parent } = node;
+    if (!ts.isPropertyAccessExpression(parent))
+      return replacedBy(node, placeValue({ node, object: store.object }), type);
+    const element = memberType(checker.getNonNullableType(type), undefined);
+    const first = parent.name.text === 'splice' ? 2 : 0;
+    const values = (parent.parent as ts.CallExpression).arguments.slice(
+      first,
+      parent.name.text === 'fill' ? 1 : undefined,
+    );
+    for (const value of element ? values : []) {
+      const given = checker.getTypeAtLocation(ts.isSpreadElement(value) ? value.expression : value);
+      const found = mismatch(
+        (ts.isSpreadElement(value) ? memberType(given, undefined) : given) ?? checker.getUnknownType(),
+        element!,
+      );
+      if (found) return found;
+    }
+  };
   /** The problem of a store whose cast can hide it from TypeScript. */
-  const hiddenMismatch = (store: FieldChange, target: ts.Type) => {
-    const value = placeValue(store);
-    const type = value && checker.getTypeAtLocation(unwrap(value));
-    const wrong = type && mismatch(type, target);
-    const operator = calculates(store.node);
+  const hiddenMismatch = (store: FieldChange, target: ts.Type) =>
+    replaces(store.node) ? replacedBy(store.node, placeValue(store), target) : hiddenElement(store, target);
+  const replacedBy = (place: ts.Node, value: ts.Expression | undefined, target: ts.Type) => {
+    const operator = calculates(place);
+    const stored = operator ? [] : (storedTypes(place) ?? [checker.getUnknownType()]);
+    const types = value ? [checker.getTypeAtLocation(unwrap(value))] : stored;
+    const type = types[0];
+    const wrong = types.map((given) => mismatch(given, target)).find((found) => found);
     if (wrong || !operator) return wrong;
     const isText = (t: ts.Type) => !!(t.flags & ts.TypeFlags.StringLike);
     const parts = target.isUnion() ? target.types : [target];
@@ -451,7 +528,8 @@ export function wrongStores(
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
       if (!cls) return shape!.fits(object);
       if (mayHold(object, cls, subclasses, checker)) return true;
-      return !ts.isClassLike(object) && wrapper(object) && mayHold(unwrap(object), cls, subclasses, checker);
+      const from = ts.isClassLike(object) ? object : origin(object);
+      return from !== object && mayHold(from, cls, subclasses, checker);
     };
     for (const found of all)
       for (const store of found.stores) {
@@ -493,11 +571,23 @@ export function wrongStores(
             )
           : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
         const value = placeValue(store);
+        // An object of a generic class says which types its parameters stand for.
+        const instance = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
+        const given =
+          cls?.typeParameters && instance && instance.valueDeclaration === property?.valueDeclaration
+            ? checker.getTypeOfSymbol(instance)
+            : undefined;
         const hidden =
           target &&
           !ts.isClassLike(store.object) &&
-          ((value && ts.isAssertionExpression(value)) || wrapper(store.object) || wrapper(store.node.parent) || dynamic)
-            ? hiddenMismatch(store, target)
+          ((value && ts.isAssertionExpression(value)) ||
+            wrapper(store.object) ||
+            wrapper(store.node.parent) ||
+            isAny(store.object) ||
+            isAny(store.node) ||
+            !replaces(store.node) ||
+            dynamic)
+            ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
             : undefined;
         const misfit =
           wrong ??
