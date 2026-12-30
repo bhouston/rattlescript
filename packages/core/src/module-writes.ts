@@ -39,6 +39,8 @@ export type ModuleWrites = {
   own: Set<string>;
   /** The objects that get a value under a key which only the run knows, and each text that can be the key `prototype`. */
   computed: ts.Expression[];
+  /** The objects that get members whose names the code does not write, as in `Object.assign(object, source)`. */
+  unnamed: ts.Expression[];
   /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
   /** The names that `Object.assign` or a value that is no function gives a constant with an object literal, with it. */
@@ -175,6 +177,29 @@ function constantValue(given: ts.Expression): ts.Expression {
   const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
   const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
   return constant ? unwrap(constant) : node;
+}
+
+/**
+ * Whether an expression names the global object of a script: `window`, a `this` outside the members of a class, a
+ * variable that starts with one of them, or a parameter that gets one, as in `(function (root) { ... })(this)`.
+ */
+export function mayBeGlobal(given: ts.Expression, seen = new Set<ts.Node>()): boolean {
+  const node = unwrap(given);
+  if (globalObject(node)) return true;
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return !instanceClass(node);
+  const either = (...parts: (ts.Expression | undefined)[]) => parts.some((part) => part && mayBeGlobal(part, seen));
+  if (ts.isConditionalExpression(node)) return either(node.whenTrue, node.whenFalse);
+  if (ts.isBinaryExpression(node)) return either(node.left, node.right);
+  const declared = ts.isIdentifier(node) ? bindingOf(node)?.parent : undefined;
+  if (!declared || seen.has(declared)) return false;
+  seen.add(declared);
+  if (ts.isVariableDeclaration(declared)) return either(declared.initializer);
+  if (!ts.isParameter(declared)) return false;
+  let fn: ts.Node = declared.parent;
+  while (wrapper(fn.parent)) fn = fn.parent;
+  const call = fn.parent;
+  const values = ts.isCallExpression(call) && call.expression === fn ? call.arguments : [];
+  return either(declared.initializer, values[declared.parent.parameters.indexOf(declared)]);
 }
 
 const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
@@ -666,6 +691,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     foreign: new Map(),
     own: new Set(),
     computed: [],
+    unnamed: [],
     stores: new Map(),
     added: new Map(),
     accessors: new Map(),
@@ -705,6 +731,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.moduleBindings.add(key);
   }
   function unknownNames(object: ts.Expression, accessors: boolean, source?: ts.Expression) {
+    writes.unnamed.push(object);
     if (accessors) writes.changesPrototype = true;
     const name = className(object);
     if (!name) return;
@@ -753,6 +780,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
           if (ts.isLiteralTypeNode(part) && ts.isStringLiteralLike(part.literal)) record(part.literal.text);
       }
       writes.computed.push(node.expression);
+      writes.unnamed.push(node.expression);
     } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach((item) => target(item, 'unseen'));
     else if (ts.isSpreadElement(node)) target(node.expression, 'unseen');
     else if (ts.isBinaryExpression(node)) target(node.left, 'unseen');

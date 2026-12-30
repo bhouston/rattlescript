@@ -315,6 +315,10 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
     found = ts.isParameter(node)
       ? ', found ' + name + '. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias'
       : ', found ' + name + '. Map and Set results are unsupported';
+  const symbol = type.getSymbol();
+  const iterable = /^(?:Iterable|Iterator|IterableIterator|Generator)$/.exec(symbol?.name ?? '');
+  if (iterable && builtIn(symbol?.declarations?.[0]) && ts.isParameter(node))
+    found = `, found ${iterable[0]}. It can be endless, and one pass can use it up. Take an array, such as readonly number[], and let callers write [...items]`;
   const elements = /\b(?:unknown|any)\b/.exec(written(node).getText());
   if (/^(?:Readonly)?Array$/.test(type.getSymbol()?.name ?? '')) {
     const { aliasSymbol: alias, aliasTypeArguments } = type;
