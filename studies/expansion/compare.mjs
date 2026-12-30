@@ -45,7 +45,13 @@ function verify(label, params = args) {
   return report;
 }
 
-if (projects[name].proofs) {
+if (projects[name].upstream) {
+  const report = verify('upstream');
+  deepStrictEqual(report.diagnostics, []);
+  deepStrictEqual(report.verified.toSorted(), projects[name].upstream.toSorted());
+  const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
+  deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstream.toSorted());
+} else if (projects[name].proofs) {
   checkInventory(cwd, projects[name], verify('fork'));
   // These supplementary checks omit the return statement. Keep their
   // results separate from the count of directly verified functions.

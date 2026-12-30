@@ -55,6 +55,11 @@ export const command = defineCommand({
         conflicts: ['watch', 'review', 'review-changes', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
         describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
       },
+      'closed-regex-imports': {
+        type: 'boolean',
+        conflicts: 'isolated',
+        describe: 'Assume all consumers of exported regular expressions use static imports in this project',
+      },
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
       all: {
         type: 'boolean',
@@ -117,6 +122,7 @@ export const command = defineCommand({
   async handler(args) {
     const { options, summaries } = verificationOptions(args);
     options.isolated = args.isolated;
+    options.closedRegexImports = args.closedRegexImports;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
     options.warnNumberTypes = args.warnNumberTypes;

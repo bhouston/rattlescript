@@ -677,10 +677,29 @@ export function reduce(
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
+  // For a contract sum, define the exact left fold at the array length.
+  // Loop inference can replace that length with the number of visited items.
+  const body = (typed.check?.(checked) ?? checked).expr;
+  const exactSum =
+    lowering.proofContext(mode) &&
+    !records &&
+    !position &&
+    !invariants.length &&
+    ((sort === 'bigint[]' && init.sort === 'bigint') ||
+      ((sort === 'float64[]' || sort === 'float32[]') && init.sort === 'float64')) &&
+    ((ts.isNumericLiteral(initial) && initial.text === '0') ||
+      (ts.isBigIntLiteral(initial) && initial.text === '0n')) &&
+    body.kind === 'binary' &&
+    body.op === '+' &&
+    body.left.kind === 'var' &&
+    body.left.name === acc &&
+    body.right.kind === 'var' &&
+    body.right.name === element;
   // For a nonnegative sum, propose just the sign. The ordinary invariant
   // obligations still check the initial value and the rounded callback.
   if (
     !invariants.length &&
+    !exactSum &&
     init.sort === 'float64' &&
     next.kind === 'binary' &&
     next.op === '+' &&
@@ -716,7 +735,8 @@ export function reduce(
       element,
       ...(position && { position }),
       init: init.expr,
-      body: (typed.check?.(checked) ?? checked).expr,
+      body,
+      ...(exactSum && { upper: { kind: 'length' as const, name, loc } }),
       invariants,
     },
   };

@@ -2466,20 +2466,27 @@ class Execution {
     const count = this.expr(upper, env, path) as IntegerTerm;
     const known = this.prefixes.get(array) ?? new Map<string, ArrayValue>();
     this.prefixes.set(array, known);
-    const fold = JSON.stringify([e.init, e.body], (k, v) =>
-      k === 'loc' ? undefined : typeof v === 'number' ? String(v) : v,
+    const initial = this.expr(e.init, env, path) as Numeric;
+    const fold = JSON.stringify([e.init, e.acc, e.element, e.body], (k, v) =>
+      k === 'loc' ? undefined : typeof v === 'bigint' ? String(v) + 'n' : typeof v === 'number' ? String(v) : v,
     );
-    const values = known.get(fold) ?? freshArray(this.ctx, 'float64[]', 'fold' + this.fresh++, array.length);
+    const values =
+      known.get(fold) ??
+      freshArray(this.ctx, initial.sort === 'bigint' ? 'bigint[]' : 'float64[]', 'fold' + this.fresh++, array.length);
     known.set(fold, values);
-    const at = (i: Arith) => values.read(i) as fp.FloatTerm;
+    const at = (i: Arith) => values.read(i) as Numeric;
     const last = count.z.sub(1);
     const scope = new Map(env).set(e.acc, at(last)).set(e.element, array.read(last));
-    const step = this.expr(e.body, scope, path) as fp.FloatTerm;
+    const step = this.expr(e.body, scope, path) as Numeric;
     const inside = count.z.ge(1).and(count.z.le(array.length));
+    // SMT equality preserves the sign of zero and identifies NaN with itself.
+    const equal = (a: Numeric, b: Numeric) => {
+      if (a.sort === 'float64' && b.sort === 'float64') return a.z.eq(b.z);
+      if (a.sort === 'bigint' && b.sort === 'bigint') return a.z.eq(b.z);
+      throw new Unsupported(e.loc, 'Expected matching bigint or float64 prefix values');
+    };
     this.queries.push({
-      assume: at(this.ctx.Int.val(0))
-        .z.eq((this.expr(e.init, env, path) as fp.FloatTerm).z)
-        .and(inside.implies(at(count.z).z.eq(step.z))),
+      assume: equal(at(this.ctx.Int.val(0)), initial).and(inside.implies(equal(at(count.z), step))),
     });
     return at(count.z);
   }

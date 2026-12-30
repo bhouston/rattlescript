@@ -147,3 +147,27 @@ export function assign(): number {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain('uint8');
 });
+
+test.each([
+  ['two unset arms', 'if(n>1){var y; y=2;return y;}else{var y; y=1;return y;}', 'result === (n>1?2:1)'],
+  ['array swap', 'let y,w; y=1; w=3; [y,w]=[w,y]; return y-w;', 'result === 2'],
+  ['object swap', 'let y,w; y=1; w=3; ({y,x:w}={y:w,x:y}); return y-w;', 'result === 2'],
+  ['fresh pattern', 'let y,w; [y,w]=[2,3]; return y+w;', 'result === 5'],
+  ['number switch', 'let y; switch(n){case 1:y=3;break;} return y??-1;', 'result === (n===1?3:-1)'],
+])('unset pattern %s', async (_, body, claim) => {
+  expect(await check(f(body, claim))).toEqual({ verified: ['f'], messages: '' });
+  expect((await check(f(body, '!(' + claim + ')'))).verified).toEqual([]);
+});
+
+test('pattern stores check each numeric refinement', async () => {
+  const path = join(dir, 'pair.ts');
+  writeFileSync(
+    path,
+    `import type { uint8 } from '@verifyscript/core';
+/** @ensures result === 1 */
+export function f():number { let y: number, w:uint8; [y,w]=[1,300]; return y; }`,
+  );
+  const report = await verify([path]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('uint8');
+});

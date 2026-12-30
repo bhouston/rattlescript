@@ -5,7 +5,7 @@ sidebar_label: node-prewarm
 
 # Verifying node-prewarm with VerifyScript
 
-[node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **7 of 18 functions** and found that the probe could use the wrong port or hang past the listen timeout.
+[node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
 
 ## Bugs found
 
@@ -19,7 +19,7 @@ sidebar_label: node-prewarm
 
 ### A pending connection can outlast the listen timeout
 
-**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
+**The error.** The [readiness loop](https://github.com/bhouston/node-prewarm/blob/main/src/probe.ts) checked the clock before each connection attempt. It then waited for a connection or an error. A socket that emitted neither event kept the loop waiting indefinitely.
 
 With a 100 ms listen timeout, a silent socket and a fake clock, the socket was still open and the child had received no signal after 1,000 ms. A refusal at 95 ms also let the full 25 ms retry delay run past the deadline.
 
@@ -33,6 +33,10 @@ With a 100 ms listen timeout, a silent socket and a fake clock, the socket was s
 ```
 
 When we changed the helper to return the full timeout, VerifyScript gave a counterexample with a timeout of 1 ms and 1 ms elapsed. The [socket tests](https://github.com/bhouston/node-prewarm/blob/main/test/listen-timeout.test.ts) check that a stalled connection closes at the deadline, the child receives `SIGKILL`, and a timely connection still shuts down gracefully.
+
+The [settlement decision](https://github.com/bhouston/node-prewarm/pull/96/files) is verified separately. For every event, `probeDecision` returns `undefined` if the attempt already settled. Otherwise only a connection with positive time left succeeds. The caller uses `end()` on success and `destroy()` on failure. A second callback skips cleanup.
+
+The event loop and the network remain outside this proof. The tests use a fake monotonic clock and controllable sockets to cover a zero timeout before setup, a synchronous failure, both event orders, late delivery and a silent socket. Timers can run late. A positive timeout does not promise a successful connection.
 
 ### Invalid ports and oversized timeouts
 
@@ -70,4 +74,4 @@ pnpm verify
 
 ## Limits to further coverage
 
-The proofs check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for [symbolic inputs](https://github.com/bhouston/verifyscript/issues/1410) remain unspecified. Checking the probe and cache scan also requires contracts for `net.createConnection` and `fs.existsSync`.
+The proofs check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-integers-to-strings), while the digits for [symbolic inputs](https://github.com/bhouston/verifyscript/issues/1410) remain unspecified. A direct call to `net.createConnection` still needs a model of asynchronous effects. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call. A later read can fail even if the path existed. The cache scan still needs directory enumeration, metadata and a proof that recursive traversal terminates.

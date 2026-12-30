@@ -222,6 +222,8 @@ export interface ObjectForms {
 
 // Signatures are keyed by the name that functionNames gives each function.
 export interface Signature {
+  /** The global queue to which a strict function only appends its native arguments object. */
+  nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
   jsxFactory?: string;
   /** The array arm of a string-or-array result. */
@@ -437,6 +439,8 @@ export class Lowering {
   /** The IR names of the local Maps and Sets in scope. */
   bucket?: ts.Identifier;
   readonly collections = new Set<string>();
+  /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
+  readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
@@ -564,6 +568,52 @@ export class Lowering {
     ts.forEachChild(node, (child) => this.scan(child));
   }
 
+  /** Match a plain literal to a pattern without invoking getters or evaluating computed keys. */
+  literalStores(update: ts.BinaryExpression) {
+    if (update.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    const { left, right } = update;
+    const pairs: { target: ts.Identifier; value: ts.Expression }[] = [];
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      ts.isArrayLiteralExpression(right) &&
+      left.elements.length === right.elements.length
+    ) {
+      for (const [i, target] of left.elements.entries()) {
+        const value = right.elements[i]!;
+        if (!ts.isIdentifier(target) || ts.isSpreadElement(value) || ts.isOmittedExpression(value)) return;
+        pairs.push({ target, value });
+      }
+    } else if (
+      ts.isObjectLiteralExpression(left) &&
+      ts.isObjectLiteralExpression(right) &&
+      left.properties.length === right.properties.length
+    ) {
+      const seen = new Set<string>();
+      for (const [i, part] of left.properties.entries()) {
+        const field = right.properties[i]!;
+        if (
+          !ts.isPropertyAssignment(field) ||
+          !ts.isIdentifier(field.name) ||
+          field.name.text === '__proto__' ||
+          seen.has(field.name.text) ||
+          !part.name ||
+          !ts.isIdentifier(part.name) ||
+          field.name.text !== part.name.text
+        )
+          return;
+        seen.add(field.name.text);
+        const target = ts.isPropertyAssignment(part)
+          ? part.initializer
+          : ts.isShorthandPropertyAssignment(part) && !part.objectAssignmentInitializer
+            ? part.name
+            : undefined;
+        if (!target || !ts.isIdentifier(target)) return;
+        pairs.push({ target, value: field.initializer });
+      }
+    }
+    return pairs.length ? pairs : undefined;
+  }
+
   /** The values that the function assigns to a local with `=`. */
   assigned(local: ts.Symbol): ts.Expression[] {
     const values: ts.Expression[] = [];
@@ -580,6 +630,9 @@ export class Lowering {
         this.checker.getSymbolAtLocation(node.left) === local
       )
         values.push(node.right);
+      else if (ts.isBinaryExpression(node))
+        for (const { target, value } of this.literalStores(node) ?? [])
+          if (valueSymbol(target, this.checker) === local) values.push(value);
       ts.forEachChild(node, visit);
     };
     visit(this.declaration);
@@ -638,6 +691,7 @@ export class Lowering {
     this.allocated.delete(name);
     this.newArrays.delete(name);
     this.collections.delete(name);
+    this.collectionRanges.delete(name);
     this.dates.delete(name);
     for (const array of this.optionalArrays.keys())
       if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))

@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { solve } from '../src/engine.js';
 import type { Expr, Fn } from '../src/ir.js';
+import { resourceLimits } from '../src/solver-limits.js';
 import { sharedContext } from './shared-context.js';
 
 const loc = { file: 'input.ts', line: 2, column: 3 };
@@ -192,6 +193,9 @@ test('only single-expression specifications may be expanded inside a quantifier'
   });
 });
 
+// A query with this limit goes without the easier forms, which answer these small ones before any retry.
+const queryResourceLimit = resourceLimits.quick;
+
 // Simulate no answer from the incremental query and, without a witness, of
 // the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
@@ -206,6 +210,7 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       ensures: [{ result: 'r', expr: { kind: 'binary', op: '===', left: variable, right: float, loc } }],
     });
     const report = await solve([candidate], {
+      queryResourceLimit,
       onQuery(query) {
         if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
         if (query.strategy !== 'retry') return;
@@ -244,7 +249,7 @@ test('an unanswered feasibility check does not claim that the preconditions conf
       sort: 'float64',
       requires: [{ kind: 'binary', op: '===', left: variable, right: float, loc }],
     });
-    expect((await solve([candidate])).diagnostics).toEqual([
+    expect((await solve([candidate], { queryResourceLimit })).diagnostics).toEqual([
       {
         ...loc,
         kind: 'other',
@@ -340,6 +345,7 @@ test.each([false, true])('an unrestricted retry decides a timed-out goal (holds:
       ],
     });
     const report = await solve([candidate], {
+      queryResourceLimit,
       onQuery(query) {
         if (query.message === 'Missing return') check.mockResolvedValueOnce('unknown');
         if (query.strategy === 'retry') retries.push(query.outcome);

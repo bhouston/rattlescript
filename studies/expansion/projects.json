@@ -98,10 +98,19 @@
     "added": []
   },
   "node-prewarm": {
-    "ref": "6f662287f40ee174c2dc900f4bdfc9628d1fe3d1",
+    "ref": "ae440d2a89060cc000785300482604c041f19426",
     "manager": "pnpm@12.16.1",
     "args": [],
-    "added": []
+    "upstream": [
+      "validPort",
+      "parsePort",
+      "validTimeout",
+      "formatBytes",
+      "formatDuration",
+      "pickStdio",
+      "remainingTimeMs",
+      "probeDecision"
+    ]
   },
   "pixijs": {
     "ref": "307fbe79d5ceca701cf44f30b374a668b1810ee0",

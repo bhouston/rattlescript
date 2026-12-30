@@ -1454,7 +1454,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (checkedInput) return checkedInput.made;
   if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
-  const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
+  const pattern = update && unwrap(update);
+  const store =
+    pattern && ts.isBinaryExpression(pattern) && ts.isObjectLiteralExpression(pattern.left) ? pattern : update;
+  const lower = () => (assigned = store && assign(lowering, store, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
@@ -2298,6 +2301,7 @@ export function lower(
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
   options: ts.CompilerOptions = {},
+  closedRegexImports = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2426,6 +2430,7 @@ export function lower(
           },
           files,
           running,
+          closedRegexImports,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
@@ -2505,7 +2510,7 @@ export function lower(
           !namesType(node) &&
           (projected || !usesPage(node, checker))
         )
-          fail(node, moduleValue(node.text, d, false, checker, constants, running));
+          fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
       return;
     }
     if (use.module?.text === '@verifyscript/core')
@@ -2556,7 +2561,10 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
         ? undefined
-        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants, running));
+        : fail(
+            use.node,
+            moduleValue(use.node.getText(), declaration, true, checker, constants, running, closedRegexImports),
+          );
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   // Isolated functions keep objects that they only read.
@@ -3369,7 +3377,7 @@ export function lower(
       if (hidden) fail(declaration, hidden);
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
-      for (const part of readParts(declaration)) refuseFeatures(part, checker);
+      for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec);
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
