@@ -37,3 +37,24 @@ test.each([
 ])('rejects %s replaced by %s', async (part, other, hint) => {
   expect((await check(copy.replace(part, other), 'js')).messages.join()).toContain(hint);
 });
+
+test.each([
+  '{if(i===1) break; result[i] = xs[i];}',
+  '{if(i===1) continue; result[i] = xs[i];}',
+  '{if(i===1) return result; result[i] = xs[i];}',
+  '{if(i===1) return [...result]; result[i] = xs[i];}',
+  '{if(i===1) {const alias = result;return alias;} result[i] = xs[i];}',
+  'if(i!==1) result[i] = xs[i];',
+  'result[i+1] = xs[i];',
+])('does not allow partial initialization with %s', async (body) => {
+  const source = copy.replace('result.length === xs.length', 'true').replace('result[i] = xs[i];', body);
+  expect((await check(source, 'js')).verified).toEqual([]);
+});
+
+test('a closure cannot expose the incomplete prefix', async () => {
+  const source = copy
+    .replace('result.length === xs.length', 'true')
+    .replace('result[i] = xs[i];', '{ if(i===1) return leak(); result[i] = xs[i]; }')
+    .replace('return result;', 'return result; function leak() { return result; }');
+  expect((await check(source, 'js')).verified).toEqual([]);
+});

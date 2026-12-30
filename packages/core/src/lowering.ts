@@ -635,6 +635,7 @@ export class Lowering {
     scope.set('#' + name, 'boolean');
     // These describe a binding of the same name in a scope that has ended.
     this.mutable.delete(name);
+    this.allocated.delete(name);
     this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
@@ -1153,12 +1154,13 @@ export class Lowering {
       );
     const integer = sortParts(value.sort).base === 'number';
     refuseFalsy(node, this.checker, integer, proved, (left) => neverMissing(this, left, scope, true));
-    // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     // The storage sort, independent of TypeScript's any[], checks both the
     // initialized prefix and every value written back into it.
     if (
       isAny(type) &&
-      this.allocated.size &&
+      ts.isElementAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      this.allocated.has(this.irName(node.expression)) &&
       ts.isBinaryExpression(node.parent) &&
       node.parent.right === node &&
       node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -1167,6 +1169,7 @@ export class Lowering {
       this.allocated.has(this.irName(node.parent.left.expression))
     )
       return value;
+    // TypeScript accepts it for a type such as 0 | 1, but no sort does.
     if (isAny(type) && value.sort !== 'unknown' && reliedOn(node, this.checker, proved))
       return { sort: 'unknown', expr: convert(value, 'unknown', node) };
     return value;
