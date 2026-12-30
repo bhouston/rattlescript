@@ -67,6 +67,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
+- VerifyScript rejects [a promise that can be `null`](async.md#promises-and-await).
 
 ### Missing elements and fields
 
@@ -172,6 +173,22 @@ export function step(d: Dir): number {
 - The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
 - A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
+
+## Pass a tagged union
+
+The `kind` field tells TypeScript and VerifyScript which fields are available. The postconditions describe what each variant returns.
+
+```ts
+type Payment = { kind: 'paid'; amount: bigint } | { kind: 'pending' };
+
+/**
+ * @ensures payment.kind !== 'paid' || result === payment.amount
+ * @ensures payment.kind !== 'pending' || result === 0n
+ */
+export function received(payment: Payment): bigint {
+  return payment.kind === 'paid' ? payment.amount : 0n;
+}
+```
 
 ## Unions of scalar types
 

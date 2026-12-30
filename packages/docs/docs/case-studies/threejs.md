@@ -250,7 +250,7 @@ The contracts and the fixes are on the fork, [bhouston/three.js](https://github.
 
 ### Which changes reached Three.js?
 
-The upstream project merged the [optional parameter corrections](https://github.com/mrdoob/three.js/pull/36146) from the work in [#425](https://github.com/bhouston/three.js/pull/425) and [#427](https://github.com/bhouston/three.js/pull/427). The maintainer of the fork decides which other changes to submit upstream.
+The upstream project merged the [optional parameter corrections](https://github.com/mrdoob/three.js/pull/36146), which were prepared in [#426](https://github.com/bhouston/three.js/pull/426). The maintainer of the fork decides which other changes to submit upstream.
 
 | Change                                                          | Status on the fork                                                |
 | --------------------------------------------------------------- | ----------------------------------------------------------------- |

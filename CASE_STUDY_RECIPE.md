@@ -33,6 +33,8 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
 
 ## Coordinator: prepare
 
+The issues with the label [case study](https://github.com/bhouston/verifyscript/issues?q=is%3Aissue%20label%3A%22case%20study%22) list the studies to do. Open one for each project before its study starts. Link this recipe in it, and say that the study uses the latest published release of VerifyScript.
+
 1. Choose projects that are widely used, maintained, permissively licensed and rich in pure logic: arithmetic, indexing, parsing, dates, geometry. Skip projects that are mostly DOM, network or regular expressions. Check [projects.json](studies/expansion/projects.json) for ones we have.
 2. For each project, create the fork and a clone, and block pushes to the original:
 
@@ -52,7 +54,7 @@ When in doubt about a bug, say so. Report it as a **suspected bug**, with the re
    npm install --ignore-scripts verifyscript@latest @verifyscript/core@latest
    ```
 
-   Use the same release for all projects of a round.
+   Look up the latest release when each study starts. A study that is under way finishes with the release that it started with.
 
 4. Try the recipe on one project first. Then start the others, about four at a time, since the solver uses a lot of memory.
 
@@ -146,9 +148,10 @@ For each one, save a reproduction in `<results>/<slug>/`: the smallest file that
 A bug is **confirmed** if all of these hold:
 
 - It came up through a contract: `vsc check` or `vsc replay` showed a counterexample, the built-in generated inputs found a failure, a proof needed a precondition that callers do not know about, or no honest contract could be written.
+- You did not know it from the original project. Do not read its issues or pull requests for ideas. A bug that you read about first does not count, and a contract written for a reported bug does not change that. List such bugs in `rejected`.
 - You saw the original code of the base commit misbehave on that input, through the public API.
 - The expected result follows from the project's documentation, types, tests or name, from a language standard or from a sibling function.
-- The project does not intend it. Search its tests, documentation, comments and issues first.
+- The project does not intend it. Once you have the finding, search its tests, documentation, comments and issues.
 
 If VerifyScript points to a problem but one of these is unclear, it is a **suspected bug**. For example, the documentation is ambiguous, a test expects the behavior, the maintainers might disagree, or you cannot reach it through the public API. Report it with the reason. Only confirmed bugs count in the totals.
 
@@ -267,7 +270,8 @@ Write `<results>/<slug>.json`:
       "expected": "",
       "why_expected": "",
       "inputs": "ordinary | unusual | extreme",
-      "known_upstream": "link or null"
+      "known_upstream": "link or null",
+      "origin": "the contract or the code that showed it first, and whether you had read a report before"
     }
   ],
   "limitations": [{ "kind": "", "message": "", "reproduction": "path", "functions": [""], "rewrite_helps": false }],
@@ -281,7 +285,7 @@ End with a short message: the counts, the limitations that block the most functi
 
 ## Coordinator: merge the results
 
-1. **Check every bug yourself.** See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
+1. **Check every bug yourself.** For a bug with a report in the original project, check in the transcript that the worker found it before reading the report. See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
 2. Check the commit messages on each branch for backlinks.
 3. Add the entry to [projects.json](studies/expansion/projects.json) and run `node studies/expansion/compare.mjs <repo> <fresh checkout of ref>`.
 4. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to the index, sorted by number of bugs. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
@@ -291,3 +295,4 @@ End with a short message: the counts, the limitations that block the most functi
    - Otherwise open an issue with the reproduction, the output, the expected output and the number of functions it blocks. Never link to the original project's issues or pull requests.
    - Link the issue in the report's table.
 6. Build the docs, then open one pull request in `bhouston/verifyscript`. The rule about backlinks applies to its description too.
+7. After the merge, update the website and check the page there. Then complete the checklist in the study's issue and close it.

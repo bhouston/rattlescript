@@ -577,7 +577,7 @@ test.each<[string, string[], string[]]>([
   for (const store of valid) expect((await stores(store)).verified, store).toEqual(['L.read']);
 });
 
-test('counts a calculated key behind a cast, but not on an unknown object for a field of an interface', async () => {
+test('counts a calculated key behind a cast, also on an object of an unknown type', async () => {
   const store = (change: string, own = '') =>
     run({
       'main.ts': `import './b.js';
@@ -601,8 +601,8 @@ export class Parts<T> {
 }
 `,
     });
-  expect((await store("(this.parts as any)[name] = 'a'")).verified).toEqual(['Reader.size']);
   for (const change of [
+    "(this.parts as any)[name] = 'a'",
     "(l as any)[name] = 'a'",
     "(m as any)[name] = 'a'",
     "(u as any)[name] = 'a'",
@@ -614,6 +614,36 @@ export class Parts<T> {
     expect((await store(change)).verified, change).toEqual([]);
   for (const own of ["(this as any)[name] = 'a'", "const a: any = this; a[name] = 'a'"])
     expect((await store('', `put(name: string): void { ${own}; }`)).verified, own).not.toContain('L.read');
+});
+
+test('counts a calculated key behind a cast on an object of an unknown type for a function', async () => {
+  const store = (parts: string, claim = "typeof s.width === 'number'", width = 'width: number') =>
+    run({
+      'main.ts': `export interface Size { ${width} }
+/** @ensures result === true */
+export function claim(s: Size): boolean { return ${claim}; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return ${claim}; }
+}
+export class Parts<T> {
+  ${parts}
+  put(name: string): void { (this.parts as any)[name] = 'a'; }
+}
+`,
+    });
+  const given = 'parts: T; constructor(parts: T) { this.parts = parts; }';
+  expect((await store(given)).verified).toEqual([]);
+  expect((await store('parts: { a: number } = { a: 1 };')).verified).toEqual(['claim', 'Reader.size']);
+  // A new dictionary with the type T is assumed to be no object of the interface, but one with another type is not.
+  expect((await store('readonly parts = Object.create(null) as T;')).verified).toEqual(['claim', 'Reader.size']);
+  for (const type of ['Size', 'T & Size'])
+    expect((await store(`readonly parts = Object.create(null) as ${type};`)).verified, type).not.toContain(
+      'Reader.size',
+    );
+  // A new dictionary can be an object without required members.
+  const optional = ["typeof s.width !== 'string'", 'width?: number'] as const;
+  expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
 });
 
 test('compares the new element of an array behind a cast or in a wider type', async () => {

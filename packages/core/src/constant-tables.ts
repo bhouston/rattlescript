@@ -258,7 +258,7 @@ function onlyTests(d: ts.VariableDeclaration): boolean {
 }
 
 /** Whether an identifier only names a member or a declaration. */
-function isLabel(id: ts.Identifier) {
+export function isLabel(id: ts.Identifier) {
   const { parent } = id;
   if (ts.isShorthandPropertyAssignment(parent)) return false;
   if (ts.isExportSpecifier(parent)) return !!parent.propertyName && parent.name === id;
