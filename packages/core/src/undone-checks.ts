@@ -678,10 +678,13 @@ export function unsetNames(
     memberCount++;
   };
   let before: number;
+  /** The name of a parameter. One in the JSDoc type `function(number): void` has none. */
+  const nameOf = (d: ts.Declaration | undefined) =>
+    d && ts.isParameter(d) ? (d.name as ts.BindingName | undefined) : undefined;
   /** The parameter in the code. A call of a generic function has one of its own, with the types of the call. */
   const written = (parameter: ts.Symbol | undefined) => {
-    const d = parameter?.valueDeclaration;
-    return (d && ts.isParameter(d) && ts.isIdentifier(d.name) && checker.getSymbolAtLocation(d.name)) || parameter;
+    const name = nameOf(parameter?.valueDeclaration);
+    return (name && ts.isIdentifier(name) && checker.getSymbolAtLocation(name)) || parameter;
   };
   const add = (symbol: ts.Symbol | undefined, message: string | undefined) => {
     if (!symbol || !message || passed.has(symbol)) return;
@@ -717,8 +720,8 @@ export function unsetNames(
       const target = own && !isRest(own) ? checker.getTypeOfSymbol(own) : undefined;
       const message = unsetSource(arg, context, target);
       const taker = context.wrong ? undefined : written(own);
-      const pattern = taker?.valueDeclaration;
-      const holder = pattern && ts.isParameter(pattern) && !ts.isIdentifier(pattern.name) ? pattern : taker;
+      const pattern = nameOf(taker?.valueDeclaration);
+      const holder = pattern && !ts.isIdentifier(pattern) ? pattern.parent : taker;
       for (const { name, message: lost } of holder ? losses(arg, [], checker) : [])
         if (name !== undefined) remember(holder!, name, lost);
       // Passing a class instance to a structural parameter can hide a field declared with !.

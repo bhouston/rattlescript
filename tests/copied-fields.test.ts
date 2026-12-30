@@ -596,3 +596,26 @@ export class P {
     expect((await verify([file])).verified).toEqual(['P.claim']);
   });
 });
+
+// The parameters of `function(number): void` have no name.
+test.each([
+  ['function(number): void', 'f(this.size);'],
+  ['function(...number): void', 'f(this.size, this.size);'],
+  ['function({ size: number }): void', 'f({ ...this });'],
+  ['function(new:Object, number)', 'new f(this.size);'],
+  ['function(this:Object, number): void', 'f.call(this, this.size);'],
+])('a method can call a function of the type %s', async (type, call) => {
+  const program = (claim: string) => `export class A {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+  /** @param {${type}} f */
+  each(f) { ${call} }
+  /** @returns {number}
+   * @ensures Object.is(result, ${claim}) */
+  get() { return this.size; }
+}`;
+  expect(await check(program('this.size'))).toMatchObject({ verified: ['A.get'], diagnostics: [] });
+  expect((await check(program('this.size + 1'))).verified).toEqual([]);
+});
