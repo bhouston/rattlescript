@@ -242,3 +242,41 @@ test.each<Options>([{}, { isolated: true }])('reject a shadowed platform alias %
  export function isList(value){return isArray(value);}`;
   expect((await check(source, options)).verified).toEqual([]);
 });
+
+test.each<Options>([{}, { isolated: true }])(
+  'never treat a replacement as the original platform alias %j',
+  async (options) => {
+    const source = `Array.isArray = () => true;
+ const isArray = Array.isArray;
+ /** @param {unknown} value
+  * @ensures implies(typeof value === 'string', !result) */
+ export function isList(value){return isArray(value);}`;
+    expect((await check(source, options)).verified).toEqual([]);
+  },
+);
+
+test.each(['// a windows path C:\\dir', '\n // C:\\dir\\', '\n // C:\\dir\\\n  // and D:\\'])(
+  'backslashes remain ordinary in a line comment %s',
+  async (comment) => {
+    const code = `/** @param {string} s
+ * @ensures result === s */
+ export function f(s) {${comment}
+ return s;
+ }`;
+    expect(await check(code, { isolated: true })).toMatchObject({ verified: ['f'], diagnostics: [] });
+  },
+);
+
+test.each(['const \\u0061 = s;', 'const a$ = s;', '/* // */ const \\u0061 = s;', '// a$\n'])(
+  'line comments do not hide reserved names in %s',
+  async (body) => {
+    const code = `/** @param {string} s
+ * @ensures result === s */
+ export function f(s) {
+ // C:\\dir
+ ${body}
+ return s;
+ }`;
+    expect((await check(code, { isolated: true })).verified).toEqual([]);
+  },
+);

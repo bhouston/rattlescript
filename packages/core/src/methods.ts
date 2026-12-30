@@ -2908,14 +2908,19 @@ export function reserved(code: ts.Node): boolean {
   // block comment must never hide an escaped identifier later on the line.
   if (chars.includes('\\')) {
     const text = code.getSourceFile().text;
+    const skip = (pos: number, end: number, kind: ts.CommentKind) => {
+      if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
+        for (let i = pos - start; i < end - start; i++) if (chars[i] === '\\') chars[i] = '';
+    };
     function comments(node: ts.Node) {
-      const skip = (pos: number, end: number, kind: ts.CommentKind) => {
-        if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
-          for (let i = pos - start; i < end - start; i++) if (chars[i] === '\\') chars[i] = '';
-      };
+      if (ts.isJSDoc(node)) return;
+      // Visit punctuation too, for example the opening brace in `{ // path`.
+      if (!ts.isToken(node)) {
+        for (const child of node.getChildren()) comments(child);
+        return;
+      }
       ts.forEachLeadingCommentRange(text, node.pos, skip);
       ts.forEachTrailingCommentRange(text, node.end, skip);
-      ts.forEachChild(node, comments);
     }
     comments(code);
   }
