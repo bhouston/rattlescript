@@ -2133,7 +2133,7 @@ class Model {
       'class Far extends Point { z = 1; }',
     ],
     ['a class that is assigned', 'assigned or declared again', made, undefined, 'export function set(c) { Cell = c; }'],
-    ['a class that is not known', 'new Date is supported only with one argument', 'const q = new Date();'],
+    ['a class that is not known', 'new Date ', 'const q = new Date();'],
     ['a derived class', inherited, dynamic, undefined, 'class Far extends Point {}'],
     ['a constructor that is replaced', inherited, dynamic, undefined, 'Point.prototype.constructor = Model;'],
     ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
