@@ -431,6 +431,8 @@ export class Lowering {
   readonly mutated = new Set<ts.Symbol>();
   /** Locals written by `x.shift()`. Only the array of a split can be one. See `splitLocal`. */
   readonly shifted = new Set<ts.Symbol>();
+  /** The variables whose array `sort` changes. */
+  readonly sorted = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
   /** While filling an allocation, only the initialized prefix is represented by the IR array. */
@@ -571,6 +573,9 @@ export class Lowering {
           ? node.left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
+    const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
+    const sorted = inPlace && this.checker.getSymbolAtLocation(inPlace);
+    if (sorted) this.sorted.add(sorted);
     if (binding) (shifts ? this.shifted : this.mutated).add(binding);
     ts.forEachChild(node, (child) => this.scan(child));
   }

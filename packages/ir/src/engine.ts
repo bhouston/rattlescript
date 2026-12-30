@@ -2661,6 +2661,7 @@ class Execution {
         const array = this.array(e.name, env)!;
         const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
         this.queries.push({ assume: facts });
+        if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
@@ -3186,6 +3187,27 @@ class Execution {
       formula: path.and(at.eq(cells.z)).and(cells.z.ge(maxLength)),
     });
     return { ...write(cells, at, stored), z: ctx.If(at.eq(cells.z), cells.z.add(1), cells.z) as Arith };
+  }
+
+  /** The numbers of `array`, which is the array of `cells` in another order, as cells that statements can write. */
+  private reordered(cells: Cells, array: ArrayValue): Cells {
+    const { ctx } = this;
+    const id = this.fresh++;
+    const made = freshCells(ctx, cells.elem, 'reordered' + id, array.length);
+    const i = ctx.Int.const('bound r' + id);
+    const value = array.read(i) as Term;
+    const equal = (made.values.select(i) as FP).eq(value.z as FP);
+    const signs = made.signs && (made.signs.select(i) as Bool).eq(minusZero(value as IntegerTerm));
+    this.queries.push({
+      assume: ctx.ForAll(
+        [i],
+        i
+          .ge(0)
+          .and(i.lt(array.length))
+          .implies(signs ? equal.and(signs) : equal),
+      ),
+    });
+    return made;
   }
 
   private update(e: Expr, env: Env, path: Bool): Coll {
@@ -5055,15 +5077,13 @@ class Execution {
         this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
       }
-      if (
-        (stmt.kind === 'let' || stmt.kind === 'assign') &&
-        (stmt.expr.kind === 'array' || stmt.expr.kind === 'elements' || stmt.expr.kind === 'join')
-      ) {
+      if ((stmt.kind === 'let' || stmt.kind === 'assign') && this.isArrayExpr(stmt.expr)) {
         // A rebindable reference to a readonly array follows control flow
         // in the environment, independently of its presence flag.
         const array = this.arrayValue(stmt.expr, env, path);
         path = this.step.returned ?? path;
-        env.set(stmt.name, { sort: 'shared', array });
+        const old = stmt.kind === 'assign' && env.get(stmt.name);
+        env.set(stmt.name, old && old.sort === 'cells' ? this.reordered(old, array) : { sort: 'shared', array });
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {

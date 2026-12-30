@@ -18,7 +18,8 @@ import {
   fieldArrays,
   leaves,
 } from '@verifyscript/ir';
-import { callbackArgument, strip } from './inner-functions.js';
+import { comparison } from './comparators.js';
+import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, checkRecordType, entriesUnnamed, iterate, receiver, type Naming } from './lower-arrays.js';
 import {
@@ -457,67 +458,28 @@ export function sortedPositions(
   { name, sort }: RecordPath,
   scope: Scope,
 ): Expr {
-  const refuse = () =>
-    fail(call, 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field');
-  const arrow = callbackArgument(lowering, call.arguments[0], scope);
-  if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 2) return refuse();
-  const body = ts.isBlock(arrow.body) ? arrow.body.statements[0] : arrow.body;
-  if (!body || (ts.isBlock(arrow.body) && arrow.body.statements.length !== 1)) return refuse();
-  const value = ts.isReturnStatement(body) ? body.expression : body;
-  if (!value || !ts.isExpression(value)) return refuse();
+  const message = 'Expected toSorted((a, b) => a.x - b.x) or toSorted((a, b) => b.x - a.x), where x is a number field';
   const loc = location(call);
   const inner = new Map(scope);
-  // No name in the source starts with a digit, so these say which of the two objects a side reads.
-  arrow.parameters.forEach((param, i) => {
-    checkRecordType(lowering, param, call.expression.expression);
-    const index: Expr = { kind: 'literal', value: 0, loc };
-    bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
-  });
-  // Compute the sign for a smaller, equal and larger first key. The sorted array model
-  // separately requires that no key is NaN. Every test must read the same pair of fields.
-  let field: string | undefined;
-  function order(node: ts.BinaryExpression) {
-    const [left, right] = [node.left, node.right].map((side) => {
-      let root = strip(side);
+  const { field, descending } = comparison(
+    lowering,
+    call,
+    scope,
+    message,
+    // No name in the source starts with a digit, so these say which of the two objects a side reads.
+    (param, i) => {
+      checkRecordType(lowering, param, call.expression.expression);
+      const index: Expr = { kind: 'literal', value: 0, loc };
+      bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
+    },
+    (side) => {
+      let root = side;
       while (ts.isPropertyAccessExpression(root) && !root.questionDotToken) root = strip(root.expression);
-      if (!ts.isIdentifier(root)) return refuse();
-      return recordPath(lowering, side, inner, executable);
-    });
-    if (!left || !right || !/^[01]\[/.test(left.name) || left.when || right.when) return refuse();
-    if (left.sort !== 'number' && left.sort !== 'float64' && left.sort !== 'float32') return refuse();
-    field ??= left.name.slice(1);
-    const reversed = left.name[0] === '1';
-    if (left.name.slice(1) !== field || right.name !== (reversed ? '0' : '1') + field) return refuse();
-    return reversed ? [1, 0, -1] : [-1, 0, 1];
-  }
-  function signs(expression: ts.Expression): number[] {
-    const node = strip(expression);
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken) return order(node);
-    if (ts.isConditionalExpression(node)) {
-      const test = strip(node.condition);
-      if (!ts.isBinaryExpression(test)) return refuse();
-      const yes = signs(node.whenTrue);
-      const no = signs(node.whenFalse);
-      return order(test).map((sign, i) => {
-        const op = test.operatorToken.kind;
-        const matches =
-          op === ts.SyntaxKind.LessThanToken
-            ? sign < 0
-            : op === ts.SyntaxKind.GreaterThanToken
-              ? sign > 0
-              : op === ts.SyntaxKind.EqualsEqualsEqualsToken
-                ? sign === 0
-                : refuse();
-        return matches ? yes[i]! : no[i]!;
-      });
-    }
-    const negative = ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken;
-    const literal = negative ? strip(node.operand) : node;
-    if (!ts.isNumericLiteral(literal)) return refuse();
-    const sign = Math.sign(Number(literal.text)) * (negative ? -1 : 1);
-    return [sign, sign, sign];
-  }
-  const [less, equal, greater] = signs(value);
-  if (!field || equal !== 0 || !less || greater !== -less) return refuse();
-  return { kind: 'sorted', name: name + field, descending: less > 0, loc };
+      const path = ts.isIdentifier(root) ? recordPath(lowering, side, inner, executable) : undefined;
+      if (!path || !/^[01]\[/.test(path.name) || path.when) return;
+      if (path.sort !== 'number' && path.sort !== 'float64' && path.sort !== 'float32') return;
+      return { second: path.name[0] === '1', field: path.name.slice(1) };
+    },
+  );
+  return { kind: 'sorted', name: name + field, descending, loc };
 }
