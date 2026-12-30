@@ -175,9 +175,7 @@ test('a new typed array needs a length that is an integer from 0', async () => {
    * @ensures this.items.length === n */
   f(n: number): void { this.items = new Uint32Array(n); }`);
   expect((await check(f('Number.isSafeInteger(n) && n >= 0'))).messages).toEqual([]);
-  expect((await check(f('Number.isSafeInteger(n)'))).messages).toEqual([
-    'Type invariant failed: NonNegativeInteger',
-  ]);
+  expect((await check(f('Number.isSafeInteger(n)'))).messages).toEqual(['Type invariant failed: NonNegativeInteger']);
   const shared = box(`/** @ensures true */
   f(): void { this.items = new Uint32Array(this.bytes.buffer); }`);
   expect((await check(shared)).messages).not.toEqual([]);
