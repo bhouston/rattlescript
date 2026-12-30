@@ -1119,7 +1119,7 @@ export class ObjectWrites {
         ) {
           const { value } = object(lowering, effect.expression.expression, scope, {});
           const dense = (value.object as Reference).dense;
-          const optional = effect.questionDotToken || effect.expression.questionDotToken;
+          const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
             return moveElements(lowering, scope, value.expr, dense, effect);
           if (!dense || optional || effect.arguments.length !== 1)
