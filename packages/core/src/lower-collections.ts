@@ -15,7 +15,7 @@ import {
   leaves,
 } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
-import { search } from './lower-arrays.js';
+import { search } from './value-search.js';
 import { firstField, inside, mapUses, read } from './lower-records.js';
 import {
   isUndefined,

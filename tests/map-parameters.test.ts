@@ -171,11 +171,11 @@ test.each([
   [map, 'const m = map; return m.size;', 'It cannot be changed or aliased'],
   [map, 'map.forEach((v) => v); return 0;', 'supports only size, has, get'],
   [map, 'for (const e of map) if (e[1] === 1) return 1; return 0;', '[key, value]'],
-  [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'filter is unsupported'],
+  [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'An entry of a Map has no name'],
   [
     map,
     'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
-    'slice is unsupported',
+    'An entry of a Map has no name',
   ],
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, number[]>', 'return 0;', 'must be bigint, number, boolean or string'],

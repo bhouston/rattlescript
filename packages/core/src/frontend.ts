@@ -183,7 +183,6 @@ import {
   recordCall,
   reduce,
   refuseSharedArray,
-  search,
   setUses,
   withoutName,
 } from './lower-arrays.js';
@@ -228,6 +227,7 @@ import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
+import { search } from './value-search.js';
 import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
 import {

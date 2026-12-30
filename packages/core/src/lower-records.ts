@@ -46,7 +46,7 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import { search } from './lower-arrays.js';
+import { search } from './value-search.js';
 import { missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
