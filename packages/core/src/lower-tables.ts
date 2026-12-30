@@ -41,8 +41,11 @@ function misuse(node: ts.Expression, { kind }: Table): never {
   return fail(node, `${node.getText()} is a lookup table. The supported reads are ${reads}`);
 }
 
+/** What a read gives for a field with a regular expression. */
+type PatternValue = (literal: ts.RegularExpressionLiteral) => Typed;
+
 /** The table that an expression names, with a way to lower its values. */
-function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
+function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode, pattern?: PatternValue) {
   const { checker, constants } = lowering;
   const at = unwrap(given);
   let table = constantTable(at, checker, constants);
@@ -60,6 +63,10 @@ function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode) {
   if (!table) return;
   const value = (e: ts.Expression, part?: string): Typed => {
     if (part !== undefined) return { sort: 'string', expr: { kind: 'literal', value: part, loc: location(e) } };
+    if (ts.isRegularExpressionLiteral(e))
+      return pattern
+        ? pattern(e)
+        : fail(given, `Use a regular expression of ${at.getText()} only as in ${at.getText()}[key].test(s)`);
     if (ts.isArrayLiteralExpression(e))
       fail(given, 'The contents of a nested array can change. Pass it as a parameter instead');
     if (ts.isPropertyAssignment(e.parent) && importedArray(e, checker))
@@ -83,7 +90,13 @@ function namedValue({ entries, value, at }: Found, name: string, node: ts.Node):
 }
 
 /** The value of a read of a constant table. It can be undefined if the key may be missing. */
-export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+export function tableRead(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  pattern?: PatternValue,
+): Typed | undefined {
   const { checker } = lowering;
   const loc = location(node);
   const literal = (value: string | number | boolean | null | undefined): Expr => ({ kind: 'literal', loc, value });
@@ -171,7 +184,7 @@ export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope,
     });
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
-  const table = tableIn(lowering, node.expression, mode);
+  const table = tableIn(lowering, node.expression, mode, pattern);
   if (
     !table &&
     ts.isElementAccessExpression(node) &&

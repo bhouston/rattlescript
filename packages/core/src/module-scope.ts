@@ -2,7 +2,7 @@ import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { proofImport } from './proof-imports.js';
-import { frozenValue, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
+import { frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
   assetExtension,
@@ -172,7 +172,8 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) =>
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
-            (importedArray(value, checker) ||
+            (ts.isRegularExpressionLiteral(value) ||
+              importedArray(value, checker) ||
               (!isNative(d.getSourceFile()) &&
                 ts.isArrayLiteralExpression(value) &&
                 value.elements.every((e) => closed(e, checker, constants))))),
@@ -364,8 +365,9 @@ function regexProblem(
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
       return (
         (parent.name.text === 'source' && !assigned(parent) && !ts.isDeleteExpression(parent.parent)) ||
-        (parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
+        onlyTested(node)
       );
+    if (onlyTested(node)) return true;
     // An unchecked receiver could implement its own search or replace and retain the mutable pattern.
     if (closedExport) return false;
     return (
@@ -377,7 +379,7 @@ function regexProblem(
       (isText(parent.expression.expression, checker) || !running.some(changesPatterns))
     );
   };
-  const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s)`;
+  const direct = `${name.text}.source, typeof ${name.text}, ${name.text}.test(s) and (test ? ${name.text} : other).test(s)`;
   const inStrings = `s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text})`;
   const needsText =
     'If a file of the project can change a pattern, as with the name compile, setPrototypeOf or Symbol.replace, the code has to show that s is a string, as for a string parameter of a function with a contract';

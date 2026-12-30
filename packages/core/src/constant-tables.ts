@@ -194,6 +194,48 @@ function onlyReads(id: ts.Identifier): boolean {
   );
 }
 
+/**
+ * Whether an expression with a regular expression is only tested: `re.test(s)`, `(a ? re : other).test(s)`, or the value
+ * of a const in a function whose uses are only tested. So no other code gets the object.
+ */
+export function onlyTested(given: ts.Node, seen = new Set<ts.Node>()): boolean {
+  let use = given;
+  while (wrapper(use.parent) || (ts.isConditionalExpression(use.parent) && use.parent.condition !== use))
+    use = use.parent;
+  const { parent } = use;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
+    return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || seen.has(parent)) return false;
+  const { name, parent: list } = parent;
+  if (!(list.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(list.parent) || ts.isSourceFile(list.parent.parent))
+    return false;
+  seen.add(parent);
+  return namesOf(name.getSourceFile())
+    .get(name.text)!
+    .every((id) => id === name || isLabel(id) || !bindingsOf(id).includes(name) || onlyTested(id, seen));
+}
+
+/**
+ * Whether all uses of an object of regular expressions leave them as they are. Unlike a scalar, a pattern that a read
+ * gives to other code can change, and `Object.freeze` does not protect it.
+ */
+function onlyTests(d: ts.VariableDeclaration): boolean {
+  return namesOf(d.getSourceFile())
+    .get(d.name.getText())!
+    .every((id) => {
+      if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name as ts.Identifier)) return true;
+      const { parent } = id;
+      if (ts.isTypeQueryNode(parent)) return true;
+      if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind === ts.SyntaxKind.InKeyword;
+      if (ts.isCallExpression(parent)) return ['hasOwn', 'keys'].includes(reflected(parent) ?? '');
+      return (
+        (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+        parent.expression === id &&
+        onlyTested(parent)
+      );
+    });
+}
+
 /** Whether an identifier only names a member or a declaration. */
 function isLabel(id: ts.Identifier) {
   const { parent } = id;
@@ -256,6 +298,12 @@ export function tableProblem(
       `The value ${unknown.getText().split('\n')[0]} is unknown. Use literals, operators, earlier constants of the file and Math or Number members`
     );
   if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return 'Declare it with const';
+  if (entries.some(({ value }) => ts.isRegularExpressionLiteral(value))) {
+    const open =
+      ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export || !ts.isExternalModule(file) || usesEval(file);
+    if (kind !== 'object' || open || !onlyTests(d))
+      return `Other code can change its regular expressions. They need an object in a file with an import or export, which is not exported and only used as in ${d.name.getText()}[key].test(s) and key in ${d.name.getText()}`;
+  }
   const own = kind === 'array' || kind === 'object';
   if (!frozen && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
     return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
