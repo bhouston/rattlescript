@@ -1,5 +1,9 @@
 # VerifyScript modules (.vts)
 
+:::note[Experimental]
+VerifyScript modules (`.vts`) are experimental.
+:::
+
 A `.vts` module uses TypeScript-style types and puts proof clauses directly before the body, and this page takes one function from source through `vsc build` to a call in JavaScript, then lists the pages for each further task.
 
 ## Write the module
