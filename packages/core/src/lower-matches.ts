@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { unwrap } from './constant-tables.js';
 import { always } from './evaluation-order.js';
 import { builtIn } from './extensions.js';
-import { nullable, type Expr, type Stmt } from '@verifyscript/ir';
+import { captureBounds, nullable, type Expr, type Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { isMatchAll, matchAllPattern } from './lower-strings.js';
 import { convert, executable, nothing, type Lowering } from './lowering.js';
@@ -42,6 +42,38 @@ export function matchLocal(lowering: Lowering, d: ts.VariableDeclaration, scope:
   const value = d.initializer && unwrap(d.initializer);
   if (!value) return;
   const isConst = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+  if (
+    isConst &&
+    ts.isIdentifier(d.name) &&
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'exec' &&
+    ts.isRegularExpressionLiteral(value.expression.expression) &&
+    value.arguments.length === 1 &&
+    !ts.isSpreadElement(value.arguments[0]!)
+  ) {
+    const regex = value.expression.expression.text;
+    let bounds;
+    try {
+      bounds = captureBounds(regex);
+    } catch (error) {
+      return fail(value, (error as Error).message);
+    }
+    if (!bounds)
+      return fail(value, 'Expected a mandatory capture with fixed-width text on both sides and anchors ^ and $');
+    const loc = location(d);
+    const name = '#exec' + d.pos;
+    const expr = lowering.expected(value.arguments[0]!, scope, executable, 'string');
+    scope.set(name, 'string');
+    scope.set(name + '#found', 'boolean');
+    lowering.captures.set(checker.getSymbolAtLocation(d.name)!, { name, ...bounds });
+    const args: Expr[] = [{ kind: 'var', name, loc }];
+    return [
+      { kind: 'const', name, expr, loc },
+      { kind: 'const', name: name + '#found', expr: { kind: 'string', method: 'test', regex, args, loc }, loc },
+    ];
+  }
   const found = matches.get(value);
   if (found !== undefined) {
     if (!isConst || !ts.isIdentifier(d.name))
@@ -124,6 +156,39 @@ export function matchReads(lowering: Lowering, node: ts.Statement, scope: Scope)
 /** `m.done`, `m.value[0]` and `m.value?.[0]` of a result of `next`. Any other use of one has a message. */
 export function matchRead(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
   const { checker, matches, matchIterators } = lowering;
+  if (lowering.captures.size) {
+    const index = ts.isElementAccessExpression(node) ? node : undefined;
+    const id = index?.expression ?? node;
+    const capture = ts.isIdentifier(id) && lowering.captures.get(checker.getSymbolAtLocation(id)!);
+    if (capture && scope.has(capture.name)) {
+      const loc = location(node);
+      const found: Expr = { kind: 'var', name: capture.name + '#found', loc };
+      const parent = node.parent;
+      if (
+        !index &&
+        ((ts.isConditionalExpression(parent) && parent.condition === node) ||
+          (ts.isIfStatement(parent) && parent.expression === node) ||
+          (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken))
+      )
+        return { sort: 'boolean', expr: found };
+      if (
+        !index ||
+        index.questionDotToken ||
+        !ts.isNumericLiteral(index.argumentExpression) ||
+        !['0', '1'].includes(index.argumentExpression.text)
+      )
+        return fail(node, 'Test the match or read match[0] or match[1]');
+      const text: Expr = { kind: 'var', name: capture.name, loc };
+      const args: Expr[] = [text, { kind: 'literal', value: capture.prefix, loc }];
+      if (capture.suffix) args.push({ kind: 'literal', value: -capture.suffix, loc });
+      const result: Expr =
+        index.argumentExpression.text === '0' ? text : { kind: 'string', method: 'slice', args, loc };
+      return {
+        sort: 'string',
+        expr: checked(lowering.freshCallbackBinding(), result, found, 'The regular expression may not match', loc),
+      };
+    }
+  }
   if (isMatchAll(node, checker)) return fail(node, createForm);
   // Only a name can stand for a result or an iterator.
   const symbolOf = (of: ts.Expression) =>

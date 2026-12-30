@@ -447,6 +447,7 @@ export class Lowering {
   /** The local iterators of `matchAll`: the local that has the text which is left, and the regular expression. */
   readonly matchIterators = new Map<ts.Symbol, { name: string; regex: string }>();
   /** The calls of `next` and the constants with their results, by the local that has the text of the match. */
+  readonly captures = new Map<ts.Symbol, { name: string; prefix: number; suffix: number }>();
   readonly matches = new Map<ts.Node | ts.Symbol, string>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();

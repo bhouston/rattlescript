@@ -257,6 +257,8 @@ The constant stands for its literal in `slug.source`, `typeof slug`, `slug.test(
 
 ### Search and match
 
+For `const m = /^UTC([+-]\d{1,2})$/.exec(text)`, test `m` before reading `m[0]` (the whole input) or `m[1]` (the capture). This form needs anchors at both ends, one mandatory outer capture, and single-unit characters or classes outside it. A decimal digit after an optional sign suffices to rule out `NaN` for `parseInt(m[1], 10)`.
+
 `s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
 
 ```ts

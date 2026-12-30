@@ -174,6 +174,27 @@ export function parseRegex(literal: string): Regex {
   ));
 }
 
+// With both ends anchored and a fixed number of single units outside the
+// group, every successful execution has the same first capture.
+export function captureBounds(literal: string) {
+  const pattern = parsed(literal);
+  if (pattern.multiline || pattern.branches.length !== 1) return;
+  const { start, end } = pattern.branches[0]!;
+  if (!start || !end) return;
+  const source = literal.slice(1, literal.lastIndexOf('/'));
+  const { elements } = new RegExpParser().parsePattern(source).alternatives[0]!;
+  const body = elements.slice(1, -1);
+  const prefix = body.findIndex((e) => e.type === 'CapturingGroup');
+  if (
+    prefix < 0 ||
+    !body.every(
+      (e, i) => i === prefix || e.type === 'Character' || e.type === 'CharacterClass' || e.type === 'CharacterSet',
+    )
+  )
+    return;
+  return { prefix, suffix: body.length - prefix - 1 };
+}
+
 /** A single capture between two one-unit delimiters, with no delimiter in the capture.
  * If the entire input has this form, there is exactly one match, and the capture is the interior.
  */

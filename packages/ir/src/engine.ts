@@ -5124,6 +5124,19 @@ class Execution {
         assume: path.implies(fp.smallAngleBound(method, x.z, result.z)),
       });
     }
+    // A decimal digit after an optional sign makes the decimal prefix nonempty.
+    if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
+      const input = env.get(spec.params[0]!.name);
+      const base = env.get(spec.params[1]!.name);
+      if (input?.sort === 'string' && base?.sort === 'float64') {
+        const digits = this.ctx.InRe(input.z, regexTerm(this.ctx, parseRegex('/^[+-]?[0-9]/')));
+        const decimalBase = base.z.eq(this.ctx.Float.val(10, base.z.sort));
+        this.queries.push({
+          source: { kind: 'external', name: spec.name },
+          assume: path.and(decimalBase, digits).implies(fp.classify('isNaN', result).not()),
+        });
+      }
+    }
     // ECMA-262 ParseInt allows approximation after 20 significant digits. Only use exact safe decimal literals.
     if (spec.name === 'NumberConstructor.parseInt' && result.sort === 'float64' && call.args.length === 2) {
       const text = env.get(spec.params[0]!.name);
