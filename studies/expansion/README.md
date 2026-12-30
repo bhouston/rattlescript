@@ -21,6 +21,10 @@ For projects with a `proofs` list, the `verifyscript-contracts` branch contains 
 
 The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
 
+## Contracts on the original project
+
+An `upstream` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
+
 ## Projects with additional patches
 
 For entries with an `added` list, the job checks the pinned checkout, applies the corresponding `expanded.patch` and checks the same files again. The patches belong to this study. Upstream CI runs its own contracts.
