@@ -86,7 +86,7 @@ const isThis = (node: ts.Node) => node.kind === ts.SyntaxKind.ThisKeyword;
  * The members of a new object that a spread or `Object.assign` can give `undefined`, although their type does not say so,
  * each with the reason. For `{ ...options, ...patch }` with `patch: Partial<Options>`, TypeScript takes the type in `options`.
  */
-function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
+function lostMembers(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]) {
   const found = new Map<string, Loss>();
   const parts = ts.isObjectLiteralExpression(object)
     ? object.properties.map((p) => (ts.isSpreadAssignment(p) ? p.expression : p))
@@ -126,6 +126,11 @@ function lostMembers(object: ts.Expression, checker: ts.TypeChecker) {
       const way = what === 'undefined' ? wayOut(node, name, before, checker) : `Write the member ${name} after it`;
       found.set(name, { name, unset, message: `${node.getText()} can have ${what} in its member ${name}. ${way}` });
     };
+    // The value can have lost a member itself, as in `{ ...copy }` after `const copy = { ...options, ...patch }`.
+    for (const loss of losses(node, [], checker, open)) {
+      const to = loss.name !== undefined && !replaced.has(loss.name) && declared(loss.name);
+      if (to && !isAny(to) && !(loss.unset && canBeUnset(to))) found.set(loss.name!, loss);
+    }
     const given = checker.getTypeAtLocation(node);
     for (const part of given.isUnion() ? given.types : [given]) {
       for (const member of checker.getPropertiesOfType(part)) {
@@ -189,7 +194,7 @@ function losses(
     const checks = ts.isIdentifier(read) ? checksOf(read) : undefined;
     const holder = checks && nameSymbol(read as ts.Identifier, checker)?.valueDeclaration;
     const start = holder && ts.isVariableDeclaration(holder) && !commentType(holder) ? holder.initializer : undefined;
-    const members = rest.length ? undefined : lostMembers(read, checker);
+    const members = rest.length ? undefined : lostMembers(read, checker, [...open, value]);
     const { symbol, object: from } = fieldRead(read, checker) ?? {};
     const object = from && ts.isParameter(from) ? from.initializer : from;
     const property =
@@ -228,7 +233,9 @@ export function lostMember(
     if (name === undefined || !says || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) return true;
     const member = checker.getPropertyOfType(type, name);
     const wanted = member ? checker.getTypeOfSymbol(member) : values;
-    return !!wanted && !(unset && checker.isTypeAssignableTo(checker.getUndefinedType(), wanted));
+    // A variable that a pattern sets, as in `let size; ({ size } = object)`, has the type `any` there.
+    const isAny = !!wanted && !!(wanted.flags & ts.TypeFlags.Any);
+    return !!wanted && (isAny || !unset || !checker.isTypeAssignableTo(checker.getUndefinedType(), wanted));
   };
   return losses(value, path, checker).find((loss) => !target || counts(target, loss))?.message;
 }
@@ -547,7 +554,9 @@ function unsetSource(
   seen = new Set<ts.Node>(),
 ): string | undefined {
   const { checker, passed } = context;
-  const lost = context.wrong ? undefined : lostMember(value, [], checker, target);
+  // For `{ ...copy, size: 1 }`, the members of the whole object count, and not those of the copy.
+  const isPart = ts.isSpreadAssignment(value.parent);
+  const lost = context.wrong || isPart ? undefined : lostMember(value, [], checker, target);
   if (lost) return lost;
   const arrays = new Set<ts.Expression>();
   for (const read of sources(value, checker, seen, !!context.wrong, arrays)) {

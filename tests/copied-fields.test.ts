@@ -309,6 +309,7 @@ export class P {
     ['!== undefined', `${c}if (c.size !== undefined && this.n < 5) this.n = c.size;`],
     ['else', `${c}if (Number.isFinite(c.size)) this.n = 2; else return; const { size } = c; this.n = size;`],
     ['a constant', `${c}const s = c.size; if (s === undefined) return; this.n = s;`],
+    ['a later member', `${c}this.options = { ...c, size: c.size ?? 1 };`],
     ['a change after the read', `${c}if (!Number.isInteger(c.size)) return; this.n = c.size; c.size = 3;`],
   ];
   test.each(checkedSpreads)('a value after a spread is accepted with a check: %s', async (_, body) => {
@@ -320,6 +321,11 @@ export class P {
     ['undefined passes', `${c}if (c.size < 0) throw new Error(); this.n = c.size;`],
     ['is not on every path', `${c}if (this.n > 5 && c.size === undefined) return; this.n = c.size;`],
     ['does not leave', `${c}if (!Number.isInteger(c.size)) this.n = 4; this.n = c.size;`],
+    [
+      'is about a copy',
+      `const c = { size: 1, ...x }; const d = { ...c }; if (d.size === undefined) return; this.n = c.size;`,
+    ],
+    ['does not exist for a copy', `${c}this.options = Object.assign({}, c);`],
     ['comes later', `${c}this.n = c.size; if (!Number.isInteger(c.size)) throw new Error();`],
     ['holds for the other branch', `${c}this.n = c.size === undefined ? c.size : 1;`],
     ['holds for one of two uses', `${c}this.options = c.size !== undefined ? c : this.n > 5 ? this.options : c;`],
@@ -348,7 +354,7 @@ export class P {
   });
 
   // `note` can be undefined in the field `s`, but not in `t`.
-  const targets = (body: string) => `type S = { size: number; note?: string };
+  const targets = (body: string) => `interface S { size: number; note?: string }
 const base = { size: 1, note: '' };
 function make(y: { note?: string }): S { const o = { ...base, ...y }; return o; }
 function id<T>(t: T): T { return t; }
@@ -375,6 +381,7 @@ export class P {
       'this.s = c; this.t = c;',
       'this.t = Object.freeze({ ...base, ...y });',
       'this.t = id(c);',
+      'let note; ({ note } = { ...base, ...y }); this.t = { note };',
       'this.s = c; this.t = { note: c.note };',
       'this.t = { ...this.t, ...(y as { note?: string }) };',
     ])
