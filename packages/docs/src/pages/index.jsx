@@ -274,7 +274,7 @@ export default function Home() {
           </h2>
           <ul>
             <li>Installs the VerifyScript CLI.</li>
-            <li>Adds a bunch of VerifyScript JSDoc contracts to your code.</li>
+            <li>Adds an initial set of VerifyScript JSDoc contracts to your code.</li>
             <li>Runs an initial verify.</li>
           </ul>
           <CodeBlock language="text" className={styles.agentPrompt}>
