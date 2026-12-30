@@ -444,8 +444,13 @@ const readsLength = (e: Expr): boolean =>
 /** Whether a clause can say something about the length of a string. */
 const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
-/** The number that a literal gives, as an integer or a float64. */
-const numberLiteral = (e: Expr) => (e.kind === 'literal' && typeof e.value === 'number' ? e.value : floatingLiteral(e));
+/** The number that a literal gives, as an integer or a float64. It can have a minus sign. */
+function numberLiteral(e: Expr): number | undefined {
+  if (e.kind === 'literal') return typeof e.value === 'number' ? e.value : undefined;
+  if (e.kind === 'convert') return numberLiteral(e.operand);
+  const value = e.kind === 'unary' && e.op === '-' ? numberLiteral(e.operand) : undefined;
+  return value === undefined ? undefined : -value;
+}
 
 /** Whether this is a sum, a difference or a product with a literal, which stays linear for the solver. */
 const isLinear = (e: Expr): e is Expr & { kind: 'binary' } =>
@@ -4167,14 +4172,16 @@ class Execution {
           }
           if (result)
             result.word = arithmeticWord(e.op, a, b, result.z, this.quantifierDepth ? undefined : this.relaxed);
-          const [x, y] = [leftPart ?? a.sum, rightPart ?? b.sum];
+          // A scaled integer is a binary64 value too, so one sum of two such values rounds only once.
+          const [first, second] = [leftPart ?? fp.scaledPart(a), rightPart ?? fp.scaledPart(b)];
+          const [x, y] = [first ?? a.sum, second ?? b.sum];
           if (result && this.wholeMeasure && (e.op === '+' || e.op === '-')) {
             const [left, right] = [leftPart, rightPart].map((part) => part && { z: part.z, limit: 2 ** 53 });
             result.rounded = fp.roundSum(e.op, left ?? a.rounded, right ?? b.rounded);
           }
           if (result && x && y && (e.op === '+' || e.op === '-')) {
             const nonnegative = e.op === '+' && x.nonnegative && y.nonnegative;
-            if (nonnegative || (leftPart && rightPart))
+            if (nonnegative || (first && second))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
           }
           if (result && (e.op === '+' || e.op === '-') && !!leftPart !== !!rightPart) {

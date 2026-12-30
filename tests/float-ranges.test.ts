@@ -114,3 +114,38 @@ export function unsafe(a: number): number { return large(a); }`;
     ['Postcondition failed', expect.any(String)],
   ]);
 });
+
+test('a sum with a scaled integer compares with a safe integer as the exact sum', async () => {
+  const source = `import type { int, uint8 } from '@verifyscript/core';
+/** @ensures result === a * 256 + b */
+export function pair(a: uint8, b: uint8): number { return a * 256 + b; }
+/** @ensures 0 <= result && result <= 4294967295 */
+export function word(a: uint8, b: uint8, c: uint8, d: uint8): number { return pair(a, b) * 65536 + pair(c, d); }
+/** @ensures 0 <= result && result <= 16777215 */
+export function local(a: uint8, b: uint8): number { const x: number = a * 256 + b; return x * 256 + a; }
+/**
+ * @requires -5 <= a && a <= 5 && Number.isInteger(a)
+ * @ensures result === a * -3 + 1
+ */
+export function low(a: number): number { return a * -3 + 1; }
+/**
+ * @requires -5 <= a && a <= 5 && Number.isInteger(a)
+ * @ensures -28 <= result && result <= 32
+ */
+export function lows(a: number): number { return low(a) + low(-a); }
+/** @ensures result <= 4294967294 */
+export function top(a: uint8, b: uint8, c: uint8, d: uint8): number { return pair(a, b) * 65536 + pair(c, d); }
+/** @ensures Number.isSafeInteger(result) */
+export function unsafe(n: int, b: uint8): number { const x: number = n; return x * 256 + b; }
+/**
+ * @requires n === 4503599627370496 && b === 1
+ * @ensures result > 1152921504606846976
+ */
+export function rounded(n: int, b: uint8): number { const x: number = n; return x * 256 + b; }`;
+  const file = join(directory, 'scaled.ts');
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['pair', 'word', 'local', 'low', 'lows']);
+  expect(diagnostics.map(({ message }) => message)).toEqual(Array(3).fill('Postcondition failed'));
+  expect(diagnostics[0]?.counterexample?.$result).toBe('4294967295');
+});
