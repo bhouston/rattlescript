@@ -346,7 +346,6 @@ test.each([
   ['x: readonly unknown[][]', 'x.length > 0', 'Array parameters need elements that are scalars'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
-  ['x: object', 'x === null', 'Expected bigint, number, boolean or string'],
 ])('rejects a parameter %s', async (parameter, body, message) => {
   const { verified, messages } = await check(`export function f(${parameter}): boolean { return ${body}; }`);
   expect(verified).toEqual([]);
@@ -968,4 +967,71 @@ test.each([
 ])('does not take the type from another test: %s, %s', async (result, body, message) => {
   const { verified, messages } = await check(`export function f(x: any, y: any): ${result} { ${body} }`);
   expect({ verified, messages }).toEqual({ verified: [], messages: [expect.stringContaining(message)] });
+});
+
+// The type object (#1635). It has functions too, but not null.
+const same = (claim: string) => `/**
+ * @param {object} options
+ * @returns {boolean}
+ * @ensures ${claim}
+ */
+export function same(options) { return options === options; }`;
+const passOn = `/** @ensures result === x */
+export function id(x: object): object { return x; }`;
+test.each([true, false])('compares and tests a value of the type object with isolated %s', async (isolated) => {
+  await verifies(same('result && options !== null && options !== undefined'), '.js', { isolated });
+  const { verified, diagnostics } = await check(same("typeof options === 'object'"), '.js', { isolated });
+  expect(verified).toEqual([]);
+  expect(diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { options: expect.stringContaining('function') } },
+  ]);
+});
+test('passes on a value of the type object', () =>
+  verifies(`${passOn}
+/** @ensures result === x */
+export function again(x: object): object { return id(x); }
+/** @ensures x === undefined ? result === other : result === x */
+export function pick(other: object, x?: object): object { return x ?? other; }
+/** @ensures x ? result === x : result === other */
+export function or(other: object, x?: object | null): object { return x || other; }
+/** @ensures implies(typeof x === 'function', result === x) */
+export function tested(x: unknown, other: object): object {
+  return typeof x === 'function' || (typeof x === 'object' && x !== null) ? id(x) : other;
+}
+/** @ensures result === (typeof x === 'string') */
+export function text(x: object | string): boolean { return typeof x === 'string'; }
+`));
+test.each([
+  ['export function f(x: any): object { return id(x); }', 'Precondition failed calling id'],
+  ['export function f(x: any): object { return x; }', 'Return type invariant failed: object'],
+  [
+    'export function f(o: object, x: any): boolean { let y: object = o; y = x; return y === o; }',
+    'Type invariant failed: object',
+  ],
+  ['/** @ensures x !== null */\nexport function f(x: object | null): number { return 1; }', 'Postcondition failed'],
+  [
+    '/** @ensures !result */\nexport function f(x: object, y: object): boolean { return x === y; }',
+    'Postcondition failed',
+  ],
+  // TypeScript leaves functions out of the type.
+  [
+    "/** @ensures result === 1 */\nexport function f(x: object): number { return typeof x === 'function' ? 2 : 1; }",
+    'Postcondition failed',
+  ],
+])('does not take every value for one of the type object: %s', async (source, message) => {
+  const { verified, messages } = await check(`${passOn}\n${source}`);
+  expect(verified).toEqual(['id']);
+  expect(messages).toEqual([message]);
+});
+test('keeps reads of an undeclared field an error', async () => {
+  const { messages } = await check(
+    '/** @param {object} o\n * @returns {number} */\nexport function f(o) { return o.a; }',
+    '.js',
+  );
+  expect(messages.join()).toContain("Property 'a' does not exist on type 'object'");
+  const { verified, messages: changed } = await check(`
+/** @ensures result === 1 */
+export function f(o: object, p: { a: number }): number { p.a = 1; Object.assign(o, { a: 2 }); return p.a; }`);
+  expect(verified).toEqual([]);
+  expect(changed).toHaveLength(1);
 });

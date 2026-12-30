@@ -23,6 +23,8 @@ export interface FloatTerm {
   z: FP;
   /** The original argument of Math.round. */
   roundedFrom?: FP;
+  /** The original argument of Math.floor. */
+  floorOf?: FP;
   nonnegativeOrNaN?: boolean;
   /** A constant upper bound from extrema or selection, unless the value is NaN. */
   upperBoundOrNaN?: number;
@@ -170,6 +172,8 @@ export function rootLowerBound(op: string, left: FP, right: FP): Bool | undefine
 // shortcut to integers for which both half-integers are exactly binary64.
 export function roundedComparison(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   if (op !== '<' && op !== '<=' && op !== '>' && op !== '>=') return;
+  if ((op === '>' && a.floorOf?.eqIdentity(b.z)) || (op === '<' && b.floorOf?.eqIdentity(a.z)))
+    return a.z.ctx.Bool.val(false);
   const x = a.roundedFrom ?? b.roundedFrom;
   if (!x) return;
   const k = constant(a.roundedFrom ? b.z : a.z);
@@ -937,6 +941,7 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
   const one = ctx.Float.val(1, sort);
   const zero = (x: FP) => x.eqIdentity(positive) || x.eqIdentity(negative);
   function substitute(replacement: FP): Bool {
+    const zeroOrNaN = new Set<number>();
     const cache = new Map<number, Expr>();
     function rewrite(term: Expr): Expr {
       if (term.eqIdentity(variable)) return replacement;
@@ -952,13 +957,26 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
           if (b.eqIdentity(one)) result = positive;
           if (zero(b)) result = one;
         }
+        if (op === Op.Z3_OP_FPA_ADD && (zeroOrNaN.has(a.id()) || zeroOrNaN.has(b.id()))) {
+          // In round-to-nearest, adding a signed zero preserves the other operand,
+          // except that opposite zeros sum to +0. Keep NaN from either operand.
+          const [z, x] = zeroOrNaN.has(a.id()) ? [a, b] : [b, a];
+          result = ctx.If(z.isNaN(), z, ctx.If(z.eq(positive).and(x.isZero()), positive, x));
+        }
         if (op === Op.Z3_OP_FPA_MUL) {
           if (a.eqIdentity(one)) result = b;
           if (b.eqIdentity(one)) result = a;
           if (zero(a) || zero(b)) {
             const [z, x] = zero(a) ? [a, b] : [b, a];
-            const signed = ctx.If(x.isNegative(), z.neg(), z);
-            result = ctx.If(x.isNaN().or(x.isInf()), ctx.Float.val(NaN, sort), signed);
+            const known = constant(x);
+            if (known !== undefined && Number.isFinite(known)) {
+              const minus = z.eqIdentity(negative) !== (known < 0 || Object.is(known, -0));
+              result = minus ? negative : positive;
+            } else {
+              const signed = ctx.If(x.isNegative(), z.neg(), z);
+              result = ctx.If(x.isNaN().or(x.isInf()), ctx.Float.val(NaN, sort), signed);
+            }
+            zeroOrNaN.add(result.id());
           }
         }
       }
@@ -971,6 +989,90 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
   }
   // JavaScript strict equality does not distinguish the two zeros.
   return value === 1 ? substitute(one) : ctx.If(variable.eq(positive), substitute(positive), substitute(negative));
+}
+
+// Look through conjunctions only. Limit the walk on long paths.
+function* conjuncts(path: Bool) {
+  const pending = [path];
+  const seen = new Set<number>();
+  for (const fact of pending) {
+    if (seen.size >= 64) break;
+    if (seen.has(fact.id()) || !fact.ctx.isApp(fact)) continue;
+    seen.add(fact.id());
+    yield fact;
+    if (fact.decl().kind() === Op.Z3_OP_AND) pending.push(...(fact.children() as Bool[]));
+  }
+}
+
+// A zero conjunct on the path fixes the input up to its sign.
+export function specializeZero(path: Bool, test: Bool): Bool {
+  for (const fact of conjuncts(path)) {
+    const kind = fact.decl().kind();
+    if (kind === Op.Z3_OP_AND && fact.numArgs() === 2) {
+      const left = fact.arg(0);
+      if (
+        fact.ctx.isApp(left) &&
+        left.decl().kind() === Op.Z3_OP_FPA_LE &&
+        constant(left.arg(1) as FP) === 0 &&
+        fact.eqIdentity(compare('===', left.arg(0) as FP, left.arg(1) as FP)!)
+      )
+        return specialize(test, left.arg(0) as FP, 0);
+    }
+    if (kind === Op.Z3_OP_FPA_IS_ZERO) return specialize(test, fact.arg(0) as FP, 0);
+  }
+  return test;
+}
+
+// Find a comparison of x with a promoted integer, including a signed zero.
+export function upperInteger(path: Bool, x: FP) {
+  for (const bound of conjuncts(path)) {
+    if (bound.decl().kind() !== Op.Z3_OP_FPA_LE || !bound.arg(0).eqIdentity(x)) continue;
+    const upper = bound.arg(1) as FP;
+    const choice = arms(upper);
+    if (choice && constant(choice[1]) !== 0) continue;
+    const n = promoted(choice ? choice[2] : upper);
+    if (n) return { bound, n, limit: choice ? x.ctx.If(choice[0], x.ctx.Int.val(0), n) : n };
+  }
+}
+
+// Bound a calculated argument over the closed unit interval. Each operation
+// rounds separately. Include both zero signs and all discontinuities.
+export function finiteOnUnit(x: FP): Bool | undefined {
+  const { ctx } = x;
+  const inputs = new Map<number, FP>();
+  const operators = new Map([
+    [Op.Z3_OP_FPA_ADD, '+'],
+    [Op.Z3_OP_FPA_SUB, '-'],
+    [Op.Z3_OP_FPA_MUL, '*'],
+    [Op.Z3_OP_FPA_DIV, '/'],
+  ]);
+  let remaining = 24;
+  function range(z: FP): Binary64Range | undefined {
+    if (--remaining < 0 || !ctx.isApp(z)) return;
+    const literal = constant(z);
+    if (literal !== undefined) return hull([literal]);
+    const op = operators.get(z.decl().kind());
+    if (!op || !z.arg(0).eqIdentity(ctx.FloatRM.RNE())) {
+      inputs.set(z.id(), z);
+      return hull([-0, 1]);
+    }
+    const left = range(z.arg(1) as FP);
+    const right = range(z.arg(2) as FP);
+    if (!left || !right) return;
+    const apply = operations.get(op)!;
+    return hull(corners(left).flatMap((a) => corners(right).map((b) => apply(a, b))));
+  }
+  const result = range(x);
+  if (
+    !result ||
+    inputs.has(x.id()) ||
+    !inputs.size ||
+    result.mayNaN ||
+    !Number.isFinite(result.min) ||
+    !Number.isFinite(result.max)
+  )
+    return;
+  return ctx.And(...[...inputs.values()].map((z) => z.ge(0).and(z.le(1)))).implies(x.isInf().or(x.isNaN()).not());
 }
 
 // Preserve identical arguments across calls without assuming that a given

@@ -16,7 +16,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
+import { Methods, reserved, reservedNames, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
@@ -27,8 +27,6 @@ import { bindingOf, bindingsFrom, bindingsOf, namesOf } from './scopes.js';
 import { varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-
-const reservedNames = 'Names and comments in an isolated function cannot contain $ or an escape';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -300,6 +298,15 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   }
   parts.reverse();
   for (const [name, [id, at]] of names) {
+    if (
+      id === at &&
+      ts.isNewExpression(id.parent) &&
+      ts.isThrowStatement(id.parent.parent) &&
+      methods.importedError(id)
+    ) {
+      parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
+      continue;
+    }
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
@@ -350,11 +357,13 @@ function objectFunctions(source: ts.SourceFile) {
     function visit(node: ts.Node) {
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
+        // A throw needs only the inherited constructor, checked by inheritedError.
+        const thrown = ts.isNewExpression(node) && ts.isThrowStatement(node.parent);
         if (target && ts.isFunctionDeclaration(target) && target.parent === source)
           callers.set(target, [...(callers.get(target) ?? []), fn]);
         if (target && ts.isClassDeclaration(target)) stateful.add(fn);
-        if (target && importsOne(target) && localImport(ts.findAncestor(target, ts.isImportDeclaration)!))
-          (ts.isNewExpression(node) ? stateful : selected).add(fn);
+        const item = target && importsOne(target) && localImport(ts.findAncestor(target, ts.isImportDeclaration)!);
+        if (item && !thrown) (ts.isNewExpression(node) ? stateful : selected).add(fn);
       }
       ts.forEachChild(node, visit);
     }
@@ -600,7 +609,7 @@ function project(
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
     const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
-    if (reserved(read!)) throw new Error(reservedNames);
+    if (reserved(read!)) throw new Error(`${reservedNames} in an isolated function`);
     checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
     return [
       { origin, text },
@@ -639,7 +648,7 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    if (reserved(statement)) throw new Error(reservedNames);
+    if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);
     for (const [name, call] of calledNames(fn)) {

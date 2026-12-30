@@ -2,6 +2,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { loadsNothing } from './module-scope.js';
 import { proofImport } from './proof-imports.js';
 import { anything } from './declared-sorts.js';
 import { markers } from './emit.js';
@@ -9,6 +10,7 @@ import {
   builtIn,
   compilesTo,
   declarationFile,
+  describedScript,
   extensionOf,
   javascriptFile,
   pathCandidates,
@@ -310,6 +312,7 @@ const core = '@verifyscript/core';
 /**
  * Resolve imports as TypeScript does, except that this package always means the running verifier and an
  * import between .vts files always means the checked source. No project setting can replace either.
+ * An import that loads a script means the script, not the declaration file beside it, so that its code is checked.
  */
 export function resolveImports(
   host: ts.CompilerHost,
@@ -337,7 +340,12 @@ export function resolveImports(
       if ((native.has(resolve(from)) || proofImport(literal.parent)) && native.has(proof))
         return found(proof, ts.Extension.Ts);
       const mode = ts.getModeForUsageLocation(source, literal, options);
-      return ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
+      const resolved = ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
+      const script = describedScript(resolved.resolvedModule, from, literal.text);
+      // TypeScript keeps one file for all imports of a name. Without one that loads code, only the types matter.
+      const { imports } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
+      const loads = script && imports.some(({ text, parent }) => text === literal.text && !loadsNothing(parent, false));
+      return loads ? found(script, extensionOf(script) as ts.Extension) : resolved;
     });
   host.resolveTypeReferenceDirectiveReferences = (references, from, redirected, _, source) =>
     references.map((reference) => {

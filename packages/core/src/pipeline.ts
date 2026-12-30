@@ -945,7 +945,7 @@ async function checkProgram(
   },
 ): Promise<Checked> {
   const { pass, tests, clauses } = collectors;
-  if (collectors.replay && !config.projected) config.captureReplay = true;
+  if (collectors.replay && !classes) config.captureReplay = true;
   if (clauses) {
     config.clauseGoals = new Map();
     if (!classes) for (const path of paths) clauses.read(path);
@@ -958,7 +958,7 @@ async function checkProgram(
     classes,
     proposal,
     trackFields: describe || !!pass,
-    keepOriginals: !!tests,
+    keepOriginals: !!tests || !!collectors.replay,
     ...(config.contractsOnly &&
       !config.projected && {
         acceptErrors: (program, files) => {
@@ -1101,15 +1101,24 @@ async function checkProgram(
   });
   original.push(...suppressed);
   // Keep the mapped diagnostic as the key, but use the checked location to find the failing clause.
-  if (collectors.replay && !config.projected) {
+  if (collectors.replay && !classes) {
     const failures = new Map(groups.flatMap((g) => g.failures.map((d) => [d, g.functions] as const)));
     for (const [index, d] of found.entries()) {
       const mapped = original[index]!;
       const functions = failures.get(d);
       if (!functions || mapped.kind !== 'postcondition') continue;
+      const text = loaded.originals.get(d.file);
       const plan = loaded.native.has(resolve(d.file))
         ? { reason: 'native-module' }
-        : replayPlan(program.getSourceFile(d.file)!, functions, d);
+        : sourceOfMethod(d.file)
+          ? { reason: 'unsupported-isolated-method' }
+          : replayPlan(
+              program.getSourceFile(d.file)!,
+              functions,
+              d,
+              // The projection of an isolated check leaves out the exports of a CommonJS file.
+              text === undefined ? undefined : ts.createSourceFile(d.file, text, ts.ScriptTarget.ES2022),
+            );
       collectors.replay.set(mapped, plan);
     }
   }

@@ -64,4 +64,19 @@ interface DateConstructor {
    * @ensures -8640000000000000 <= result && result <= 8640000000000000
    */
   now(): float64;
+
+  /**
+   * https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc
+   * @ensures result !== result || (-8640000000000000 <= result && result <= 8640000000000000)
+   * @ensures !(1970 <= year && year <= 275759 && (month === undefined || (0 <= month && month <= 11)) && (day === undefined || (1 <= day && day <= 31)) && (hour === undefined || (0 <= hour && hour <= 23)) && (minute === undefined || (0 <= minute && minute <= 59)) && (second === undefined || (0 <= second && second <= 59)) && (ms === undefined || (0 <= ms && ms <= 999))) || result >= 0
+   */
+  UTC(
+    year: float64,
+    month?: float64,
+    day?: float64,
+    hour?: float64,
+    minute?: float64,
+    second?: float64,
+    ms?: float64,
+  ): float64;
 }
