@@ -254,6 +254,21 @@ function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | und
     : undefined;
 }
 
+/**
+ * Whether a Uint8Array can be a Buffer of Node. TypeScript accepts one, but its `slice` shares the memory and its `fill`
+ * throws for a position outside. An array that the function makes is none.
+ */
+function canBeBuffer(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (viewOf(checker.getTypeAtLocation(node)) !== 'Uint8Array') return false;
+  const value = unwrap(node);
+  if (ts.isNewExpression(value)) return false;
+  const call = viewCall(value, checker);
+  if (call) return call.method !== 'slice' || canBeBuffer(call.owner, checker);
+  const declaration = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return true;
+  return canBeBuffer(declaration.initializer, checker);
+}
+
 /** Leave arrays of records to the record checker, which diagnoses a field of one of their elements. */
 function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   const type = checker.getTypeAtLocation(node);
@@ -1116,6 +1131,7 @@ export class ObjectWrites {
       [start, end]: readonly (ts.Expression | undefined)[],
       length: Expr,
       save: (expr: Expr) => Expr,
+      check?: (inside: Expr) => void,
     ) => {
       const { loc } = length;
       const zero: Expr = { kind: 'literal', value: 0, loc };
@@ -1129,6 +1145,7 @@ export class ObjectWrites {
       });
       const place = (node: ts.Expression) => {
         const at = save(lowering.expected(node, scope, {}, 'number'));
+        check?.(binary('&&', binary('<=', zero, at), binary('<=', at, length)));
         const back = binary('+', length, at);
         const before = choose(binary('<', back, zero), zero, back);
         return save(choose(binary('<', at, zero), before, choose(binary('<', at, length), at, length)));
@@ -1180,16 +1197,42 @@ export class ObjectWrites {
             })),
         };
       }
-      if (viewOf(checker.getTypeAtLocation(source)) !== view || !refers(lowering, source, scope)) return;
-      const from = save(object(lowering, source, scope, {}).value.expr);
-      const count = save(lengthOf(from));
-      const index: Expr = { kind: 'literal', value: 0, loc };
+      const part = viewCall(unwrap(source), checker);
+      const whole =
+        part?.method === 'subarray' && !part.optional && part.node.arguments.length <= 2 ? part.owner : source;
+      if (viewOf(checker.getTypeAtLocation(whole)) !== view || !refers(lowering, whole, scope)) return;
+      const from = save(object(lowering, whole, scope, {}).value.expr);
+      const positions = whole === source ? [] : part!.node.arguments;
+      const { from: index, count } = span(lowering, scope, positions, save(lengthOf(from)), save);
       return {
         count,
         write: (object, at) => [
           { kind: 'write', object, field: key, index: at, count, from: { object: from, index }, loc },
         ],
       };
+    };
+
+    /** Whether the function only reads the result of a slice, and writes to nothing that can share its memory. */
+    const onlyRead = (lowering: Lowering, slice: ts.CallExpression) => {
+      const { parent } = slice;
+      if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
+      const symbol = checker.getSymbolAtLocation(parent.name);
+      const shares = (node: ts.Expression) =>
+        !!viewOf(checker.getTypeAtLocation(node)) &&
+        (viewOf(checker.getTypeAtLocation(node)) !== 'Uint8Array' || canBeBuffer(node, checker));
+      return !some(lowering.declaration.body!, (node) => {
+        if (ts.isIdentifier(node) && node !== parent.name && checker.getSymbolAtLocation(node) === symbol) {
+          const use = node.parent;
+          if (ts.isPropertyAccessExpression(use)) return !/^(?:length|every|some)$/.test(use.name.text);
+          return !ts.isElementAccessExpression(use) || use.expression !== node;
+        }
+        const target = written(node);
+        if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
+        const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
+        if (call && /^(?:fill|set)$/.test(call.method) && shares(call.owner)) return true;
+        const callee = calleeOf(node, checker);
+        return !!callee && this.changing.has(callee) && (node as ts.CallExpression).arguments.some(shares);
+      });
     };
 
     /** A new typed array under a name. A buffer to share is unsupported. */
@@ -1203,6 +1246,8 @@ export class ObjectWrites {
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
+        if (canBeBuffer(call.owner, checker) && !onlyRead(lowering, call.node))
+          fail(node, 'The slice of a Buffer shares its memory. Copy with new Uint8Array(bytes.subarray(start, end))');
         const { key } = this.declareView(view);
         const object_ = save(object(lowering, call.owner, scope, {}).value.expr);
         const { from: index, count } = span(lowering, scope, call.node.arguments, save(lengthOf(object_)), save);
@@ -1233,7 +1278,11 @@ export class ObjectWrites {
       if (call.method === 'fill') {
         const given = lowering.expression(first, scope, {});
         const value = save(converted(view, { ...given, expr: save(given.expr) }, first));
-        const { from, count } = span(lowering, scope, others, save(lengthOf(target)), save);
+        const check = (expr: Expr) => {
+          before.push({ kind: 'assert', expr, refinement: 'position inside the array, which can be a Buffer', loc });
+        };
+        const buffer = canBeBuffer(call.owner, checker);
+        const { from, count } = span(lowering, scope, others, save(lengthOf(target)), save, buffer ? check : undefined);
         return [...before, { kind: 'write', object: target, field: key, index: from, count, value, loc }];
       }
       const source = copy(lowering, scope, first, view, save);
