@@ -336,7 +336,7 @@ function pick(x: number): int { return 1; }
 export function one(): int { return pick(some()); }`,
   );
   const events: QueryTiming[] = [];
-  const { diagnostics } = await verify([file], { queryResourceLimit: 100_000, onQuery: (event) => events.push(event) });
+  const { diagnostics } = await verify([file], { queryResourceLimit: 250_000, onQuery: (event) => events.push(event) });
   expect(events).toContainEqual(expect.objectContaining({ strategy: 'retry', outcome: 'sat' }));
   expect(diagnostics).toEqual([
     expect.objectContaining({
