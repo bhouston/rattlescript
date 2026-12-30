@@ -46,7 +46,7 @@ VerifyScript expands the body of `subtract`, even though it has no contract, and
 
 For a [trusted method](../contracts.md#trust-a-function-of-your-own), the caller uses the declared postconditions and field permissions. A trusted method without `@writes` promises to change nothing visible to the caller.
 
-A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To replay such a failure, run `vsc check --isolated --gen-tests swap.test.mjs Point.js` on a named exported class.
+A parameter can be the receiver, and two fields can hold the same object. VerifyScript checks these cases too and reports one as `alias.this.p` in a counterexample, as in the [swap example](../classes.md#check-class-methods-in-isolation). To run such a failure in Node, use [`vsc replay --isolated Point.js`](../cli-guide.md#replay-a-counterexample) on a named exported class. `vsc check --isolated --gen-tests swap.test.mjs Point.js` writes a test for it.
 
 **Limits.**
 
@@ -112,7 +112,7 @@ A method can also read module constants, [lookup tables](../supported/arrays.md#
 
 - In a TypeScript class, the parameters and the result of the function are numbers, bigints, strings, booleans, `null`, `undefined`, `unknown` or a type parameter. An object or an array cannot be an argument. Pass a value for a parameter with a default.
 - In a JavaScript class, recursion is unsupported.
-- An `async` function is unsupported here, and so is a call through `import * as name`.
+- An `async` function is unsupported here, and so is a call through `import * as name` without `--isolated`.
 - A module constant is initialized with numeric literals, `Math.PI`, arithmetic and calls such as `Math.sqrt(2)`, or with a `bigint` literal. A call whose result ECMAScript does not fix, such as `Math.exp(1)`, is rejected.
 - A result that is an array needs a readonly type. An alias such as `type Row = readonly number[]` works. In JavaScript, declare it with `@typedef` in the file of the class.
 

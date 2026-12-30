@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { Arith, Bool, Context, Expr, FP } from 'z3-solver';
 import { operations } from '../src/binary64-range.js';
-import { getContext } from '../src/engine.js';
+import { contexts, getContext } from '../src/engine.js';
 import { nextState } from '../src/index.js';
 import * as fp from '../src/float64.js';
 import {
@@ -334,6 +334,24 @@ describe('the order of float64 values', () => {
       }
     }
   }, 60_000);
+
+  test('an attempt in a context of its own makes no terms in the other one', async () => {
+    // Nothing is freed in a new context, so the next term gets the next id.
+    const own = await contexts.create();
+    const z = own.Float.const('z', own.Float.sort64());
+    const goal = z.mul(own.FloatRM.RNE(), z).ge(0).or(z.isNaN()).not();
+    const next = () => own.FreshConst(own.Int.sort()).id();
+    const [first, second] = [next(), next()];
+    const answer = await contexts.aside([goal], async (copies, other) => {
+      expect(other).not.toBe(own);
+      expect(copies.map((copy) => copy.sexpr())).toEqual([goal.sexpr()]);
+      const solver = new other.Solver();
+      solver.add(...ordered(other, copies, true)!.formulas);
+      return solver.check();
+    });
+    expect(answer).toBe('unsat');
+    expect(next() - second).toBe(second - first);
+  });
 
   test('abstract arithmetic keeps what does not depend on a quantifier, and leaves out what it cannot say', async () => {
     const rm = ctx.FloatRM.RNE();

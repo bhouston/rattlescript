@@ -366,6 +366,9 @@ function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
   };
 }
 
+/** Run an attempt on copies of the facts in a new context. */
+export type Aside = <T>(facts: Bool[], attempt: (copies: Bool[], ctx: Context) => Promise<T>) => Promise<T>;
+
 /** Sends the queries of one function to Z3 and turns the first failure into a diagnostic. */
 export class Answering {
   /** The goal being checked, for the report when the solver fails. */
@@ -377,6 +380,7 @@ export class Answering {
     private ctx: Context,
     private problem: Problem,
     private options: Partial<EngineSettings>,
+    private aside: Aside,
     private houdini = false,
   ) {
     if (problem.heap) this.problem = withHeap(problem, problem.heap);
@@ -593,8 +597,8 @@ export class Answering {
         };
         // A weaker formula can add models. Never retain its solver or use its model as a witness.
         const weaker = async (rest: Bool[] | undefined, strategy: 'boolean' | 'restated'): Promise<Answer> => {
-          if (!rest) return 'unknown';
-          const other = new this.ctx.Solver();
+          if (!rest?.length) return 'unknown';
+          const other = new rest[0]!.ctx.Solver();
           try {
             const most = Math.min(budget, resourceLimits.fresh);
             limitSolver(other, most, timeoutMs);
@@ -995,7 +999,9 @@ export class Answering {
             status = await restated(facts);
             // A square root circuit can exhaust the solver before a later retry, and most proofs about rounding end here.
             if (status === 'unknown' && !q.expectSat)
-              status = await weaker(ordered(this.ctx, facts, true)?.formulas, 'restated');
+              status = await this.aside(facts, (copies, ctx) =>
+                weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
+              );
             // The model satisfies the rules for sets too.
             if (status === 'sat') first = 'sat';
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
@@ -1150,6 +1156,21 @@ export class Answering {
           const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
           if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
             status = 'sat';
+          // The same goes for elements that are not all equal: 1, 2 and 1 again.
+          const elements = problem.free.flatMap(([i, sort]): [Z3Expr, Z3Expr][] => {
+            if (elementSort(sort) !== 'float64' || !problem.arrays.has(fn.params[Number(i)]?.name ?? '')) return [];
+            const double = this.ctx.Float.sort64();
+            const [position, one, two] = [
+              this.ctx.Int.sort(),
+              this.ctx.Float.val(1, double),
+              this.ctx.Float.val(2, double),
+            ];
+            return [
+              [this.ctx.Array.const('cells' + i, position, double), this.ctx.Array.K(position, one).store(1, two)],
+            ];
+          });
+          if (status === 'unknown' && elements.length)
+            if ((await search([...withValues(elements), ...few], fresh)) === 'sat') status = 'sat';
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';

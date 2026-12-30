@@ -74,7 +74,10 @@ export function equalsSource(op: string, a: FloatTerm, b: FloatTerm): Bool | und
   const source = sources.get(x.z.ctx)?.get(bits.id());
   if (!source?.result.eqIdentity(bits) || !source.x.eqIdentity(x.z)) return;
   const [min, max] = made.as === 'int32' ? [-(2 ** 31), 2 ** 31 - 1] : [0, 2 ** 32 - 1];
-  const equal = classify('isInteger', floating(x.z)).and(x.z.ge(min)).and(x.z.le(max));
+  // A rounded sum of integers is whole, and compares with a safe integer as the exact sum does.
+  const equal = x.sum
+    ? x.sum.z.ge(min).and(x.sum.z.le(max))
+    : classify('isInteger', floating(x.z)).and(x.z.ge(min)).and(x.z.le(max));
   // The result is never -0.
   if (op === 'is') return equal.and(x.z.isZero().and(x.z.isNegative()).not());
   return op === '===' ? equal : equal.not();

@@ -74,6 +74,7 @@ const texts = new Set<string>([
   'fromCharCode',
   'decodeURIComponent',
   'encodeURIComponent',
+  'quote',
 ]);
 
 class Validator {
