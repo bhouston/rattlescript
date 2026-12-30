@@ -236,14 +236,16 @@ This holds for a TypeScript class without a base class, type parameters, decorat
 
 A store in a field of `this` with a number, a string or a boolean, as in `start`, does not reject the class. An argument of `console`, `Math`, `Number`, `String` or `Boolean` does not either. A function that takes a `Loader` and stores the result of `build` in its `name` does.
 
+If the error itself is in a store such as `loader.name = 1;`, VerifyScript rejects the proofs that read `name`. It rejects the whole class only if code can copy the value of `name` to another place.
+
 A class also keeps its proofs if its checked members use only scalar parameters and private fields that no other code can give a value, such as `private n = 0` that the class only counts with `this.n++`, or the size of a `private cache = new Map<K, V>()`.
 
 To keep the proofs of a class, give `build` a correct result type, for example with a check of the value, and remove the comment.
 
-`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, with these exceptions:
+`vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one. In both cases, some errors do not reject the classes that the code can reach:
 
-- These errors do not reject the classes that the code can reach: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
-- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks` do not reject them either. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
+- Errors that give no value a wrong type: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
+- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks`. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
 
 **What else a comment stops**
 

@@ -240,13 +240,13 @@ test.each<[string, Record<string, string>, string, string]>([
       'b.ts': load('Counter') + "export function g(c: Counter): void {\n  // @ts-ignore\n  c.count = 'x';\n}\n",
     },
     'Counter.get',
-    'in code that Counter uses',
+    'given a value of another type',
   ],
   [
     'a field, with a type error that nothing hides',
     { 'a.ts': plain, 'b.ts': load('Counter') + "export function g(c: Counter): void { c.count = 'x'; }\n" },
     'Counter.get',
-    'b.ts:4 Counter uses code with a type error. TS2322',
+    'given a value of another type',
   ],
   [
     'a field, against an invariant',
@@ -1060,7 +1060,7 @@ test.each([
 ${code.replace('VALUE', valid ? '1' : 'null').replace('TYPE', valid ? 'number' : 'string')}
 `;
   expect((await check({ 'a.ts': source(false) })).verified).not.toContain('Box.read');
-  // Without null checks, the project has no type error here that could stop the class.
+  // Without null checks, the project has no type error here that could stop the class first.
   const wrong = await check({ 'a.ts': source(false) }, true, { strictNullChecks: false });
   expect(wrong.verified).not.toContain('Box.read');
   expect(wrong.problems).toContainEqual(contains('Field n is given a value of another type'));
@@ -1185,7 +1185,7 @@ export function upload(batch: UboBatch, sync: (data: Float32Array) => void): voi
   const buffer = new Buffer({ data: batch.data });
   sync(buffer.data);
 }`;
-  // The setting of PixiJS.
+  // The setting of PixiJS. With null checks, the errors here give fields a wrong value that other code passes on.
   const report = await check({ 'pixi.ts': source }, true, { strictNullChecks: false });
   expect(report.problems).toEqual([]);
   expect(report.verified).toEqual(['Transform.get.rotation', 'UboBatch.clear']);

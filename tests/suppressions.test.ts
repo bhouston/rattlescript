@@ -608,6 +608,9 @@ function copy(from: { n: number }, to: L): void { to.n = from.n; }\n${start2('co
   });
   expect(verified.filter((name) => name.startsWith('L.'))).toEqual([]);
   expect(problems).toContain('a.ts:2 L');
+  // A direct store is an error itself, and the search for stores of a wrong type refuses the proofs that read the field.
+  const direct = await check({ 'a.ts': `${code.replaceAll('build()', "'x'")}\n` }, { contractsOnly: true });
+  expect(direct.verified.filter((name) => name.startsWith('L.'))).toEqual([]);
 });
 
 test('a class is checked beside code that cannot give its objects a wrong value', async () => {
@@ -649,6 +652,53 @@ test.each<[string, string, boolean, Options['compilerOptions']?]>([
     expect(verified).toEqual(holds ? ['L.bad'] : []);
   },
 );
+
+// `L.bad` reads another field than the one with the string.
+test.each([
+  ['nothing', '', '', true],
+  ['a function that only reads it', '', 'export function show(l: L): string { return `${l.n}`; }', true],
+  ['a method', 'copy(): void { this.m = this.n; }', '', false],
+  [
+    'a method that gets it from another one',
+    'get(): number { return this.n; }\ncopy(): void { this.m = this.get(); }',
+    '',
+    false,
+  ],
+  [
+    'a method that gets it from a function',
+    'copy(): void { this.m = get(this); }',
+    'function get(l: L): number { return l.n; }',
+    false,
+  ],
+  ['the start value of a field', 'k = [this.n];\ncopy(): void { this.m = this.k[0]!; }', '', false],
+  ['a function', '', 'export function copy(l: L): void { l.m = l.n; }', false],
+  ['a function with a pattern', '', 'export function copy({ n }: L, l: L): void { l.m = n; }', false],
+  ['the values of the object', '', 'export function copy(l: L): void { l.m = Object.values(l)[0] as number; }', false],
+  ['a calculated name', '', "export function copy(l: L, k: 'n' | 'm'): void { l.m = l[k]; }", false],
+  [
+    'an object of another class',
+    '',
+    'class M { z: number; constructor(l: L) { this.z = l.n; } }\nexport function copy(m: M, l: L): void { l.m = m.z; }',
+    false,
+  ],
+])('a string in a field reaches another field through %s', async (_, members, code, holds) => {
+  const cls = `export class L { n: number = 0; m: number = 0;\n${members}\n${bad("typeof this.m === 'number'")}\n}\n`;
+  const store = "export function store(l: L): void {\n  // @ts-ignore\n  l.n = 'x';\n}\n";
+  expect((await check({ 'a.ts': cls + store + code })).verified).toEqual(holds ? ['L.bad'] : []);
+});
+
+test('a visible wrong store in a class that keeps its own proofs reaches another class', async () => {
+  const code = (copy: string) => `export class K { n: number = 0; o: number = 1;
+put(x: string): void { this.n = x; }
+/** @ensures Object.is(result, this.o) */
+one(): number { return this.o; } }
+export class L { m: number = 0;\n${bad("typeof this.m === 'number'")}\n}
+export function copy(k: { n: number }, l: L): void { ${copy} }
+export function go(l: L): void { const k = new K(); k.put('x'); copy(k, l); }\n`;
+  const run = (copy: string) => check({ 'a.ts': code(copy) }, { contractsOnly: true });
+  expect((await run('l.m = k.n;')).verified).toEqual([]);
+  expect((await run('l.m = 1;')).verified).toEqual(['K.one', 'L.bad']);
+});
 
 // Each field is private and starts as a literal or a new Map, except in the last class.
 const closed = (field: string, code: string, claim = "typeof this.n === 'number'", param = '') =>

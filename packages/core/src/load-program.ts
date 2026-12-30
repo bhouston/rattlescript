@@ -106,11 +106,8 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
-  /**
-   * Runs before the search for code that no proof may rely on. `withNulls` makes the program without `strictNullChecks`,
-   * if the project turns it off.
-   */
-  acceptErrors?: (program: ts.Program, files: string[], withNulls?: () => ts.Program) => void;
+  /** Runs before the search for code that no proof may rely on. */
+  acceptErrors?: (program: ts.Program, files: string[]) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -592,6 +589,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  own: () => ts.TypeChecker,
   acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
@@ -627,6 +625,7 @@ function inspectProgram(
     walked?.early ?? new Map(),
     schemaDeclarationException,
     indexed,
+    own,
   );
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
@@ -768,7 +767,6 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     !config.projected && noUncheckedIndexedAccess
       ? programWith({ noUncheckedIndexedAccess }).getTypeChecker()
       : undefined;
-  const withNulls = (strictNullChecks ?? strict) === false && (() => programWith({ strictNullChecks: false }));
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
@@ -778,7 +776,11 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
-    () => request.acceptErrors?.(program, files, withNulls || undefined),
+    // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
+    (strictNullChecks ?? strict) === false
+      ? () => programWith({ strictNullChecks: false }).getTypeChecker()
+      : () => checker,
+    () => request.acceptErrors?.(program, files),
   );
   if (problems.length)
     return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };
