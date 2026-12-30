@@ -566,8 +566,87 @@ export function numericConstructor(member: ts.ConstructorDeclaration) {
   );
 }
 
-// The getter and its postcondition may read different numeric parameter
-// properties. Let the verifier check equality even if another type conflicts.
+// Neither the body nor the postconditions may reach the other fields of
+// the class. Check the syntax of both independently. The proof still has
+// to show that each actual field is the one its contract names.
+function numericRead(member: ts.ClassElement, fields: ReadonlySet<string>): boolean {
+  if (
+    (!ts.isGetAccessorDeclaration(member) && !ts.isMethodDeclaration(member)) ||
+    !member.body ||
+    member.body.statements.length !== 1 ||
+    hasContractTag(member.body)
+  )
+    return false;
+  const stmt = member.body.statements[0]!;
+  if (!ts.isReturnStatement(stmt) || !stmt.expression) return false;
+  const read = (expr: ts.Expression) =>
+    ts.isPropertyAccessExpression(expr) &&
+    !expr.questionDotToken &&
+    expr.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    fields.has(expr.name.text);
+  const tags = ts.getJSDocTags(member);
+  if (ts.isGetAccessorDeclaration(member)) {
+    const clause = tags[0]?.comment;
+    return (
+      member.type?.kind === ts.SyntaxKind.NumberKeyword &&
+      read(stmt.expression) &&
+      tags.length === 1 &&
+      tags[0]!.tagName.text === 'ensures' &&
+      typeof clause === 'string' &&
+      [...fields].some((name) => clause.trim() === 'result === this.' + name)
+    );
+  }
+  if (
+    member.parameters.length ||
+    ts.getDecorators(member)?.length ||
+    !ts.isIdentifier(member.name) ||
+    member.modifiers?.some((m) => m.kind !== ts.SyntaxKind.PublicKeyword) ||
+    member.typeParameters ||
+    member.asteriskToken ||
+    member.questionToken ||
+    !member.type ||
+    !ts.isTypeLiteralNode(member.type) ||
+    !ts.isObjectLiteralExpression(stmt.expression)
+  )
+    return false;
+  const keys = new Set<string>();
+  for (const field of member.type.members) {
+    if (
+      !ts.isPropertySignature(field) ||
+      !ts.isIdentifier(field.name) ||
+      field.questionToken ||
+      field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+      field.name.text in Object.prototype
+    )
+      return false;
+    keys.add(field.name.text);
+  }
+  const returned = new Set<string>();
+  for (const field of stmt.expression.properties) {
+    if (
+      !ts.isPropertyAssignment(field) ||
+      !ts.isIdentifier(field.name) ||
+      !keys.has(field.name.text) ||
+      (!ts.isNumericLiteral(field.initializer) && !read(field.initializer))
+    )
+      return false;
+    returned.add(field.name.text);
+  }
+  if (returned.size !== keys.size) return false;
+  return (
+    tags.length > 0 &&
+    tags.every(
+      (tag) =>
+        tag.tagName.text === 'ensures' &&
+        typeof tag.comment === 'string' &&
+        tag.comment.split('&&').every((part) => {
+          const match = /^result\.([A-Za-z_]\w*)\s*===\s*(?:this\.([A-Za-z_]\w*)|[0-9]+)$/.exec(part.trim());
+          return !!match && keys.has(match[1]!) && (!match[2] || fields.has(match[2]));
+        }),
+    )
+  );
+}
+
 export function numericGetters(cls: ts.ClassDeclaration): boolean {
   const ctor = cls.members.find(ts.isConstructorDeclaration);
   if (
@@ -579,34 +658,9 @@ export function numericGetters(cls: ts.ClassDeclaration): boolean {
     ts.getJSDocTags(cls).length
   )
     return false;
+  const fields = new Set(ctor.parameters.map((p) => p.name.getText()));
   const checked = cls.members.filter(hasContractTag);
-  return (
-    !!checked.length &&
-    checked.every((member) => {
-      if (
-        !ts.isGetAccessorDeclaration(member) ||
-        member.type?.kind !== ts.SyntaxKind.NumberKeyword ||
-        !member.body ||
-        member.body.statements.length !== 1 ||
-        hasContractTag(member.body)
-      )
-        return false;
-      const stmt = member.body.statements[0]!;
-      const read = ts.isReturnStatement(stmt) && stmt.expression;
-      if (
-        !read ||
-        !ts.isPropertyAccessExpression(read) ||
-        read.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-        !ctor.parameters.some((p) => p.name.getText() === read.name.text)
-      )
-        return false;
-      const tags = ts.getJSDocTags(member);
-      const tag = tags[0];
-      if (tags.length !== 1 || tag?.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
-      const clause = tag.comment.trim();
-      return ctor.parameters.some((p) => clause === 'result === this.' + p.name.getText());
-    })
-  );
+  return !!checked.length && checked.every((member) => numericRead(member, fields));
 }
 
 // A standalone method can depend on the types of the fields it reads, without

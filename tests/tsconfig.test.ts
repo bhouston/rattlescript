@@ -1391,3 +1391,48 @@ test('a numeric getter can ignore a conflict behind a context that stores the re
   expect((await run('this.width', 'copy = this.clientWidth;')).messages.join()).toContain('read before');
   expect((await run('this.width', '', 'Limits["max"]')).messages.join()).toContain('TS2717');
 });
+
+test('numeric record methods isolate canvas dimensions from unrelated declaration conflicts', async () => {
+  const run = (
+    width: string,
+    claim = 'result.width === this.width && result.height === this.height',
+    type = 'number',
+  ) =>
+    check(
+      {
+        'tsconfig.json': config({ strict: true, skipLibCheck: true }),
+        'a.d.ts': 'interface Limits { max: number }',
+        'b.d.ts': 'interface Limits { max: number | undefined }',
+        'model.ts': `class Context {
+    limits: Limits | undefined;
+    constructor(readonly canvas: Surface) {}
+  }
+  export class Surface {
+    readonly #context = new Context(this);
+    constructor(public width = 300, public height = 150) {}
+    /** @ensures result === this.width */
+    get clientWidth(): number { return this.width; }
+    /** @ensures result === this.height */
+    get clientHeight(): number { return this.height; }
+    getContext(id: 'gpu'): Context;
+    getContext(id: string): Context | null;
+    getContext(id: string): Context | null {return id === 'gpu' ? this.#context : null;}
+    /** @ensures result.x === 0 && result.y === 0 && result.top === 0 && result.left === 0
+     * @ensures ${claim} */
+    getBoundingClientRect(): { x:number; y:number; width:${type}; height:number; top:number; left:number } {
+      return {x:0,y:0,top:0,left:0,width:${width},height:this.height};
+    }
+  }`,
+      },
+      {},
+      { numericMode: 'safe-integer' },
+    );
+  expect(await run('this.width')).toEqual({
+    verified: ['Surface.get.clientHeight', 'Surface.get.clientWidth', 'Surface.getBoundingClientRect'],
+    messages: [],
+  });
+  expect((await run('this.height')).messages.join()).toContain('Postcondition failed');
+  expect((await run('this.#context.limits?.max ?? 0')).messages.join()).toContain('TS2717');
+  expect((await run('this.width', 'result.width === this.#context.limits.max')).messages.join()).toContain('TS2717');
+  expect((await run('this.width', undefined, 'Limits["max"]')).messages.join()).toContain('TS2717');
+});
