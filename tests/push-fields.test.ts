@@ -285,3 +285,27 @@ export class Best {
   for (const store of ['this.item = scored;', 'this.item = { ...scored };'])
     expect(await read(store)).toEqual({ ok: false, messages: [expect.stringContaining("Property 'id' is missing")] });
 });
+
+test('a member of an object can leave out an optional field of its type (#2169)', async () => {
+  const read = (tree: string, claim = "typeof this.t.v === 'number'", id = 'a?: number', more = '') =>
+    run(`type Deep = { ${id} };
+type B = { ${id}; c?: Deep };
+type Tree = { v: number; b: B; list?: B[] };
+export class Best {
+  t: Tree = ${tree};
+  ${more}
+  /** @ensures result === true */
+  f(): boolean { return ${claim}; }
+}`);
+  for (const tree of ['{ v: 1, b: {} }', '{ v: 1, b: { c: {} } }', '{ v: 1, b: { a: 2 }, list: [{}] }'])
+    expect(await read(tree)).toEqual(proved);
+  expect(await read('{ v: 1, b: {} }', undefined, undefined, 'set(): void { this.t = { v: 2, b: {} }; }')).toEqual(
+    proved,
+  );
+  expect((await read('{ v: 1, b: {} }', "typeof this.t.b.a === 'number'")).ok).toBe(false);
+  expect((await read('{ v: 1, b: {} }', undefined, 'a: number')).messages[0]).toContain("Property 'a' is missing");
+  expect((await read("{ v: 1, b: { a: 'x' } }")).ok).toBe(false);
+  // Another object can have the field with any value, which its type does not show.
+  const set = 'set(b: { c?: Deep }): void { this.t = { v: 2, b }; }';
+  expect((await read('{ v: 1, b: {} }', undefined, undefined, set)).ok).toBe(false);
+});

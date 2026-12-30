@@ -89,12 +89,13 @@ function leavesOutUndefined(source: ts.SourceFile, start: number, end: number, c
     // TypeScript reports a missing field at the target.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && at(node.left))
       return node.right;
-    if (ts.isPropertyDeclaration(node) && at(node.name)) return node.initializer;
+    if ((ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) && at(node.name)) return node.initializer;
     return ts.forEachChild(node, visit);
   };
   const literal = visit(source);
   if (!literal || !ts.isObjectLiteralExpression(literal)) return false;
-  const type = checker.getContextualType(literal);
+  const wanted = checker.getContextualType(literal);
+  const type = wanted && checker.getNonNullableType(wanted);
   if (!type || type.isUnion() || literal.properties.some((p) => !p.name || ts.isComputedPropertyName(p.name)))
     return false;
   const given = checker.getTypeAtLocation(literal);
@@ -196,6 +197,8 @@ export class MethodSources {
     readonly linked?: ClassInputs['linked'],
     readonly statics?: ClassInputs['statics'],
     readonly browserObject?: ClassInputs['browserObject'],
+    /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
+    readonly replacedNames?: ClassInputs['replacedNames'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

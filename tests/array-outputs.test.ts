@@ -113,3 +113,90 @@ export function g(p: P, xs: readonly number[]): number { const r = f(p, xs); ret
   expect(called.verified).toEqual(['f']);
   expect(called.messages.join()).toContain('another function cannot call it');
 });
+
+const inside = '0 <= i && i < xs.length && 0 <= j && j < xs.length';
+const assign = (
+  type: string,
+  statement: string,
+  ensures: string,
+  requires = inside,
+) => `import type { int } from '@verifyscript/core';
+/** @requires ${requires}
+ * @ensures ${ensures} */
+export function assign(xs: ${type}[], i: int, j: int, ys: ${type}[]): void { ${statement} }`;
+const exchange = '[xs[i], xs[j]] = [xs[j]!, xs[i]!];';
+const exchanged = 'Object.is(xs[i], old(xs[j])) && Object.is(xs[j], old(xs[i])) && xs.length === old(xs.length)';
+
+test.each(['number', 'string', 'bigint', 'boolean'])('a pattern swaps two elements of a %s array', async (type) => {
+  expect(await check(assign(type, exchange, exchanged))).toEqual({ verified: ['assign'], messages: [] });
+  for (const ensures of ['xs[i] === old(xs[i])', 'xs[i] === old(xs[j]) && xs[j] === old(xs[j])'])
+    expect(await check(assign(type, exchange, ensures)), ensures).toEqual({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+});
+
+test('a pattern reads all values before it writes the first element', async () => {
+  const cases: [string, string, string, string?][] = [
+    ['number', '[xs[i], xs[j]] = [1, 2];', 'xs[j] === 2 && (i === j || xs[i] === 1)', 'xs[i] === 1'],
+    ['number', '[xs[0], xs[xs[0]!]] = [1, 7];', 'xs[1] === 7', 'xs[2] === 7'],
+    ['string', '[xs[0], xs[1], xs[2]] = [xs[1]!, xs[2]!, xs[0]!];', 'xs[2] === old(xs[0])', 'xs[2] === old(xs[1])'],
+    [
+      'string',
+      '[xs[0], ys[0]] = [ys[0]!, xs[0]!];',
+      'xs[0] === old(ys[0]) && ys[0] === old(xs[0])',
+      'xs[0] === old(xs[0])',
+    ],
+  ];
+  for (const [type, statement, right, wrong] of cases) {
+    const requires = inside + ' && xs.length === 3 && ys.length === 3' + (type === 'number' ? ' && xs[0] === 2' : '');
+    expect(await check(assign(type, statement, right, requires)), statement).toEqual({
+      verified: ['assign'],
+      messages: [],
+    });
+    expect((await check(assign(type, statement, wrong!, requires))).messages, statement).toEqual([
+      'Postcondition failed',
+    ]);
+  }
+});
+
+test('a pattern also changes another name of the array, and a caller knows it', async () => {
+  const kept = 'ys.length === 0 || Object.is(ys[0], old(ys[0]))';
+  expect((await check(assign('number', exchange, kept))).messages).toEqual(['Postcondition failed']);
+  expect((await check(assign('number', exchange, kept, inside + ' && !Object.is(xs, ys)'))).verified).toEqual([
+    'assign',
+  ]);
+  const caller = (ensures: string) => `${assign('number', exchange, exchanged)}
+/** @requires xs.length === 2
+ * @ensures ${ensures} */
+export function twice(xs: number[]): void { assign(xs, 0, 1, xs); }`;
+  expect((await check(caller('Object.is(xs[0], old(xs[1]))'))).verified).toEqual(['assign', 'twice']);
+  expect((await check(caller('Object.is(xs[0], old(xs[0]))'))).verified).toEqual(['assign']);
+});
+
+test('a pattern that assigns elements has limits', async () => {
+  for (const [statement, message, requires] of [
+    [exchange, 'out of bounds', '0 <= i && i < xs.length && 0 <= j'],
+    [exchange, 'out of bounds', '0 <= i && i <= xs.length && 0 <= j && j < xs.length'],
+    ['[xs[i], xs[j]] = [1];', 'TS2493', inside],
+    ['[xs[i], , xs[j]] = [1, 2, 3];', 'Write each field of the object separately', inside],
+    ['[xs[i], ...ys] = [1, 2];', 'Write each field of the object separately', inside],
+    ['[xs[i], xs[j]] = [...ys];', 'Write each field of the object separately', inside],
+    ['[xs[i], xs[j]] = ys;', 'Write each field of the object separately', inside],
+    ['[xs[i] = 3, xs[j]] = [1, 2];', 'Write each field of the object separately', inside],
+  ] as const) {
+    const { verified, messages } = await check(assign('number', statement, 'true', requires));
+    expect(verified, statement).toEqual([]);
+    expect(messages.join(), statement).toContain(message);
+  }
+});
+
+test('Object.is compares texts, bigints and booleans', async () => {
+  const same = (type: string, ensures: string) => `/** @ensures ${ensures} */
+export function same(a: ${type}, b: ${type}): boolean { return Object.is(a, b); }`;
+  for (const type of ['string', 'bigint', 'boolean', 'string | null']) {
+    expect(await check(same(type, 'result === (a === b)')), type).toEqual({ verified: ['same'], messages: [] });
+    for (const wrong of ['result', '!result', '!Object.is(a, b) === result'])
+      expect((await check(same(type, wrong))).messages, type).toEqual(['Postcondition failed']);
+  }
+});

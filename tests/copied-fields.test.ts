@@ -253,6 +253,11 @@ export class P {
     const unpacked = 'Array.isArray(v[0]) ? v[0] : v';
     expect(await claims(given, form())).toBe(true);
     expect(await claims('...v: (Q[] | number[])[] | Q[] | number[]', form(undefined, unpacked))).toBe(true);
+    for (const body of [
+      "if (typeof v[0] === 'number') this.xs = v as number[];",
+      "if (typeof v[0] === 'number') { this.xs = v as number[]; } else { this.xs = (v as Q[]).map((q) => q.x); }",
+    ])
+      expect(await claims(given, body), body).toBe(true);
     // The name of a member is no use of the parameter.
     expect(await claims('xs: Q[] | number[]', form(undefined, 'xs'))).toBe(true);
     expect(await claims('v: number | string', "if (typeof v === 'number') this.xs.push(v as number);")).toBe(true);
@@ -264,11 +269,30 @@ export class P {
       ['v: Q[] | string[] | number[]', form()],
       ['v: Q[] | string[] | number[]', form(['(flat[i] as Q).x', 'flat[i] as number'])],
       [given, form(['(flat[i] as Q).x', '(flat as any)[i]'])],
+      ['v: { a?: number }[] | number[]', form(['(flat[i] as Q).x', '1'])],
+      ['v: Q[] | { x: string }[] | number[]', form()],
+      ['v: { x?: number }[] | number[]', form(['(flat[i] as Q).x', '(flat[i] as Q).x!'])],
+      // The code does not show the type of a pushed value where it pushes it.
+      [given, form(['p.push((flat[i] as Q).x)', 'const q: number = flat[i] as any; p.push(q)'])],
+      [
+        'v: Q[] | { x: string }[] | number[]',
+        form(['p.push((flat[i] as Q).x)', 'const q = flat[i] as Q; p.push(q.x)']),
+      ],
+      [`${given}, w?: number`, form(['(flat[i] as Q).x', 'w!'])],
+      [given, form(['(flat[i] as Q).x', 'pick(flat)[0] as number'])],
+      [given, form(['p.push(', "(flat[i] as any).x = 'a'; p.push("])],
       // The array inside another one is not unpacked.
       ['v: (Q[] | number[])[] | Q[] | number[]', form()],
       // Another test.
       ['v: Q[] | string[] | number[]', form(['flat[0]', 'flat[1]'])],
       [given, form(['!==', '==='])],
+      ['v: Q[] | string[] | number[]', "if (typeof v[1] === 'number') this.xs = v as number[];"],
+      ['v: (Q | number)[]', "if (typeof v[0] === 'number') this.xs = v as number[];"],
+      [given, "if (typeof v[0] === 'number') return; this.xs = v as number[];"],
+      [given, "if (typeof v[0] === 'number') { (v as any)[0] = 'a'; this.xs = v as number[]; }"],
+      [given, "(v as any)[1] = 'a'; if (typeof v[0] === 'number') this.xs = v as number[];"],
+      [`${given} = [1, 'a'] as any`, "if (typeof v[0] === 'number') this.xs = v as number[];"],
+      [`${given} = [1, 'a'] as any`, form()],
       // Another change of the array or of the variable.
       [given, form(['this.xs', "(flat as any)[0] = 'a'; this.xs"])],
       [given, form(['flat = p;', "(p as any)[0] = 'a'; flat = p;"])],
@@ -277,5 +301,43 @@ export class P {
       [given, form(['if (', "const f = (): boolean => { flat = ['a'] as any; return true; }; if (f() && "])],
     ] as const)
       expect(await claims(parameter, body), `${parameter}: ${body}`).toBe(false);
+    // The cast is right, but its type does not fit the field, and something else hides that.
+    const strings = form()
+      .replaceAll('number', 'string')
+      .replace('(flat[i] as Q).x', "'a'")
+      .replace('this.xs = ', 'STORE = ');
+    for (const store of [
+      '(this as any).xs',
+      "(this as any)['xs']",
+      '(this as { xs: (number | string)[] }).xs',
+      'const wide: { xs: (number | string)[] } = this; wide.xs',
+    ])
+      expect(await claims('v: Q[] | string[]', strings.replace('STORE', store)), store).toBe(false);
+    const nested = strings.replace('STORE', '(this.o as any).xs');
+    const own = 'o: { xs: number[] } = { xs: [] };';
+    expect(await claims('v: Q[] | string[]', nested, own, 'this.o.xs[0]!')).toBe(false);
+  });
+
+  test('the message of a cast that picks a part of a union says what to write', async () => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'm.ts');
+    const program = (store: string) => `interface Q { x: number }
+export class P {
+  xs: number[] = [];
+  n: number = 0;
+  constructor(v: Q[] | number[]) { ${store} }
+  up(): void { this.n = this.xs[0]!; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}`;
+    writeFileSync(file, program('this.xs = v as number[];'));
+    const [found] = (await verify([file])).diagnostics;
+    expect(found!.message).toContain('Type Q is not assignable to type number. The cast to number[] picks a part');
+    writeFileSync(
+      file,
+      program("const p: number[] = []; for (const x of v) p.push(typeof x === 'number' ? x : x.x); this.xs = p;"),
+    );
+    expect((await verify([file])).verified).toEqual(['P.claim']);
   });
 });

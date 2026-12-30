@@ -7,11 +7,13 @@ import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
+import { unwrap } from './module-writes.js';
 import { integer } from './lower-strings.js';
-import { mathBinding, namedConstant } from './module-scope.js';
+import { mathBinding, namedConstant, valueSymbol } from './module-scope.js';
 import {
   binary as scalarBinary,
   common,
+  compoundOperator,
   numeric,
   opaque,
   parameterName,
@@ -23,6 +25,7 @@ import {
 } from './scalar.js';
 import { written } from './object-writes.js';
 import { fail, location } from './unsupported.js';
+import { countedRange, numberVariable } from './var-scope.js';
 
 /** Whether an expression can run other code or change a variable. */
 const hasEffects = (node: ts.Node): boolean =>
@@ -168,6 +171,12 @@ export function mathCall(
       fail(node, 'Expected the global Object object');
     if (node.arguments.length !== 2) fail(node, 'Expected two operands for Object.is');
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
+    const [one, two] = values.map(({ sort, kinds }) => (kinds ? undefined : sortParts(sort).base));
+    // Only NaN and -0 make a difference between Object.is and ===.
+    if (one === two && (one === 'string' || one === 'bigint' || one === 'boolean')) {
+      const [a, b] = node.arguments as unknown as [ts.Expression, ts.Expression];
+      return scalarBinary(node, loc, '===', a, values[0]!, b, values[1]!, float64, mixed, fail);
+    }
     const generic = values.some(({ sort }) => isGeneric(sortParts(sort).base));
     const unknown = values.some(({ sort }) => sort === 'unknown');
     if (!float64 && !generic && !unknown) return;
@@ -317,4 +326,84 @@ export function mathCall(
       expr: { kind: 'math', loc, method, args },
     };
   }
+}
+
+/**
+ * A read or a write of a top-level `let` with a number. Any call, and code that runs during an `await`, can change it, so
+ * each read gives another unknown number and nothing is known after a write.
+ */
+export function moduleVariable(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, float64, mixed, declaration } = lowering;
+  const step =
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && compoundOperator(node.operator)
+      ? node
+      : undefined;
+  const store =
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ? node
+      : undefined;
+  const target = store ? unwrap(store.left) : step ? unwrap(step.operand) : node;
+  // The checker does not know a copy, such as the default of a callee. A module variable there stays refused.
+  if (!ts.isIdentifier(target) || node.getSourceFile() !== declaration.getSourceFile()) return;
+  const variable = valueSymbol(target, checker)?.valueDeclaration;
+  const problem = !!variable && numberVariable(variable, checker);
+  if (problem) fail(target, problem);
+  if (!variable || problem === false) return;
+  // A projection leaves out other code of the file.
+  const range = lowering.projected ? undefined : countedRange(variable as Parameters<typeof countedRange>[0]);
+  const name = target.getText();
+  if (lowering.proofContext(mode) || mode.quantified)
+    fail(node, `The module variable ${name} can change, so only executable code can read it. Read it into a const`);
+  if (!float64 && !mixed)
+    fail(node, `The module variable ${name} can hold any number, so a function that uses it needs the float64 mode`);
+  for (let at: ts.Node = node; at.parent !== declaration; at = at.parent) {
+    const { parent } = at;
+    const again =
+      (ts.isForStatement(parent) && (parent.condition === at || parent.incrementor === at)) ||
+      ((ts.isWhileStatement(parent) || ts.isDoStatement(parent)) && parent.expression === at);
+    if (again || ts.isFunctionLike(parent) || ts.isSourceFile(parent))
+      fail(
+        node,
+        `The module variable ${name} can have another value each time that this code runs. ${again ? 'Read it into a const before the loop' : 'Read it into a const outside this function'}`,
+      );
+  }
+  const loc = location(node);
+  const read: Typed = {
+    sort: 'float64',
+    expr: {
+      kind: 'external',
+      receiver: '',
+      spec: {
+        name: '',
+        params: [],
+        fields: new Set(),
+        float64: true,
+        sort: 'float64',
+        requires: [],
+        // The engine refuses a callback that assumes something, because one value would stand for all of its calls.
+        ensures: range
+          ? range.map((value, i) => ({
+              kind: 'binary',
+              op: i ? '<=' : '>=',
+              left: { kind: 'var', name: 'result', loc },
+              right: { kind: 'literal', value, floating: true, loc },
+              loc,
+            }))
+          : [{ kind: 'literal', value: true, loc }],
+      },
+      args: [],
+      loc,
+    },
+  };
+  if (store?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return { sort: 'float64', expr: lowering.expected(store.right, scope, mode, 'float64') };
+  if (!store && !ts.isPrefixUnaryExpression(node)) return read;
+  const operator = compoundOperator(store ? store.operatorToken.kind : step!.operator);
+  if (!operator) return fail(node, `Write ${name} = ... with the new value`);
+  const one: Typed = { sort: 'float64', expr: { kind: 'literal', value: 1, floating: true, loc } };
+  const right = store ? lowering.expression(store.right, scope, mode) : one;
+  const value = scalarBinary(node, loc, operator, target, read, store?.right ?? target, right, float64, mixed, fail);
+  return { sort: 'float64', expr: convert(value, 'float64', node) };
 }

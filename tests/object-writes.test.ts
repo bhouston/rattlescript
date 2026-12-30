@@ -557,8 +557,8 @@ test.each([
   ['a: [number, number], o: { length: number }', 'a[0] = 1; o.length = 0;', 'true', 'length'],
   ['a: [number, number]', 'a[0] = 1; a.push(3);', 'true', ''],
   ['a: [number, number]', 'a[0] = 1; a.length = 2;', 'true', ''],
-  ['a: [number, number], i: number', 'a[i] = 1;', 'true', 'is changed here'],
-  ['a: [number, number]', '[a[0], a[1]] = [a[1], a[0]];', 'true', 'separately'],
+  ['a: [number, number], i: number', 'a[i] = 1;', 'true', 'Conversion to int requires a safe integer'],
+  ['a: [number, number]', '[a[0], a[1]] = [a[1], a[0]];', 'Object.is(a[0], old(a[0]))', 'Postcondition failed'],
   ['o: { r: [number, number] }', 'o.r[0] = 1;', 'true', ''],
 ])('a write to a tuple proves no more: (%s) { %s } %s', async (params, body, claim, message) => {
   const report = await verify([save(`/** @ensures ${claim} */\nexport function f(${params}): void { ${body} }`)]);
@@ -1017,7 +1017,7 @@ export function alias(a: Account,b: Account,n:int): void { raise(a,n); }`;
   calls.alias(b, b, 2);
   expect(b.value).toBe(2n);
 });
-test.each(['[a.value] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
+test.each(['[a.value = 2n] = [1n];', '({ value: a.value } = { value: 1n });', 'Object.assign(a,{value:1n});'])(
   'suggests direct field writes for %s without a prior write',
   async (body) => {
     const source =

@@ -1,25 +1,25 @@
 import ts from 'typescript';
 import { isLabel } from './constant-tables.js';
+import { modifies } from './field-types.js';
 import { unwrap, wrapper } from './module-writes.js';
 import { bindingOf, namesOf } from './scopes.js';
 
 const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
 
-const kinds: Record<string, ts.TypeFlags> = {
-  number: ts.TypeFlags.NumberLike,
-  string: ts.TypeFlags.StringLike,
-  boolean: ts.TypeFlags.BooleanLike,
-  bigint: ts.TypeFlags.BigIntLike,
+/** The types that `typeof` tells apart: the type itself, and the flags of all its types, such as literals. */
+const kinds: Record<string, { plain: ts.TypeFlags; like: ts.TypeFlags }> = {
+  number: { plain: ts.TypeFlags.Number, like: ts.TypeFlags.NumberLike },
+  string: { plain: ts.TypeFlags.String, like: ts.TypeFlags.StringLike },
 };
 
-/** The array and the kind in `typeof xs[0] !== 'number'`. */
+/** The array, the operator and the kind in `typeof xs[0] !== 'number'`. */
 function firstElementTest(test: ts.Expression) {
-  if (!ts.isBinaryExpression(test) || test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
-  const { left, right } = test;
+  if (!ts.isBinaryExpression(test)) return;
+  const { left, right, operatorToken } = test;
   const first = ts.isTypeOfExpression(left) && left.expression;
   if (!first || !isFirst(first) || !ts.isIdentifier(first.expression) || !ts.isStringLiteral(right)) return;
   const kind = kinds[right.text];
-  return kind && { array: first.expression, kind };
+  return kind && { array: bindingOf(first.expression), operator: operatorToken.kind, kind };
 }
 
 /** `xs[0]` */
@@ -47,9 +47,63 @@ function unpacked(value: ts.Expression): ts.Identifier | undefined {
     : undefined;
 }
 
+const usesOf = (binding: ts.Identifier) =>
+  (namesOf(binding.getSourceFile()).get(binding.text) ?? []).filter(
+    (use) => use !== binding && !isLabel(use) && bindingOf(use) === binding,
+  );
+
+const within = (outer: ts.Node | undefined) => (node: ts.Node) =>
+  !!outer && node.pos >= outer.pos && node.end <= outer.end;
+
+/** Whether a use of an array only reads a scalar from it, so no other code gets the array or an object in it. */
+function reads(use: ts.Expression, checker: ts.TypeChecker): boolean {
+  let node = use;
+  while (
+    wrapper(node.parent) ||
+    ((ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&
+      node.parent.expression === node)
+  )
+    node = node.parent;
+  const { parent } = node;
+  if (node === use) return false;
+  if (ts.isTypeOfExpression(parent)) return true;
+  const scalar = ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike;
+  return (
+    partsOf(checker.getTypeAtLocation(node)).every(({ flags }) => flags & scalar) &&
+    !(modifies(parent) && parent.left === node) &&
+    (ts.isBinaryExpression(parent) || ts.isVariableDeclaration(parent) || ts.isCallExpression(parent))
+  );
+}
+
+/** The types of the elements that the test of the first one leaves, or undefined if it does not tell the arrays apart. */
+function otherElements(array: ts.Type, { like }: { like: ts.TypeFlags }, checker: ts.TypeChecker) {
+  const known = ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Object;
+  const scalar = like === ts.TypeFlags.NumberLike ? checker.getNumberType() : checker.getStringType();
+  const left: ts.Type[] = [];
+  for (const type of partsOf(array)) {
+    if (!checker.isArrayType(type)) return;
+    const parts = partsOf(checker.getTypeArguments(type as ts.TypeReference)[0]!);
+    if (parts.every(({ flags }) => flags & like)) continue;
+    for (const part of parts) {
+      if (part.flags & like || !(part.flags & known)) return;
+      if (!(part.flags & ts.TypeFlags.Object)) continue;
+      // An object type such as `{}`, `{ length: number }` or `{ a?: number }` also takes a scalar.
+      const required = checker.getPropertiesOfType(part).some(({ flags }) => !(flags & ts.SymbolFlags.Optional));
+      if (!required || checker.isTypeAssignableTo(scalar, part)) return;
+    }
+    left.push(...parts);
+  }
+  return left;
+}
+
 /**
  * Whether the code before a store shows that a cast such as `flat as number[]` is right, although TypeScript does not
- * narrow an array by a test of its first element. Only this form counts, directly before the statement of the store:
+ * narrow an array by a test of its first element. Only two forms count, in a statement such as `this.xs = …`. The first
+ * is directly in a function with the parameter `xs`:
+ *
+ *     if (typeof xs[0] === 'number') this.xs = xs as number[];
+ *
+ * The second replaces every other array, directly before the store:
  *
  *     let flat = xs; // or Array.isArray(xs[0]) ? xs[0] : xs, with a parameter xs
  *     if (typeof flat[0] !== 'number') {
@@ -57,29 +111,46 @@ function unpacked(value: ts.Expression): ts.Identifier | undefined {
  *       for (…) p.push((flat[i] as Point).x);
  *       flat = p;
  *     }
+ *     this.xs = flat as number[];
  *
- * Each type of `flat` has to be an array of only numbers or of no numbers, and each value in `p` has to be a number.
+ * Each type of the array has to be an array of only numbers or of no numbers.
  */
 export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boolean {
   const name = ts.isAsExpression(value) && value.expression;
-  if (!name || !ts.isIdentifier(name)) return false;
-  let store: ts.Node = value;
-  while (!ts.isStatement(store)) store = store.parent;
-  const block = store.parent;
-  if (!ts.isExpressionStatement(store) || !ts.isBlock(block)) return false;
-  const test = block.statements[block.statements.indexOf(store) - 1];
-  if (!test || !ts.isIfStatement(test) || test.elseStatement || !ts.isBlock(test.thenStatement)) return false;
-  const { array, kind } = firstElementTest(test.expression) ?? {};
+  if (!name || !ts.isIdentifier(name) || !modifies(value.parent) || value.parent.right !== value) return false;
+  const store = value.parent.parent;
   const variable = bindingOf(name);
-  if (!array || !variable || bindingOf(array) !== variable) return false;
+  if (!variable || !ts.isExpressionStatement(store)) return false;
+  const isArrayOf = (type: ts.Type, flags: ts.TypeFlags) =>
+    checker.isArrayType(type) && !!(checker.getTypeArguments(type as ts.TypeReference)[0]!.flags & flags);
+  const { parent: block } = store;
+
+  const then = ts.isBlock(block) && block.statements[0] === store ? block : store;
+  const guard = then.parent;
+  if (ts.isIfStatement(guard) && guard.thenStatement === then) {
+    const { array, operator, kind } = firstElementTest(guard.expression) ?? {};
+    const { parent } = variable;
+    return (
+      array === variable &&
+      operator === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ts.isParameter(parent) &&
+      !parent.initializer &&
+      (parent.parent as ts.FunctionLikeDeclaration).body === guard.parent &&
+      isArrayOf(checker.getTypeAtLocation(value), kind!.plain) &&
+      !!otherElements(checker.getTypeAtLocation(name), kind!, checker) &&
+      usesOf(variable).every((use) => use === name || within(guard.elseStatement)(use) || reads(use, checker))
+    );
+  }
+
+  const test = ts.isBlock(block) && block.statements[block.statements.indexOf(store) - 1];
+  if (!test || !ts.isIfStatement(test) || test.elseStatement || !ts.isBlock(test.thenStatement)) return false;
+  const { array, operator, kind } = firstElementTest(test.expression) ?? {};
+  if (array !== variable || operator !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false;
+  if (!isArrayOf(checker.getTypeAtLocation(value), kind!.plain)) return false;
   const declaration = variable.parent;
   if (!ts.isVariableDeclaration(declaration) || declaration.type || !declaration.initializer) return false;
   if (declaration.parent.parent.parent !== block) return false;
 
-  const usesOf = (binding: ts.Identifier) =>
-    (namesOf(binding.getSourceFile()).get(binding.text) ?? []).filter(
-      (use) => use !== binding && !isLabel(use) && bindingOf(use) === binding,
-    );
   // Nothing else can change the variable or the array in it before the store.
   const last = test.thenStatement.statements.at(-1);
   const change = last && ts.isExpressionStatement(last) && last.expression;
@@ -87,48 +158,30 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
     !change ||
     !ts.isBinaryExpression(change) ||
     change.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isIdentifier(change.right)
+    !ts.isIdentifier(change.left) ||
+    !ts.isIdentifier(change.right) ||
+    bindingOf(change.left) !== variable
   )
     return false;
-  const reads = (use: ts.Identifier) => {
-    const { parent } = use;
-    if (use === change.left || use === name) return true;
-    if (ts.isPropertyAccessExpression(parent)) return parent.name.text === 'length' && isRead(parent);
-    return ts.isElementAccessExpression(parent) && parent.expression === use && isRead(parent);
-  };
-  if (bindingOf(change.left as ts.Identifier) !== variable || !usesOf(variable).every(reads)) return false;
+  if (!usesOf(variable).every((use) => use === change.left || use === name || reads(use, checker))) return false;
 
   const start = unpacked(declaration.initializer);
   const given = start ?? declaration.initializer;
   const parameter = ts.isIdentifier(given) && bindingOf(given)?.parent;
-  if (!parameter || !ts.isParameter(parameter) || !usesOf(parameter.name as ts.Identifier).every(within(declaration)))
-    return false;
-
-  // The types of the elements in each array that the variable can hold.
-  const elements = partsOf(checker.getTypeAtLocation(name)).map((type) =>
-    checker.isArrayType(type) ? partsOf(checker.getTypeArguments(type as ts.TypeReference)[0]!) : undefined,
-  );
-  const known = Object.values(kinds).reduce((all, flags) => all | flags, ts.TypeFlags.Object);
-  const left: ts.Type[] = [];
-  for (const parts of elements) {
-    if (!parts?.every((part) => part.flags & known)) return false;
-    if (parts.every((part) => part.flags & kind!)) continue;
-    if (parts.some((part) => part.flags & kind!)) return false;
-    // An object type such as `{}` also takes a number.
-    if (parts.some((part) => part.flags & ts.TypeFlags.Object && takes(part, kind!, checker))) return false;
-    if (!start || !parts.every((part) => checker.isArrayType(part))) left.push(...parts);
-  }
-  const chosen = partsOf(checker.getTypeAtLocation(value));
   if (
-    !chosen.every(
-      (type) =>
-        checker.isArrayType(type) &&
-        partsOf(checker.getTypeArguments(type as ts.TypeReference)[0]!).every((part) => part.flags & kind!),
-    )
+    !parameter ||
+    !ts.isParameter(parameter) ||
+    parameter.initializer ||
+    !usesOf(parameter.name as ts.Identifier).every(within(declaration))
   )
     return false;
 
-  // The new array has only values that the types show to be right.
+  const others = otherElements(checker.getTypeAtLocation(name), kind!, checker);
+  // An array inside the other one is unpacked, so the variable never starts with an array.
+  const left = others?.filter((part) => !start || !checker.isArrayType(part));
+  if (!left) return false;
+
+  // The new array has only literals and members that every other element has with the right type.
   const list = bindingOf(change.right);
   const made = list?.parent;
   if (
@@ -141,17 +194,17 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
     made.initializer.elements.length
   )
     return false;
-  const isShown = (node: ts.Node): boolean => {
-    if (ts.isExpression(node) && checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any) return false;
-    if (!wrapper(node) || ts.isParenthesizedExpression(node)) return !ts.forEachChild(node, (child) => !isShown(child));
-    const from = unwrap(node);
-    const type = checker.getTypeAtLocation(node);
-    return (
-      ts.isElementAccessExpression(from) &&
-      ts.isIdentifier(from.expression) &&
-      bindingOf(from.expression) === variable &&
-      left.every((part) => checker.isTypeAssignableTo(part, type))
-    );
+  const isShown = (item: ts.Expression) => {
+    if (ts.isNumericLiteral(item) || ts.isStringLiteral(item))
+      return !!(checker.getTypeAtLocation(item).flags & kind!.like);
+    const from = ts.isPropertyAccessExpression(item) && unwrap(item.expression);
+    if (!from || !ts.isElementAccessExpression(from) || !ts.isIdentifier(from.expression)) return false;
+    if (bindingOf(from.expression) !== variable) return false;
+    const { text } = (item as ts.PropertyAccessExpression).name;
+    return left.every((part) => {
+      const member = checker.getPropertyOfType(part, text);
+      return !!member && partsOf(checker.getTypeOfSymbol(member)).every(({ flags }) => flags & kind!.like);
+    });
   };
   return usesOf(list).every((use) => {
     if (use === change.right) return true;
@@ -162,40 +215,7 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
       ts.isCallExpression(call) &&
       call.expression === use.parent &&
       ts.isExpressionStatement(call.parent) &&
-      call.arguments.every(
-        (item) =>
-          !ts.isSpreadElement(item) &&
-          isShown(item) &&
-          partsOf(checker.getTypeAtLocation(item)).every((part) => part.flags & kind!),
-      )
+      call.arguments.every(isShown)
     );
   });
-}
-
-const within = (outer: ts.Node) => (node: ts.Node) => node.pos >= outer.pos && node.end <= outer.end;
-
-/** Whether code only reads a member, also below it, and hands no object on. */
-function isRead(node: ts.Expression): boolean {
-  const { parent } = node;
-  if (wrapper(parent)) return isRead(parent);
-  if (ts.isPropertyAccessExpression(parent)) return isRead(parent);
-  if (ts.isCallExpression(parent)) return parent.expression !== node;
-  if (ts.isBinaryExpression(parent)) {
-    const { kind } = parent.operatorToken;
-    return parent.left !== node || kind < ts.SyntaxKind.FirstAssignment || kind > ts.SyntaxKind.LastAssignment;
-  }
-  return ts.isTypeOfExpression(parent) || ts.isVariableDeclaration(parent);
-}
-
-/** Whether an object type accepts a value of a kind, as `{}` and `{ length: number }` do. */
-function takes(type: ts.Type, kind: ts.TypeFlags, checker: ts.TypeChecker) {
-  const value =
-    kind === ts.TypeFlags.NumberLike
-      ? checker.getNumberType()
-      : kind === ts.TypeFlags.StringLike
-        ? checker.getStringType()
-        : kind === ts.TypeFlags.BigIntLike
-          ? checker.getBigIntType()
-          : checker.getBooleanType();
-  return checker.isTypeAssignableTo(value, type);
 }
