@@ -244,8 +244,10 @@ describe('code that is not checked but changes what a proof relies on', () => {
   try { for (var c = 0; c < 2; c++) c++; } finally { (Error as any).prepareStackTrace = a; }
   a = 'name'; if (a) return a;`,
     'for (let i = 0; i < 2; i++) { let a = (Error as any).prepareStackTrace; (Error as any).prepareStackTrace = a; a = 5; }',
+    'let a = (Error as any).prepareStackTrace; if ((Error as any).prepareStackTrace = a, a = 5, a > 4) return "a";',
+    'let a = (Error as any).prepareStackTrace; while (now) { (Error as any).prepareStackTrace = a; break; } a = 5;',
   ])('an option of Error for a stack: %s', async (code) => {
-    const vendor = `export function trace(): string {\n  ${code}\n  return '';\n}`;
+    const vendor = `const now = Date.now() > 5;\nexport function trace(): string {\n  ${code}\n  return '';\n}`;
     const main = (claim: string) => `import './vendor.js';\n${abs.replace('result >= 0', claim)}`;
     const right = await check({ 'a.ts': main('result >= 0'), 'vendor.ts': vendor });
     expect(right.verified).toEqual(['abs']);
@@ -277,6 +279,10 @@ describe('code that is not checked but changes what a proof relies on', () => {
     'let saved = (Error as any).prepareStackTrace; [saved] = [() => 5]; (Error as any).prepareStackTrace = saved;',
     'let saved = (Error as any).prepareStackTrace; ({ saved } = { saved: () => 5 }); (Error as any).prepareStackTrace = saved;',
     'let saved: any = () => 5; out: { if (now) break out; saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    // The later store runs first.
+    'let saved = (Error as any).prepareStackTrace; const { q = ((Error as any).prepareStackTrace = saved) } = (saved = () => 5, {} as any);',
+    'let saved = (Error as any).prepareStackTrace; const o: any = {}; [o[((Error as any).prepareStackTrace = saved, "k")]] = (saved = () => 5, [1]);',
+    'let saved = (Error as any).prepareStackTrace; switch (1 as number) { default: if (now) { (Error as any).prepareStackTrace = saved; } break; case Number((saved = () => 5) && 2): break; }',
     'for (let i = 0, saved: any = () => 5; i < 2; i++) { (Error as any).prepareStackTrace = saved; saved = (Error as any).prepareStackTrace; }',
   ])('another value for an option of Error: %s', async (code) => {
     const vendor = `const now = Date.now() > 5;
