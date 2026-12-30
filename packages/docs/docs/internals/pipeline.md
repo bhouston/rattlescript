@@ -157,6 +157,8 @@ The first query is the only one here that should be satisfiable. It rejects cont
 
 **Square roots of sums of squares.** After validating a global ES pack call, `methodCall` in `lower-objects.ts` lowers `Math.sqrt(a ** 2 + b ** 2)` to the IEEE square root intrinsic. The operand can be NaN. The intrinsic preserves it and evaluates the original sum once. Other executable square roots keep their pack precondition.
 
+**Math bindings.** `mathPattern` accepts plain names and aliases in a top-level constant pattern on the global `Math`. The checker resolves the declaration before using a numeric constant or lowering a method call. An isolated projection copies the bindings used in the function after checking for shadowing and writes.
+
 **A bounded spread.** For `Math.max(0, ...xs)`, `mathCall` in `lower-math.ts` stores the array separately from the fixed arguments on the `math` expression. `Execution` evaluates the fixed arguments and then the array once. It asks whether the total can exceed nine and folds up to that limit with the ordinary maximum operation. Each slot beyond the array length repeats the first argument, preserving NaN and the sign of zero.
 
 **Exceptions.** A `throw` ends the path without a result.
