@@ -150,6 +150,7 @@ import {
   type FP,
   type Seq,
   type SMTArray,
+  type AnyExpr,
   type AnySort,
   type AstVector,
   type Z3_ast_vector,
@@ -1711,15 +1712,19 @@ class Execution {
     return seconds.mul(1000);
   }
 
+  /** A time value, made of a term for each of its parts. */
+  private timeFrom(part: (name: string, sort: AnySort) => AnyExpr): fp.FloatTerm {
+    const { Bool, Float, Int } = this.ctx;
+    if (!this.wholeTimes) return fp.dateTime(part('parsed', Float.sort64()) as FP);
+    const z = part('#time', Int.sort()) as Arith;
+    const valid = (part('#valid', Bool.sort()) as Bool).and(inRange(z));
+    return { ...fp.fromWhole({ valid, z, limit: maxTime }), time: true };
+  }
+
   /** Any time value. */
   private someTime(): fp.FloatTerm {
     const id = this.fresh++;
-    if (!this.wholeTimes) return fp.dateTime(this.ctx.Float.const('parsed' + id, this.ctx.Float.sort64()));
-    const z = this.ctx.Int.const('#time' + id);
-    return {
-      ...fp.fromWhole({ valid: this.ctx.Bool.const('#valid' + id).and(inRange(z)), z, limit: maxTime }),
-      time: true,
-    };
+    return this.timeFrom((name, sort) => this.ctx.Const(name + id, sort));
   }
 
   /** The time value of a Date that the function makes, after a setter or from its parts in local time. */
@@ -1816,10 +1821,10 @@ class Execution {
             time: true,
           };
       }
-      // Other strings may use the time zone of the host, which can change.
-      // Keep their parses independent even for equal inputs.
+      // Other strings may use the time zone of the host. It stays the same for a whole run, so equal texts give equal
+      // times, but nothing is known of the zone or of the format.
       const text = (value.views.string as StringTerm).z;
-      let parsed = this.someTime();
+      let parsed = this.timeFrom((name, sort) => this.ctx.Function.declare(name + 'Text', text.sort, sort).call(text));
       for (const [literal, milliseconds] of this.utcLiterals) {
         const known = fp.floating(this.ctx.Float.val(milliseconds, this.ctx.Float.sort64()));
         const match = text.eq(stringLiteral(this.ctx, literal));
@@ -5731,10 +5736,20 @@ class Execution {
   }
 
   /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
-  private getter({ name }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
-    const id = 'getter' + this.fresh;
-    if (name.endsWith('getTimezoneOffset')) return this.symbol('float64', id) as fp.FloatTerm;
-    return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
+  private getter({ spec: { name }, host }: ExternalCall, time: fp.FloatTerm, invalid: Bool): fp.FloatTerm {
+    const { ctx } = this;
+    // The time zone of the host stays the same, so there a getter is a function of the time. A subclass can have others.
+    const some = (sort: AnySort) => {
+      if (!host) return ctx.Const('getter' + this.fresh, sort);
+      const { z } = (this.wholeTimes && this.whole(time)) || time;
+      return ctx.Function.declare('#' + name, z.sort, sort).call(z);
+    };
+    if (name.endsWith('getTimezoneOffset')) {
+      const sort = ctx.Float.sort64();
+      // An invalid time can have the integer of a valid one.
+      return fp.floating(ctx.If(invalid, ctx.Float.NaN(sort), some(sort) as FP));
+    }
+    return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: some(ctx.Int.sort()) as Arith });
   }
 
   /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
@@ -5777,9 +5792,10 @@ class Execution {
       spec.params.length === fp.trigArity(method) &&
       spec.params.every((p) => p.sort === 'float64');
     if (abstractTrig) this.hasExpensiveMath = true;
-    const invalid = call.date && fp.classify('isNaN', this.expr(call.date, caller, path) as fp.FloatTerm);
+    const time = call.date && (this.expr(call.date, caller, path) as fp.FloatTerm);
+    const invalid = time && fp.classify('isNaN', time);
     const result = invalid
-      ? this.getter(spec, invalid)
+      ? this.getter(call, time, invalid)
       : abstractTrig
         ? fp.trig(
             this.ctx,
