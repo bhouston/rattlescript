@@ -349,13 +349,6 @@ function overlap(a: Binary64Range, b: Binary64Range): Binary64Range {
   return { ...(placeOf(min) <= placeOf(max) ? { min, max } : a), mayNaN: a.mayNaN && b.mayNaN };
 }
 
-const integerOrders = new Map<Op, Comparison>([
-  [Op.Z3_OP_LT, '<'],
-  [Op.Z3_OP_LE, '<='],
-  [Op.Z3_OP_GT, '>'],
-  [Op.Z3_OP_GE, '>='],
-]);
-
 /** The value of a float64 literal or of a safe integer. */
 function literal(t: Z3Expr): number | undefined {
   if (isDouble(t)) return fp.constant(t);
@@ -370,8 +363,8 @@ const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false 
 function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
   for (const [part, holds] of facts) {
-    const op = comparisons.get(kindOf(part)!) ?? integerOrders.get(kindOf(part)!);
-    if (!op) continue;
+    const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
+    if (!op || op === '===') continue;
     for (const [t, other, order] of [
       [part.arg(0), part.arg(1), op],
       [part.arg(1), part.arg(0), mirrored[op]],
