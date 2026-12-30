@@ -59,10 +59,12 @@ export const typedLength = (d: ts.Declaration) =>
   builtIn(d);
 
 // Web IDL makes a writable attribute an accessor of the prototype. A dictionary can miss an optional field.
-export const webAttribute = (d: ts.Declaration) =>
+export const webAttribute = (d: ts.Declaration) => webDeclaration(d) && !(d as ts.PropertySignature).modifiers;
+
+/** Whether TypeScript's own library declares a field for the DOM that is always there. */
+export const webDeclaration = (d: ts.Declaration) =>
   ts.isPropertySignature(d) &&
   !d.questionToken &&
-  !d.modifiers &&
   builtIn(d) &&
   /^lib\.(dom|webworker)\b/.test(basename(d.getSourceFile().fileName));
 
