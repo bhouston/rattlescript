@@ -90,6 +90,7 @@ Cannot use boxes from 'acme': the contracts of acme are not approved
 
 - Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it.
 - A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
+- A path can be a [glob](cli-guide.md#name-files-with-globs), as in `--approved-contracts 'es,types/*.d.ts'`. It cannot contain a comma, so `{a,b}` does not work here.
 - Approval loads nothing. An unapproved pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project fails the check.
 - Approval compares names and resolved paths only. Review the contents of a pack or package, and changes to it, separately.
 

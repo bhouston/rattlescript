@@ -6,7 +6,7 @@ export const command = defineCommand({
   command: 'replay [files..]',
   describe: 'Check contracts and execute postcondition counterexamples in Node. Use only on trusted code',
   builder: (parser) =>
-    sourceOptions(parser, 'Trusted JavaScript or TypeScript files').options({
+    sourceOptions(parser, 'Trusted JavaScript or TypeScript files or globs').options({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions, also in CommonJS files' },
       json: { type: 'boolean', describe: 'Print verification diagnostics and replay observations as JSON' },
       timeout: {
