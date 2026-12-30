@@ -401,6 +401,18 @@ export class Heap {
     return { sort: 'field', read, unset };
   }
 
+  /** Write `count` elements of a view from this place on. Each value belongs to an offset from there. */
+  fill(map: FieldMap, to: Place, count: Arith, value: (offset: Arith) => FieldValue): FieldMap {
+    const read = this.memo((other) => {
+      const same = other.z.eqIdentity(to.z);
+      if (!same && this.apart(other, to)) return map.read(other);
+      const address = same ? other.index! : this.start(other).add(other.index!).sub(this.start(to));
+      const offset = address.sub(to.index!);
+      return this.host.select(offset.ge(0).and(offset.lt(count)), value(offset), map.read(other));
+    });
+    return { sort: 'field', read, unset: map.unset };
+  }
+
   /** `apart` has the distinct pairs of each side, whose value is used only if that side is taken. */
   merge(test: Bool, yes: FieldMap, no: FieldMap, apart: Apart = {}): FieldMap {
     const decided = (pairs?: readonly string[]) => apart.exact && pairs?.every((pair) => this.distinct.includes(pair));

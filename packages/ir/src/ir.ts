@@ -571,7 +571,18 @@ export type Stmt = {
   // Without a value, the field gets an unknown one.
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
-  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr; objectParameter?: string }
+  // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
+  // view `from` were before.
+  | {
+      kind: 'write';
+      object: Expr;
+      field: string;
+      index?: Expr;
+      value?: Expr;
+      objectParameter?: string;
+      count?: Expr;
+      from?: { object: Expr; index: Expr };
+    }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -631,7 +642,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'if':
       return [s.test];
     case 'write':
-      return [s.object, s.index, s.value].filter((e) => e !== undefined);
+      return [s.object, s.index, s.value, s.count, s.from?.object, s.from?.index].filter((e) => e !== undefined);
     case 'throw':
     case 'start':
       return s.values;
