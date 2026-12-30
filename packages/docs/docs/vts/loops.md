@@ -137,7 +137,7 @@ The loop can also assign a local from above it, as in `let i; for (i = 0; i < n;
 - `for...of` visits a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set) or a [`Set` or `Map` parameter](collections.md#read-a-set-parameter).
 - The element is bound after the invariants, so an invariant cannot mention `x`. The index `i` cannot be assigned.
 - Both forms of `for...of` assume the standard array iterator.
-- `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected.
+- `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected. An `Iterable<T>` can be endless, so take a `readonly T[]` and let callers write `[...items]`.
 
 ## Run the body first with do and while
 
