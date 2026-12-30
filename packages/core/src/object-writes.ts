@@ -3,6 +3,7 @@
 // that they pass an object to are lowered as a method is: an object parameter is a reference, and `heap.ts` holds the
 // fields in the engine. A call runs the body of the callee in the state of the caller, through a copy of the callee
 // that is `expanded`. Every other function keeps its record parameters, which are values that nothing changes.
+// The same applies to a function that writes to a typed array, creates one or returns one.
 import ts from 'typescript';
 import type { Scope } from './loop-inference.js';
 import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
@@ -37,6 +38,8 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import { plainInstances } from './class-fields.js';
+import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -72,7 +75,7 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort };
+type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort; view?: ViewName };
 
 const dictionaryItem = '#dictionary element';
 const writtenKey = '#dictionary written';
@@ -223,6 +226,15 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** The kind of a typed array that `new` makes in this expression. */
+function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
+  return ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration)
+    ? viewOf(checker.getTypeAtLocation(node))
+    : undefined;
+}
+
 /** Leave arrays of records to the record checker, which diagnoses a field of one of their elements. */
 function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   const type = checker.getTypeAtLocation(node);
@@ -290,8 +302,10 @@ export function objectChangers(
     file.isDeclarationFile ? [] : [...declarations(file)].map(callable).filter((fn) => !!fn),
   );
   const found = new Set<ts.Node>(
-    all.filter((fn) =>
-      some(fn.body, (node) => {
+    all.filter((fn) => {
+      const signature = checker.getSignatureFromDeclaration(fn);
+      if (signature && viewOf(checker.getReturnTypeOfSignature(signature))) return true;
+      return some(fn.body, (node) => {
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
@@ -310,6 +324,10 @@ export function objectChangers(
           return true;
         if (indexedStore(fn, node, checker, projected)) return true;
         const target = written(node);
+        // A typed array can share its elements with every other one, and a new one has an identity.
+        if (ts.isExpression(node) && newViewOf(node, checker)) return true;
+        if (target && ts.isElementAccessExpression(target) && viewOf(checker.getTypeAtLocation(target.expression)))
+          return true;
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
           return some(
             target,
@@ -327,8 +345,8 @@ export function objectChangers(
                 scalarArray(target.expression, checker)))) &&
           fromParameter(target.expression, fn, checker)
         );
-      }),
-    ),
+      });
+    }),
   );
   for (let size = -1; size !== found.size;) {
     size = found.size;
@@ -356,6 +374,17 @@ function hasArrays(shape: Shape): boolean {
 const scalars = new Set<Sort>(['number', 'float64', 'bigint', 'boolean', 'string']);
 const fieldTypes = 'number, int, float64, bigint, boolean, string or an object with such fields';
 const copyName = (name: string) => name + ' (body)';
+
+function readView(lowering: Lowering, access: Access, scope: Scope, mode: Mode, object: Expr, view: ViewName): Typed {
+  const loc = location(access);
+  if (ts.isPropertyAccessExpression(access)) {
+    if (access.name.text !== 'length') fail(access, `Read the length or an element of the ${view}`);
+    return { sort: 'number', expr: { kind: 'field', object, field: 'length', entry: mode.entry, loc } };
+  }
+  const { key, declared } = element(() => {}, view);
+  const index = lowering.expected(access.argumentExpression, scope, mode, 'number');
+  return { sort: declared.sort as Sort, expr: { kind: 'field', object, field: key, index, entry: mode.entry, loc } };
+}
 
 /** The functions of a module group that use objects which can change. */
 export class ObjectWrites {
@@ -388,7 +417,10 @@ export class ObjectWrites {
       some((fn as Callable).body, (node) => {
         const callee = calleeOf(node, checker);
         if (!callee || this.called.has(callee) || !names.has(functionBinding(callee))) return false;
-        const takesObject = callee.parameters.some((p) => isObject(checker.getTypeAtLocation(p), checker));
+        const takesObject = callee.parameters.some((p) => {
+          const type = checker.getTypeAtLocation(p);
+          return isObject(type, checker) || !!viewOf(type);
+        });
         if (!this.changing.has(callee) && !takesObject) return false;
         this.called.add(callee);
         open.push(callee);
@@ -477,6 +509,14 @@ export class ObjectWrites {
         params.push({ name: id, sort: 'object' });
         continue;
       }
+      const view = viewOf(type);
+      if (view) {
+        if (async) fail(param, `Other code can change ${id} during an await. Pass the values that the function needs`);
+        this.declareView(view);
+        known.set(id, { shape: [], path: id, view } as Reference);
+        params.push({ name: id, sort: 'object' });
+        continue;
+      }
       if (isObject(type, checker)) {
         const annotation = param.type ?? commentType(param);
         if (schemaPart(annotation, checker, policy))
@@ -535,6 +575,7 @@ export class ObjectWrites {
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
       }
+    this.shareLength();
     // Another name for the same array could change its elements or its length. No function can write a field `length`.
     const shapes = [...known.values()].map((x) => (x as Reference).shape);
     if (shapes.some(isPair) && (async || arrayParams.size || shapes.some(hasArrays)))
@@ -553,13 +594,26 @@ export class ObjectWrites {
     let sort: Sort = 'boolean';
     const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     // No object here holds an array, so none of them can refer to the result.
-    const newArray = !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const view = viewOf(result);
+    const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     if (newArray && expanded)
       fail(node, 'It changes an object and returns an array, so another function cannot call it');
     const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
     if (arrayResult) sort = 'number';
-    else if (output) {
+    else if (view) {
+      if (async)
+        fail(node, 'Other code can change a typed array during an await. Return the values that the caller needs');
+      if (this.recursive.has(node))
+        fail(
+          node,
+          'A function that calls itself cannot return a typed array. Write to an array that the caller passes',
+        );
+      this.declareView(view);
+      this.shareLength();
+      reference = { shape: [], view };
+      sort = 'object';
+    } else if (output) {
       const dense = elementSort(output);
       const element = arrayType(annotation, checker)!.element;
       if (
@@ -615,6 +669,20 @@ export class ObjectWrites {
       methods: { ...this.forms(known), result: reference },
       fn,
     };
+  }
+
+  /** The fields of a typed array of this kind. */
+  private readonly declareView = (view: ViewName) =>
+    element((name, declared) => {
+      if (!this.heap.some((field) => field.name === name)) this.heap.push({ name, ...declared });
+    }, view);
+
+  /** An array and a typed array have one field for the length, which can be greater for a typed array. */
+  private shareLength() {
+    const [first, ...others] = this.heap.filter(({ name }) => name === 'length');
+    if (!this.heap.some(({ name }) => name === '#view start')) return;
+    first!.refinement = viewLength.refinement;
+    for (const other of others) this.heap.splice(this.heap.indexOf(other), 1);
   }
 
   // A fresh heap at an await satisfies the declared types. TypeScript cannot protect refinements
@@ -706,7 +774,11 @@ export class ObjectWrites {
 
   /** A write would have to keep the invariants of the class, which only its methods are checked for. */
   private refuseClass(at: ts.Node, type: ts.Type) {
-    if (type.symbol && type.symbol.flags & ts.SymbolFlags.Class)
+    if (
+      type.symbol &&
+      type.symbol.flags & ts.SymbolFlags.Class &&
+      !plainInstances(type.symbol.valueDeclaration, this.checker)
+    )
       fail(
         at,
         `${type.symbol.name} is a class, and only its methods can change an instance. Move the code that changes it to a method of the class`,
@@ -766,7 +838,9 @@ export class ObjectWrites {
     /** Whether an expression is an object that can change, and not a value that is read from one. */
     const isReference = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
       refers(lowering, node, scope) &&
-      (isObject(checker.getTypeAtLocation(node), checker) || checker.isArrayType(checker.getTypeAtLocation(node)));
+      (isObject(checker.getTypeAtLocation(node), checker) ||
+        !!viewOf(checker.getTypeAtLocation(node)) ||
+        checker.isArrayType(checker.getTypeAtLocation(node)));
 
     const object = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) => {
       const value = lowering.expression(node, scope, mode);
@@ -786,8 +860,9 @@ export class ObjectWrites {
       const { value, shape } = object(lowering, node.expression, scope, mode);
       const item = (value.object as Reference).dictionary;
       if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
-      const dense = (value.object as Reference).dense;
+      const { dense, view } = value.object as Reference;
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
+      if (view) return readView(lowering, node, scope, mode, value.expr, view);
       const key = keyOf(node);
       if (isPair(shape) && key === 'length')
         return { sort: 'number', expr: { kind: 'literal', value: shape.length, loc: location(node) } };
@@ -891,7 +966,8 @@ export class ObjectWrites {
           if (
             !wanted ||
             wanted.dictionary !== (supplied.value.object as Reference).dictionary ||
-            wanted.dense !== (supplied.value.object as Reference).dense
+            wanted.dense !== (supplied.value.object as Reference).dense ||
+            wanted.view !== (supplied.value.object as Reference).view
           )
             fail(arg, 'Expected an object parameter with declared fields');
           checkFields(arg, supplied.shape, wanted.shape);
@@ -912,6 +988,90 @@ export class ObjectWrites {
         object: target.methods?.result,
         expr: { kind: 'call', loc: location(node), name: target.fn.name, args },
       };
+    };
+
+    /** The new value of `target` in an update such as `target += 1` or `target++`. */
+    const combined = (
+      lowering: Lowering,
+      update: ts.Expression,
+      scope: Scope,
+      target: ts.Expression,
+      sort: Sort,
+      operand?: Typed,
+    ): Typed => {
+      const loc = location(update);
+      // Exactly the lowering of `a.x = a.x op e`, so every obligation of the long form applies.
+      const assignment = ts.isBinaryExpression(update) ? update : undefined;
+      const step = assignment ? undefined : (update as ts.PrefixUnaryExpression | ts.PostfixUnaryExpression);
+      const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
+      if (!op) return fail(update, 'Unsupported assignment to a field');
+      const { float64, mixed } = lowering;
+      const one: Typed =
+        sortParts(sort).base === 'bigint'
+          ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
+          : {
+              sort: float64 && !mixed ? 'float64' : 'number',
+              expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+            };
+      const right = assignment ? assignment.right : target;
+      const value = binary(
+        update,
+        loc,
+        op,
+        target,
+        operand ?? lowering.expression(target, scope, {}),
+        right,
+        assignment ? lowering.expression(right, scope, {}) : one,
+        float64,
+        mixed,
+        fail,
+      );
+      // `+` joins a string, but `++` makes a number of it.
+      if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
+      return value;
+    };
+
+    /** An assignment to an element of a typed array. The index, the old value and the new one are read in this order. */
+    const storeElement = (
+      lowering: Lowering,
+      update: ts.Expression,
+      target: ts.ElementAccessExpression,
+      scope: Scope,
+      owner: Expr,
+      view: ViewName,
+    ): Stmt[] => {
+      const loc = location(update);
+      const statements: Stmt[] = [];
+      const save = (expr: Expr): Expr => {
+        const name = '#element' + this.temporaries++;
+        statements.push({ kind: 'const', name, expr, loc });
+        return { kind: 'var', name, loc };
+      };
+      const { key, declared } = this.declareView(view);
+      const object = save(owner);
+      const index = save(lowering.expected(target.argumentExpression, scope, {}, 'number'));
+      let value: Typed;
+      if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+        value = lowering.expression(update.right, scope, {});
+      else {
+        const old = save({ kind: 'field', object, field: key, index, loc });
+        value = combined(lowering, update, scope, target, declared.sort, { sort: declared.sort, expr: old });
+      }
+      const given = { ...value, expr: save(value.expr) };
+      return [...statements, { kind: 'write', object, field: key, index, value: converted(view, given, update), loc }];
+    };
+
+    /** `new Uint8Array(length)` under a name. Any other argument can be an array or a buffer to share. */
+    const create = (lowering: Lowering, name: string, node: ts.NewExpression, view: ViewName, scope: Scope): Stmt[] => {
+      const [length, ...more] = node.arguments ?? [];
+      const { NumberLike } = ts.TypeFlags;
+      if (more.length || (length && !(checker.getTypeAtLocation(length).flags & NumberLike)))
+        fail(node, `Expected new ${view}(length) with a number`);
+      const loc = location(node);
+      const size: Expr = length ? lowering.expected(length, scope, {}, 'number') : { kind: 'literal', value: 0, loc };
+      return newView(name, view, size, loc, (field, declared) => {
+        if (!this.heap.some((other) => other.name === field)) this.heap.push({ name: field, ...declared });
+      });
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
@@ -941,7 +1101,12 @@ export class ObjectWrites {
           return fail(target, 'Use a separate dictionary write, as in obj[key] = value');
         return dictionaryWrite(lowering, scope, owner.expr, item, target.argumentExpression, update.right);
       }
-      const dense = (owner.object as Reference).dense;
+      const { dense, view } = owner.object as Reference;
+      if (view) {
+        if (!ts.isElementAccessExpression(target) || returning || target.questionDotToken)
+          return fail(target, 'Write one element in a statement, as in bytes[i] = value');
+        return storeElement(lowering, update, target, scope, owner.expr, view);
+      }
       if (dense) {
         if (
           !ts.isElementAccessExpression(target) ||
@@ -994,34 +1159,7 @@ export class ObjectWrites {
         } else stored = { sort: field.sort, expr: lowering.expected(update.right, scope, {}, field.sort) };
       } else {
         if (field.shape) fail(update, 'Expected a number, bigint or string');
-        // Exactly the lowering of `a.x = a.x op e`, so every obligation of the long form applies.
-        const assignment = ts.isBinaryExpression(update) ? update : undefined;
-        const step = assignment ? undefined : (update as ts.PrefixUnaryExpression | ts.PostfixUnaryExpression);
-        const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-        if (!op) return fail(update, 'Unsupported assignment to a field');
-        const { float64, mixed } = lowering;
-        const one: Typed =
-          sortParts(field.sort).base === 'bigint'
-            ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
-            : {
-                sort: float64 && !mixed ? 'float64' : 'number',
-                expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
-              };
-        const right = assignment ? assignment.right : target;
-        const value = binary(
-          update,
-          loc,
-          op,
-          target,
-          operand ?? lowering.expression(target, scope, {}),
-          right,
-          assignment ? lowering.expression(right, scope, {}) : one,
-          float64,
-          mixed,
-          fail,
-        );
-        // `+` joins a string, but `++` makes a number of it.
-        if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
+        const value = combined(lowering, update, scope, target, field.sort, operand);
         stored = { sort: field.sort, expr: convert(value, field.sort, update) };
       }
       if (waitsToStore(update)) lowering.updates.delete(update.right);
@@ -1077,6 +1215,8 @@ export class ObjectWrites {
           return value;
         }
         if (ts.isCallExpression(node)) return call(lowering, node, scope, mode);
+        const made = newViewOf(node, checker);
+        if (made) fail(node, `Give the new ${made} a name first, as in const bytes = new ${made}(length)`);
         const target = written(node);
         if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)))
           if (refers(lowering, target.expression, scope))
@@ -1098,6 +1238,20 @@ export class ObjectWrites {
         }
       },
       statement: (lowering, node, scope) => {
+        const [first, ...others] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
+        const made = first?.initializer && unwrap(first.initializer);
+        const kind = made && newViewOf(made, checker);
+        if (kind && ts.isIdentifier(first!.name)) {
+          if (others.length || !((node as ts.VariableStatement).declarationList.flags & ts.NodeFlags.Const))
+            fail(first!, `Declare the new ${kind} with a const of its own`);
+          const created = '#new' + this.temporaries++;
+          const before = create(lowering, created, made as ts.NewExpression, kind, scope);
+          const name = lowering.introduce(first!.name, scope, true);
+          scope.set(name, 'object');
+          known.set(name, { shape: [], path: name, view: kind } as Reference);
+          const loc = location(node);
+          return [...before, { kind: 'const', name, expr: { kind: 'var', name: created, loc }, loc }];
+        }
         if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.Const))
           for (const { initializer } of node.declarationList.declarations)
             if (initializer && isReference(lowering, initializer, scope))
@@ -1105,8 +1259,18 @@ export class ObjectWrites {
         if (ts.isReturnStatement(node) && node.expression && !lowering.returnsVoid && !isAsync(lowering.declaration)) {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
+            const kind = newViewOf(assignment, checker);
+            const wanted = (lowering.methods?.result as Reference | undefined)?.view;
+            if (kind && kind === wanted) {
+              const name = '#new' + this.temporaries++;
+              const loc = location(node);
+              const made = create(lowering, name, assignment as ts.NewExpression, kind, scope);
+              return [...made, { kind: 'return', expr: { kind: 'var', name, loc }, loc }];
+            }
             const { value } = object(lowering, assignment, scope, {});
-            if (!(value.object as Reference).dense) fail(assignment, 'Return a dense array parameter');
+            const { dense, view } = value.object as Reference;
+            if (view !== wanted) fail(assignment, `Return a ${wanted ?? 'array parameter'}`);
+            if (!dense && !view) fail(assignment, 'Return a dense array parameter');
             return [{ kind: 'return', expr: value.expr, loc: location(node) }];
           }
           if (

@@ -134,5 +134,207 @@ test('a guarded next-byte index stays in range under the default solver budget',
     return verify([file]);
   };
   expect(await checkIndex('&& offset + 1 < data.length')).toMatchObject({ verified: ['next'], diagnostics: [] });
-  expect((await checkIndex('')).diagnostics[0]?.message).toBe('Read out of bounds: indexed read');
+  expect((await checkIndex('')).diagnostics[0]?.message).toBe('Array index out of bounds');
+});
+
+const plain = join(dir, 'plain.ts');
+async function checkPlain(text: string) {
+  writeFileSync(plain, text);
+  const { verified, diagnostics } = await verify([plain]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+
+const word = `/** @numeric int
+ * @requires 0 <= at && at <= bytes.length - 2
+ * @ensures result === bytes[at] * 256 + bytes[at + 1] */
+export function word(bytes: Uint8Array, at: number): number { return bytes[at]! * 256 + bytes[at + 1]!; }
+`;
+const size = `/** @ensures result === values.length */
+export function size(values: Uint8Array | readonly number[]): number { return values.length; }
+`;
+const isArray = `/** @ensures result === Array.isArray(x) */
+export function isArray(x: unknown): boolean { return Array.isArray(x); }
+`;
+
+test.each([
+  [
+    'a call that reads the bytes',
+    word,
+    `/** @numeric int
+ * @requires bytes.length >= 4
+ * @ensures 0 <= result && result <= 131070 */
+export function f(bytes: Uint8Array): number { return word(bytes, 0) + word(bytes, 2); }`,
+    ['131070', '131069'],
+  ],
+  [
+    'the precondition of such a call',
+    word,
+    `/** @requires bytes.length >= 4 */
+export function f(bytes: Uint8Array): number { return word(bytes, 2); }`,
+    ['>= 4', '>= 3'],
+  ],
+  [
+    'a missing byte as false',
+    '',
+    `/** @ensures result || bytes.length > 0 */
+export function f(bytes: Uint8Array): boolean { return !bytes[0]; }`,
+    ['bytes.length > 0', 'bytes.length > 1'],
+  ],
+  [
+    'a missing byte as zero',
+    '',
+    `/** @ensures 0 <= result && result <= 255 */
+export function f(bytes: Uint8Array): number { return bytes[7] || 0; }`,
+    ['<= 255', '< 255'],
+  ],
+  [
+    'every in a contract',
+    '',
+    `/** @ensures result === bytes.every((b) => b === 0) */
+export function f(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] !== 0) return false;
+  return true;
+}`,
+    ['return true', 'return bytes.length > 0'],
+  ],
+  [
+    'some and for...of',
+    '',
+    `/** @ensures result === bytes.some((b) => b > 7) */
+export function f(bytes: Uint8Array): boolean {
+  for (const b of bytes) if (b > 7) return true;
+  return false;
+}`,
+    ['if (b > 7)', 'if (b > 6)'],
+  ],
+  [
+    'a parameter for bytes or an array, and calls with both',
+    size,
+    `/** @requires bytes.length < 1000
+ * @ensures result === bytes.length + xs.length */
+export function f(bytes: Uint8Array, xs: readonly number[]): number { return size(bytes) + size(xs); }`,
+    ['+ size(xs)', '- size(xs)'],
+  ],
+])('a function reads a Uint8Array: %s', async (_, helper, text, [from, to]) => {
+  const names = [...helper.matchAll(/function (\w+)/g)].map(([, name]) => name);
+  expect(await checkPlain(helper + text)).toEqual({ verified: [...names, 'f'], messages: [] });
+  expect(text).toContain(from);
+  const wrong = await checkPlain(helper + text.replace(from!, to!));
+  expect(wrong.verified).toEqual(names);
+  expect(wrong.messages).toHaveLength(1);
+});
+
+// A typed array is no array for these, and can have more elements than one.
+test.each([
+  ['Array.isArray', '/** @ensures result */', '(b: Uint8Array): boolean { return Array.isArray(b); }'],
+  [
+    'Array.isArray of a union',
+    '/** @ensures result */',
+    '(b: Uint8Array | number[]): boolean { return Array.isArray(b); }',
+  ],
+  ['a call with unknown', '/** @ensures result */', '(b: Uint8Array): boolean { return isArray(b); }'],
+  ['the length', '/** @ensures result < 4294967296 */', '(b: Uint8Array): number { return b.length; }'],
+  [
+    'the length of a union',
+    '/** @ensures result < 4294967296 */',
+    '(b: Uint8Array | number[]): number { return b.length; }',
+  ],
+  [
+    'an element of a union',
+    '/** @ensures result <= 255 */',
+    '(b: Uint8Array | number[]): number { return b[0] || 0; }',
+  ],
+  ['a byte past the end', '/** @ensures true */', '(b: Uint8Array): number { return b[0]!; }'],
+  ['a new object with it', '/** @ensures true */', '(b: Uint8Array): { b: Uint8Array } { return { b }; }'],
+  ['Array.isArray in a contract', '/** @ensures Array.isArray(b) */', '(b: Uint8Array): number { return b.length; }'],
+  ['identity', '/** @ensures result */', '(a: Uint8Array, b: Uint8Array): boolean { return a === b; }'],
+])('a claim about a Uint8Array is refused: %s', async (_, claim, code) => {
+  const { verified, messages } = await checkPlain(`${isArray}${claim}\nexport function f${code}`);
+  expect(verified).toEqual(['isArray']);
+  expect(messages).not.toEqual([]);
+});
+
+const writers = `/** @requires Number.isSafeInteger(at) && 0 <= at && at < bytes.length && Number.isInteger(value) && 0 <= value && value <= 255
+ * @ensures bytes[at] === value */
+export function put(bytes: Uint8Array, at: number, value: number): void { bytes[at] = value; }
+/** @requires Number.isSafeInteger(size) && 0 <= size && size <= 1000
+ * @ensures result.length === size */
+export function blank(size: number): Uint8Array { return new Uint8Array(size); }
+`;
+
+test.each([
+  [
+    'the conversion of a value',
+    `/** @requires b.length > 2
+ * @ensures b[0] === 44 && b[1] === 255 && b[2] === (old(b[2]) + 1) % 256 */
+export function f(b: Uint8Array): void { b[0] = 300; b[1] = -1; b[2]++; }`,
+    ['=== 44', '=== 300'],
+  ],
+  [
+    'two parameters that can be the same array',
+    `/** @requires a.length > 0 && b.length > 0
+ * @ensures a[0] === 7 */
+export function f(a: Uint8Array, b: Uint8Array): void { b[0] = 1; a[0] = 7; }`,
+    ['b[0] = 1; a[0] = 7;', 'a[0] = 7; b[0] = 1;'],
+  ],
+  [
+    'calls that create and write',
+    `/** @ensures result === 5 */
+export function f(): number { const b = blank(4); put(b, 1, 5); return b[1]! + b[0]!; }`,
+    ['b[1]! + b[0]!', 'b[0]!'],
+  ],
+  [
+    'two new arrays',
+    `/** @ensures result === 0 */
+export function f(): number { const a = new Uint8Array(1); const b = new Uint8Array(1); b[0] = 2; return a[0]!; }`,
+    ['b[0] = 2', 'a[0] = 2'],
+  ],
+  [
+    'a write in a loop',
+    `/** @requires b.length >= 13
+ * @ensures b.length === old(b.length) && b[9] === old(b[9]) */
+export function f(b: Uint8Array): void {
+  const ninth = b[9];
+  /** @invariant 0 <= i && i <= 4 && b[9] === ninth */
+  for (let i = 0; i < 4; i++) b[i] = i * 100;
+}`,
+    ['b[i] = i * 100', 'b[i + 9] = i * 100'],
+  ],
+  [
+    'an array that is returned',
+    `/** @requires b.length > 0
+ * @ensures result === b && b[0] === (old(b[0]) | 1) */
+export function f(b: Uint8Array): Uint8Array { b[0] |= 1; return b; }`,
+    ['|= 1', '|= 2'],
+  ],
+  [
+    'an array of another kind',
+    `/** @requires d.length > 0
+ * @ensures d[0] === 0.5 */
+export function f(d: Float64Array): void { d[0] = 0.5; }`,
+    ['d[0] = 0.5', 'd[0] = 0.25'],
+  ],
+])('a function writes to a typed array: %s', async (_, text, [from, to]) => {
+  expect(await checkPlain(writers + text)).toEqual({ verified: ['put', 'blank', 'f'], messages: [] });
+  expect(text).toContain(from);
+  const wrong = await checkPlain(writers + text.replace(from!, to!));
+  expect(wrong.verified).toEqual(['put', 'blank']);
+  expect(wrong.messages).not.toEqual([]);
+});
+
+test.each([
+  ['another part of a shared buffer', 'a.length > 0 && b.length > 1 && a !== b', 'a[0] === old(a[0])', 'b[1] = 1;'],
+  ['a second name', 'b.length > 0', 'b[0] === 1', 'const c = b; b[0] = 1; c[0] = 2;'],
+  ['a write past the end', 'b.length === 3', 'b[0] === 1', 'b[0] = 1; b[3] = 1;'],
+  ['a negative index', 'b.length === 3', 'true', 'b[-1] = 1;'],
+  ['a new array of an array', 'true', 'true', 'const c = new Uint8Array([1, 2]); c[0] = 1;'],
+  ['a new view of a buffer', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; const c = new Uint8Array(b.buffer); c[0] = 2;'],
+  ['subarray', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; const c = b.subarray(0, 1); c[0] = 2;'],
+  ['fill', 'b.length > 0', 'b[0] === 1', 'b[0] = 1; b.fill(0);'],
+])('a write to a typed array is refused: %s', async (_, requires, ensures, body) => {
+  const { verified, messages } = await checkPlain(
+    `/** @requires ${requires}\n * @ensures ${ensures} */\nexport function f(a: Uint8Array, b: Uint8Array): void { ${body} }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).not.toEqual([]);
 });

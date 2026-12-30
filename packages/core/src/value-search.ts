@@ -6,8 +6,12 @@ import { binary, numeric, type Typed } from './scalar.js';
 import { typeofSwitch } from './lower-unknown.js';
 import { fail, location } from './unsupported.js';
 
+/** The method that finds the same element with a callback. */
+export const visits = (method: string) =>
+  method === 'includes' ? 'some' : method === 'lastIndexOf' ? 'findLastIndex' : 'findIndex';
+
 // `xs.includes(e)` is `xs.some((x) => x === e)`, except that NaN equals itself. `xs.indexOf(e)` is
-// `xs.findIndex((x) => x === e)`. Neither equality separates 0 from -0.
+// `xs.findIndex((x) => x === e)`, and `lastIndexOf` is `findLastIndex`. Neither equality separates 0 from -0.
 export function search(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -16,7 +20,7 @@ export function search(
   name: string,
   sort: ArraySort,
   /** `position` is `indexOf` that finds NaN too, as the keys of a Map do. */
-  method: 'includes' | 'indexOf' | 'position',
+  method: 'includes' | 'indexOf' | 'lastIndexOf' | 'position',
   /** Whether the array has the keys of a Map. */
   keys = false,
 ): Typed {
@@ -34,14 +38,14 @@ export function search(
     const element = lowering.freshCallbackBinding();
     const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
     const body =
-      method !== 'indexOf'
+      method === 'includes' || method === 'position'
         ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
         : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
     const known = wanted.sort === found.sort || (found.sort === 'float64' && wanted.sort === 'number');
     const key = keys && known && { key: convert(wanted, found.sort, argument!) };
     return {
       sort: method === 'includes' ? 'boolean' : 'number',
-      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body, ...key },
+      expr: { kind: 'iterate', loc, method: visits(method), name, element, body, ...key },
     };
   });
 }

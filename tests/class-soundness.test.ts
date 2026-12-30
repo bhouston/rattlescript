@@ -3047,7 +3047,7 @@ export class C {
     message: 'Getter I.mask is not a single return of an expression over fields, so it cannot be expanded',
   },
   {
-    name: 'ts unparsed class',
+    name: 'ts getter with a type assertion',
     ext: 'ts',
     source: `class O {
   x: number = 1;
@@ -3056,17 +3056,17 @@ export class C {
   }
 }
 export class C {
-  /** @ensures Object.is(result, p.x) */ a(p: O): number {
+  /** @ensures Object.is(result, p.x + 1) */ a(p: O): number {
     return p.y;
   }
   mk(): O {
     return new O();
   }
 }`,
-    message: 'Unsupported expression: AsExpression',
+    message: 'Postcondition failed',
   },
   {
-    name: 'ts unparsed class getter',
+    name: 'ts getter with a sum of a type assertion',
     ext: 'ts',
     source: `class O {
   x: number = 1;
@@ -3082,7 +3082,7 @@ export class C {
     return new O();
   }
 }`,
-    message: 'Unsupported expression: AsExpression',
+    message: 'Postcondition failed',
   },
   {
     name: 'computed descriptor',
