@@ -86,6 +86,30 @@ export function isCaptured(use: ts.Identifier, checker: ts.TypeChecker): boolean
 }
 
 /**
+ * Whether an assignment such as `i = 0;` or `for (i = 0; ...)` runs before each use of a local without an initializer.
+ * It covers what follows it in its block. No function may capture the local.
+ */
+export function assignedFirst(d: ts.VariableDeclaration, name: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const owner = ts.findAncestor(d, ts.isFunctionLike);
+  const found = owner ? uses(owner, name, checker) : [];
+  if (!found.length || isCaptured(found[0]!, checker)) return false;
+  const covered = found.flatMap((use) => {
+    const store = use.parent;
+    if (!ts.isBinaryExpression(store) || store.left !== use || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+      return [];
+    let at: ts.Expression = store;
+    while (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      at = at.parent;
+    const { parent } = at;
+    if (!ts.isExpressionStatement(parent) && !(ts.isForStatement(parent) && parent.initializer === at)) return [];
+    return [{ use, from: store.end, within: ts.isBlock(parent.parent) ? parent.parent : parent }];
+  });
+  return found.every((use) =>
+    covered.some((store) => store.use === use || (use.pos >= store.from && inside(use, store.within))),
+  );
+}
+
+/**
  * Reject a local `var` that could differ from `let`. Its declaration runs before every use that follows it in its own
  * block, and one with an initializer runs again in each iteration of a loop around that block.
  * So another `var` of the name is a variable of its own if neither is in the scope of the other.

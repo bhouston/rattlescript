@@ -3638,6 +3638,7 @@ function lowerWith(
       refers,
       expression,
       statement,
+      declare,
       // Those of a class with a base class run after `super(...)`.
       ...(constructs && {
         initializers: (lowering: Lowering) =>

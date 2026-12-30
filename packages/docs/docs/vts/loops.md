@@ -129,6 +129,8 @@ for (const [i, x] of xs.entries())
 
 `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan).
 
+The loop can also assign a local from above it, as in `let i; for (i = 0; i < n; i++)` or `for (i = 0, n = xs.length; i < n; i++)`. The local keeps its last value after the loop, also after a `break`.
+
 **Limits.**
 
 - The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. A loop without an update fails the progress check.
