@@ -35,7 +35,15 @@ import {
   recordPath,
   there,
 } from './lower-records.js';
-import { executable, isUndefined, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import {
+  executable,
+  isUndefined,
+  localLists,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type RecordPath,
+} from './lowering.js';
 import { elementFields, isObject, maybeElement, maybeOf, objectShape, presentType } from './records.js';
 import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
@@ -203,6 +211,8 @@ export function listed(
     if (ts.isSpreadElement(value)) {
       const node = strip(value.expression);
       const path = receiver(lowering, node, scope, executable, naming)?.records;
+      if (!path && localLists(lowering, node, scope)?.lists[1])
+        return fail(value, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
       if (!path)
         return fail(value, 'Expected to spread an array of objects by name, or a literal, map, filter, slice or call');
       sort ??= orMissing(lowering, path.sort as Shape, at);
