@@ -622,6 +622,10 @@ test('counts a calculated key behind a cast on an object of an unknown type for 
       'main.ts': `export interface Size { ${width} }
 /** @ensures result === true */
 export function claim(s: Size): boolean { return ${claim}; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: Size): boolean { return ${claim}; }
+}
 export class Parts<T> {
   ${parts}
   put(name: string): void { (this.parts as any)[name] = 'a'; }
@@ -630,7 +634,13 @@ export class Parts<T> {
     });
   const given = 'parts: T; constructor(parts: T) { this.parts = parts; }';
   expect((await store(given)).verified).toEqual([]);
-  expect((await store('parts: { a: number } = { a: 1 };')).verified).toEqual(['claim']);
+  expect((await store('parts: { a: number } = { a: 1 };')).verified).toEqual(['claim', 'Reader.size']);
+  // A new dictionary with the type T is assumed to be no object of the interface, but one with another type is not.
+  expect((await store('readonly parts = Object.create(null) as T;')).verified).toEqual(['claim', 'Reader.size']);
+  for (const type of ['Size', 'T & Size'])
+    expect((await store(`readonly parts = Object.create(null) as ${type};`)).verified, type).not.toContain(
+      'Reader.size',
+    );
   // A new dictionary can be an object without required members.
   const optional = ["typeof s.width !== 'string'", 'width?: number'] as const;
   expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
