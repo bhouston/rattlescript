@@ -13,7 +13,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { element, hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -243,6 +243,11 @@ export function wrongStores(
       );
       if (found) return own ? found : mismatch(part, wanted);
     }
+  };
+  /** The same for a member that a spread in one of the values makes `undefined`. */
+  const lostIn = (values: readonly ts.Expression[], path: readonly string[]) => {
+    const [message] = values.flatMap((one) => lostMember(one, path, checker) ?? []);
+    return message === undefined ? undefined : { message };
   };
   /**
    * Whether a cast picks some types of a union, as in `flat as number[]` for an array of numbers or of points. TypeScript
@@ -664,7 +669,9 @@ export function wrongStores(
         // The error of a value does not say which of its members is wrong.
         const read =
           path && misfit
-            ? value && target && mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)
+            ? target &&
+              ((value && mismatchAt(checker.getTypeAtLocation(unwrap(value)), target, path)) ??
+                lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path))
             : misfit;
         if (!read && !copy) continue;
         const place = placeOf(source, store.node.getStart());

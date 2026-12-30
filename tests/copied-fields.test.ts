@@ -8,12 +8,12 @@ import { verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-copied-fields-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
-async function check(source: string, ext = 'js') {
+async function check(source: string, ext = 'js', compilerOptions = {}) {
   const folder = join(directory, String(++count));
   mkdirSync(folder);
   const file = join(folder, 'm.' + ext);
   writeFileSync(file, source);
-  return verify([file]);
+  return verify([file], { compilerOptions });
 }
 
 const number = '/** @type {number} */\n    ';
@@ -191,6 +191,60 @@ export class B extends A {
 }`;
     expect((await check(typed('v.options = { size: 2 };'), 'ts')).verified).toEqual(['A.one', 'B.claim']);
     expect((await check(typed('v.options = {};'), 'ts')).verified).toEqual(['A.one']);
+  });
+
+  test('a spread of a value with an optional member can store undefined (#2170)', async () => {
+    const claim = (...fields: string[]) => `/** @ensures result === true */
+  ok(): boolean { return ${fields.map((name) => `typeof this.${name} === 'number'`).join(' && ')}; }`;
+    const program = (body: string) => `type Opt = { size: number };
+function make(x: Partial<Opt>): Opt { return { size: 1, ...x }; }
+export class C {
+  w: Opt = { size: 1 };
+  n: number = 0;
+  options: Opt = { size: 1 };
+  part(x: Partial<Opt>): void { this.w = { ...this.w, ...x }; }
+  copy(): void { this.n = this.w.size; }
+  copyAll(): void { this.options = this.w; }
+  ${claim('n', 'options.size')}
+}
+export class P {
+  options: Opt = { size: 1 };
+  list: Opt[] = [];
+  maybe: { size?: number } = {};
+  n: number = 0;
+  part(x: Partial<Opt>, y: { size?: number }): void { ${body} }
+  take(o: Opt): void { this.options = o; }
+  read({ size }: Opt): void { this.n = size; }
+  ${claim('options.size', 'n')}
+}`;
+    for (const body of [
+      'this.options = { ...this.options, ...x };',
+      'this.options = { ...this.options, ...y };',
+      'this.options = Object.assign({}, this.options, x);',
+      'const q = { a: { ...this.options, ...(this.n > 1 ? x : {}) } }; this.options = q.a;',
+      'const q = { ...this.options, ...x }; this.n = q.size;',
+      'const { size } = { ...this.options, ...x }; this.n = size;',
+      'this.options = make(x);',
+      'this.take({ ...this.options, ...x });',
+      'this.read({ ...this.options, ...x });',
+      'this.list.push({ ...this.options, ...x }); this.n = this.list[0]!.size;',
+    ])
+      expect((await check(program(body), 'ts')).verified, body).toEqual([]);
+    for (const body of [
+      'this.options = { ...x, size: 1 };',
+      'this.options = { ...x, ...this.options };',
+      'this.options = { ...this.options, ...(x.size === 1 ? { size: 2 } : {}) };',
+      'const q = { ...this.options, ...x }; this.n = q.size ?? 1;',
+      'const { size = 1 } = { ...this.options, ...x }; this.n = size;',
+      'this.maybe = { size: 1, ...x };',
+    ])
+      expect((await check(program(body), 'ts')).verified, body).toEqual(['P.ok']);
+    // Then no code can give an optional member `undefined`, unless its type says so.
+    const exact = { exactOptionalPropertyTypes: true };
+    const spread = program('this.options = { ...this.options, ...y };');
+    expect((await check(spread, 'ts', exact)).verified).toEqual(['C.ok', 'P.ok']);
+    const wide = spread.replace('y: { size?: number }', 'y: { size?: number | undefined }');
+    expect((await check(wide, 'ts', exact)).verified).toEqual(['C.ok']);
   });
 
   test('an element is not followed out of an array that a cast picks from a union', async () => {
