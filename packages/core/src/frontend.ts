@@ -302,12 +302,9 @@ import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
   arraySort,
-  allOfOneKind,
   arrayKinds,
-  arrayPredicate,
   arrayType,
   checkClaims,
-  literalPredicate,
   hasDate,
   isDate,
   isRegExp,
@@ -335,6 +332,7 @@ import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
+import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule, numberVariable } from './var-scope.js';
@@ -2035,29 +2033,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     at,
     fn.arrayResult ?? fn.sort,
   );
-  // TypeScript narrows the argument where the result is false too, so the result has to be true exactly for these values.
-  // Where the result has no type, TypeScript infers a predicate only from a body that proves it.
-  const claimed = written && literalPredicate(declaration, checker);
-  if (claimed) {
-    const loc = location(at);
-    const input = fn.params.find(({ name }) => name === claimed.name);
-    const { base } = input ? sortParts(input.sort as Sort) : {};
-    const member = input && predicate(claimed.values, { kind: 'var', name: claimed.name, loc }, base);
-    if (!member || fn.sort !== 'boolean')
-      fail(at, 'The checker cannot prove this type predicate. Return a boolean instead');
-    const result: Expr = { kind: 'var', name: resultName, loc };
-    const expr: Expr = { kind: 'binary', op: '===', left: result, right: member, loc };
-    fn.ensures.push({ result: resultName, expr, refinement: `${claimed.name} is ${claimed.values}` });
-  }
-  const ofArray = written && arrayPredicate(declaration, checker);
-  if (ofArray) {
-    const loc = location(at);
-    if (fn.sort !== 'boolean' || fn.params.find(({ name }) => name === ofArray.name)?.sort !== 'unknown[]')
-      fail(at, 'The checker cannot prove this type predicate. Return a boolean instead');
-    const [yes, no] = [ofArray.yes, ofArray.no].map((kinds) => allOfOneKind(kinds, ofArray.name, loc)) as [Expr, Expr];
-    const expr: Expr = { kind: 'conditional', test: { kind: 'var', name: resultName, loc }, yes, else: no, loc };
-    fn.ensures.push({ result: resultName, expr, refinement: `${ofArray.name} is ${ofArray.yes.join('[] | ')}[]` });
-  }
+  if (!fn.trusted && !fn.spec) fn.ensures.push(...predicateClaims(lowering, resultName, written));
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
   if (fn.object)

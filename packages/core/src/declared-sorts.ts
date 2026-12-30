@@ -540,23 +540,9 @@ export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
 /**
- * The parameter and the values of a type predicate that lists strings, such as `value is 'start' | 'end'`. An argument
- * can be undefined where the parameter has its default, so there is none for such a parameter.
- */
-export function literalPredicate(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
-  const signature = checker.getSignatureFromDeclaration(node);
-  const { kind, type, parameterIndex = -1 } = (signature && checker.getTypePredicateOfSignature(signature)) ?? {};
-  const parameter = node.parameters[parameterIndex];
-  if (kind !== ts.TypePredicateKind.Identifier || !type || !parameter || !ts.isIdentifier(parameter.name)) return;
-  if (parameter.initializer || !(type.isUnion() ? type.types : [type]).every((t) => t.isStringLiteral())) return;
-  const values = literalValues(type);
-  return values === undefined ? undefined : { name: parameter.name.text, values };
-}
-
-/**
  * Reject a cast in a comment or a type predicate that claims more than the solver checks, such as `n is 0 | 1`.
  * A package function could rely on it. The solver proves the claim that a value is not null or undefined.
- * `proves` says whether it also proves the `literalPredicate` of this function.
+ * `proves` says whether `predicateClaims` states the predicate of this function, which the solver then proves.
  */
 export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker, proves = false) {
   const { Null, Undefined } = ts.TypeFlags;
@@ -587,7 +573,7 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
         !(predicate.type.flags & ts.TypeFlags.Never) &&
         !plain(predicate.type, given && anything(given)) &&
         !same(predicate.type, given) &&
-        !(proves && child === node && (literalPredicate(node, checker) || arrayPredicate(node, checker)))
+        !(proves && child === node)
       )
         fail(result!, unproved + '. Return a boolean instead');
     }

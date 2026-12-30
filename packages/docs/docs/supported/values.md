@@ -63,8 +63,8 @@ export function negativeOrZero(xs: readonly int[]): int {
 **Limits.**
 
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
-- `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A type predicate such as `x is number` is checked in the same way.
-- A predicate that claims more, such as `x is 0 | 1`, is an error, unless it [lists strings](#literal-types). So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
+- `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. A contract in a comment of a `.js` file can use `!` too. A [type predicate](#type-predicates) such as `x is number` is proved.
+- A predicate such as `x is 0 | 1` is an error. So is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.
 - VerifyScript rejects [a promise that can be `null`](async.md#promises-and-await).
@@ -163,7 +163,7 @@ export function step(d: Dir): number {
 - A result with such a type, a declared local and each assignment to one are proved too. A caller can rely on the result.
 - For a package function, a call proves the types of the parameters and assumes the type of the result.
 - A cast such as `s as 'up' | 'down'` is proved where it runs: `s` must be one of the values there, for example because of a `@requires`.
-- A type predicate of a top-level function can list strings, as in `(value: string | undefined): value is 'start' | 'end'`. The check proves that the result is `true` for exactly these arguments, also without an `@ensures`. Callers can rely on it in both branches.
+- A [type predicate](#type-predicates) can list strings, as in `(value: string | undefined): value is 'start' | 'end'`.
 - With [`--checked-exports`](../jsdoc.md#check-calls-at-run-time), an exported function tests the values.
 
 **Limits.**
@@ -171,7 +171,7 @@ export function step(d: Dir): number {
 - `-0` has the type `0`, and `NaN` has no literal type.
 - A cast to a literal type is unsupported in a contract or a callback, with `null` or `undefined` in the type or the value, and as a comment such as `/** @type {0 | 1} */ (x)`.
 - The proof knows nothing about the keys and values of a `Map` or `Set` with a literal type. Test a value before you pass it on, as in `v === 0 || v === 1`.
-- A type predicate can list only strings, for a parameter without a default of a top-level function. With other values or `asserts`, and on a method, an overload or a function inside another one, it is an error. Return a boolean there.
+- A type predicate cannot list numbers or bigints. On an overload or on a function inside another one, it cannot list strings either.
 - Enums and template literal types such as `` `#${string}` `` are not included. Neither are the parameters of `spec` functions, which are defined for every value of `string` or `number`.
 
 ## Pass a tagged union
@@ -423,7 +423,7 @@ export function toCount(value: any): number {
 
 - **`typeof`.** `typeof x` is supported in a comparison with one of its results, as in `typeof x !== 'object'`, or with another one, as in `typeof x === typeof y` for two values that are scalars or have the type `unknown` or `any`. `typeof Blob === 'undefined'` asks whether a global exists, and the proof covers both answers.
 - **Fields of a global.** After `typeof navigator !== 'undefined'`, code can read `navigator.hardwareConcurrency` and the other fields of `navigator`, `screen`, `location`, `history`, `performance` and `document` that are numbers, strings or booleans, also in an object that is always there, as in `document.children.length`. The [DOM contracts](../contracts.md) give the range of many of them, and of the others only the type is known. Each read can give another value, so read a field into a `const` to use it twice. A contract cannot read one.
-- **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
+- **Narrowing.** After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. A caller can rely on a [type predicate](#type-predicates) such as `isNumber`, because the check proves it. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - **Equality.** TypeScript keeps the type `any` after `===` with a number, string, bigint or boolean. The check gives `x` the type of that value where the test holds, as in `x === 0 ? x : 1`, and `x` keeps its sign of zero. This works in an `if`, in `? :` and after `&&`, unless the branch assigns `x`.
 - **Comparisons.** Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - **Conditions.** `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
@@ -442,8 +442,36 @@ export function toCount(value: any): number {
 - A local that keeps `typeof x` cannot have a type, be assigned again, be used in any other way or be declared in an array callback.
 - VerifyScript does not accept a value of type `any` for a type such as `0 | 1` where the solver does not prove that type, as in the field of an object for a package function, also where it knows that the value is a number. A cast in a comment to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Write [`x as 0 | 1`](#literal-types), or declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript give a value the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
-- The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
 - The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes. It leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a `Proxy` that is revoked, so that `Array.isArray` and `instanceof` throw, or that gives an array another length.
+
+### Type predicates
+
+TypeScript narrows the argument of a function with a type predicate in both branches: after `if (isNumber(x))`, `x` is a number, and in the `else` branch it is not. The check proves both, also without an `@ensures`:
+
+```ts
+/** @ensures true */
+export function isNumber(x: number | string): x is number {
+  return typeof x === 'number';
+}
+
+/** @ensures true */
+export function assertText(x: unknown): asserts x is string {
+  if (typeof x !== 'string') throw new Error('Expected a string');
+}
+```
+
+- The result has to be `true` for exactly the values of the type. `typeof x === 'number' && x > 0` does not prove `x is number`, because the result is `false` for -1, and TypeScript then takes `x` for something other than a number. Return a `boolean` from such a function. Otherwise the check reports `Return type invariant failed: x is number`.
+- After `asserts x is T`, `x` has to be a `T`, and after `asserts x`, it has to be true as a condition. The function can throw for other values too.
+- The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date` and `Map<any, any>`, for which `instanceof` decides.
+- It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
+- A method can return `this is C`, where `C` is its own class or a class that is not related to it.
+
+**Limits.**
+
+- With any other type, such as `x is Point` for `x: unknown`, `x is string[]` or `x is Map<string, number>`, the check reports `The checker cannot prove that the value has this type`. Return a `boolean` there.
+- The parameter cannot have a default.
+- A predicate of a function inside another function is not proved. The check proves the narrowed type where the value is used.
+- TypeScript infers a predicate from a body such as `x !== null`. The check takes such a predicate as it is.
 
 ### Arrays of any values
 
