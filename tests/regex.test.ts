@@ -116,6 +116,39 @@ const patterns = [
   /^(?:a|ab)(?:c|bcd)$/,
   /^(a*)*b$/,
   /^(?:a|)+$/,
+  // Anchors inside groups, also where they can never match.
+  /(a|^b)/,
+  /^([ab]{2}$)/,
+  /(^|-)a(-|$)/,
+  /(^a|b$)/m,
+  /(?:^|\n)b(?:$|\nb)/m,
+  /a$b/,
+  /a$\nb/m,
+  /a(?:b$)?/,
+  /(?:^a)?b$/,
+  // Lookahead
+  /^(?!aa)[ab]{2}$/,
+  /a(?=b)/,
+  /a(?!b)/,
+  /^(?=.*b)(?=.*a)[^c]+$/,
+  /^(?!.*(?:aa|bb))[ab]+$/,
+  /a(?=b|$)/,
+  /a(?!$)/,
+  /(?!^)a/,
+  /(?=(?!a).)[ab]/,
+  /^(?:(?=a)\w)?b/,
+  /(?!a)[ab]$/i,
+  /a(?!\n|$)/ms,
+  // Backreferences
+  /^a([-.])b\1c$/,
+  /^([ab])\1$/,
+  /^([ab])\1$/i,
+  /^(a|b|)c\1$/,
+  /^([ab]{1,2})\1$/,
+  /^([ab])([ab])\2\1$/,
+  /^(?:([ab])\1)+$/,
+  /([ab])(?!\1)[ab]/,
+  /^(([ab])\2)-\1$/,
 ];
 
 // Small deterministic generator over units chosen to separate the cases above.
@@ -255,14 +288,70 @@ test('regex tests are proved and refuted with JavaScript semantics', async () =>
   expect(fold.verified).toEqual(['f']);
 });
 
+describe('assertions and backreferences', () => {
+  const f = (body: string, claim: string) =>
+    `/** @param {string} s\n * @ensures ${claim} */\nexport function f(s) { ${body} }`;
+  const cases = [
+    ['return /^(?!00)[0-9]{2}$/.test(s);', 'implies(result, s.length === 2)', "implies(result, s !== '01')"],
+    ['return /^(?!00)[0-9]{2}$/.test(s);', "implies(result, s !== '00')", "implies(s === '00', result)"],
+    [
+      'return /^(?!a)[a-z]+$/.test(s);',
+      'result === (!/^a/.test(s) && /^[a-z]+$/.test(s))',
+      "implies(s.includes('a'), !result)",
+    ],
+    [
+      'return /^[0-9]([-:])[0-9]\\1[0-9]$/.test(s);',
+      'implies(result, s.length === 5 && s.charAt(1) === s.charAt(3))',
+      "implies(result, s.charAt(1) === '-')",
+    ],
+    [
+      'return /^[0-9]([-:])[0-9]\\1[0-9]$/.test(s);',
+      "implies(s === '1-2:3', !result)",
+      "implies(s === '1-2-3', !result)",
+    ],
+    ['return /^([0-9]{2}$)/.test(s);', 'implies(result, s.length === 2)', 'implies(result, s.length === 3)'],
+    [
+      'return /(^|,)a(,|$)/.test(s);',
+      "implies(result, s === 'a' || s.includes(',a') || s.includes('a,'))",
+      "implies(result, s.startsWith('a'))",
+    ],
+    ['return s.match(/a(?=b)/) !== null;', "result === s.includes('ab')", "result === s.includes('a')"],
+    // The pattern stands for both cases of each letter.
+    ['return /^(?!aa)[ab]+$/.test(s.toLowerCase());', "implies(s === 'Aa', !result)", "implies(s === 'AB', !result)"],
+  ] as const;
+  test.each(cases)('%s', async (body, claim, wrong) => {
+    for (const isolated of [false, true]) {
+      const proved = await verify([fixture(f(body, claim), 'js')], { isolated });
+      expect(proved.diagnostics.map((d) => d.message)).toEqual([]);
+      expect(proved.verified).toEqual(['f']);
+      const refuted = await verify([fixture(f(body, wrong), 'js')], { isolated });
+      expect(refuted.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+    }
+  });
+});
+
 test.each([
   ['/a/g', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
   ['/a/y', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
   ['/a/u', 'Unsupported regular expression /a/u: the u flag'],
   ['/a/v', 'Unsupported regular expression /a/v: the v flag'],
-  ['/(a)\\1/', 'Unsupported regular expression /(a)\\1/: backreferences'],
-  ['/a(?=b)/', 'Unsupported regular expression /a(?=b)/: lookaround, named groups and modifiers'],
-  ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: lookaround, named groups and modifiers'],
+  ['/(.)\\1/', 'Unsupported regular expression /(.)\\1/: a backreference to a group that can match more than 64 texts'],
+  [
+    '/(a*)\\1/',
+    'Unsupported regular expression /(a*)\\1/: a backreference to a group that can match more than 64 texts',
+  ],
+  ...['(a)?\\1', '(a)|\\1', '\\1(a)', '(a\\1)', '(?:(a)|b)*\\1', '(?=(a))\\1'].map((source) => [
+    `/${source}/`,
+    `Unsupported regular expression /${source}/: a backreference to a group that is not always matched before it`,
+  ]),
+  ['/([ab]{3})([ab]{3})([ab]{3})([ab]{3})\\1\\2\\3\\4/', ': too many combinations of its parts'],
+  ['/(a)\\2/', 'Unsupported regular expression /(a)\\2/: backreferences'],
+  ['/(?<=a)b/', 'Unsupported regular expression /(?<=a)b/: lookbehind'],
+  ['/(?<!a)b/', 'Unsupported regular expression /(?<!a)b/: lookbehind'],
+  ['/(?:(?!a).)*/', 'Unsupported regular expression /(?:(?!a).)*/: an assertion in a repeated group'],
+  ['/(?=\\bx)/', 'Unsupported regular expression /(?=\\bx)/: word boundaries'],
+  ['/(?<x>a)/', 'Unsupported regular expression /(?<x>a)/: named groups and modifiers'],
+  ['/(?<x>a)$b/', 'Unsupported regular expression /(?<x>a)$b/: named groups and modifiers'],
   ['/\\bx/', 'Unsupported regular expression /\\bx/: word boundaries'],
   ['/\\p{L}/', 'Unsupported regular expression /\\p{L}/: the escape \\p'],
   ['/a{,2}/', 'Unsupported regular expression /a{,2}/: an unescaped {'],
@@ -275,14 +364,8 @@ test.each([
   ['/)/', 'Unsupported regular expression /)/: an unbalanced parenthesis'],
   ['/a{3,2}/', 'Unsupported regular expression /a{3,2}/: an out-of-order repetition count'],
   ['/a**/', 'Unsupported regular expression /a**/: a repeated quantifier'],
-  [
-    '/(a|^b)/',
-    'Unsupported regular expression /(a|^b)/: anchors are only supported at the start or end of a top-level alternative',
-  ],
-  [
-    '/a$b/',
-    'Unsupported regular expression /a$b/: anchors are only supported at the start or end of a top-level alternative',
-  ],
+  ['/a?^b/', 'Unsupported regular expression /a?^b/: the anchor ^ after another part'],
+  ['/(?:a|$)+/', 'Unsupported regular expression /(?:a|$)+/: an assertion in a repeated group'],
 ])('rejects %s', (regex, message) => {
   // TypeScript itself rejects some of these; the parser must not depend on that.
   expect(() => parseRegex(regex)).toThrow(message);
@@ -293,8 +376,8 @@ const matchForm =
 const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
 
 test('rejected patterns are reported at the literal', async () => {
-  const result = await check(`export function f(s: string): boolean { return /(a)\\1/.test(s) || /a/g.test(s); }`);
-  expect(result.messages).toEqual(['Unsupported regular expression /(a)\\1/: backreferences']);
+  const result = await check(`export function f(s: string): boolean { return /(?<=a)b/.test(s) || /a/g.test(s); }`);
+  expect(result.messages).toEqual(['Unsupported regular expression /(?<=a)b/: lookbehind']);
 });
 
 test.each([
@@ -303,7 +386,7 @@ test.each([
   ['Boolean(s.match(/a/))', matchForm],
   ["(s.match(/a/) || s) === 'b'", matchForm],
   ['s.match(/a/y) === null', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
-  ['s.match(/a(?=b)/) === null', 'Unsupported regular expression /a(?=b)/: lookaround, named groups and modifiers'],
+  ['s.match(/(?<=a)b/) === null', 'Unsupported regular expression /(?<=a)b/: lookbehind'],
   ["s.search('a.') === 0", searchForm],
   ['s.search(/a/y) === 0', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
   ['s.search(/\\ba/) === 0', 'Unsupported regular expression /\\ba/: word boundaries'],
