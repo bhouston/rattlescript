@@ -51,6 +51,27 @@ test.each([
   ],
   [input, 'result.length <= text.length', 'string', "return first(text, pattern) ?? '';"],
   ['text: string', 'result === null || text.includes(result)', 'string | null', 'return first(text, /a+/g);'],
+  [input, 'result.length <= text.length', 'string', "return text.replace(pattern, '');"],
+  [input, 'result.length <= text.length', 'string', "return text.replaceAll(pattern, '');"],
+  [input, 'result.length >= 0', 'string', "return text.replace(pattern, '$1-');"],
+  [input, 'result || !result', 'boolean', 'return pattern.test(text);'],
+  [input, 'result === null || text.includes(result)', 'string | null', `${m} return m ? (m[1] ?? null) : null;`],
+  [input, 'text.includes(result)', 'string', "const m = pattern.exec(text); return m?.[2] ?? '';"],
+  [input, 'result', 'boolean', `${m} return m ? m[1] === m[1] : true;`],
+  [
+    'text: string, chars: string',
+    'result.length <= text.length',
+    'string',
+    "return text.replace(new RegExp(`[${chars}]`, 'g'), '');",
+  ],
+  [
+    'text: string, chars: string',
+    'text.includes(result)',
+    'string',
+    "const m = text.match(new RegExp(chars)); return m ? m[0] : '';",
+  ],
+  ['text: string, chars: string', 'result || !result', 'boolean', 'const p = new RegExp(chars); return p.test(text);'],
+  ['text: string, chars: string', 'text.includes(result)', 'string', "return first(text, new RegExp(chars)) ?? '';"],
   ['pattern: RegExp', 'result === pattern && pattern instanceof RegExp', 'RegExp', 'return pattern;'],
 ])('accepts (%s) with %s', async (params, claim, type, body) => {
   const report = await check(inFirst(params, claim, type, body), {}, 'ts');
@@ -59,8 +80,9 @@ test.each([
 });
 
 const reads = /^Use the result of match only as a condition/;
-const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match/;
-const form = /^match with a pattern of the type RegExp is supported only as the value of a const/;
+const uses = /^A pattern of the type RegExp can only be tested, passed on and given to match or replace/;
+const form = /^match and exec with a pattern of the type RegExp are supported only as the value of a const/;
+const running = /^A pattern of the type RegExp can only be used in code that runs/;
 test.each<[string, string, string, string, RegExp]>([
   // With the flag g or y, a call can change where the next one starts.
   [
@@ -88,14 +110,95 @@ test.each<[string, string, string, string, RegExp]>([
   // A frozen pattern with the flag g throws.
   ['no exception', input, 'boolean', `try { ${m} return true; } catch { return false; }`, /^Postcondition failed/],
   ['a missing match', input, 'boolean', `${m} return m![0] === '' || true;`, /^There may be no match here/],
-  ['a group', input, 'boolean', `${m} return m ? m[1] === '' : true;`, reads],
   ['the index', input, 'boolean', `${m} return m ? m.index === 0 : true;`, reads],
   ['the length', input, 'boolean', `${m} return m ? m.length > 0 : true;`, reads],
   ['the result as a value', input, 'unknown', `${m} return m;`, reads],
   ['a let', input, 'boolean', 'let m = text.match(pattern); return m !== null;', form],
   ['no name', input, 'boolean', 'return text.match(pattern) !== null;', form],
-  ['test', input, 'boolean', 'return pattern.test(text);', uses],
-  ['exec', input, 'boolean', 'return pattern.exec(text) !== null;', uses],
+  ['exec without a name', input, 'boolean', 'return pattern.exec(text) !== null;', form],
+  ['search', input, 'boolean', 'return text.search(pattern) >= -1;', /./],
+  ['split', input, 'boolean', 'return text.split(pattern).length > 0;', /./],
+  ['a missing group', input, 'boolean', `${m} return m ? (m[1] ?? null) !== null : true;`, /^Postcondition failed/],
+  ['a group of no match', input, 'boolean', `${m} return (m![1] ?? '') === '' || true;`, /^There may be no match here/],
+  ['a group of the text', input, 'boolean', `${m} return m ? (m[1] ?? m[0]) === m[0] : true;`, /^Postcondition failed/],
+  [
+    'the same test twice',
+    input,
+    'boolean',
+    'return pattern.test(text) === pattern.test(text);',
+    /^Postcondition failed/,
+  ],
+  ['a test', input, 'boolean', 'return pattern.test(text);', /^Postcondition failed/],
+  [
+    'a test that throws',
+    input,
+    'boolean',
+    'try { return pattern.test(text) || true; } catch { return false; }',
+    /^Postcondition failed/,
+  ],
+  [
+    'a test in a callback',
+    'texts: string[], pattern: RegExp',
+    'boolean',
+    'return texts.every((text) => pattern.test(text)) || true;',
+    running,
+  ],
+  [
+    'a shorter text',
+    input,
+    'boolean',
+    "return text.replace(pattern, '').length < text.length;",
+    /^Postcondition failed/,
+  ],
+  [
+    'a longer replacement',
+    input,
+    'boolean',
+    "return text.replace(pattern, 'b').length <= text.length;",
+    /^Postcondition failed/,
+  ],
+  [
+    'an unknown replacement',
+    input + ', by: string',
+    'boolean',
+    'return text.replace(pattern, by).length <= text.length;',
+    /^Postcondition failed/,
+  ],
+  [
+    'a replacement as text',
+    input,
+    'boolean',
+    "return text.includes(text.replace(pattern, ''));",
+    /^Postcondition failed/,
+  ],
+  [
+    'the same replacement twice',
+    input,
+    'boolean',
+    "return text.replace(pattern, 'b') === text.replace(pattern, 'b');",
+    /^Postcondition failed/,
+  ],
+  [
+    'a function as the replacement',
+    input,
+    'boolean',
+    "return text.replace(pattern, (part) => part + 'b') === text || true;",
+    /^With a pattern of the type RegExp, the replacement must be a string/,
+  ],
+  [
+    'new RegExp without an exception',
+    'text: string',
+    'boolean',
+    'try { const p = new RegExp(text); return p.test(text) || true; } catch { return false; }',
+    /^Postcondition failed/,
+  ],
+  [
+    'a cast in a test',
+    'text: string, pattern: unknown',
+    'boolean',
+    'return (pattern as RegExp).test(text) || true;',
+    /^The pattern may not be a RegExp here/,
+  ],
   ['lastIndex', input, 'boolean', 'return pattern.lastIndex >= 0;', uses],
   ['source', input, 'boolean', "return pattern.source !== '';", uses],
   [

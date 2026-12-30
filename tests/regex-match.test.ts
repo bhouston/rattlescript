@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
 import { firstMatch, lastPart } from '../packages/ir/src/string-functions.js';
-import { coversSet, exactMatch, parseMatch } from '../packages/ir/src/regex.js';
+import {
+  coversSet,
+  endAlternatives,
+  exactMatch,
+  groupPlaces,
+  parseMatch,
+  startAlternative,
+} from '../packages/ir/src/regex.js';
 
 // The facts about the first match are about functions that Z3 knows nothing else about. So they must hold for what
 // Node.js finds, and for no other text. Here each term is a function of the string and of the parts it is cut into.
@@ -169,6 +176,77 @@ test.each(patterns)('the facts about /%s/ have one solution, the match in Node.j
   }
 });
 
+test.each([
+  ['^(a+)$', 2],
+  ['^b(.*)c$', 2],
+  ['^([ab]{2})c?(a*)$', 2],
+  ['^([ab]{2})(c?)a$', 3],
+  ['(a)(b)$', 3],
+  ['(a*)b$', 0],
+  ['^(a)b', 2],
+  ['^(a)b*', 1],
+  ['^((a|b)c)(b)$', 3],
+  ['^(a|bc)(?:a|b)$', 2],
+  ['^(a*?)(a*)$', 1],
+  ['^(a)?b$', 1],
+  ['^(?:(a)|b)$', 1],
+  ['^a(b*)$', 2],
+  ['^([^c]c){2}$', 1],
+  ['()$', 0],
+] as [string, number][])('the places of the groups of /%s/ are those in Node.js', (pattern, count) => {
+  const places = groupPlaces(`/${pattern}/`)!;
+  const regex = new RegExp(pattern);
+  expect(places).toHaveLength(new RegExp(pattern + '|').exec('')!.length);
+  expect(places.filter(Boolean)).toHaveLength(count);
+  for (const s of words('abc', 6)) {
+    const match = regex.exec(s);
+    if (match)
+      for (const [k, place] of places.entries()) if (place) expect(s.slice(place.from, place.to), s).toBe(match[k]);
+  }
+});
+
+test.each(['a(b)', 'a$|^b', '^(a)|b', '(a)'])('/%s/ can match in several places', (pattern) => {
+  expect(groupPlaces(`/${pattern}/`)?.[0]).toBeUndefined();
+});
+
+test.each(['^ab*|c', '^a*|b', '^a|^b|c', '^|c', '^a|', '^(?:a|\\|)|[|]', '^ab?$|a'])(
+  'the first match of /%s/ is that of its first alternative, or of the others',
+  (pattern) => {
+    const [first, others] = startAlternative(`/${pattern}/`)!.map((literal) => new RegExp(literal.slice(1, -1)));
+    for (const s of words('abc|', 5)) {
+      const chosen = first!.test(s) ? first! : others!;
+      expect(s.replace(chosen, '<$&>'), s).toBe(s.replace(new RegExp(pattern), '<$&>'));
+    }
+  },
+);
+
+test.each(['^a+|a+$', '^a|a+$', 'a+$|^a', '^ab|b$', 'b$|^[ab]+', '^a+|(?:a|b)$', '^(?:a|b)|ba$', 'ab$|^a'])(
+  'all matches of /%s/ are that at the start and that at the end',
+  (pattern) => {
+    const { first, last, whole } = endAlternatives(`/${pattern}/`)!;
+    const regex = (literal: string) => new RegExp(literal.slice(1, -1));
+    for (const s of words('abc', 6))
+      for (const text of ['', 'a', 'ab', 'c']) {
+        const rest = s.replace(regex(first), '').replace(regex(last), text);
+        const both = regex(first).test(s) ? text + rest : s.replace(regex(last), text);
+        const result = whole && regex(whole).test(s) ? text : both;
+        expect(result, s).toBe(s.replaceAll(new RegExp(pattern, 'g'), text));
+        if (!text && !(whole && regex(whole).test(s))) expect(rest, s).toBe(result);
+      }
+  },
+);
+
+test('only an alternative for each end that takes something has such matches', () => {
+  // After an empty match at the start, the search goes on at the second character.
+  for (const literal of ['/^a*|a$/', '/^a|b*$/', '/^a|b/', '/^a|^b/', '/^a$|b$/', '/^a|b$|c$/', '/^a|b$/m'])
+    expect(endAlternatives(literal), literal).toBeUndefined();
+});
+
+test('only a start alternative comes before the others', () => {
+  for (const literal of ['/a|b/', '/a|^b/', '/^a/', '/^a|b/m'])
+    expect(startAlternative(literal), literal).toBeUndefined();
+});
+
 test.each(['[ab]', '[ab]+', 'a{1,2}', '[ab]a*'])(
   'the facts about the last part for /%s/ have one solution',
   (pattern) => {
@@ -233,6 +311,15 @@ const yes = [
   ["result === s.replaceAll('ab', 'c')", "return s.replaceAll(/ab/g, 'c');"],
   ["result === s.replace('ab', 'c')", "return s.replace(/ab/, 'c');"],
   ["result === s.split(',')[0]", 'return s.split(/,/g)[0];'],
+  ["result === s.replace(/[ab]/, '-') && result.length === s.length", "return s.replace(/a|b/, '-');"],
+  ["!result.includes('a') && !result.includes('b')", "return s.replace(/a|b/g, '');"],
+  // One match at the start and one at the end.
+  ['result.length <= s.length && s.includes(result)', String.raw`return s.replace(/^\s+|\s+$/g, '');`],
+  ["!result.startsWith('/') && !result.endsWith('/')", String.raw`return s.replace(/^\/+|\/+$/g, '');`],
+  ["s !== '//' || result === ''", String.raw`return s.replace(/\/+$|^\//g, '');`],
+  ["s !== 'aaba' || result === '-b-'", "return s.replace(/^a+|a+$/g, '-');"],
+  ["s !== 'aa' || result === '-'", "return s.replace(/a+$|^a/g, '-');"],
+  ["s !== 'aa' || result === '--'", "return s.replace(/^a|a+$/g, '-');"],
 ] as const;
 test('proves facts about replace and split with a regular expression', async () => {
   const report = await check(yes.map(([ensures, body], k) => f(ensures, body, 'string', k)).join(''));
@@ -248,7 +335,9 @@ test.each([
   ['true', 'return s.split(/[ab]/)[1];', 's.split(/[ab]/)[1] can be undefined'],
   ['true', "return s.replaceAll(/a/, '');", 'replaceAll throws a TypeError without the g flag'],
   ['true', "return s.replace(/a/y, '');", 'the y flag'],
-  ['true', "return s.replace(/a|b/, '');", 'alternatives'],
+  // Another match can be left, also of the alternative that did not win.
+  ["!result.includes('a')", "return s.replace(/a|b/, '');", 'Postcondition failed'],
+  ["!result.startsWith('a')", "return s.replace(/^a|b+$/g, '');", 'Postcondition failed'],
   ['true', 'return s.split(/(,)/)[0];', 'a group'],
   ['true', 'return s.split(/^a/)[0];', 'split needs a regular expression without ^ and $'],
   ['true', 'return s.split(/a*/)[0];', 'a pattern that can match an empty string'],
