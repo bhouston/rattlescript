@@ -22,7 +22,7 @@ To append with `target.push(value)` or `target[target.length] = value`, prove `t
 | Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                             |
 | `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions).   |
 | `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                              |
-| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
+| `flatMap`                                                                          | Partial     | [Equal-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts) in executable code.                           |
 | `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                  |
 | Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop. Write each position in order, read only initialized positions, and prove the loop fills all `n` positions. |
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                        |
@@ -54,7 +54,7 @@ export function swap(xs, i, j) {
 }
 ```
 
-`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check.
+`Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
 ## Spread into Math.min and Math.max
 
@@ -91,7 +91,7 @@ The verifier tracks the first three lengths precisely and uses bounds for later 
 
 ## Element reads
 
-A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
+A read of `xs[i]` needs a proof that the index is in bounds, unless the code tests the value. For an `i` of type `number`, the precondition `Number.isInteger(i) && 0 <= i && i < xs.length` is enough. A direct test against `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback` admits a missing scalar element. A `const` can hold the read, or a conditional such as `c ? xs[i] : other`, until this test.
 
 ```ts
 /** @ensures result === (n === 1 ? 'st' : 'th') */
@@ -350,14 +350,15 @@ export function flip(range: Range): Range {
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
 - A function without a declared result can return `[x, 0] as const`. If it returns several such arrays, they need the same length and one type at each index. The literal values are not known to a caller unless the contract says so.
 - A call can take a new array of them, as in `countRanges([[x, 1], range])`. The same goes for objects, as in `total([{ price: 1 }])`. Give an array with a spread a name first. If the array has several elements, also give the result of each call in it a name.
+- A parameter, an element or a field can have a union of such types with different lengths, as in `box: [number, number, number, number] | [number, number, number, number, number, number]`. An index that every member has can be read at once. Test `box.length === 6` before `box[4]`.
 - The rows of a local such as `const edges = [[a, b], [b, a]]` are arrays with a fixed length too, without a declared type. Write each row as a new array of the same length. Rows can be read but not changed.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](../vts/collections.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
 
 **Limits.**
 
-- Read the elements by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
-- Rejected types: optional elements or a rest element, and elements that are objects, arrays or dates.
-- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, writes only by a literal index. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
+- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are objects, arrays or dates.
+- A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
+- [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, can also read and write by a calculated index, as in `range[i] = 0`, if all elements have one type. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
 ## Typed arrays
