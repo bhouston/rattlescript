@@ -231,6 +231,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 | `sat`                 | The model is a counterexample. `display` prints its values          |
 | `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
 
+**States that may be impossible.** `Problem.vague` lists where the engine knows too little about a value to trust a model, such as the rows of a slice loop with a float64 stride (`chunks` in `engine.ts`). If a model is in such a state, the query is tried again without these states. Without another model, the answer is inconclusive.
+
 **Limits.** Each attempt has a deterministic resource limit from [solver-limits.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/solver-limits.ts) and a backstop on processor time. The message says which one was reached. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
 **Retries.** Some queries are tried in several forms. A form with extra restrictions, such as sample inputs or short arrays, can find a counterexample but cannot establish a proof. A form with fewer facts can establish a proof but cannot find a counterexample.
@@ -363,8 +365,8 @@ When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric 
 
 ### Object identities in maps
 
-For a Map parameter, `created` leaves a spread of its entries to `entriesOf`. This keeps the key and value paired and avoids treating the entries as ordinary record literals. For a local Map, `listed` directs the caller to spread its keys or values separately.
-
 For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
+
+A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.

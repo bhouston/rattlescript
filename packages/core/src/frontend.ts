@@ -1,4 +1,4 @@
-import { rowBody, rowReads } from './row-results.js';
+import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
@@ -61,6 +61,7 @@ import {
   presentType,
   recordShape,
   recordValues,
+  valueShape,
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
@@ -182,7 +183,6 @@ import {
   recordCall,
   reduce,
   refuseSharedArray,
-  search,
   setUses,
   withoutName,
 } from './lower-arrays.js';
@@ -227,6 +227,7 @@ import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
+import { search } from './value-search.js';
 import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -1212,6 +1213,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   }
   if (fn.object) return returnedObject(lowering, value, scope, fn.object);
   if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
+  if (fn.rows) return returnedRows(lowering, value, scope, fn.rows);
   if (fn.arrayResult) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
@@ -3114,7 +3116,16 @@ export function lower(
           const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const checked = !external && !trusted && !callback && !proofOnly(node);
           const rangedInput = checked && !library && !shape ? rangedSet(array, checker, general) : undefined;
-          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy, checked);
+          const map =
+            library || shape
+              ? undefined
+              : mapShape(
+                  array,
+                  checker,
+                  numericPolicy,
+                  checked,
+                  trusted ? undefined : (value) => valueShape(value, checker, numericPolicy),
+                );
           const element = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
             element && (mapShape(element, checker, numericPolicy) || setSort(element, checker, numericPolicy))

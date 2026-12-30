@@ -111,7 +111,7 @@ export function chunk<T>(xs: T[], size: number): T[][] {
 }
 ```
 
-The slice loop must start at zero and advance by a parameter between 1 and 4,294,967,295. Each iteration consumes at least one position, even for fractional strides. The proof bounds the count and row lengths without predicting the exact partition. Calls returning nested arrays and checked exports of these functions are unsupported.
+The slice loop must start at zero and advance by a parameter or local of at least 1. Other statements, such as a check of the parameters or an early `return []`, can stand before the declaration of the array, but not between it and the final `return`. For a stride declared as an integer, such as `int`, the checker knows the number of rows and the length of each row. For any other `number` it knows that no row is empty, that a stride of at least `xs.length` gives one row, and what a stride below 4 gives if it is whole. A claim that needs more is inconclusive. Calls returning nested arrays and checked exports of these functions are unsupported.
 
 ## Optional array methods
 
@@ -159,6 +159,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 - `for...of` and spreads work over a [local](../vts/collections.md#visit-a-local-map-or-set), in an unknown order.
 - They also work over a [`Set` parameter](../vts/collections.md#read-a-set-parameter) or a [`Map` parameter](../vts/collections.md#read-a-map-parameter).
+- The values of a `Map` parameter, or of one in a field, can be [objects](../vts/collections.md#read-a-map-with-objects).
 
 **Limits.**
 
