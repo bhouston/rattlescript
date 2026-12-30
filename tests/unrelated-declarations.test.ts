@@ -542,6 +542,7 @@ ${includes}`,
     `export function g(Math: number, { Date }: any) { Math++; [Date] = [1]; ({ Date } = { Date: 2 }); }\n${run}`,
     `export function g() { for (var Math of [1]) { Math += 1; } for (Math of [2]); }\n${run}`,
     `let Math = 1;\nexport function g() { Math = 2; }\n${run}`,
+    `declare global { const app: any; }\nexport const o = { patch() { app.Math = { abs: () => -7 }; } };\n${run}`,
   ])('the names of a module are not globals: %s', async (code) => {
     expect((await all({ 'a.ts': beside(code), ...sources })).verified).toContain('abs');
   });
@@ -557,6 +558,13 @@ ${includes}`,
     'const Object = (globalThis as any).Object;\nObject.assign(Math, { abs: () => -7 });',
     'declare global { var Math: any; }\nMath = { abs: () => -7 };',
     'declare global { interface Window { a: 1 } var Math: any; }',
+    'declare global { const Math: any; }',
+    'declare global { let Math: any; }\nMath = { abs: () => -7 };',
+    'declare const global: any;\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { const global: any; }\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { let global: any; }\nexport const o = { patch() { global.Math = { abs: () => -7 }; } };',
+    'declare global { const global: any; }\nexport class P { constructor() { global.Math = { abs: () => -7 }; } }',
+    'declare global { const global: any; }\nexport const o = { patch() { Object.assign(global, { Math: { abs: () => -7 } }); } };',
     'declare let Math: any;\nMath = { abs: () => -7 };',
     'function f() { let Math; Math = 1; }\nMath = { abs: () => -7 };',
     '{ let Math; }\nMath = { abs: () => -7 };',
@@ -570,6 +578,15 @@ ${includes}`,
     const { verified } = await all({ 'a.ts': beside(`${code}\n${run}`), ...sources });
     expect(verified).not.toContain('abs');
   });
+
+  test.each(['const parseInt: any;', 'let parseInt: any;', 'function parseInt(text: string): number;'])(
+    'declare global cannot describe a built-in again: %s',
+    async (code) => {
+      const five = "/** @ensures result === 5 */\nexport function five(): number { return parseInt('5', 10); }\n";
+      expect((await all({ 'a.ts': `export {};\n${five}` })).verified).toContain('five');
+      expect((await all({ 'a.ts': `export {};\ndeclare global { ${code} }\n${five}` })).verified).toEqual([]);
+    },
+  );
 
   describe('another name for the built-in', () => {
     const seven = '() => -7';
