@@ -442,6 +442,36 @@ describe('the order of float64 values', () => {
       solver.release();
     }
   });
+  test('abstract arithmetic keeps the elements of a changed array', async () => {
+    const rm = ctx.FloatRM.RNE();
+    const xs = ctx.Array.const('xs', ctx.Int.sort(), ctx.Float.sort64());
+    const changed = (value: FP) => ctx.If(c, xs.store(i, value), xs) as typeof xs;
+    const at = (array: typeof xs, index: Arith) => array.select(index) as FP;
+    const sum = x.add(rm, y);
+    const [first, last] = [at(changed(sum), j), at(changed(x), i)];
+    const answers: [Bool[], string][] = [
+      [[i.gt(j), first.eq(at(xs, j)).not()], 'unsat'],
+      [[first.eq(at(xs, j)).not()], 'sat'],
+      [[c, last.eq(x).not()], 'unsat'],
+      [[last.eq(x).not()], 'sat'],
+      // The actual result is one that the abstract form allows.
+      ...pairsOf(x.eq(y)).map(([a, b]): [Bool[], string] => [
+        [c, i.eq(j), x.eq(float(a)), y.eq(float(b)), first.eq(float(a + b))],
+        'sat',
+      ]),
+    ];
+    for (const [formulas, answer] of answers) {
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...ordered(ctx, formulas, true)!.formulas);
+        expect(await solver.check(), formulas.map((each) => each.sexpr()).join()).toBe(answer);
+      } finally {
+        solver.release();
+      }
+    }
+    // Without `abstract`, a changed array has no such form.
+    expect(ordered(ctx, [last.eq(x).not()])).toBeUndefined();
+  }, 60_000);
   test('is not enough for a calculation, a function, another format or a bound float64', () => {
     const single = ctx.Float.const('single', ctx.Float.sort32());
     const sort = ctx.Float.sort64();
