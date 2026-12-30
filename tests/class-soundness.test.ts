@@ -4568,3 +4568,109 @@ export function run(room: Room): boolean {
     expect.stringContaining('can replace a method of a Set'),
   );
 });
+
+// Two reads of `a` can give different values in all of these. `G` stands for the literal.
+const plainTypes = 'type B = { a: number }; type Tree = { v: number; b: B };';
+const interfaces = 'interface B { a: number } interface Tree { v: number; b: B }';
+const storedGetters: [store: string, members: string, outside?: string][] = [
+  ['a field initializer', 't: Tree = { v: 1, b: G };'],
+  ['a constructor', 't: Tree; constructor() { this.t = { v: 1, b: G }; }'],
+  ['a method', 't: Tree = { v: 1, b: { a: 1 } }; set(): void { this.t.b = G; }'],
+  ['a conditional', 't: Tree = { v: 1, b: Math.random() > 2 ? { a: 1 } : G };'],
+  ['a cast', 't: Tree = { v: 1, b: G as unknown as B };'],
+  ['a spread', 't: Tree = { v: 1, ...{ b: G } };'],
+  ['a default', 't: Tree = { v: 1, b: { a: 1 } }; set(b: B = G): void { this.t.b = b; }'],
+  ['a computed name', 't: Tree = { v: 1, b: { a: 1, get [name]() { return Math.random(); } } };'],
+  ['Object.assign with a getter', 't: Tree = { v: 1, b: Object.assign({ get a() { return 1; }, c: 1 }, { d: 1 }) };'],
+  ['code outside', 't: Tree = { v: 1, b: { a: 1 } };', 'export function g(c: C): void { c.t = { v: 1, b: G }; }'],
+  ['an argument', 't: Tree; constructor(b: B) { this.t = { v: 1, b }; }', 'export const c = new C(G);'],
+  ['a constant', 't: Tree = { v: 1, b: { a: 1 } };', 'const o = G; export function g(c: C): void { c.t.b = o; }'],
+  ['a result', 't: Tree = { v: 1, b: make() };', 'function make(): B { return G; }'],
+  [
+    'Object.assign',
+    't: Tree = { v: 1, b: { a: 1 } };',
+    'export function g(c: C): void { Object.assign(c.t, { b: G }); }',
+  ],
+  [
+    'Object.defineProperty',
+    't: Tree = { v: 1, b: { a: 1 } };',
+    "export function g(c: C): void { Object.defineProperty(c.t.b, 'a', { get() { return Math.random(); } }); }",
+  ],
+];
+const readsTwice = (types: string, members: string, outside = '') =>
+  `declare const name: string;
+${types}
+export class C {
+  ${members}
+  /** @ensures result === true */
+  f(): boolean { return Object.is(this.t.b.a, this.t.b.a); }
+}
+/** @ensures result === true */
+export function read(c: C): boolean { return Object.is(c.t.b.a, c.t.b.a); }
+${outside}`;
+const withGetter = (source: string) => source.replaceAll(/\bG\b/g, '{ get a() { return Math.random(); } }');
+
+test.each(
+  storedGetters.flatMap(([store, members, outside]) =>
+    [plainTypes, interfaces].map((types) => [store, types, members, outside] as const),
+  ),
+)('a getter in a literal is no data field: %s, %s', async (_, types, members, outside) => {
+  const { verified } = await check({ name: '', ext: 'ts', source: withGetter(readsTwice(types, members, outside)) });
+  expect(verified).not.toContain('C.f');
+  expect(verified).not.toContain('read');
+});
+
+test.each([
+  ['a list', 't: B[] = [G];', 'this.t.length > 0 ? Object.is(this.t[0]!.a, this.t[0]!.a) : true'],
+  ['a field that can be null', 't: B | null = G;', 'this.t ? Object.is(this.t.a, this.t.a) : true'],
+  ['an inline type', 't: { a: number } = G;', 'Object.is(this.t.a, this.t.a)'],
+])('a getter in a literal is no data field of %s', async (_, field, value) => {
+  const source = `${plainTypes}
+export class C {
+  ${field}
+  /** @ensures result === true */
+  f(): boolean { return ${value}; }
+}`;
+  expect((await check({ name: '', ext: 'ts', source: withGetter(source) })).verified).toEqual([]);
+  const data = await check({ name: '', ext: 'ts', source: source.replaceAll(/\bG\b/g, '{ a: 1 }') });
+  expect(data.verified).toEqual(['C.f']);
+});
+
+test('a literal with a getter for another member or another type keeps the proofs', async () => {
+  const outside = "export const x = { get a() { return 'x'; } }; export const y = { a: 1, get q() { return 1; } };";
+  const source = readsTwice(plainTypes, 't: Tree = { v: 1, b: { a: 1 } };', outside);
+  const { verified } = await check({ name: '', ext: 'ts', source });
+  expect(verified).toEqual(expect.arrayContaining(['C.f', 'read']));
+});
+
+test('a record that is passed to a function has no getter', async () => {
+  const source = `${plainTypes}
+/** @ensures result === true */
+export function same(b: B): boolean { return Object.is(b.a, b.a); }
+/** @ensures result === true */
+export function direct(): boolean { return same(G); }
+const o: B = G;
+/** @ensures result === true */
+export function constant(): boolean { return same(o); }`;
+  expect((await check({ name: '', ext: 'ts', source: withGetter(source) })).verified).toEqual(['same']);
+});
+
+test.each([false, true])('a getter in a literal is no data field of a typedef (isolated %s)', async (isolated) => {
+  const source = (init: string, more = '') => `/** @typedef {{a: number}} B */
+export class C {
+  /** @param {B} b */
+  constructor(b) {
+    /** @type {B} */
+    this.b = ${init};
+  }
+  /** @returns {boolean}
+   * @ensures result === true */
+  f() { return Object.is(this.b.a, this.b.a); }
+}
+${more}`;
+  const run = async (text: string) => (await check({ name: '', isolated, source: withGetter(text) })).verified;
+  expect(await run(source('b', 'export const c = new C({ a: 1 });'))).toEqual(['C.f']);
+  expect(await run(source('b', 'export const c = new C(G);'))).toEqual([]);
+  expect(await run(source('G'))).toEqual([]);
+  expect(await run(source('make()', '/** @returns {B} */\nfunction make() { return G; }'))).toEqual([]);
+});

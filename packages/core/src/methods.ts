@@ -335,6 +335,19 @@ function fromAny(value: ts.Expression): boolean {
   return !!type && unionMembers(type).some((t) => typeof t !== 'string' && anyType(t));
 }
 
+const literalAccessors = new WeakMap<ts.SourceFile, ts.AccessorDeclaration[]>();
+/** The getters and setters in the object literals of a file. TypeScript accepts one where a type declares data. */
+export function accessorsInLiterals(file: ts.SourceFile) {
+  const cached = literalAccessors.get(file);
+  if (cached) return cached;
+  const found: ts.AccessorDeclaration[] = [];
+  visitAll(file, (node) => {
+    if (ts.isAccessor(node) && ts.isObjectLiteralExpression(node.parent)) found.push(node);
+  });
+  literalAccessors.set(file, found);
+  return found;
+}
+
 function couldBe(name: ts.PropertyName, key: string) {
   const own = memberKey(name);
   return own === undefined
@@ -2084,6 +2097,11 @@ export class Methods {
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
       const wrong = type && this.checked?.wrongStore?.(type, key);
       if (wrong) throw new Error(wrong);
+      // Without the types of the program, each object literal can be this object.
+      if (type && !this.checked?.wrongStore)
+        for (const file of new Set([type.file, ...this.roots, ...this.files.values()]))
+          if (accessorsInLiterals(file).some(({ name }) => couldBe(name, key)))
+            throw new Error(key + ' may be an accessor, because an object literal has one');
       return;
     }
     if (isMade(type) || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
