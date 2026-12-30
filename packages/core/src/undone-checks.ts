@@ -179,6 +179,19 @@ interface Loss {
 /** The types without members of their own that a union can have next to an object. */
 const plain = ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never;
 
+/** What {@link lostMembers} finds, because a chain of copies can name each object many times. */
+const known = new WeakMap<ts.TypeChecker, Map<ts.Expression, ReturnType<typeof lostMembers>>>();
+/** How often a cycle ended {@link losses}. What it finds inside a cycle depends on where the search started. */
+let cycles = 0;
+function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]) {
+  const found = known.get(checker) ?? new Map<ts.Expression, ReturnType<typeof lostMembers>>();
+  known.set(checker, found);
+  const before = cycles;
+  const members = found.get(object) ?? lostMembers(object, checker, open);
+  if (cycles === before) found.set(object, members);
+  return members;
+}
+
 /** Each {@link Loss} of what a path of members reads from a value, without those that the code has checked. */
 function losses(
   value: ts.Expression,
@@ -187,14 +200,17 @@ function losses(
   /** The values on the way here. In a cycle, no value has a source. */
   open: readonly ts.Expression[] = [],
 ): Loss[] {
-  if (open.includes(value)) return [];
+  if (open.includes(value)) {
+    cycles++;
+    return [];
+  }
   const [name, ...rest] = path;
   const inner = (next: ts.Expression, names: readonly string[]) => losses(next, names, checker, [...open, value]);
   return sources(value, checker, undefined, undefined, undefined, (read) => !!checksOf(read)).flatMap((read) => {
     const checks = ts.isIdentifier(read) ? checksOf(read) : undefined;
     const holder = checks && nameSymbol(read as ts.Identifier, checker)?.valueDeclaration;
     const start = holder && ts.isVariableDeclaration(holder) && !commentType(holder) ? holder.initializer : undefined;
-    const members = rest.length ? undefined : lostMembers(read, checker, [...open, value]);
+    const members = rest.length ? undefined : membersOf(read, checker, [...open, value]);
     const { symbol, object: from } = fieldRead(read, checker) ?? {};
     const object = from && ts.isParameter(from) ? from.initializer : from;
     const property =

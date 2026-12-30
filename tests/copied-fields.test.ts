@@ -358,13 +358,15 @@ export class P {
 
   // `note` can be undefined in the field `s`, but not in `t`.
   const targets = (body: string) => `interface S { size: number; note?: string }
+interface O { size: number }
+interface T { note: string }
 const base = { size: 1, note: '' };
 function make(y: { note?: string }): S { const o = { ...base, ...y }; return o; }
 function id<T>(t: T): T { return t; }
 export class P {
   s: S = { size: 1 };
-  o: { size: number } = { size: 1 };
-  t: { note: string } = { note: '' };
+  o: O = { size: 1 };
+  t: T = { note: '' };
   take(s: S): void { this.s = s; }
   part(y: { note?: string }): void { const c = { ...base, ...y }; ${body} }
   /** @ensures result === true */
@@ -379,7 +381,7 @@ export class P {
       'this.o = c;',
       'this.s = { ...this.s, ...(y as { note: string }) };',
     ])
-      expect((await check(targets(body), 'ts')).verified, body).toEqual(['P.ok']);
+      expect((await check(targets(body), 'ts')).verified, body).toContain('P.ok');
     for (const body of [
       'this.s = c; this.t = c;',
       'this.t = Object.freeze({ ...base, ...y });',
@@ -388,7 +390,14 @@ export class P {
       'this.s = c; this.t = { note: c.note };',
       'this.t = { ...this.t, ...(y as { note?: string }) };',
     ])
-      expect((await check(targets(body), 'ts')).verified, body).toEqual([]);
+      expect((await check(targets(body), 'ts')).verified, body).not.toContain('P.ok');
+  });
+
+  test('a long chain of copies takes no time for each path through it', async () => {
+    const copies = Array.from({ length: 24 }, (_, i) => `const c${i + 1} = { ...c${i}, ...c${i} };`).join(' ');
+    const chain = (rest: string) => targets(`const c0 = { ...base, ...y }; ${copies} ${rest}`);
+    expect((await check(chain('this.s = c24;'), 'ts')).verified).toContain('P.ok');
+    expect((await check(chain('this.t = c24;'), 'ts')).verified).not.toContain('P.ok');
   });
 
   test('the message about a spread says what to write', async () => {

@@ -115,6 +115,33 @@ function isNew(value: ts.Expression) {
   return !!literal && ts.isObjectLiteralExpression(literal) && !literal.properties.some(ts.isAccessor);
 }
 
+const usesOf = (variable: ts.Identifier) =>
+  (namesOf(variable.getSourceFile()).get(variable.text) ?? []).filter(
+    (use) => use !== variable && !isLabel(use) && bindingOf(use) === variable,
+  );
+
+/**
+ * Whether each place that gets a new object is a store with a type, which is checked by itself: the object goes to a
+ * field or a variable with a type, or to a variable that the code only reads or stores in such a place.
+ */
+export function onlyStored(object: ts.Expression, checker: ts.TypeChecker): boolean {
+  let node = object;
+  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  const { parent } = node;
+  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && !parent.type)
+    return usesOf(parent.name).every(
+      (use) => onlyStored(use, checker) || (onlyReads(use) && !ts.isSpreadAssignment(use.parent)),
+    );
+  if (!ts.isBinaryExpression(parent) || parent.right !== node) return false;
+  // The type of a place such as `(this.o as any).x` or a field of the type `object` says nothing about the members.
+  const type = checker.getTypeAtLocation(parent.left);
+  return (
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.TypeParameter)) &&
+    checker.getPropertiesOfType(checker.getNonNullableType(type)).length > 0
+  );
+}
+
 /**
  * What the code has checked where it reads a variable: whether the variable, or a member of the new object in it, cannot
  * be `undefined` there. Nothing for a variable without a check. The check has to be in the same function, on every path
@@ -133,9 +160,6 @@ export function checksOf(read: ts.Identifier): ((member: string | undefined) => 
   const known = passed(read).filter(([test]) => test.pos >= declaration.end);
   if (!known.length) return;
 
-  const uses = (namesOf(read.getSourceFile()).get(variable.text) ?? []).filter(
-    (use) => use !== variable && use !== read && !isLabel(use) && bindingOf(use) === variable,
-  );
   // The code of a function or of the next round of a loop can run before the read.
   const canPrecede = (use: ts.Node) =>
     use.pos < read.pos ||
@@ -144,7 +168,7 @@ export function checksOf(read: ts.Identifier): ((member: string | undefined) => 
       use,
       (n) => ts.isIterationStatement(n, false) && n.pos <= read.pos && read.end <= n.end && n.pos > declaration.pos,
     );
-  const before = uses.filter(canPrecede);
+  const before = usesOf(variable).filter((use) => use !== read && canPrecede(use));
   if (before.some(assigned)) return;
   const object = declaration.name === variable && isNew(declaration.initializer) && before.every(onlyReads);
 
