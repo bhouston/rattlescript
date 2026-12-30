@@ -336,3 +336,67 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages).not.toEqual([]);
 });
+
+test.each([
+  [
+    'every on a new array',
+    `/** @requires Number.isSafeInteger(size) && 0 <= size && size <= 1000
+ * @ensures result.every((x) => x === 0) */
+export function f(size: number): Uint8Array { return new Uint8Array(size); }`,
+    ['x === 0', 'x === 1'],
+  ],
+  [
+    'forall in a loop',
+    `import { forall, invariant } from '@verifyscript/core';
+/** @ensures b.every((x) => x === 7) */
+export function f(b: Uint8Array): void {
+  for (let i = 0; i < b.length; i++) {
+    invariant(0 <= i && i <= b.length);
+    invariant(forall(0, i, (k) => b[k] === 7));
+    b[i] = 7;
+  }
+}`,
+    ['b[i] = 7', 'b[i] = i < 3 ? 7 : 6'],
+  ],
+  [
+    'the elements that a write leaves',
+    `/** @requires b.length > 2
+ * @ensures b.every((x, i) => i === 2 || x === old(b[i])) */
+export function f(b: Uint8Array): void { b[2] = 5; }`,
+    ['i === 2', 'i === 1'],
+  ],
+  [
+    'some in the code',
+    `/** @requires b.length > 0
+ * @ensures result */
+export function f(b: Uint8Array): boolean { b[0] = 5; return b.some((x) => x === 5); }`,
+    ['x === 5', 'x === 4'],
+  ],
+  [
+    'a test before a write',
+    `/** @requires b.length > 0
+ * @ensures result === old(b.every((x) => x > 3)) */
+export function f(b: Uint8Array): boolean { const r = b.every((x) => x > 3); b[0] = 5; return r; }`,
+    ['return r', 'return b.every((x) => x > 3)'],
+  ],
+  [
+    'an array that can share the memory',
+    `/** @requires a.length > 0 && b.length > 0 && a.every((x) => x === 1)
+ * @ensures a.every((x) => x === 1) */
+export function f(a: Uint8Array, b: Uint8Array): void { b[0] = 1; }`,
+    ['b[0] = 1', 'b[0] = 2'],
+  ],
+  [
+    'an array of another kind',
+    `/** @requires d.length > 1 && d.every((x) => x > 0)
+ * @ensures d.every((x) => x > 0) */
+export function f(d: Float64Array): void { d[1] = 0.5; }`,
+    ['d[1] = 0.5', 'd[1] = NaN'],
+  ],
+])('a claim about all elements of a typed array that changes: %s', async (_, text, [from, to]) => {
+  expect(await checkPlain(text)).toEqual({ verified: ['f'], messages: [] });
+  expect(text).toContain(from);
+  const wrong = await checkPlain(text.replace(from!, to!));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).not.toEqual([]);
+});
