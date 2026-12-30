@@ -25,7 +25,8 @@ VerifyScript is a JSDoc-powered formal verification tool for JavaScript and Type
 It is designed to be adopted incrementally: start with one function and grow coverage over time. To let your coding agent set it up, open your project and give it this prompt:
 
 ```text
-Set up VerifyScript in this project and start verifying it. Follow https://verifyscript.org/docs/agent-setup
+Use this guide to set up VerifyScript in this project:
+https://verifyscript.org/docs/agent-setup
 ```
 
 ## Check your first contract

@@ -49,3 +49,5 @@ pnpm verify
 ## Limits to further coverage
 
 The contracts cover individual encoding steps. A complete image round trip also depends on channel order, row alignment and compression. The variable-length integer writer uses a loop that must emit at least one byte ([#1418](https://github.com/bhouston/verifyscript/issues/1418)).
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 16 of the 46 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 24 allow more than one result for some input. The review gives no answer for the other 6.

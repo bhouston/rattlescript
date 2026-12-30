@@ -117,3 +117,5 @@ npm run verify
 The optional `math-extras` module can [replace `Rectangle.containsRect` at runtime](https://github.com/bhouston/verifyscript/issues/813). A proof about the original body would say nothing about the replacement. See [changes to methods at runtime](../unsupported.md#changing-built-ins-prototypes-and-methods-at-run-time).
 
 Checking text and graphics helpers together with the project exposes similar concerns about replacements of `scale` and `destroy`. In `multiplyHexColors`, the solver reached its resource limit while checking integer arithmetic on the color channels.
+
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 105 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 11 allow more than one result for some input. The review gives no answer for the other 82.
