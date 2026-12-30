@@ -266,7 +266,7 @@ export function latest(): number {
 
 - In the initializer of a constant, the operands must come from its own file.
 - JavaScript lets an engine approximate other powers. `10 ** -2`, `x ** 3` and `10 ** x` with a variable, and `2n ** 3n` are rejected, and so is a function that uses a constant such as `const cent = Math.pow(10, -2)`. Write `0.01` or `x * x` instead.
-- In a function, `2 ** x` is exact for a whole `x` from 0 to 1,023, and has [bounds for any other `x`](../numbers.md#supported-operations). `--safe-integer` rejects it.
+- In a function, `2 ** x` is exact for a whole `x` from -1,074 to 1,023, and has [bounds for any other `x`](../numbers.md#supported-operations). `--safe-integer` rejects it.
 - In a function, `x ** 2` is a number from 0 to `Infinity`, or NaN for NaN. [Its exact value is unknown](../numbers.md#supported-operations).
 - In a function, `Math.pow` with other operands has a contract, which does not give the exact value.
 

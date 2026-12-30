@@ -50,7 +50,7 @@ A parameter can be the receiver, and two fields can hold the same object. Verify
 
 **Limits.**
 
-- Classes are found in the file, in imports from relative `.js` files, also with `@import`, and through re-exports such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A JSDoc type can also name a class in a sibling module of that name.
+- Classes are found in the file, in imports from relative `.js` files, also with `@import`, and through re-exports such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. An import can leave out the extension if [no tool could load another file](../tsconfig.md#relative-imports). A JSDoc type can also name a class in a sibling module of exactly that name, so `Zone` is found in `Zone.js` but not in `zone.js`.
 - An object member such as `this.start` needs `@type {Point}` on the class field or its constructor assignment.
 - Each input file must have a contract. Module initialization and unrelated code are skipped.
 - Recursion, arbitrary control flow inside expanded methods and calls to user methods in contracts are unsupported.
