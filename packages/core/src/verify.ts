@@ -88,6 +88,8 @@ export interface Options {
   smallAngleTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
+  /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
+  closedRegexImports?: boolean;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
   /**
@@ -278,6 +280,7 @@ export function createVerificationSession() {
         contractsOnly: config.contractsOnly,
         warnNumberTypes: config.warnNumberTypes,
         inlineCalls: config.inlineCalls,
+        closedRegexImports: config.closedRegexImports,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,

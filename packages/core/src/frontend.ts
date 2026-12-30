@@ -2301,6 +2301,7 @@ export function lower(
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
   options: ts.CompilerOptions = {},
+  closedRegexImports = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -2429,6 +2430,7 @@ export function lower(
           },
           files,
           running,
+          closedRegexImports,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
@@ -2508,7 +2510,7 @@ export function lower(
           !namesType(node) &&
           (projected || !usesPage(node, checker))
         )
-          fail(node, moduleValue(node.text, d, false, checker, constants, running));
+          fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
       return;
     }
     if (use.module?.text === '@verifyscript/core')
@@ -2559,7 +2561,10 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
         ? undefined
-        : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants, running));
+        : fail(
+            use.node,
+            moduleValue(use.node.getText(), declaration, true, checker, constants, running, closedRegexImports),
+          );
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
   // Isolated functions keep objects that they only read.

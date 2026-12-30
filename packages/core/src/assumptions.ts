@@ -32,6 +32,8 @@ export interface Assumptions extends Location, NumericAssumptions {
     /** Maximum absolute error relative to the real sine or cosine. */
     maxAbsError: number;
   };
+  /** All consumers of exported regular expressions are present and use static ES module imports. */
+  closedRegexImports?: true;
   /** Verified function or method. */
   name: string;
   /** Ordinary writable global array with the native push method. */

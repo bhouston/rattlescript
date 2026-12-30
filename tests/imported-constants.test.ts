@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/index.js';
+import { verify, verifyWithAssumptions } from '../packages/core/src/index.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-constants-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -277,11 +277,12 @@ describe('a frozen regular expression', () => {
   const user = (name = '{ pattern }', use = 'pattern.test(s)', claim = "s !== 'ok' || result", from = './b.ts') =>
     `import ${name} from '${from}';\n/** @ensures ${claim} */\nexport function check(s: string): boolean { return ${use}; }`;
   /** Checks a.ts. No import leads to other.ts, which the project runs too. */
-  const run = async (files: Files, other = '') => {
+  const run = async (files: Files, other = '', closedRegexImports = false) => {
     const folder = mkdtempSync(join(root, 'frozen-'));
     const all: Files = { 'a.ts': user(), 'b.ts': frozen, 'other.ts': other + '\nexport {};', ...files };
     for (const [name, text] of Object.entries(all)) writeFileSync(join(folder, name), text);
     const { verified, diagnostics } = await verify([join(folder, 'a.ts')], {
+      closedRegexImports,
       otherFiles: [join(folder, 'other.ts')],
       compilerOptions: { target: 9, module: 99, moduleResolution: 100, allowImportingTsExtensions: true, noEmit: true },
     });
@@ -311,6 +312,44 @@ describe('a frozen regular expression', () => {
     );
     expect(await run(wrong)).toEqual({ verified: [], messages: ['Postcondition failed'] });
   });
+
+  const plain = 'export const pattern = /^ok$/;';
+  test('closed consumers can use a named import, including a renamed one', async () => {
+    for (const source of [user(), user('{pattern as p}', 'p.test(s)')]) {
+      const files = { 'a.ts': source, 'b.ts': plain };
+      expect((await run(files)).verified).toEqual([]);
+      expect(await run(files, '', true)).toEqual({ verified: ['check'], messages: [] });
+      expect((await run({ ...files, 'a.ts': source.replace("s !== 'ok'", "s !== 'no'") }, '', true)).messages).toEqual([
+        'Postcondition failed',
+      ]);
+    }
+    const { path } = await check({ 'a.ts': user(undefined, undefined, undefined, './b.js'), 'b.ts': plain });
+    expect((await verifyWithAssumptions([path], { closedRegexImports: true })).assumptions).toMatchObject([
+      { name: 'check', closedRegexImports: true },
+    ]);
+  });
+
+  test.each([
+    'p.lastIndex = 1;',
+    'p.test = () => false;',
+    'p.exec = () => null;',
+    'const copy = p;',
+    'declare function leak(r:RegExp): void; leak(p);',
+    '/** @ensures true */\nexport function search(s:string) { return s.search(p); }',
+    'export {p};',
+    'export default p;',
+    "export * from './b.ts';",
+    "import('./b.ts').then(m=>m.pattern.compile('no'))",
+  ])('closed consumers still reject %s', async (code) => {
+    const other = "import {pattern as p} from './b.ts';\n" + code;
+    expect((await run({ 'b.ts': plain }, other, true)).verified).toEqual([]);
+  });
+  test.each(['export let pattern = /^ok$/;', 'export const pattern = /^ok$/g;', 'export const pattern = /^ok$/y;'])(
+    'closed consumers reject %s',
+    async (text) => {
+      expect((await run({ 'b.ts': text }, '', true)).verified).toEqual([]);
+    },
+  );
 
   const named = "import { pattern } from './b.ts';\n";
   test.each([
