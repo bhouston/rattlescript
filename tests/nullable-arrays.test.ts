@@ -463,3 +463,73 @@ export function unsafe(${xs}): bigint { return xs[0]!; }`);
     expect(messages.toSorted()).toEqual(['Postcondition failed', `The value can be ${missing}`]);
   }
 });
+
+describe('an array in an object that can be missing', () => {
+  const holders = `interface O { readonly xs: readonly bigint[]; readonly ys?: readonly bigint[]; readonly n: number }
+interface P { readonly is?: readonly I[]; readonly o?: O }
+/** @ensures o === undefined ? result === -1 : result === o.xs.length */
+export function lengthOf(o?: O): number { return o === undefined ? -1 : o.xs.length; }
+/** @ensures o !== undefined || result === false */
+export function allowed(x: bigint, o?: { readonly ys?: readonly bigint[] }): boolean {
+  return o !== undefined && o.ys ? o.ys.includes(x) : false;
+}
+`;
+  test.each([
+    ['o?: O', 'return o ? o.xs.length : 0;', 'result === (o === undefined ? 0 : o.xs.length)', true],
+    ['o?: O', 'return o ? o.xs.length : 0;', 'result === 0', false],
+    ['o?: O', 'return o!.xs.length;', 'true', false],
+    ['o?: O', 'return o ? o.ys!.length : 0;', 'true', false],
+    ['o?: O', 'return o && o.ys ? o.ys.length : 0;', 'o !== undefined || result === 0', true],
+    ['o: O | null, p: O | null', 'return p ? o!.xs.length : 0;', 'true', false],
+    [
+      'o: O | null',
+      'if (o === null) return 0; const { xs } = o; return xs.length;',
+      'o === null || result === o.xs.length',
+      true,
+    ],
+    [
+      'o: O | null',
+      'let n = 0; if (o) for (const x of o.xs) n++; return n;',
+      'o === null || result === o.xs.length',
+      true,
+    ],
+    ['o: O | null', 'let n = 0; for (const x of o!.xs) n++; return n;', 'true', false],
+    [
+      'p?: P',
+      'return p !== undefined && p.is && p.is.length > 0 ? p.is[0]!.id : 0;',
+      'p !== undefined || result === 0',
+      true,
+    ],
+    ['p?: P', 'return p!.is!.length;', 'true', false],
+    ['p: P', 'return p.o ? p.o.xs.length : 0;', 'true', false],
+    ['xs: readonly bigint[]', 'return lengthOf({ xs, n: 1 });', 'result === xs.length', true],
+    ['x: bigint', 'return lengthOf() + lengthOf(undefined);', 'result === -2', true],
+    ['x: bigint', 'return lengthOf();', 'result >= 0', false],
+    ['x: bigint', 'return allowed(x) || allowed(x, {}) ? 1 : 0;', 'result === 0', false],
+    ['x: bigint', 'return allowed(x) || allowed(x, undefined) ? 1 : 0;', 'result === 0', true],
+    ['x: bigint, ys: readonly bigint[]', 'return allowed(x, { ys }) ? 1 : 0;', 'result === 0', false],
+  ])('f(%s) { %s } with %s', async (param, body, post, ok) => {
+    const { verified, messages } = await check(
+      `${types}${holders}/** @ensures ${post} */\nexport function f(${param}): number { ${body} }`,
+    );
+    expect({ ok: verified.includes('f'), messages }).toMatchObject({ ok });
+    if (ok) expect(messages).toEqual([]);
+  });
+
+  test('a contract that reads the array needs a test of the object', async () => {
+    const claim = (post: string) =>
+      check(`${types}${holders}/** @ensures ${post} */\nexport function f(o?: O): number { return 0; }`);
+    expect((await claim('o === undefined || o.xs.length >= 0')).verified).toContain('f');
+    expect((await claim('o!.xs.length >= 0')).verified).not.toContain('f');
+  });
+});
+
+test('a checked export reads an array only in an object that is there', async () => {
+  const { f } = await load(`import type { uint8 } from '@verifyscript/core';
+/** @ensures result >= 0 */
+export function f(o?: { readonly xs: readonly uint8[]; readonly ys?: readonly uint8[] }): number { return o ? o.xs.length : 0; }`);
+  expect([f(), f({ xs: [] }), f({ xs: [1], ys: [2] })]).toEqual([0, 0, 1]);
+  expect(() => f({ xs: [300] })).toThrow('precondition failed');
+  expect(() => f({ xs: [], ys: [300] })).toThrow('precondition failed');
+  expect(() => f(null)).toThrow('invalid argument o');
+});

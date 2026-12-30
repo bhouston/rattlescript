@@ -3231,6 +3231,7 @@ export function lower(
                 pairShape(array, checker, numericPolicy) ??
                 recordShape(array, checker, numericPolicy, {
                   ...reading(keys),
+                  arrays: true,
                   ...withUnions(checker, numericPolicy),
                 }) ??
                 taggedShape(type, checker, numericPolicy, true))
