@@ -85,6 +85,7 @@ Read fields by name, as in `box.min.x` or `box['min']`, or name them with a loca
 **Limits.**
 
 - The record itself cannot be stored in a local, returned, read with a computed key, used with `delete` or passed to a function that is not checked.
+- The parameter can have a constant object as its default, as in `options: { final?: boolean } = {}`. A function that [assigns to the fields](#change-a-record) and a class method cannot have such a default.
 - In a local pattern, a scalar field can have a literal default, as in `const { z = 5n } = s`, which replaces only `undefined`. Rest elements are unsupported.
 - The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. A fresh literal can leave out optional fields.
 - The type can have fields that the function cannot read, such as methods. Reading one is an error. A literal argument can give such a field an object, an array literal, a function, a fresh empty `new Map()` or `new Set()`, or a copy `[...xs]` of a named array.

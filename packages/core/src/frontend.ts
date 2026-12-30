@@ -51,6 +51,7 @@ import {
   packageRecord,
   pairShape,
   patternInputs,
+  objectLiteralDefault,
   parameterKey,
   patternShape,
   reading,
@@ -2014,6 +2015,9 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    } else if (!methods && objectLiteralDefault(parameter)) {
+      const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
+      fn.body.push(...checkDefaults(lowering, parameter, shape));
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
     // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
@@ -3016,6 +3020,10 @@ export function lower(
           )
             fail(at, `${what} are supported only on parameters of first-order executable functions`);
         };
+        const constantDefault = (value: ts.Expression): boolean =>
+          ts.isObjectLiteralExpression(value)
+            ? value.properties.every((p) => ts.isPropertyAssignment(p) && constantDefault(p.initializer))
+            : closed(value, checker, constants, true);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -3025,10 +3033,6 @@ export function lower(
             refuseSchemaPattern(type, name, checker);
             const bound = patternShape(name, type, checker, numericPolicy);
             const shape = (trusted ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
-            const constantDefault = (value: ts.Expression): boolean =>
-              ts.isObjectLiteralExpression(value)
-                ? value.properties.every((p) => ts.isPropertyAssignment(p) && constantDefault(p.initializer))
-                : closed(value, checker, constants, true);
             const elements = (pattern: ts.ObjectBindingPattern): ts.Expression[] =>
               pattern.elements.flatMap((e) =>
                 ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
@@ -3059,10 +3063,15 @@ export function lower(
               if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
             }
           }
+          const objectDefault = objectLiteralDefault(param);
           if (param.initializer) {
             firstOrder(param, 'Defaults');
             const earlier = node.parameters.slice(0, node.parameters.indexOf(param));
-            if (!closed(param.initializer, checker, constants, true, earlier))
+            if (
+              objectDefault
+                ? !constantDefault(objectDefault)
+                : !closed(param.initializer, checker, constants, true, earlier)
+            )
               fail(
                 param.initializer,
                 'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
@@ -3219,6 +3228,11 @@ export function lower(
                 }) ??
                 taggedShape(type, checker, numericPolicy, true))
               : undefined;
+          if (objectDefault && (!shape || trusted))
+            fail(
+              objectDefault,
+              'Only a parameter that is one object with known fields can have an object as its default',
+            );
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);

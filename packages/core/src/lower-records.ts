@@ -1923,12 +1923,8 @@ function arraysArgument(lowering: Lowering, source: RecordPath, wanted: Sort | S
   );
 }
 
-/** Check each default of a destructured parameter against the type of its field, whoever leaves the field out. */
-export function checkDefaults(
-  lowering: Lowering,
-  parameter: ts.ParameterDeclaration & { name: ts.ObjectBindingPattern },
-  shape: Shape,
-): Stmt[] {
+/** Check the default of an object, and each default in a pattern against the type of its field, whoever leaves it out. */
+export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclaration, shape: Shape): Stmt[] {
   const checked: Stmt[] = [];
   const check = (expr: Expr, sort: Sort, refinement: string | undefined) => {
     const { loc } = expr;
@@ -1946,7 +1942,7 @@ export function checkDefaults(
       if (ts.isObjectBindingPattern(element.name)) visit(element.name, sort as Shape);
     }
   };
-  visit(parameter.name, shape);
+  if (ts.isObjectBindingPattern(parameter.name)) visit(parameter.name, shape);
   if (parameter.initializer) {
     const values = recordArgument(lowering, parameter.initializer, shape, new Map(), contract, parameter.name);
     leaves('', shape).forEach(({ sort, refinement }, i) => check(values[i]!, sort, refinement));
