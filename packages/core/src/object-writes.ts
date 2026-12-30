@@ -1150,12 +1150,12 @@ export class ObjectWrites {
         !owner.expr.guard &&
         owner.expr.name;
       const write = (key: string, refinement: string | undefined, test?: Expr): Stmt[] => {
-        const domain = refinement && numericRefinement(refinement, '#stored' + id, loc, false, field.sort);
+        const domain = refinement ? numericRefinement(refinement, '#stored' + id, loc, false, field.sort) : undefined;
         const other: Expr = { kind: 'field', object: name('#owner'), field: key, loc };
-        const expr: Expr | undefined =
+        const expr =
           domain && test
             ? { kind: 'binary', op: '||', left: { kind: 'unary', op: '!', operand: test, loc }, right: domain, loc }
-            : domain || undefined;
+            : domain;
         return [
           ...(expr ? [{ kind: 'assert', expr, refinement: refinement!, loc } as Stmt] : []),
           {
