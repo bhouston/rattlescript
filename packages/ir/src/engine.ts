@@ -1075,8 +1075,9 @@ class Execution {
     const at = this.expr(index, env, path).z as Arith;
     const cells = access.field.startsWith('#array cells');
     // The length of an array can change. That of a view cannot, but one that the method made has none at entry.
+    const current = cells || !!this.heap!.unset(this.heap!.entry.get('length')!, value);
     const lengths = this.fieldMap({ field: 'length', entry: cells && access.entry }, env)!;
-    const size = (lengths.read(value) as Term).z as Arith;
+    const size = current ? ((lengths.read(value) as Term).z as Arith) : this.heap!.size(value);
     this.queries.push({
       loc: index.loc,
       message: 'Array index out of bounds',
