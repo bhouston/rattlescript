@@ -454,19 +454,30 @@ function reads(e: Expr): boolean {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
+/** The value of the term of a literal, which can have a minus sign. */
+function literalInteger(z: Arith): number | undefined {
+  if (z.ctx.isIntVal(z)) return Number(z.value());
+  const value = z.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_UMINUS ? literalInteger(z.arg(0) as Arith) : undefined;
+  return value === undefined ? undefined : -value;
+}
 // Math.floor/ceil/trunc(a / b) for safe integers a and nonzero b equals the
 // mathematical rounding of the real quotient q = a / b. If q is an integer,
 // |q| <= |a| < 2^53 so binary64 represents it. Otherwise q lies at distance at
 // least 1 / |b| from every integer, while rounding to nearest moves it by at
 // most |q| * 2^-53 = |a| / |b| * 2^-53 < 1 / |b|, so it never reaches an integer.
 // A quotient that is no half integer lies at least 1 / (2 * |b|) from each, so
-// Math.round is exact up to |a| = 2^52, and for the divisors for which binary64
-// division is exact. Otherwise the quotient can reach a half integer, but not
-// pass it, so the result differs by at most 1.
+// Math.round is exact up to |a| = 2^52. Otherwise the quotient can reach a half
+// integer, but not pass it, so the result differs by at most 1. See roundedUp.
 function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: IntegerTerm): IntegerTerm {
   // SMT div rounds toward -infinity for a positive divisor.
   const floor = (x: Arith, y: Arith) => ctx.If(y.gt(0), x.div(y), x.neg().div(y.neg()));
   const down = floor(a.z, b.z);
+  const nearest = (x: Arith, y: Arith): Arith => {
+    const divisor = literalInteger(y);
+    if (divisor && divisor < 0) return nearest(x.neg(), ctx.Int.val(-divisor));
+    const k = floor(x.mul(2).add(y), y.mul(2));
+    return k.add(divisor ? roundedUp(x, divisor, k) : nudge(x, y));
+  };
   const up = floor(a.z.neg(), b.z).neg();
   const z =
     method === 'floor'
@@ -475,18 +486,32 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
         ? up
         : method === 'trunc'
           ? ctx.If(a.z.lt(0).xor(b.z.lt(0)), up, down)
-          : floor(a.z.mul(2).add(b.z), b.z.mul(2)).add(isExactQuotient(b) ? 0 : nudge(a.z, b.z));
+          : nearest(a.z, b.z);
   // A zero result is -0 exactly when the quotient is negative or -0.
   return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a).xor(signed(b))) };
 }
 
-/** Whether the quotient of any safe integer by this divisor is a binary64 value. */
-function isExactQuotient({ z }: IntegerTerm) {
-  const divisor = z.ctx.isIntVal(z) ? Math.abs(Number(z.value())) : NaN;
-  return 2 ** Math.round(Math.log2(divisor)) === divisor;
+/**
+ * 1 where a quotient below the half integer h = k + 1/2 rounds to h, so that Math.round gives k + 1, and 0 elsewhere.
+ * For 2^m < b < 2^(m + 1) and r = (2k + 1) * b - 2a > 0, the distance from h is r / (2b). For 2^e <= |h| < 2^(e + 1), it is
+ * at most half the distance of two binary64 values, 2^(e - 53), if r * 2^(52 - e) <= b. Since |a| < 2^53, e is at most
+ * 52 - m. So this needs r = 1 and e = 52 - m, and b is no power of two, so there are no ties.
+ */
+function roundedUp(a: Arith, b: number, k: Arith): Arith | number {
+  if (b % 2 === 0 || b === 1) return 0;
+  const { ctx } = a;
+  const twice = k.mul(2).add(1);
+  // The digits after the first one of b are m.
+  const limit = 2 ** (54 - b.toString(2).length);
+  const reached = twice
+    .mul(b)
+    .sub(a.mul(2))
+    .eq(1)
+    .and(twice.ge(limit).or(twice.le(-limit)));
+  return ctx.If(reached, ctx.Int.val(1), ctx.Int.val(0)) as Arith;
 }
 
-/** How far a rounded quotient is from the exact one: an unknown -1, 0 or 1 where they can differ. */
+/** The same for an unknown divisor: an unknown -1, 0 or 1 where the results can differ. */
 function nudge(a: Arith, b: Arith): Arith {
   const { ctx } = a;
   const int = ctx.Int.sort();
@@ -4277,7 +4302,7 @@ class Execution {
             if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          if (e.method === 'round' && !isExactQuotient(b)) this.fresh++;
+          if (e.method === 'round' && literalInteger(b.z) === undefined) this.fresh++;
           this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
           return integerQuotient(this.ctx, e.method, a, b);
         }

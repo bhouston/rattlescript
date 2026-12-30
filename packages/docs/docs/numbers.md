@@ -177,7 +177,7 @@ Use `int` for an index and `float64` for data that can include fractions, NaN or
 
 - The divisor must be nonzero. The result is a safe integer with JavaScript's sign of zero, so `Math.trunc(-1 / 2)` is `-0`.
 - In mixed functions, the quotient can also be held in a constant, as in `const q = a / b` followed by `Math.trunc(q)`.
-- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for |a| ≤ 2⁵² and for a literal divisor that is a power of two. For a larger |a| the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
+- `Math.floor`, `Math.ceil` and `Math.trunc` are exact. `Math.round` is exact for a literal divisor and for |a| ≤ 2⁵². For another divisor and a larger |a|, the binary64 quotient can reach the next half integer, so the checker only knows the result to within 1, and a counterexample can be abstract.
 
 ### Remainder
 
