@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from '@verifyscript/ir';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, bindingsOf, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
+import { bindingOf, bindingsOf, isAmbient, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -359,6 +359,21 @@ function isOwnMember({ expression }: Access) {
 
 /** The function, or the member of a class, whose code a node is in. */
 const codeAround = (node: ts.Node) => ts.findAncestor(node, (at) => ts.isFunctionLike(at) || ts.isClassElement(at));
+/** The same for a declared name. The name of a function is outside its own code. */
+const codeOfName = (name: ts.Identifier) =>
+  codeAround(ts.isFunctionDeclaration(name.parent) ? name.parent.parent : name);
+
+/** The declaration of a name, if every store in it is one that names it: its declaration, or one that `isStored` finds. */
+function plainName(use: ts.Node): ts.Identifier | undefined {
+  const name = ts.isIdentifier(use) ? bindingOf(use) : undefined;
+  // Other code can give a value to a declared name, and to `N.name` of a namespace.
+  if (!name || isAmbient(name.parent) || ts.findAncestor(name, ts.isModuleDeclaration)) return;
+  // Without strict mode, a function in a block also gives its value to the name in the function around it.
+  const replaced = namesOf(name.getSourceFile())
+    .get(name.text)!
+    .some((at) => at !== name && ts.isFunctionDeclaration(at.parent) && codeOfName(at) === codeOfName(name));
+  return replaced ? undefined : name;
+}
 
 /** Where a variable or a function gets a value: its declaration, and each store in it. */
 const storesOf = (name: ts.Identifier) =>
@@ -381,8 +396,8 @@ const isStackOption = (given: ts.Expression, key: string) => {
  * the variable for something else before and after that.
  */
 function holdsStackOption(use: ts.Identifier, key: string): boolean {
-  const [name, ...more] = bindingsOf(use);
-  if (!name || more.length || !ts.isVariableDeclaration(name.parent)) return false;
+  const name = plainName(use);
+  if (!name || !ts.isVariableDeclaration(name.parent)) return false;
   const stores = storesOf(name);
   const code = codeAround(use);
   if (!code || stores.some((at) => codeAround(at) !== code)) return false;
@@ -444,10 +459,10 @@ const isOutput = (given: ts.Expression) => {
   return ts.isPropertyAccessExpression(node) && outputs.has(node.name.text) && isGlobalName(node.expression, 'console');
 };
 
-/** The declaration of a name that no other file can store in. A `var` of a script is a member of the global object. */
+/** The same as `plainName`, if no other file can store in the name either. A script shares its own names with others. */
 function closedName(node: ts.Node): ts.Identifier | undefined {
-  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
-  return name && (ts.isExternalModule(name.getSourceFile()) || codeAround(name)) ? name : undefined;
+  const name = plainName(node);
+  return name && (ts.isExternalModule(name.getSourceFile()) || codeOfName(name)) ? name : undefined;
 }
 
 /** The only value of a name, as a function or an expression, or the node itself. */

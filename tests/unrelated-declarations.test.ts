@@ -280,6 +280,8 @@ describe('code that is not checked but changes what a proof relies on', () => {
     'let saved = (Error as any).prepareStackTrace; [saved] = [() => 5]; (Error as any).prepareStackTrace = saved;',
     'let saved = (Error as any).prepareStackTrace; ({ saved } = { saved: () => 5 }); (Error as any).prepareStackTrace = saved;',
     'let saved: any = () => 5; out: { if (now) break out; saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    // Without strict mode, the function in the block replaces the value of the variable.
+    'var saved = (Error as any).prepareStackTrace; if (now) { function saved() { return 5; } } (Error as any).prepareStackTrace = saved;',
     // The later store runs first.
     'let saved = (Error as any).prepareStackTrace; const { q = ((Error as any).prepareStackTrace = saved) } = (saved = () => 5, {} as any);',
     'let saved = (Error as any).prepareStackTrace; const o: any = {}; [o[((Error as any).prepareStackTrace = saved, "k")]] = (saved = () => 5, [1]);',
@@ -377,6 +379,13 @@ export const both = [tl, sm];`;
       .replace('const props = {', 'const props: any = {')
       .replace('Object.define', 'change(props); Object.define'),
     silence('shared', 'export const shared: any = { value: disabledLog };'),
+    // The code does not show every value of the name.
+    silence('{ value: other }', 'declare let other: any;'),
+    'export namespace N { export let prev: any = console.log; export const off = () => void Object.defineProperties(console, { log: { value: prev } }); }\nN.prev = () => 5;',
+    // Without strict mode, the function in the block replaces the other value.
+    silence('{ value: off }', 'function off() {} { function off() { return 5; } }'),
+    silence('{ value: off }', 'var off: any = console.log; { function off() { return 5; } }'),
+    silence('off', 'var off: any = { value: disabledLog }; { function off() { return 5; } }'),
     silence().replace('Object.assign', '(...xs: any[]) => ({ value: () => 5 })'),
     silence().replace('{ log: props', '{ ...{ log: { value: () => 5 } }, log: props'),
     silence().replace('log: props, warn', 'level: props, warn'),
@@ -400,6 +409,11 @@ ${abs}export class D {
     const { verified } = await check({ 'a.ts': main, 'vendor.ts': vendor }, dom);
     expect(verified).not.toContain('abs');
     expect(verified).not.toContain('D.ok');
+  });
+  test('a script, whose functions another script can replace', async () => {
+    const vendor = 'function off() {}\nObject.defineProperties(console, { log: { value: off } });';
+    const { messages } = await check({ 'a.ts': `import './vendor.js';\n${abs}`, 'vendor.ts': vendor }, dom);
+    expect(messages.join()).toContain('may be replaced by code that is not checked');
   });
   test('a method of an array', async () => {
     const every =
