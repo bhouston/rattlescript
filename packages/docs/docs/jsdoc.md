@@ -372,7 +372,7 @@ Nothing calls the lemma when the program runs. A file can import a lemma from an
 - A class method can use a top-level lemma from its own file with scalar arguments and read-only array parameters of booleans, strings or bigints. The proof may call itself with a decreasing measure. It cannot depend on other functions.
 - A lemma that fails its own proof proves nothing. Each function that uses it is reported with `Unverified callee`.
 - `@lemma` is unsupported with `@trusted` and on a function declared by a package's declaration file. A `.ts` or `.js` file cannot import a lemma from a `.vts` module. With `--isolated`, a function can also use a lemma imported by name from a relative JavaScript module. Export the lemma directly on its function declaration, and use the imported name only in comments.
-- TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma that only comments use. Exporting the lemma avoids that.
+- VerifyScript counts a lemma comment as a use when checking with `noUnusedLocals`. A separate TypeScript or linter run can still flag a lemma that only comments use. Exporting the lemma avoids that.
 
 ## Use helpers in TypeScript or JavaScript
 
