@@ -4,7 +4,14 @@ sidebar_label: Lean and certificates
 
 # Generate Lean proofs and replay certificates
 
-Choose **Lean** when you want a standalone theorem that someone can check without installing VerifyScript. Choose a **linear proof certificate** when you want VerifyScript to reconstruct the proof obligations from the current source and check the recorded steps.
+Suppose you maintain a checkout library. A reviewer wants to know whether a coupon can ever make a price negative, even for amounts too large to represent exactly as JavaScript numbers. A handful of passing examples cannot settle that question. A contract can state the rule once for all nonnegative bigint prices and coupons.
+
+## What can a reviewer check?
+
+- **Share a Lean proof with a reviewer.** The exported file puts the translated calculation next to the precise claim. The reviewer can inspect whether it covers the equality case, check the arithmetic with Lean alone and use the theorem in a larger Lean proof. They still need to compare the definition and assumptions with the JavaScript.
+- **Replay a certificate in CI.** Save the arithmetic steps from a successful check. On the next run VerifyScript reconstructs the goals from source and checks those steps without searching again for the same evidence. If a change alters a premise or goal, replay flags the stale proof. Review the change before replacing the recording.
+
+These are separate ways to check the same contract. The Lean exporter asks Lean to prove the translated theorem from scratch. It does not convert VerifyScript's certificate JSON into Lean.
 
 ## Generate a Lean file
 

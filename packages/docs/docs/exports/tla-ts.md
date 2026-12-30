@@ -4,6 +4,12 @@ sidebar_label: TLA-ts
 
 # Generate a TLA-ts model for an npm package
 
+Suppose your application relies on a dependency's contract when checking callers. VerifyScript can use that declaration even if the dependency's implementation is outside the supported JavaScript subset. A dependency update can break the assumption without changing the declaration.
+
+Use the same contract to check the installed package before accepting the update. Choose inputs that exercise the boundaries you rely on. TLA-ts explores every combination in those finite domains and reports a trace when an invariant fails. Keep a failing input as a regression case and run the same model against a proposed fix. This gives you evidence about those calls to the public API, even when a proof of the entire function is out of reach.
+
+## Generate a model from a declaration
+
 `vsc export-tla` writes a [TLA-ts](https://tla-ts.com/) model to standard output. It reads the JSDoc contract of a named or default export from one JavaScript or TypeScript file. The model imports the corresponding export from the installed package. Generating it does not load the package or verify the implementation.
 
 For example, save this contract in `major.d.ts` to check how `semver` extracts the major version from two releases.

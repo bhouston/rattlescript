@@ -4,7 +4,9 @@ sidebar_label: FormalJS
 
 # How VerifyScript fits with FormalJS and TLA-ts
 
-[FormalJS](https://formaljs.com) is an index of npm packages, formal models and patches. Its [CI runner](https://github.com/aidenybai/formaljs/blob/main/packages/formalized/verify.ts) checks each model with the tool selected by its file type. What a green check means depends on that model.
+[FormalJS](https://formaljs.com) is an index of npm packages, formal models and patches. Its [CI runner](https://github.com/aidenybai/formaljs/blob/main/packages/formalized/verify.ts) checks each model with the tool selected by its file type. With VerifyScript, a package maintainer can write one JSDoc contract beside a function and generate two files that the existing runner accepts. Reviewers can check the published API on selected inputs and inspect a proof covering all inputs in the translated domain. They can run both checks with `pnpm verify` without installing VerifyScript to regenerate the files.
+
+## What each tool contributes
 
 - **[TLA-ts](https://www.tla-ts.com/docs/quickstart)** explores the states reachable through the actions you describe. An action can call a published package. This is useful when the order of calls matters, or when you want to check specific cases against the code users install.
 - **VerifyScript** reads the implementation and proves a function contract for all permitted inputs in its [model of JavaScript](../verification.md). Callers can reuse the guarantee. Checking a caller against a trusted package declaration alone leaves the package implementation unchecked.
@@ -58,4 +60,19 @@ vsc export-tla sign.js --function sign --module @sundaeswap/bigint-math --domain
 vsc export-lean sign.js --package @sundaeswap/bigint-math@0.6.3 --source-path dist/esm/BigIntMath.js > Sign.lean
 ```
 
-Follow the [FormalJS contribution guide](https://formaljs.com/llms.txt) to pin the same package version, put `check-sign.tla.ts` and `Sign.lean` under `packages/formalized/` in the package directory and run `pnpm verify`. Compare the definition in `Sign.lean` with the installed function and check examples in Node, including values outside the small model. Regenerate both the annotated source and the Lean file when the dependency or patch changes.
+Follow the [FormalJS contribution guide](https://formaljs.com/llms.txt) to install its tools. From the root of a FormalJS checkout, pin the same release and copy the two generated files from your example project. Replace the example path below.
+
+```sh
+project=/path/to/example
+pnpm --filter @formaljs/formalized add --save-exact @sundaeswap/bigint-math@0.6.3
+target=packages/formalized/@sundaeswap/bigint-math
+mkdir -p "$target"
+cp "$project/check-sign.tla.ts" "$project/Sign.lean" "$target/"
+pnpm verify
+```
+
+## Review a package update
+
+If the TLA-ts model fails while Lean passes, replay the reported call in Node. A changed public export can break the package while the saved definition still proves its theorem. If a regenerated Lean proof fails while TLA-ts passes, inspect the translated branches and the theorem. The five cases may miss a real bug, or the proof tactic may need help.
+
+Even when both pass, compare the definition with the installed function. For example, try `sign(9007199254740993n)` in Node and `#eval model_sign 9007199254740993` in Lean. Both should give one. Regenerate the annotated source and both files when the dependency, contract or patch changes. Review the diff for changed assumptions as well as changed code.
