@@ -50,7 +50,7 @@ import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
-import { methodReplay } from './method-replay.js';
+import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass } from './methods.js';
 import { schemaNames } from './schemas.js';
@@ -63,6 +63,7 @@ import { namedWrites } from './module-writes.js';
 import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
+import { shownName } from './object-methods.js';
 import { findJsx, location } from './unsupported.js';
 import type { CompileOptions, CompileReport, Evidence, Options, Output } from './verify.js';
 
@@ -414,9 +415,13 @@ function checkTypes(
     // The projection of the other file has no such function, and says why. Only the functions that call it need it.
     const missing = (i: number) => !!owners[i] && importsHelper(owners[i]);
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
+    // The copy of an object method repeats the errors of the original.
+    const reported = new Set<string>();
     for (const [i, error] of errors.entries()) {
       const problem = typeError(error, parsedSource(file)?.imported);
-      if (!contained || !missing(i)) diagnostics.push(problem);
+      const key = diagnosticKey(parsedSource(file)?.original(problem) ?? problem);
+      if ((!contained || !missing(i)) && !reported.has(key)) diagnostics.push(problem);
+      reported.add(key);
       if (contained && !untrusted.has(owners[i]!)) untrusted.set(owners[i]!, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
@@ -495,7 +500,7 @@ function stoppedFunctions(
         (d.file === file && first! <= d.line && d.line <= last!) || d.message.startsWith(`${name.getText(source)} `);
       if (diagnostics.some(own)) return [];
       const place = `${basename(cause.file)}:${cause.line}`;
-      const message = `${name.getText(source)} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
+      const message = `${shownName(name.getText(source))} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
       return [original({ ...at, message })];
     });
   });
@@ -1123,7 +1128,7 @@ async function checkProgram(
       const plan = loaded.native.has(resolve(d.file))
         ? { reason: 'native-module' }
         : sourceOfMethod(d.file)
-          ? { reason: 'unsupported-isolated-method' }
+          ? methodPlan(loaded.originals.get(sourceOfMethod(d.file)!)!, mapped)
           : replayPlan(
               program.getSourceFile(d.file)!,
               functions,

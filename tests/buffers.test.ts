@@ -43,11 +43,11 @@ test.each([
   ['this.output.length === 2', 'this.output.length === 1', 'out of bounds'],
   ['this.stride === 2', 'this.stride === 0', 'Cannot write the input Float64Array'],
   ['++i', '--i', 'Supply an explicit loop invariant (Loop invariant failed on entry)'],
-  ['this.stride === 2', 'this.stride <= 2', 'out of bounds'],
+  ['this.stride === 2', 'this.stride <= 2', 'safe integer'],
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
-  ['this.input, this.output', 'this.input, this.input', 'Conflicting declared types for the field '],
+  ['this.input, this.output', 'this.input, this.input', 'Expected the declared class'],
 ])('rejects invalid shape or loop %s -> %s', async (from, to, message) => {
   const report = await check(fixture.replace(from, to));
   expect(report.verified).toEqual([]);
@@ -565,7 +565,7 @@ test.each([
   [
     'a store that rounds',
     views([x, '@ensures Object.is(this.a[0], x)'], 'm(x) { this.a[0] = x; }', '/** @type {Float32Array} */\n  a;'),
-    'the contract needs Float64Array',
+    'Expected Float64Array fields, but the type of a is Float32Array',
   ],
   [
     'an array of numbers',

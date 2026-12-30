@@ -1,6 +1,7 @@
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
+import type { ViewName } from './lower-views.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
@@ -53,6 +54,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { contains, varProblem } from './var-scope.js';
+import { mathConstant } from './numeric-limits.js';
 import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
@@ -150,7 +152,7 @@ export const supportedClass =
   'static blocks, parameter properties and optional fields';
 
 /** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
-const globalName = ({ file, name, hidden }: ClassRef) =>
+export const globalName = ({ file, name, hidden }: ClassRef) =>
   hidden ||
   typedef({ file, name }) ||
   file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
@@ -159,7 +161,7 @@ const globalName = ({ file, name, hidden }: ClassRef) =>
     : name;
 
 /** The type of the elements, if the type is an array. */
-function elementType(type: ts.TypeNode) {
+export function elementType(type: ts.TypeNode) {
   if (ts.isArrayTypeNode(type)) return type.elementType;
   if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
   const ref = { file: type.getSourceFile(), name: 'Array' };
@@ -531,6 +533,34 @@ function literalKind(node: ts.Expression) {
   if (ts.isBinaryExpression(node)) return 'boolean';
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return 'boolean';
   return literalKinds.get(node.kind);
+}
+
+// The kind of a constant that is written out, as `kindOf` names it.
+function constantKind(node: ts.Expression) {
+  const shown = ts.isIdentifier(node)
+    ? isGlobal(node)
+    : ts.isLiteralExpression(node) ||
+      [syntax.NullKeyword, syntax.TrueKeyword, syntax.FalseKeyword].includes(node.kind) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
+  return shown ? literalKind(node) : undefined;
+}
+
+// The kind of value of a type that has only primitive values of one kind.
+function primitiveKind(type: Member) {
+  if (typeof type === 'string') return ['null', 'undefined'].includes(type) ? type : undefined;
+  if (jsdocNumericName(type)) return 'number';
+  return literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
+}
+
+// Whether a type holds a constant of a kind.
+function admitsConstant(type: Member, value: ts.Expression, kind: string) {
+  if (typeof type === 'string') return type === kind;
+  if (anyType(type)) return true;
+  const name = jsdocNumericName(type);
+  if (name) return kind === 'number' && (name === 'float64' || (!!integerDomain(name) && !excludes(type, value)));
+  if (!ts.isLiteralTypeNode(type)) return literalKinds.get(type.kind) === kind;
+  const text = (node: ts.Node) => (ts.isStringLiteralLike(node) ? node.text : node.getText());
+  return primitiveKind(type) === kind && text(type.literal) === text(value);
 }
 
 const isNumeric = (literal: ts.Expression) => literalKind(literal) === 'number';
@@ -1378,15 +1408,159 @@ export class Methods {
       );
   }
 
-  /** The classes with an invariant in the files of the run. */
-  withInvariants() {
+  /** The classes in the files of the run. */
+  private classes() {
     return (
       this.program()
         // A TypeScript file has a JavaScript form only if the run checks it or needs its classes.
         .filter((file) => !this.checked?.generated?.has(resolve(file.fileName) + '.js'))
         .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
-        .filter((cls) => cls.name && classInvariants(cls).length)
+        .filter((cls) => cls.name)
     );
+  }
+
+  /** The classes with an invariant in the files of the run. */
+  withInvariants() {
+    return this.classes().filter((cls) => classInvariants(cls).length);
+  }
+
+  /** The type that a type without a class gives a field, also through a `@typedef`. */
+  memberType(type: ts.TypeNode | ClassRef, key: string): { type: ts.TypeNode; optional: boolean } | undefined {
+    if (!('kind' in type)) {
+      const known = type.record?.get(key);
+      if (known) return { type: known, optional: false };
+      const shape = typedef(type)?.typeExpression;
+      if (shape && ts.isJSDocTypeExpression(shape)) return this.memberType(shape.type, key);
+      const tag =
+        shape && ts.isJSDocTypeLiteral(shape) && !shape.isArrayType
+          ? shape.jsDocPropertyTags?.find(({ name }) => name.getText() === key)
+          : undefined;
+      return tag?.typeExpression && { type: tag.typeExpression.type, optional: tag.isBracketed };
+    }
+    const [only, ...more] = unionMembers(type).filter((member) => typeof member !== 'string');
+    if (!only || more.length) return;
+    if (ts.isTypeLiteralNode(only)) {
+      const member = only.members.find((m) => m.name && memberKey(m.name) === key);
+      return member && ts.isPropertySignature(member) && member.type
+        ? { type: member.type, optional: !!member.questionToken }
+        : undefined;
+    }
+    if (ts.isImportTypeNode(only)) {
+      const { argument, qualifier } = only;
+      const path =
+        ts.isLiteralTypeNode(argument) && ts.isStringLiteral(argument.literal)
+          ? importedScript(only.getSourceFile().fileName, argument.literal.text)
+          : undefined;
+      return path && qualifier ? this.memberType({ file: this.load(path), name: qualifier.getText() }, key) : undefined;
+    }
+    const ref = namedType(only);
+    return ref && this.memberType(ref, key);
+  }
+
+  private readonly declared = new Map<ts.ClassDeclaration, Map<string, ts.TypeNode[]>>();
+
+  // The types that a class, and the records in its fields, declare for each key.
+  private declaredTypes(cls: ts.ClassDeclaration) {
+    const known = this.declared.get(cls);
+    if (known) return known;
+    const found = new Map<string, ts.TypeNode[]>();
+    this.declared.set(cls, found);
+    const add = (key: string | undefined, type: ts.TypeNode | undefined) => {
+      if (key !== undefined && type) found.set(key, [...(found.get(key) ?? []), type]);
+    };
+    const seen = new Set<ts.Node>();
+    const visit = (node: ts.Node | undefined): void => {
+      if (!node || seen.has(node)) return;
+      seen.add(node);
+      if (ts.isPropertySignature(node)) add(memberKey(node.name), node.type);
+      if (ts.isJSDocPropertyTag(node)) add(node.name.getText(), node.typeExpression?.type);
+      const ref = ts.isTypeReferenceNode(node) && namedType(node);
+      if (ref) visit(typedef(ref)?.typeExpression);
+      ts.forEachChild(node, visit);
+    };
+    const keys = new Set<string | undefined>();
+    visitAll(cls, (node) => {
+      if (ts.isPropertyDeclaration(node)) keys.add(memberKey(node.name));
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword)
+        keys.add(node.name.text);
+    });
+    for (const key of keys) {
+      const type = key === undefined ? undefined : this.known(() => this.ownTypeNode(cls, key));
+      add(key, type);
+      visit(type);
+    }
+    return found;
+  }
+
+  /**
+   * How a write to `key` of an object can break the type of a field, or undefined if it cannot. `type` is the type of
+   * the object. An object of any class with such a field can have it, unless it names a class itself.
+   */
+  narrowerField(node: ts.AccessExpression, key: string, type: ts.TypeNode | ClassRef | undefined) {
+    if (type && ('kind' in type ? this.namesClass(unionMembers(type)) : typeof this.kindOfName(type) === 'object'))
+      return;
+    const member = type && this.memberType(type, key);
+    const given = member && [...unionMembers(member.type), ...(member.optional ? (['undefined'] as const) : [])];
+    const { parent } = node;
+    const value =
+      ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? unwrapped(parent.right)
+        : undefined;
+    const kind = value && constantKind(value);
+    const kinds = given?.map(primitiveKind);
+    // An object of the class cannot have the type of the parameter.
+    const some = kinds?.filter((k) => k !== 'null' && k !== 'undefined');
+    const apart = (types: (string | undefined)[]) =>
+      !!some?.length && some.every((k) => k && types.every((t) => t && t !== k));
+    const fits = (declared: ts.TypeNode) => {
+      const members = unionMembers(declared);
+      return (
+        apart(members.map(primitiveKind)) ||
+        (!!kind && members.some((m) => admitsConstant(m, value, kind))) ||
+        !!given?.every((g) => members.some((m) => this.admits(m, g)))
+      );
+    };
+    for (const cls of this.classes()) {
+      const types = this.declaredTypes(cls).get(key) ?? [];
+      const narrow = types.find((declared) => !fits(declared));
+      const broken = narrow
+        ? `the type ${narrow.getText()} that ${cls.name!.text} gives ${key}`
+        : !types.length && !this.keepsKind(cls, key, kind, kinds)
+          ? `the type of the field ${key} of ${cls.name!.text}`
+          : undefined;
+      if (broken)
+        return `${node.getText()} is changed here, which can break ${broken}. Declare the same type for ${key} in the parameter, move the change to a method of the class, or declare the parameter with the class`;
+    }
+  }
+
+  // Whether a write keeps the kind of value in a field that a class sets without a type.
+  private keepsKind(
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: string | undefined,
+    kinds: (string | undefined)[] | undefined,
+  ) {
+    const stored = new Set(storedValues(cls, key).map((value) => constantKind(unwrapped(value))));
+    const [only] = kinds ?? [];
+    return (
+      !stored.size ||
+      (!!kind && stored.has(kind)) ||
+      (!!only && only !== 'null' && only !== 'undefined' && kinds!.every((k) => k === only)) ||
+      !!kinds?.every((k) => k && stored.has(k))
+    );
+  }
+
+  // Whether a field with one type can hold every value of the other.
+  private admits(declared: Member, type: Member) {
+    if (declared === type || (typeof declared !== 'string' && anyType(declared))) return true;
+    if (typeof declared === 'string' || typeof type === 'string') return false;
+    const [to, from] = [jsdocNumericName(declared), jsdocNumericName(type)];
+    if (to && to === from) return true;
+    const [outer, inner] = [integerDomain(to), integerDomain(from)];
+    if (outer) return !!inner && outer.min <= inner.min && inner.max <= outer.max;
+    if ((to === 'float64' || literalKinds.has(declared.kind)) && primitiveKind(declared) === primitiveKind(type))
+      return true;
+    return this.covers(declared, type);
   }
 
   /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
@@ -2230,7 +2404,7 @@ export class Methods {
 
   // A layout contract states the container of a field. The class must not say
   // that the field holds another one: a store into it could round the value.
-  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array', guarded = false) {
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | ViewName, guarded = false) {
     if (!type || type.record || type.element) return;
     const cls = this.classDeclaration(type);
     if (!cls) return;
@@ -3271,7 +3445,8 @@ function around(node: ts.Node) {
 function numericExpression(node: ts.Expression | undefined): string {
   if (!node) throw new Error('Expected a closed numeric import');
   if (ts.isNumericLiteral(node)) return node.getText();
-  if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
+  const constant = mathConstant(node);
+  if (constant !== undefined) return String(constant);
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return '(-' + numericExpression(node.operand) + ')';

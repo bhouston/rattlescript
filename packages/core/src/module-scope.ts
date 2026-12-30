@@ -26,6 +26,7 @@ import { assigned } from './untrusted.js';
 import { isNative, proofOnly } from './syntax.js';
 import { contractTag, marker } from './contract-expression.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
+import { shownName } from './object-methods.js';
 import { contains, isModule, letProblem, varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
@@ -826,7 +827,7 @@ export function functionNames(
     };
     for (const node of declarations(source)) {
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
-      if (name) add(name.text, node as ts.Declaration);
+      if (name) add(shownName(name.text), node as ts.Declaration);
     }
     for (const { declaration, functions } of methods(source))
       if (!functions[0]!.overrides) add(functions[0]!.name, declaration);

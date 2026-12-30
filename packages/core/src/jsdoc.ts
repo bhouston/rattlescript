@@ -32,7 +32,7 @@ import { typescriptFile } from './extensions.js';
 import { declaredNames, entryDeclaration, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
-import type { Diagnostic } from '@verifyscript/ir';
+import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { errorChecks } from '@verifyscript/ir';
 import { boundNames } from './jsdoc-numeric.js';
 import { isAsync, isGenerator, promised, yielded } from './lower-await.js';
@@ -41,6 +41,7 @@ import { classInvariants } from './methods.js';
 import { sequenceRelations } from './lower-sequences.js';
 import { viewRelations } from './lower-views.js';
 import { boundArrow, implementation, overloaded } from './module-scope.js';
+import { copyObjectMethods } from './object-methods.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
@@ -712,6 +713,41 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
 export type Rejection = Diagnostic & { others?: Diagnostic[] };
 
 export function annotate(
+  file: string,
+  givenInput: string,
+  ...options: OptionsOfAnnotate
+): Parsed | Rejection | undefined {
+  // The contract tag is only in a comment, so most files need no copy.
+  const source = directiveWord.test(givenInput)
+    ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true)
+    : undefined;
+  const copies = source && copyObjectMethods(source);
+  if (!copies) return annotateText(file, givenInput, ...options);
+  const at = (offset: number) => {
+    const { line, character } = source.getLineAndCharacterOfPosition(offset);
+    return { line: line + 1, column: character + 1 };
+  };
+  const [problem, ...others] = copies.problems.map(({ offset, message }) => ({ file, ...at(offset), message }));
+  if (problem) return { ...problem, ...(others.length && { others }) };
+  const result = annotateText(file, copies.text, ...options);
+  if (!result) return;
+  const copied = ts.createSourceFile(file, copies.text, ts.ScriptTarget.ES2022, false);
+  const back = <T extends Diagnostic>(d: T): T => ({
+    ...d,
+    ...at(copies.origin(copied.getPositionOfLineAndCharacter(d.line - 1, d.column - 1))),
+  });
+  if ('message' in result) return { ...back(result), ...(result.others && { others: result.others.map(back) }) };
+  return {
+    ...result,
+    ...(result.problems && { problems: result.problems.map(back) }),
+    ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),
+    original: (d) => back(result.original(d)),
+  };
+}
+
+type OptionsOfAnnotate = Parameters<typeof annotateText> extends [string, string, ...infer Rest] ? Rest : never;
+
+function annotateText(
   file: string,
   givenInput: string,
   // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
