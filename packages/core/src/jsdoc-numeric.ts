@@ -1,3 +1,4 @@
+import { mathConstant } from './numeric-limits.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import { resolve } from 'node:path';
@@ -299,7 +300,8 @@ function closedValue(node: ts.Expression): number {
   if (ts.isNumericLiteral(node)) return Number(node.text);
   if (ts.isParenthesizedExpression(node)) return closedValue(node.expression);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) return -closedValue(node.operand);
-  if (node.getText() === 'Math.PI') return Math.PI;
+  const constant = mathConstant(node);
+  if (constant !== undefined) return constant;
   if (!ts.isBinaryExpression(node)) throw new Error('Expected a closed numeric expression');
   const [left, right] = [closedValue(node.left), closedValue(node.right)];
   // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- a closed expression has no other operators

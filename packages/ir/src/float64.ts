@@ -27,6 +27,34 @@ export interface Sum {
   nonnegative: boolean;
 }
 
+export interface Rounded {
+  z: Arith;
+  limit: number;
+}
+
+/** The binary64 sum or difference of two whole numbers as an integer: round to nearest, and to even in a tie. */
+export function roundSum(op: '+' | '-', a?: Rounded, b?: Rounded): Rounded | undefined {
+  if (!a || !b) return;
+  const exact = op === '+' ? a.z.add(b.z) : a.z.sub(b.z);
+  const { ctx } = exact;
+  const limit = a.limit + b.limit;
+  // From 2^53 to 2^54, the binary64 values are the multiples of 2, then of 4 up to 2^55, and so on.
+  const round = (size: number, unit: number): Arith => {
+    const quotient = exact.div(unit);
+    const rest = exact.sub(quotient.mul(unit));
+    const up = rest
+      .mul(2)
+      .gt(unit)
+      .or(rest.mul(2).eq(unit).and(quotient.mod(2).eq(1)));
+    const z = unit === 1 ? exact : ctx.If(up, quotient.add(1), quotient).mul(unit);
+    return size >= limit
+      ? z
+      : (ctx.If(exact.ge(-BigInt(size)).and(exact.le(BigInt(size))), z, round(size * 2, unit * 2)) as Arith);
+  };
+  // ponytail: four sizes are enough for the sum of eight safe integers. A longer one uses the bits of the value.
+  return limit > 2 ** 56 ? undefined : { z: round(2 ** 53, 1), limit };
+}
+
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
@@ -58,6 +86,8 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
+  /** The value of sums and differences of safe integers, with each step rounded. Its size is at most `limit`. */
+  rounded?: Rounded | undefined;
   /** Exact integer sum or difference when both the operand and result are safe integers, or a power of two. */
   guardedSum?: { guard: Bool; z: Arith };
   /** The value is a known integer on some paths, as a call returns it. See `sameInteger` in the engine. */
@@ -86,8 +116,8 @@ export interface FloatTerm {
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
-  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
-  scaledUnit?: { unit: FP; range: Binary64Range };
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
+  scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
 }
 
 /**
@@ -419,7 +449,7 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
     (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
   if (!input) return;
   const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
-  return { unit: input.unit, range: hull(results) };
+  return { ...input, range: hull(results) };
 }
 
 // These functions are monotone, including the order of the two zeros.
@@ -465,7 +495,7 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
   const [term, other] = a.scaledUnit ? [a, b] : [b, a];
   const bound = constant(other.z);
   if (!term.scaledUnit || bound === undefined) return;
-  const { unit, range } = term.scaledUnit;
+  const { unit, range, closed } = term.scaledUnit;
   const holds = (value: number) => {
     const [x, y] = term === a ? [value, bound] : [bound, value];
     return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
@@ -489,7 +519,9 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
     }
   }
   const sort = unit.ctx.Float.sort64();
-  return unit.ctx.Float.val(0, sort).le(unit).and(unit.lt(1));
+  return unit.ctx.Float.val(0, sort)
+    .le(unit)
+    .and(closed ? unit.le(1) : unit.lt(1));
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
@@ -806,16 +838,28 @@ export function powerOfTwo(exponent: FloatTerm): FloatTerm {
       (rest, n) => ctx.If(known.z.eq(n), ctx.Int.val(2 ** n), rest) as Arith,
       ctx.Int.val(0),
     );
+  const power = ctx.If(whole, fromExponent(bits.add(1023) as BitVec<11>), ctx.If(x.isNaN(), x, other)) as FP;
   return {
     ...(integerPower && {
       partly: true,
       guardedSum: { guard: known.z.ge(0).and(known.z.le(52)), z: integerPower },
     }),
-    ...floating(ctx.If(whole, fromExponent(bits.add(1023) as BitVec<11>), ctx.If(x.isNaN(), x, other)) as FP),
+    ...floating(power),
+    // An exponent that is not positive gives such a power.
+    scaledUnit: { unit: power, range: hull([-0, 1]), closed: true },
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', exponent),
   };
 }
+
+/** What holds for every `power` that {@link powerOfTwo} gives for the exponent x. */
+export const powerBounds = (x: FP, power: FP): Bool[] => [
+  power.isNaN().eq(x.isNaN()),
+  x.isZero().implies(power.eq(x.ctx.Float.val(1, x.sort))),
+  x.le(0).implies(power.ge(0).and(power.le(1))),
+  x.gt(0).implies(power.gt(0.5)),
+  x.gt(0).and(x.le(300)).implies(power.lt(1e301)),
+];
 
 // For unbiased exponent e in [0,51] the low 52-e fraction bits
 // must be zero. Both zeros are integers, nonzero subnormals never are.

@@ -85,7 +85,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Arrays with holes                                                                  | Unsupported | [On purpose](supported/older-javascript.md#arrays-with-holes). Write a value for every element.                                            |
 | Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](supported/arrays.md#lookup-tables)                                                          |
 | `Map` and `Set`                                                                    | Partial     | [Reads, and updates to a local](vts/collections.md#use-map-and-set). `forEach` is rejected.                                                |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](api.md#strided-writes-in-isolated-javascript)                                                                       |
+| Typed arrays                                                                       | Partial     | [In class fields](classes/fields.md#use-a-typed-array-in-a-field) and some [buffers](api.md#strided-writes-in-isolated-javascript)         |
 
 ### Statements and functions
 
@@ -110,6 +110,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | Recursion                           | Supported   | Needs [`@decreases`](supported/functions.md).                                                                                                                                        |
 | Calls between checked functions     | Supported   | The caller knows the [contract of the callee](supported/functions.md#calls-as-statements).                                                                                           |
 | Arrow functions                     | Partial     | Top-level `const` or [`let`](supported/functions.md#let-arrows), also with [a type](supported/functions.md#arrow-functions-with-a-type-on-the-constant)                              |
+| Methods in an object literal        | Partial     | In a top-level `const`, [without `this`](supported/functions.md#methods-of-a-constant-object)                                                                                        |
 | Destructured parameters             | Partial     | [Object patterns](vts/records.md#destructure-a-parameter) in top-level functions                                                                                                     |
 | Parameter defaults                  | Partial     | [Constant expressions](supported/functions.md#parameter-defaults)                                                                                                                    |
 | Overload signatures                 | Partial     | The [implementation](supported/functions.md#overloads) is checked.                                                                                                                   |

@@ -325,3 +325,66 @@ test('a call as a statement proves the precondition and refuses recursion (#1629
   });
   expect(await check(caller('caller(p);'))).toEqual({ verified: ['reset'], messages: ['Recursive method call'] });
 });
+
+const spots = `class Spot {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+    /** @type {number} */
+    this.y = 0;
+  }
+}
+`;
+const overSpots = (body: string, claim: string, result = 'number', more = '') => `${spots}
+  /** @param {Spot[]} spots${more}
+   * @returns {${result}}
+   * @requires spots.length > 0
+   * @ensures ${claim} */
+  export function use(spots${more && ', s'}) { ${body} }`;
+test('a function reads the objects of a class in an array (#1842)', async () => {
+  const loop = (claim: string) => `${spots}
+  /** @param {Spot[]} spots
+   * @returns {boolean}
+   * @ensures ${claim} */
+  export function use(spots) {
+    for (let i = 0; i < spots.length; i++) { if (spots[i].x < 0) return false; }
+    return true;
+  }`;
+  expect(await check(loop('implies(spots.length === 0, result)'))).toEqual({ verified: ['use'], messages: [] });
+  expect(await check(loop('result'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  const first = 'return spots[0].x;';
+  expect(await check(overSpots(first, 'Object.is(result, spots[0].x)'))).toEqual({ verified: ['use'], messages: [] });
+  for (const wrong of ['result === spots[0].x', 'Object.is(result, spots[0].y)', 'result >= 0'])
+    expect(await check(overSpots(first, wrong)), wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('an object in the array can be another parameter (#1842)', async () => {
+  for (const [body, claim, result] of [
+    ['s.x = 5; return spots[0].x;', 'Object.is(result, old(spots[0].x))'],
+    ['return spots[0] === s;', '!result', 'boolean'],
+  ] as const) {
+    const report = await check(overSpots(body, claim, result, '\n   * @param {Spot} s'));
+    expect(report.verified, body).toEqual([]);
+    expect(report.messages, body).not.toEqual([]);
+  }
+});
+
+test.each([
+  ['a getter', 'class Spot { get x() { return Math.random(); } }', 'x is a getter'],
+  ['a getter of a subclass', `${spots} class Sub extends Spot { get x() { return Math.random(); } set x(v) {} }`, 'x'],
+  [
+    'a value of another type',
+    "class Spot { constructor() { this.x = 0; } name() { this.x = 'a'; } }",
+    "Field x holds 'a'",
+  ],
+  [
+    'a field without a value',
+    'class Spot { constructor(set) { if (set) { /** @type {number} */ this.x = 0; } } }',
+    'x can be undefined in a new Spot',
+  ],
+])('%s is no field of an object in an array (#1842)', async (_, classes, message) => {
+  const source = overSpots('return spots[0].x;', 'Object.is(result, spots[0].x)').replace(spots, classes);
+  const { verified, messages } = await check(source);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});

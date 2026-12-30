@@ -412,6 +412,7 @@ function rewriteProgram(
     // virtual-source maps use node:path, so use one spelling at this boundary.
     path = resolve(path);
     if (libraryFiles.has(path)) return libraryFiles.get(path);
+    if (projected && path === globalsLib) return isolatedGlobals();
     let parsed = native.get(path);
     let proof: ReturnType<typeof checkedImport>;
     if (!parsed) {
@@ -506,33 +507,28 @@ function rewriteProgram(
     proof?.mark(source);
     return source;
   };
-  // An isolated projection has only ES declarations. Give it just the
-  // logging methods, without introducing the rest of the DOM globals.
-  const consoleLib = resolve(libraryFolder, 'lib.verifyscript.console.d.ts');
-  if (projected) {
+  // An isolated projection has only ES declarations. Give it just the logging methods and the objects of a page that it
+  // names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
+  const globalsLib = resolve(libraryFolder, 'lib.verifyscript.globals.d.ts');
+  const hasPage = definitions.some((path) => bundled.includes(path) && basename(path) === 'window.d.ts');
+  const isolatedGlobals = () => {
     const methods = ['log', 'info', 'warn', 'error', 'debug'].map((method) => method + '(...args: unknown[]): void;');
-    libraryFiles.set(
-      consoleLib,
-      ts.createSourceFile(
-        consoleLib,
-        'declare var console: { ' + methods.join(' ') + ' };',
-        ts.ScriptTarget.ES2022,
-        true,
-      ),
-    );
-  }
+    const page = [...(hasPage ? methodSources.page : [])].map((name) => `declare var ${name}: Window['${name}'];`);
+    const text = ['declare var console: { ' + methods.join(' ') + ' };', ...page].join('\n');
+    return ts.createSourceFile(globalsLib, text, ts.ScriptTarget.ES2022, true);
+  };
   const load = (others: string[], known?: ts.Program, stale?: ReadonlySet<string>) =>
     ts.createProgram(
       // checkTypes reports a missing file.
-      [...inputs.files, ...definitions, ...(projected ? [consoleLib] : [...others, ...inputs.ambient])].filter(
-        (path) => path === consoleLib || host.fileExists(path),
+      [...inputs.files, ...definitions, ...(projected ? [globalsLib] : [...others, ...inputs.ambient])].filter(
+        (path) => path === globalsLib || host.fileExists(path),
       ),
       options,
       known
         ? {
             ...host,
             getSourceFile: (path, ...format) =>
-              (stale?.has(resolve(path)) ? undefined : known.getSourceFile(path)) ??
+              (stale?.has(resolve(path)) || resolve(path) === globalsLib ? undefined : known.getSourceFile(path)) ??
               host.getSourceFile(path, ...format),
           }
         : host,

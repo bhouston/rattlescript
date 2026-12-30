@@ -87,6 +87,17 @@ function oneOf(type: string, value: Expr): Expr | undefined {
     return tests.reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
 }
 
+/** The least and the greatest element of the typed arrays with integers. The engine calls these by the name of the array. */
+const elements: Record<string, [number, number]> = {
+  Int8Array: [-(2 ** 7), 2 ** 7 - 1],
+  Uint8Array: [0, 2 ** 8 - 1],
+  Uint8ClampedArray: [0, 2 ** 8 - 1],
+  Int16Array: [-(2 ** 15), 2 ** 15 - 1],
+  Uint16Array: [0, 2 ** 16 - 1],
+  Int32Array: [-(2 ** 31), 2 ** 31 - 1],
+  Uint32Array: [0, 2 ** 32 - 1],
+};
+
 /** Whether a value is one that the type admits. */
 export function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
   const { loc } = value;
@@ -114,9 +125,10 @@ export function predicate(type: string, value: Expr, sort: Sort | undefined): Ex
   function bound(limit: number): Expr {
     return { kind: 'literal', value: limit, floating, loc };
   }
-  const lower: Expr = { kind: 'binary', op: '<=', left: bound(0), right: value, loc };
+  const element = elements[type];
+  const lower: Expr = { kind: 'binary', op: '<=', left: bound(element?.[0] ?? 0), right: value, loc };
   if (type === 'NonNegativeInteger') return lower;
-  const max = floating ? 1 : type === 'int' ? undefined : integerDomain(type)?.max;
+  const max = element ? element[1] : floating ? 1 : type === 'int' ? undefined : integerDomain(type)?.max;
   if (max === undefined) return;
   const upper: Expr = { kind: 'binary', op: '<=', left: value, right: bound(max), loc };
   return { kind: 'binary', op: '&&', left: lower, right: upper, loc };

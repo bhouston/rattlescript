@@ -231,7 +231,7 @@ const falseClaims: (Case & { message: string })[] = [
   {
     name: 'Float64Array view over a field declared Float32Array',
     source: single('/** @type {Float32Array} */\n    this.elements = globalThis.make();'),
-    message: 'Field elements holds Float32Array',
+    message: 'Expected Float64Array fields, but the type of elements is Float32Array',
   },
   {
     name: 'strided store into a Float32Array',
