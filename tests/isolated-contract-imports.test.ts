@@ -259,3 +259,38 @@ test('a helper that changes its array is refused with both messages', async () =
     'Unverified callee put',
   ]);
 });
+
+test('a helper beside a declaration file keeps its contract, and its clauses can have names', async () => {
+  const files = {
+    'first.d.ts': 'export function first(xs: readonly number[]): string;',
+    'first.js': first.replace('@ensures', '@ensures head:'),
+    'main.js': head,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['first', 'head'], diagnostics: [] });
+  files['first.js'] = files['first.js'].replace('return xs[0]', 'return xs[0] + 1');
+  expect((await check(files)).verified).toEqual([]);
+});
+
+test('a helper can be in a folder whose name begins with a dot', async () => {
+  const files = { '.parts/first.js': first, 'main.js': head.replace('./first.js', './.parts/first.js') };
+  expect(await check(files)).toMatchObject({ verified: ['first', 'head'], diagnostics: [] });
+});
+
+test('a helper without parameter types leaves its caller with the first reason', async () => {
+  const files = { 'first.js': 'export function first(xs) { return xs[0]; }', 'main.js': head };
+  const { verified, diagnostics } = await check(files);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join()).not.toContain(
+    'is imported, and isolated functions cannot use imports',
+  );
+});
+
+test('a caller of a contract can throw an imported error', async () => {
+  const main = `import { Empty } from './error.js';\n${head}`
+    .replace(' * @requires xs.length > 0\n', ' * @throws {Empty} when xs.length === 0\n')
+    .replace('{ return', "{ if (xs.length === 0) throw new Empty('empty'); return");
+  const files = { 'error.js': 'export class Empty extends Error {}', 'first.js': first, 'main.js': main };
+  expect(await check(files)).toMatchObject({ verified: ['first', 'head'], diagnostics: [] });
+  files['main.js'] = main.replace('if (xs.length === 0)', 'if (xs.length === 1)');
+  expect((await check(files)).verified).toEqual(['first']);
+});
