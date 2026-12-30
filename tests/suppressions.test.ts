@@ -850,4 +850,20 @@ test.each<[string, string, string, boolean]>([
   expect((await check(files)).verified).toEqual(verified);
   const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
   expect((await check(files, project, ['a.ts'])).verified).toEqual(verified);
+  // Without the comment, the error is visible, but a project check does not report it for this file.
+  const visible = { 'a.ts': cls, 'b.ts': (im + wrong + code).replaceAll(/\/\/ @ts-ignore\n/g, '\n') };
+  expect((await check(visible)).verified).toEqual(verified);
+  const { problems, ...found } = await check(visible, project, ['a.ts']);
+  expect(found.verified).toEqual(verified);
+  if (holds) expect(problems).toEqual([]);
+  else expect(problems.join()).toMatch(/b\.ts:\d+ L uses code with a type error\. TS2322 Type 'string'/);
+});
+
+test('a name or a module that TypeScript cannot find has the type any, not a wrong one', async () => {
+  const code = "import { test } from 'missing';\ntest('a', () => { l.set(1); }); other(new L());\nconst l = new L();\n";
+  const project = (dir: string) => ({ otherFiles: [join(dir, 'b.ts')], contractsOnly: true });
+  expect(await check({ 'a.ts': open, 'b.ts': im + code }, project, ['a.ts'])).toEqual({
+    verified: ['L.bad'],
+    problems: [],
+  });
 });

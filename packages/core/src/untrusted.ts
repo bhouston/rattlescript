@@ -1,10 +1,11 @@
-import { relative } from 'node:path';
+import { relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
-import { isNewObject, namedWrites } from './module-writes.js';
+import { modifies } from './field-types.js';
+import { isNewObject, namedWrites, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -49,6 +50,11 @@ export const acceptedErrors = new WeakMap<
   ts.SourceFile,
   readonly { start: number; code: number; problem: Diagnostic }[]
 >();
+/** The type errors of the other files that can give a value a wrong type. They stop only the classes that it reaches. */
+export const visibleErrors = new WeakMap<
+  ts.SourceFile,
+  { errors: ts.Diagnostic[]; problem: (error: ts.Diagnostic) => Diagnostic }
+>();
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
@@ -65,11 +71,14 @@ const within =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) =>
     accepted(source, pos) ?? suppression(source, pos, ` in ${name}${advice}`);
+const typeErrorIn =
+  (problem: Diagnostic) =>
+  (name: string): Diagnostic => ({ ...problem, message: `${name} uses code with a type error. ${problem.message}` });
 const usedBy =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) => {
     const problem = accepted(source, pos);
-    if (problem) return { ...problem, message: `${name} uses code with a type error. ${problem.message}` };
+    if (problem) return typeErrorIn(problem)(name);
     return suppression(source, pos, ` in code that ${name} uses${advice}`);
   };
 
@@ -93,7 +102,7 @@ const keepsTypes = (code: number) =>
   [2531, 2532, 2533, 2564, 18047, 18048, 18049].includes(code) || (code >= 7000 && code < 8000);
 
 /** The errors that can give a value another type than its declared one, also those that a comment hides. */
-function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnostic[] {
+export function wrongTypes(source: ts.SourceFile, checker: ts.TypeChecker): ts.Diagnostic[] {
   const file = source as ts.SourceFile & { checkJsDirective?: unknown };
   const { checkJsDirective } = file;
   // With `@ts-nocheck` in it, TypeScript does not look for errors.
@@ -114,9 +123,12 @@ function wrongField(statement: ts.Node, { start, length }: ts.Diagnostic): strin
   let found: string | undefined;
   visitAll(statement, (node) => {
     if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return;
-    const { left, operatorToken } = node.expression;
-    const store = operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(left);
-    if (store && left.getStart() === start && left.end === start + length!) found = left.name.text;
+    const { left } = node.expression;
+    if (!modifies(node.expression) || left.getStart() !== start || left.end !== start + length!) return;
+    const field = unwrap(left);
+    if (ts.isPropertyAccessExpression(field)) found = field.name.text;
+    else if (ts.isElementAccessExpression(field) && ts.isStringLiteralLike(field.argumentExpression))
+      found = field.argumentExpression.text;
   });
   return found;
 }
@@ -1352,6 +1364,10 @@ export function untrustedStatements(
   const wrongValues = new Map<Part, Part>();
   // The statements that give a field of this name a value of a wrong type.
   const fields = new Map<string, Set<ts.Node>>();
+  // The classes that a visible error stops. Any other problem says more.
+  const reached = new Map<ts.Node, Distrust>();
+  // The visible error behind such a part, if no comment and no accepted error marks its statement.
+  const visibleOrigins = new Map<Part, Diagnostic>();
   let ownChecker: ts.TypeChecker | undefined;
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source)) {
@@ -1364,9 +1380,13 @@ export function untrustedStatements(
       } else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     }
     const wrong = new Set<ts.Node>();
-    for (const error of suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : []) {
+    const others = visibleErrors.get(source);
+    for (const error of others?.errors ?? (suppresses(source) ? wrongTypes(source, (ownChecker ??= own())) : [])) {
       const { start = 0 } = error;
       const node = source.statements.find((s) => s.getStart(source, true) <= start && start < s.end);
+      if (others && node)
+        for (const part of [node, partsOf(node).types, partsOf(node).reach])
+          if (!visibleOrigins.has(part)) visibleOrigins.set(part, others.problem(error));
       const body = node && trustedBody(node);
       if (!node || (body && body.getStart(source) < start && start < body.end)) continue;
       const key = wrongField(node, error);
@@ -1376,7 +1396,7 @@ export function untrustedStatements(
     const start = (statement: ts.Node) => {
       for (const node of [statement, ...innerTypes(statement)])
         for (const part of [node, partsOf(node).types, partsOf(node).reach])
-          if (found.has(part)) wrongValues.set(part, part);
+          if (found.has(part) || visibleOrigins.has(part)) wrongValues.set(part, part);
     };
     for (const node of wrong) start(node);
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
@@ -1690,6 +1710,10 @@ export function untrustedStatements(
             : lent.has(cls) && all.has(cls)
         ) {
           const { reach, value } = partsOf(cls);
+          const problem = visibleOrigins.get(origin);
+          // The check reports the error for the file of the class itself.
+          if (problem && resolve(problem.file) === resolve(cls.getSourceFile().fileName)) continue;
+          if (problem) reached.set(cls, typeErrorIn(problem));
           for (const to of [cls, reach, value]) {
             edge(origin, to);
             if (!wrongValues.has(to)) wrongValues.set(to, origin);
@@ -1698,7 +1722,7 @@ export function untrustedStatements(
         }
     }
     const reads = readers.has(part) && !changes && !(node && ts.isClassDeclaration(node));
-    const name = reads && node !== part ? (node as ts.ClassElement).name : undefined;
+    const name = reads && node && node !== part ? (node as ts.ClassElement).name : undefined;
     if (name && !ts.isComputedPropertyName(name)) follow(name.text, origin);
     else {
       // Any code can use a member with a calculated name.
@@ -1733,7 +1757,7 @@ export function untrustedStatements(
     const distrust = () => problem;
     add(topLevel(cls), distrust, distrust);
   }
-  spread();
+  declarations(reached);
   // Only the direct proof is independent. Keep the conflict on the
   // class's public type and reach edges for every other user. Propagate
   // these last so a conflict cannot mask an unrelated error on the path.
