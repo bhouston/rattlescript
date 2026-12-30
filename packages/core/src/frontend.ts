@@ -1,4 +1,4 @@
-import { rowBody, rowReads } from './row-results.js';
+import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
@@ -1123,6 +1123,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   }
   if (fn.object) return returnedObject(lowering, value, scope, fn.object);
   if (fn.recordResult) return returnedRecords(lowering, value, scope, fn.recordResult);
+  if (fn.rows) return returnedRows(lowering, value, scope, fn.rows);
   if (fn.arrayResult) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
