@@ -374,8 +374,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
-  // `array.join(separator)` for an array of strings.
-  | { kind: 'joined'; array: Expr; separator: Expr }
+  // `array.join(separator)` for an array of strings. `implicit` marks the text of an array in a template or `String(x)`,
+  // which calls `toString` and `join` without their names in the source.
+  | { kind: 'joined'; array: Expr; separator: Expr; implicit?: true }
   // The row lengths of consecutive slices with a stride of at least one.
   | { kind: 'chunks'; name: string; stride: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.

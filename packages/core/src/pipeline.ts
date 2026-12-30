@@ -631,6 +631,7 @@ async function checkGroup(
       program.getCompilerOptions(),
       !config.projected && config.closedRegexImports,
       browserArguments,
+      (file) => !!parsedSource(file)?.replacesText,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.

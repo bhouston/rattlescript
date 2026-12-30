@@ -16,11 +16,13 @@ import {
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
-import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
+import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   instantiateSort,
   arrayOf,
+  children,
   elementSort,
+  expressions,
   isArray,
   isCollection,
   isGeneric,
@@ -900,7 +902,21 @@ export function listText(lowering: Lowering, node: ts.Expression, scope: Scope, 
   if (!['number', 'float64', 'string', 'boolean', 'bigint'].includes(elementSort(array.sort) as string))
     fail(node, listForm);
   const loc = location(node);
-  return { kind: 'joined', array: array.expr, separator: { kind: 'literal', value: ',', loc }, loc };
+  return { kind: 'joined', array: array.expr, separator: { kind: 'literal', value: ',', loc }, implicit: true, loc };
+}
+
+/** The methods that the text of an array calls. The source does not name them. */
+export const listTextCalls = ['join', 'toString'];
+export const textReplacedHere = 'The text of an array may be replaced, because this file writes to join or toString';
+
+/** Whether a function uses the text of an array. */
+export const readsListText = (fn: Fn) => evaluates(fn, (e) => e.kind === 'joined' && !!e.implicit);
+
+/** Whether the contract or the body of a function has such an expression. */
+export function evaluates({ requires, ensures, body }: Fn, test: (e: Expr) => boolean): boolean {
+  const found = (e: Expr): boolean => test(e) || children(e).some(found);
+  const own = [...requires, ...ensures.map(({ expr }) => expr), ...[...statements(body)].flatMap(expressions)];
+  return own.some(found);
 }
 
 function joinable(
