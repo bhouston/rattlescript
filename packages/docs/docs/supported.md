@@ -121,7 +121,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `parseFloat`, `parseInt`            | Partial     | [Of a string](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#numbers-from-text). The result can be any number.                              |
 | Other library calls                 | Unsupported | `JSON.parse`, `console.log` and so on. Call them [outside the checked function](supported/rejections.md#unsupported-statement-or-unsupported-expression).                            |
 | `**`                                | Partial     | On [integer constants](supported/statements.md#powers-of-constants), `2 ** x` [exact for a whole `x`](numbers.md#supported-operations), and `x ** 2` with a sign but no exact value. |
-| `%` on fractions                    | Partial     | [By a positive literal](numbers.md#remainder). Exact for powers of two and small dividends, otherwise the sign and the range.                                                        |
+| `%` on fractions                    | Partial     | [Exact](numbers.md#remainder) for literal powers of two and small dividends, otherwise the sign and the range.                                                                       |
 | Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators)                                                                                                                                            |
 
 ### Classes

@@ -22,7 +22,7 @@ export { dependencies, mayThrow, solve } from './engine.js';
 export { type GenerationOptions, findCounterexample } from './generated-inputs.js';
 export { NullableElements, type TypeArguments, instantiateSort, recordFields, recordSort } from './generics.js';
 export { ProofPass, type Wider } from './incremental.js';
-export { declareInt, suggestIntegers, wholeType } from './number-types.js';
+export { suggestIntegers, wholeType } from './number-types.js';
 export { integerDomain, listed, numericRefinement, numericSort, predicate } from './numeric-refinement.js';
 export type { Premise, Support } from './premises.js';
 export {

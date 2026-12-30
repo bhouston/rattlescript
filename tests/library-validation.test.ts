@@ -124,15 +124,6 @@ test.each([
   ).toThrow(reason);
 });
 
-test('rejects floating remainder with a divisor that is not a positive literal', () => {
-  expect(() =>
-    load(`interface Sensor {
-    /** @requires x % -2 === 0 */
-    sample(x:float64):float64
-  }`),
-  ).toThrow('Unsupported float64 remainder');
-});
-
 test('a field can hold an object of any interface in the pack or an earlier one', () => {
   const pack = load('interface A { readonly b: B; readonly a: A }\ninterface B { readonly n: int }');
   expect(pack.get('A')!.objects).toEqual(

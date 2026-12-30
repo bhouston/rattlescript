@@ -3834,7 +3834,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (e.op === '%' && !fp.isExactDivisor(fp.constant(b.z)!)) this.fresh++;
+          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.fresh++;
           const facts =
             result && !this.quantifierDepth
               ? result.remainder
