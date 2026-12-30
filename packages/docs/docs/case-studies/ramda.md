@@ -67,7 +67,7 @@ Other checks cover arithmetic on binary64 numbers, comparison including `NaN`, b
 
 We reviewed the production functions in `source` and checked the scalar operations, predicate loops and index calculations that could be separated from dispatch. The branch moves anonymous and [nested callbacks](https://github.com/bhouston/verifyscript/issues/491) to named declarations, adds 12 helpers and expresses boolean exclusive-or as inequality of negations. The public functions retain their currying and dispatch wrappers. All 1,271 tests in the Ramda specification suite passed.
 
-The [map loop](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_map.js), `scan` and `zipWith` fill arrays preallocated by length. VerifyScript rejects that allocation because the array initially has holes ([#1485](https://github.com/bhouston/verifyscript/issues/1485)). Dynamic method dispatch, iterator protocols and mutable transducer state also limit coverage.
+The [map loop](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_map.js), `scan` and `zipWith` fill arrays preallocated by length. For a [preallocated local](../supported/older-javascript.md#arrays-with-holes), the check requires a `const` followed immediately by a `for` loop. The loop must initialize the full array in order and read only positions already filled. The study does not count these three routines as verified. Dynamic method dispatch, iterator protocols and mutable transducer state also limit coverage.
 
 ## Run it yourself
 
