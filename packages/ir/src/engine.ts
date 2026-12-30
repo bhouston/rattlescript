@@ -4898,10 +4898,15 @@ class Execution {
         this.raise(env, path, stmt.loc);
         return this.ctx.Bool.val(false);
       }
-      if ((stmt.kind === 'let' || stmt.kind === 'assign') && stmt.expr.kind === 'array') {
+      if (
+        (stmt.kind === 'let' || stmt.kind === 'assign') &&
+        (stmt.expr.kind === 'array' || stmt.expr.kind === 'elements' || stmt.expr.kind === 'join')
+      ) {
         // A rebindable reference to a readonly array follows control flow
         // in the environment, independently of its presence flag.
-        env.set(stmt.name, { sort: 'shared', array: this.arrayValue(stmt.expr, env, path) });
+        const array = this.arrayValue(stmt.expr, env, path);
+        path = this.step.returned ?? path;
+        env.set(stmt.name, { sort: 'shared', array });
         continue;
       }
       if ((stmt.kind === 'const' || stmt.kind === 'return') && this.isArrayExpr(stmt.expr)) {
