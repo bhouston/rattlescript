@@ -1359,6 +1359,24 @@ export function elementShape(
   return;
 }
 
+/**
+ * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
+ * What a row holds follows from which array it is. See `cellOf`.
+ */
+export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  const row = arrayType(type, checker)?.element;
+  const element = arrayType(row, checker)?.element;
+  if (!element) return;
+  // Nothing would check the range where a call passes such an array.
+  const range = numericAnnotationName(element, checker);
+  if (range && !['int', 'number'].includes(range))
+    unsupported(element, `The numbers in an array of arrays need the type number or int, not ${range}`);
+  const sort = arraySort(row, checker, policy, 'parameter');
+  const of = sort && (elementSort(sort) as Exclude<Sort, 'object'>);
+  if (!of || of === 'unknown' || of === 'float32' || isNullable(of)) return;
+  return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger', row: of }];
+}
+
 /** The fields of the values of a Map that are objects of one plain type. Two keys can have the same object. */
 export function valueShape(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   const given = checker.getTypeFromTypeNode(type);

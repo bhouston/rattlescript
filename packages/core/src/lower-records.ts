@@ -234,6 +234,12 @@ export function optionalPath(
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return elementPath(parent, at);
   }
+  const row = rowSort(parent.sort);
+  if (row && ts.isElementAccessExpression(node)) {
+    const cell = cellOf(parent, row, lowering.expected(node.argumentExpression, scope, mode, 'number'));
+    return { ...cell, ...(node.questionDotToken && { optional: parent }) };
+  }
+  if (row && !(ts.isPropertyAccessExpression(node) && node.name.text === 'length')) return fail(node, rowUses);
   const pair = isPair(parent.sort);
   // The length is a number, which recordValue reads.
   if (pair && ts.isPropertyAccessExpression(node) && node.name.text === 'length') return;
@@ -351,6 +357,46 @@ export function visitedPath(records: RecordPath, index: Expr, name: ts.BindingNa
     fail(name, `${canBe('An element', path.nil)}. Give it a name and test it first`);
   return path;
 }
+
+const rowUses =
+  'An element that is an array itself supports only a read of its length or by index, as in xs[i].length and xs[i][j], and a pattern such as const [a, b] = xs[i]';
+
+/** The sort of the elements of an element that is an array itself. */
+export const rowSort = (sort: RecordPath['sort']) => (typeof sort === 'string' ? undefined : sort[0]?.row);
+
+/** The way to an element of a row. See `readField`. */
+const cellOf = ({ name, sort, ...row }: RecordPath, of: Sort, cell: Expr): RecordPath => ({
+  ...row,
+  name: name + '.#cell',
+  sort: of,
+  cell,
+});
+
+/**
+ * An element of a row, `xs[i][j]`. No checked function changes a row, so its elements depend only on which array it is
+ * and on the position. Two places that hold one array have the same elements.
+ */
+const readCell = (lowering: Lowering, path: RecordPath, cell: Expr, loc: Location): Expr => {
+  const name = arrayName(path.name);
+  return withIndex(lowering, path, (index) =>
+    once(lowering, { sort: 'number', expr: cell }, ({ expr: at }) => {
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const args = [read(identities(name), index, loc), at];
+      const value: Expr = { kind: 'apply', name: '#cell', sort: path.sort as Sort, args, loc };
+      const test: Expr = {
+        kind: 'binary',
+        op: '&&',
+        left: { kind: 'binary', op: '<=', left: zero, right: at, loc },
+        right: { kind: 'binary', op: '<', left: at, right: read(name + '[].length', index, loc), loc },
+        loc,
+      };
+      return {
+        sort: 'number',
+        expr: checked(lowering.freshCallbackBinding(), value, test, 'Array index out of bounds', loc),
+      };
+    }),
+  ).expr;
+};
 
 /** When a path to an object leads to one, and so to its fields. */
 const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined =>
@@ -530,7 +576,8 @@ const tagOf = (when: When, index: Expr | undefined, loc: Location) =>
 
 /** A read of a scalar field. The tag has to say that the object has it. */
 export function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
-  const { name, when } = path;
+  const { name, when, cell } = path;
+  if (cell) return readCell(lowering, path, cell, loc);
   if (!when) return read(name, path.index, loc);
   const guarded = (index?: Expr) =>
     checked(
@@ -545,7 +592,8 @@ export function readField(lowering: Lowering, path: RecordPath, loc: Location): 
 }
 
 /** Whether an object stands for an array of which only the length is known, as in an element. See `lengthsRead`. */
-const lengthOnly = (shape: Shape) => shape.length === 1 && shape[0]!.name === 'length' && shape[0]!.sort === 'number';
+const lengthOnly = (shape: Shape) =>
+  shape.length === 1 && !shape[0]!.row && shape[0]!.name === 'length' && shape[0]!.sort === 'number';
 const lengthOf = (array: RecordPath, loc: Location): Expr => ({ kind: 'length', name: firstField(array).name, loc });
 
 /** Why an object has no length of an array that the elements of another array need. */
@@ -780,6 +828,18 @@ export function bindPath(
     const values = path.array && typeof path.sort === 'string';
     lowering.introduce(name, scope, false, values ? path.name : undefined);
     if (!values) recordParams.set(checker.getSymbolAtLocation(name)!, path);
+    return;
+  }
+  const row = !path.array && rowSort(path.sort);
+  if (row) {
+    if (!ts.isArrayBindingPattern(name)) return fail(name, rowUses);
+    for (const [i, element] of name.elements.entries()) {
+      if (ts.isOmittedExpression(element)) continue;
+      if (element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name))
+        return fail(element, rowUses);
+      const at: Expr = { kind: 'literal', value: i, loc: location(element) };
+      bindPath(lowering, element.name, cellOf(path, row, at), scope);
+    }
     return;
   }
   const pair = isPair(path.sort);
@@ -1917,6 +1977,10 @@ function arraysArgument(lowering: Lowering, source: RecordPath, wanted: Sort | S
     return [{ kind: 'var', name: source.name, loc: location(arg) }];
   }
   if (typeof source.sort === 'string') refuse('', arraysOf('', source.sort)[0]!.sort);
+  // Any number can be in a row of number[], but only a whole one in a row of int[].
+  const row = rowSort(wanted);
+  if (row && rowSort(source.sort) !== row)
+    fail(arg, `The argument needs rows with elements of type ${row}. Declare it with the same type in both functions`);
   // The callee reads the current state of a local array.
   return arraysFor(lowering, arg, source, wanted, refuse).map((array): Expr =>
     array.kind === 'array' ? { ...array, kind: 'var' } : array,
