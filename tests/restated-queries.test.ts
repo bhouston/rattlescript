@@ -92,6 +92,37 @@ test.each(cases)(
   60_000,
 );
 
+// The limit is 8 million steps, and with a quotient in bits the numbering of the terms decided whether that was enough.
+test('a test for -0 by its reciprocal takes few steps', async () => {
+  const source = `const INFINITY = 1 / 0;
+/** @ensures implies(Number.isSafeInteger(value) && !Object.is(value, -0), result === String(value))
+ * @ensures implies(Object.is(value, -0), result === '-0') */
+export function toKey(value: any): any {
+  if (typeof value === 'string' || typeof value === 'symbol') return value;
+  const result = value + '';
+  return result == '0' && 1 / +value == -INFINITY ? '-0' : result;
+}`;
+  const file = join(directory, 'key.ts');
+  for (const [text, verified] of [
+    [source, ['toKey']],
+    [source.replace("result === '-0'", "result === '0'"), []],
+    [source.replace('== -INFINITY', '== INFINITY'), []],
+  ] as const) {
+    writeFileSync(file, text);
+    let steps = 0;
+    const report = await verify([file], {
+      onQuery(query) {
+        if (query.strategy !== 'simplify') steps += query.resources;
+      },
+    });
+    expect(report.verified).toEqual(verified);
+    expect(report.diagnostics.map((d) => d.message)).toEqual(
+      verified.length ? [] : [expect.stringContaining('Postcondition failed')],
+    );
+    expect(steps).toBeLessThan(1_500_000);
+  }
+}, 60_000);
+
 test('Recharts unit conversion preserves NaN for each nonzero finite rate', async () => {
   const file = join(directory, 'units.ts');
   const source = `import type {float64} from '@verifyscript/core';
