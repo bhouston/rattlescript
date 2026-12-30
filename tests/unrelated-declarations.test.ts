@@ -279,6 +279,8 @@ describe('code that is not checked but changes what a proof relies on', () => {
     'let saved = (Error as any).prepareStackTrace; [saved] = [() => 5]; (Error as any).prepareStackTrace = saved;',
     'let saved = (Error as any).prepareStackTrace; ({ saved } = { saved: () => 5 }); (Error as any).prepareStackTrace = saved;',
     'let saved: any = () => 5; out: { if (now) break out; saved = (Error as any).prepareStackTrace; } (Error as any).prepareStackTrace = saved;',
+    // Without strict mode, the function in the block replaces the value of the variable.
+    'var saved = (Error as any).prepareStackTrace; if (now) { function saved() { return 5; } } (Error as any).prepareStackTrace = saved;',
     // The later store runs first.
     'let saved = (Error as any).prepareStackTrace; const { q = ((Error as any).prepareStackTrace = saved) } = (saved = () => 5, {} as any);',
     'let saved = (Error as any).prepareStackTrace; const o: any = {}; [o[((Error as any).prepareStackTrace = saved, "k")]] = (saved = () => 5, [1]);',
