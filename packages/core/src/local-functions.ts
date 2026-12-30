@@ -19,7 +19,7 @@ import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.j
 import { isAccess, reflected } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
-import { resultAnnotation } from './lower-await.js';
+import { givesPromise, resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter, typedResult } from './lower-arrays.js';
 import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
@@ -162,6 +162,8 @@ const accessName = (node: ts.PropertyAccessExpression | ts.ElementAccessExpressi
 function changedObject(
   fn: CheckedFunction,
   checker: ts.TypeChecker,
+  /** Leave out the objects that a caller forgets when it waits for this function. */
+  waited: boolean,
 ): { target: ts.Expression; argument: boolean } | undefined {
   const { body, parameters } = fn;
   const found: [object: ts.Expression, target: ts.Expression, whole: boolean][] = [];
@@ -260,6 +262,7 @@ function changedObject(
   };
   if (body) visit(body);
   for (const [object, target, whole] of found) {
+    if (waited && whole && isForgotten(object, checker)) continue;
     const of = symbol(root(object));
     const argument = inParameter(of);
     if (argument ? !replaced.has(of) : shared(of, target, whole)) return { target, argument };
@@ -270,9 +273,34 @@ function changedObject(
 const passesLeft = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken]);
 const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);
 
-/** Reject a function with `@trusted` that changes an object of its caller. */
+/**
+ * Whether a caller knows nothing of an object after an `await`. That holds for an object with named fields, apart from
+ * the result of a parse, see `refuseKept`. No async function reads a `Date` or a typed array that it passes on. An
+ * array, a `Map` or a `Set` that the caller made keeps its values.
+ */
+function isForgotten(object: ts.Expression, checker: ts.TypeChecker): boolean {
+  const at = unwrap(object);
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(at));
+  const forgotten = (type.isUnion() ? type.types : [type]).every((part) => {
+    if (!(part.flags & ts.TypeFlags.Object)) return false;
+    const declarations = part.getSymbol()?.declarations ?? [];
+    if (declarations.some((d) => platformFile(d.getSourceFile())))
+      return /^(?:Date|DataView|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/.test(part.symbol.name);
+    return part.getProperties().length > 0 && !checker.getIndexInfosOfType(part).length;
+  });
+  if (!forgotten) return false;
+  if (isAccess(at)) return isForgotten(at.expression, checker);
+  // Another name can hide the type.
+  const from = ts.isIdentifier(at) && checker.getSymbolAtLocation(at)?.valueDeclaration;
+  return !!from && ts.isParameter(from);
+}
+
+/** Whether the body of a trusted function changes an argument that `refuseChanges` leaves to the callers. */
+export const changesArgument = (fn: CheckedFunction, checker: ts.TypeChecker) => !!changedObject(fn, checker, false);
+
+/** Reject a function with `@trusted` that changes an object of its caller, unless the caller forgets it at an `await`. */
 export function refuseChanges(fn: CheckedFunction, checker: ts.TypeChecker, start = '') {
-  const change = changedObject(fn, checker);
+  const change = changedObject(fn, checker, givesPromise(fn));
   if (change)
     fail(
       change.target,
