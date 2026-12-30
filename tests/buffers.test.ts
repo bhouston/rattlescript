@@ -314,7 +314,7 @@ test.each([
   ['result === this', 'result ===', 'Expected one contract argument'],
   ['result === this', 'result === this; this.data', 'Expected one contract argument'],
   ['result === this', 'result + this', 'Objects support only'],
-  ['result === this', 'this.data[1] % this.data[2] === 0', 'Unsupported float64 remainder'],
+  ['result === this', 'this.data[1] % this.data[2] === 0', 'Postcondition failed'],
   ['result === this', 'this.data.size === 4', 'Expected the length or an element'],
   ['this.data[i]=x;', 'this.data[i]+=x;', 'Postcondition failed'],
   ['this.data[i]=x;', 'const i=x;', 'Expected valid declarations'],

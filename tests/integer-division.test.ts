@@ -70,13 +70,67 @@ test('rounds integer quotients toward the right direction in safe-integer mode',
   ]);
 }, 30_000);
 
-test('rejects inexact or unsupported forms', async () => {
-  for (const body of ['return Math.round(a / 3);', 'return a / 2;']) {
-    const report = await check(`export function f(a: number, b: number): number { ${body} }`);
-    expect(report.verified, body).toEqual([]);
-    expect(report.diagnostics.length, body).toBeGreaterThan(0);
+test('rejects a quotient of integers that is not rounded', async () => {
+  const report = await check('export function f(a: number, b: number): number { return a / 2; }');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('Math.round of a quotient of integers is exact for a dividend up to 2 ** 52', async () => {
+  const worlds = (ensures: string, requires: string) => `/** @numeric int
+ * @param {number} x
+ * @param {number} width
+ * @returns {number}
+ * @requires ${requires}
+ * @ensures ${ensures} */
+export function worlds(x, width) { return Math.round(x / width); }`;
+  const file = join(directory, 'worlds.js');
+  const run = async (ensures: string, requires: string, isolated = false) => {
+    writeFileSync(file, worlds(ensures, requires));
+    return verify([file], { isolated });
+  };
+  const usual = '0 <= x && x <= 1000000 && 1 <= width && width <= 1000000';
+  for (const isolated of [false, true])
+    for (const ensures of ['2 * (x - width * result) <= width', '-width <= 2 * (x - width * result)'])
+      expect(await run(ensures, usual, isolated)).toEqual({ verified: ['worlds'], diagnostics: [] });
+  // A tie rounds up.
+  const tie = await run('-width < 2 * (x - width * result)', usual);
+  const { counterexample } = tie.diagnostics[0]!;
+  const [x, width] = [Number(counterexample!.x), Number(counterexample!.width)];
+  expect(-width < 2 * (x - width * Math.round(x / width))).toBe(false);
+  // This quotient is a third above a whole number and rounds to a half above it.
+  const [large, down] = [9007199254740970, 3002399751580323];
+  expect(Math.round(large / 3)).toBe(down + 1);
+  expect((await run(`result === ${down}`, `x === ${large} && width === 3`)).verified).toEqual([]);
+  expect((await run(`result >= ${down - 1}`, `x === ${large} && width === 3`)).verified).toEqual(['worlds']);
+});
+
+test('Math.round of a quotient by a literal is exact for every dividend', async () => {
+  // All but the last quotient reach a half integer from below, so they round up from there.
+  for (const [x, divisor] of [
+    [9007199254740970, 3],
+    [-9007199254740970, -3],
+    [-9007199254740971, 3],
+    [9007199254740971, -3],
+    [9006548569292648, 4294967297],
+    [9007199254740986, 12],
+  ] as const) {
+    const value = Math.round(x / divisor);
+    const source = (claim: number) => `/** @numeric int
+ * @param {number} x
+ * @returns {number}
+ * @requires x === ${x}
+ * @ensures result === ${claim} */
+export function literal(x) { return Math.round(x / ${divisor}); }`;
+    const file = join(directory, 'literal.js');
+    for (const claim of [value, value - 1, value + 1]) {
+      writeFileSync(file, source(claim));
+      expect((await verify([file])).verified, `${x} / ${divisor} is ${claim}`).toEqual(
+        claim === value ? ['literal'] : [],
+      );
+    }
   }
-}, 30_000);
+});
 
 test('resolves the mixed-mode quotient cases quickly', async () => {
   const report = await check(
@@ -149,6 +203,7 @@ test('matches Node on boundary and random quotients and shifts', async () => {
       checks.push(`(${x} >> ${k}) === ${a >> k}`, `(${x} >>> ${k}) === ${a >>> k}`);
       checks.push(same(`Math.round(${x} / ${2 ** k})`, Math.round(a / 2 ** k)));
     }
+    if (Math.abs(a) <= 2 ** 52 || Math.abs(b) === 1) checks.push(same(`Math.round(${x} / ${b})`, Math.round(a / b)));
     const held = (['floor', 'ceil', 'trunc'] as const).map((m) => same(`Math.${m}(q)`, Math[m](a / b)));
     held.push(same('Math.round(h)', Math.round(a / 32)));
     lines.push(`export function p${i}(): boolean ensures result; {

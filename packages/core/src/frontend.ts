@@ -189,11 +189,11 @@ import {
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
 import {
-  changedObject,
   callsInner,
   innerDeclaration,
   isScalar,
   localFunction,
+  refuseChanges,
   unreadComments,
 } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
@@ -2335,12 +2335,7 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
   }
-  const change = changedObject(node, checker);
-  if (change)
-    fail(
-      change.target,
-      `it changes ${change.target.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change ${change.argument ? 'an argument' : 'an object that a caller can have too'}`,
-    );
+  refuseChanges(node, checker);
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);

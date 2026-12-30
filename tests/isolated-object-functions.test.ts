@@ -388,3 +388,88 @@ test.each([
   expect(verified).toEqual([]);
   expect(messages.join()).toContain(message);
 });
+
+// Like `check`, with the names of the trusted functions.
+async function trust(source: string, dependency = point) {
+  const dir = mkdtempSync(join(root, 'src'));
+  writeFileSync(join(dir, 'point.js'), dependency);
+  const file = join(dir, 'use.js');
+  writeFileSync(file, source);
+  const { verified, trusted = [], diagnostics } = await verify([file], { isolated: true });
+  return { verified, trusted, messages: diagnostics.map((d) => d.message) };
+}
+const read = `/**
+ * @trusted
+ * @param {Point} p
+ * @returns {number}
+ * @ensures Object.is(result, p.x)
+ */
+export function read(p) {
+  return p.x;
+}`;
+const imported = "/** @import { Point } from './point.js' */\n";
+
+test('a trusted function can have a class as a parameter (#1880)', async () => {
+  const good = { verified: [], trusted: ['read'], messages: [] };
+  expect(await trust(imported + read)).toEqual(good);
+  expect(await trust("import { Point } from './point.js';\n" + read)).toEqual(good);
+  expect(
+    await trust("import Point from './point.js';\n" + read, point.replace('export class', 'export default class')),
+  ).toEqual(good);
+  expect(await trust(point + '\n' + read)).toEqual(good);
+  // Any code can be in the body.
+  expect(await trust(imported + read.replace('return p.x;', 'return [p.x].map((x) => x)[0];'))).toEqual(good);
+  // The other functions of the file are checked.
+  const same = `
+/** @param {number} x
+ * @returns {number}
+ * @ensures Object.is(result, x) */
+export function same(x) { return x; }`;
+  expect(await trust(imported + read + same)).toEqual({ ...good, verified: ['same'] });
+  expect(await trust(imported + read + same.replace('return x', 'return x + 1'))).toEqual({
+    ...good,
+    messages: ['Postcondition failed'],
+  });
+});
+
+test('the contract of a trusted function with a class is read, and its changes are refused (#1880)', async () => {
+  const refused = async (text: string) => {
+    const { messages, ...others } = await trust(imported + text);
+    expect(others, text).toEqual({ verified: [], trusted: [] });
+    return messages;
+  };
+  expect(await refused(read.replace('p.x)', 'q.x)'))).toHaveLength(1);
+  expect(await refused(read.replace('return p.x;', 'p.x = 1; return 1;'))).toEqual([
+    expect.stringContaining('Cannot trust read: '),
+  ]);
+  expect(await refused(read.replace(' * @returns {number}\n', ''))).toHaveLength(1);
+});
+
+test('no check relies on a trusted function with a class (#1880)', async () => {
+  // The contract is false.
+  const wrong = read.replace('Object.is(result, p.x)', 'result === 1');
+  const callers = [
+    `/** @param {Point} p
+ * @returns {number}
+ * @ensures result === 1 */
+export function use(p) { return read(p); }`,
+    `/** @returns {number}
+ * @ensures result === 1 */
+export function use() { return read({ x: 2 }); }`,
+    `/** @param {{ readonly x: number }} p
+ * @returns {number}
+ * @ensures result === 1 */
+export function use(p) { return read(p); }`,
+  ];
+  for (const caller of callers) {
+    const own = await trust(`${imported}${wrong}\n${caller}`);
+    expect(own.verified, caller).toEqual([]);
+    expect(own.messages, caller).toHaveLength(1);
+    const other = await trust(
+      `/** @import { Point } from './point.js' */\nimport { read } from './point.js';\n${caller}`,
+      `${point}\n${wrong}`,
+    );
+    expect(other.verified, caller).toEqual([]);
+    expect(other.messages.length, caller).toBeGreaterThan(0);
+  }
+});

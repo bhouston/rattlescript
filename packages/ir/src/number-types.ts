@@ -5,7 +5,7 @@ import { children, type Expr, type Fn } from './ir.js';
 const listed = (names: string[]) => (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' : '') + names.at(-1);
 
 /** What to do about a number that has to be whole. */
-export const declareInt = (names: string[]) =>
+const declareInt = (names: string[]) =>
   `Declare ${listed(names)} as int if ${names.length > 1 ? 'they are' : 'it is'} always whole`;
 
 /**

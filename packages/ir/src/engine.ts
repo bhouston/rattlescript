@@ -454,17 +454,30 @@ function reads(e: Expr): boolean {
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
 }
+/** The value of the term of a literal, which can have a minus sign. */
+function literalInteger(z: Arith): number | undefined {
+  if (z.ctx.isIntVal(z)) return Number(z.value());
+  const value = z.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_UMINUS ? literalInteger(z.arg(0) as Arith) : undefined;
+  return value === undefined ? undefined : -value;
+}
 // Math.floor/ceil/trunc(a / b) for safe integers a and nonzero b equals the
 // mathematical rounding of the real quotient q = a / b. If q is an integer,
 // |q| <= |a| < 2^53 so binary64 represents it. Otherwise q lies at distance at
 // least 1 / |b| from every integer, while rounding to nearest moves it by at
 // most |q| * 2^-53 = |a| / |b| * 2^-53 < 1 / |b|, so it never reaches an integer.
-// Math.round also needs exactness at half integers, so the frontend limits it
-// to power-of-two divisors, where binary64 division is exact.
+// A quotient that is no half integer lies at least 1 / (2 * |b|) from each, so
+// Math.round is exact up to |a| = 2^52. Otherwise the quotient can reach a half
+// integer, but not pass it, so the result differs by at most 1. See roundedUp.
 function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: IntegerTerm): IntegerTerm {
   // SMT div rounds toward -infinity for a positive divisor.
   const floor = (x: Arith, y: Arith) => ctx.If(y.gt(0), x.div(y), x.neg().div(y.neg()));
   const down = floor(a.z, b.z);
+  const nearest = (x: Arith, y: Arith): Arith => {
+    const divisor = literalInteger(y);
+    if (divisor && divisor < 0) return nearest(x.neg(), ctx.Int.val(-divisor));
+    const k = floor(x.mul(2).add(y), y.mul(2));
+    return k.add(divisor ? roundedUp(x, divisor, k) : nudge(x, y));
+  };
   const up = floor(a.z.neg(), b.z).neg();
   const z =
     method === 'floor'
@@ -473,9 +486,42 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
         ? up
         : method === 'trunc'
           ? ctx.If(a.z.lt(0).xor(b.z.lt(0)), up, down)
-          : floor(a.z.mul(2).add(b.z), b.z.mul(2));
+          : nearest(a.z, b.z);
   // A zero result is -0 exactly when the quotient is negative or -0.
   return { sort: 'number', z, negativeZero: z.eq(0).and(signed(a).xor(signed(b))) };
+}
+
+/**
+ * 1 where a quotient below the half integer h = k + 1/2 rounds to h, so that Math.round gives k + 1, and 0 elsewhere.
+ * For 2^m < b < 2^(m + 1) and r = (2k + 1) * b - 2a > 0, the distance from h is r / (2b). For 2^e <= |h| < 2^(e + 1), it is
+ * at most half the distance of two binary64 values, 2^(e - 53), if r * 2^(52 - e) <= b. Since |a| < 2^53, e is at most
+ * 52 - m. So this needs r = 1 and e = 52 - m, and b is no power of two, so there are no ties.
+ */
+function roundedUp(a: Arith, b: number, k: Arith): Arith | number {
+  if (b % 2 === 0 || b === 1) return 0;
+  const { ctx } = a;
+  const twice = k.mul(2).add(1);
+  // The digits after the first one of b are m.
+  const limit = 2 ** (54 - b.toString(2).length);
+  const reached = twice
+    .mul(b)
+    .sub(a.mul(2))
+    .eq(1)
+    .and(twice.ge(limit).or(twice.le(-limit)));
+  return ctx.If(reached, ctx.Int.val(1), ctx.Int.val(0)) as Arith;
+}
+
+/** The same for an unknown divisor: an unknown -1, 0 or 1 where the results can differ. */
+function nudge(a: Arith, b: Arith): Arith {
+  const { ctx } = a;
+  const int = ctx.Int.sort();
+  const any = ctx.Function.declare('#nudge', int, int, int).call(a, b) as Arith;
+  const exact = a
+    .ge(-(2 ** 52))
+    .and(a.le(2 ** 52))
+    .or(b.eq(1))
+    .or(b.eq(-1));
+  return ctx.If(exact.or(any.lt(-1)).or(any.gt(1)), ctx.Int.val(0), any) as Arith;
 }
 
 // A field map has the key '.' + its name, which no binding has.
@@ -1035,8 +1081,14 @@ class Execution {
     return path;
   }
 
+  /** The values of a field here, or those at entry. */
+  private fieldMap({ field, entry }: { field: string; entry?: boolean }, env: Env): FieldMap | undefined {
+    if (entry && !this.before) return this.heap!.entry.get(field);
+    return (entry ? this.before! : env).get('.' + field) as FieldMap | undefined;
+  }
+
   /** The object of a field access, the entry of a map or the element of a view, which must be inside it. */
-  private place(access: { object: Expr; field: string; index?: Expr }, env: Env, path: Bool): Place {
+  private place(access: { object: Expr; field: string; index?: Expr; entry?: boolean }, env: Env, path: Bool): Place {
     const { object, index } = access;
     const value = this.object(object, env, path);
     if (!index) return value;
@@ -1045,14 +1097,18 @@ class Execution {
       return { ...value, key: { sort: key.sort, z: keyOf(this.ctx, key) } as Term };
     }
     const at = this.expr(index, env, path).z as Arith;
+    const cells = access.field.startsWith('#array cells');
+    // The length of an array can change. That of a view cannot, but one that the method made has none at entry.
+    const current = cells || !!this.heap!.unset(this.heap!.entry.get('length')!, value);
+    const lengths = this.fieldMap({ field: 'length', entry: cells && access.entry }, env)!;
+    const size = current ? ((lengths.read(value) as Term).z as Arith) : this.heap!.size(value);
     this.queries.push({
       loc: index.loc,
       message: 'Array index out of bounds',
-      // The length of a view never changes, but one that the method made has none at entry.
-      formula: path.and(at.lt(0).or(at.ge(((env.get('.length') as FieldMap).read(value) as Term).z as Arith))),
+      formula: path.and(at.lt(0).or(at.ge(size))),
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
-    if (access.field === '#array cells') return { ...value, key: { sort: 'number', z: at } };
+    if (cells) return { ...value, key: { sort: 'number', z: at } };
     return this.heap!.element(value, at);
   }
 
@@ -3540,8 +3596,7 @@ class Execution {
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);
-        const then = e.entry && !this.before ? this.heap!.entry.get(e.field) : undefined;
-        const map = then ?? ((e.entry && this.before ? this.before : env).get('.' + e.field) as FieldMap | undefined);
+        const map = this.fieldMap(e, env);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
         const when = e.entry ? ' at entry' : ' here';
         this.refuse(this.heap!.unset(map, object), `The field ${e.field} can have no value` + when, loc, path);
@@ -3891,7 +3946,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (e.op === '%' && !fp.isExactDivisor(fp.constant(b.z)!)) this.fresh++;
+          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.fresh++;
           const facts =
             result && !this.quantifierDepth
               ? result.remainder
@@ -4248,11 +4303,7 @@ class Execution {
             if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          if (e.method === 'round') {
-            const divisor = this.ctx.isIntVal(b.z) ? Number(b.z.value()) : NaN;
-            if (!(divisor > 0) || 2 ** Math.round(Math.log2(divisor)) !== divisor)
-              throw new Unsupported(loc, 'Math.round of an integer quotient requires a power-of-two divisor');
-          }
+          if (e.method === 'round' && literalInteger(b.z) === undefined) this.fresh++;
           this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
           return integerQuotient(this.ctx, e.method, a, b);
         }
@@ -4574,9 +4625,8 @@ class Execution {
           this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
-        if (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent' || e.method === 'replaceCapture')
-          this.fresh++;
-        const grows = /^(?:replace|pad|repeat|encodeURIComponent)/.test(e.method);
+        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
+        const grows = /^(?:replace|pad|repeat|quote|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
