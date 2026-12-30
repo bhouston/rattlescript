@@ -77,6 +77,32 @@ ${five}arrow() { return 5; }
   expect(wrong.verified).toEqual(verified.filter((name) => name !== 'P.arrow' && name !== 'P.negative'));
 });
 
+// The copy of a function expression has another name, so a use of its own name must not reach the function `inner`.
+test.each(modes)('a function expression with a name (isolated %s)', async (isolated) => {
+  const code = (member: string, ensures = 'result === 5') => `${five}function inner() { return 5; }
+export const P = {
+  /** The function inner. Use this one.
+   * @param {number} n
+   * @returns {number}
+   * @requires n > 0
+   * @ensures ${ensures} */
+  ${member},
+};
+`;
+  const verified = ['P.inner', 'inner'];
+  expect(await check(code('inner: function inner(n) { return 5; }'), isolated)).toEqual({ verified, found: [] });
+  for (const wrong of [
+    code('m: function inner(n) { return n > 0 ? inner(0) : 6; }'),
+    code('m: function inner(n, k = inner(n, 5)) { return k; }'),
+    code('m: function inner(n) { return 5; }', 'result === inner()'),
+    code('m: function inner(n) { return 5; }', "'@' !== 'a' && result === inner()"),
+  ]) {
+    const { verified, found } = await check(wrong, isolated);
+    expect(verified).toEqual([]);
+    expect(found).toEqual([expect.stringContaining('P.m uses its own name inner')]);
+  }
+});
+
 test('methods in TypeScript', async () => {
   const code = (value: number) => `export const P = {
   /** @ensures result === ${value} */
@@ -93,6 +119,11 @@ test.each<[string, string, string]>([
   ['this', object(`a: 5,\n${five}m() { return this.a; }`), 'P.m uses this'],
   ['this in an arrow function', object(`${five}m() { const f = () => this; return 5; }`), 'P.m uses this'],
   ['this in the contract', object(`a: 5,\n${five.replace('5', 'this.a')}m() { return 5; }`), 'P.m uses this'],
+  [
+    'this after an at sign in the contract',
+    object(`a: 5,\n${five.replace('result === 5', "'@' !== 'a' && result === this.a")}m() { return 5; }`),
+    'P.m uses this',
+  ],
   ['super', object(`${five}m() { return super.a ?? 5; }`), 'P.m uses this'],
   ['let', object(`${five}m() { return 5; }`).replace('const', 'let'), 'Declare P with const'],
   ['a new method', object(`${five}m() { return 5; }`, 'P.m = () => 6;'), 'P.m may be replaced'],

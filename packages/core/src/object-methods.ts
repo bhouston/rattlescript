@@ -33,6 +33,18 @@ const usesReceiver = (node: ts.Node): boolean =>
       usesReceiver(child),
   );
 
+/** From a tag of a contract to the end of its comment, so also the part after an @ in a string. */
+const contractText =
+  /@(?:requires|ensures|decreases|invariant|assert|lemma|spec|snapshot|reads|writes|preserves)\b(?:(?!\*\/)[^])*/g;
+
+/** Whether a function expression uses its own name. The copy has another one, so a use would reach another function. */
+const usesName = (node: ts.Node, own: ts.Identifier): boolean =>
+  (ts.isIdentifier(node) &&
+    node !== own &&
+    node.text === own.text &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) ||
+  !!ts.forEachChild(node, (child) => usesName(child, own));
+
 /** The function of a member whose name is written out. */
 function methodOf(member: ts.ObjectLiteralElementLike) {
   if (!member.name || !ts.isIdentifier(member.name) || member.name.text === '__proto__') return;
@@ -101,16 +113,18 @@ export function copyObjectMethods(source: ts.SourceFile): CopiedMethods | undefi
         }
         const { name, fn } = method;
         const comment = text.slice(start, member.getStart());
-        const receiver =
-          usesReceiver(fn) ||
-          /@(?:requires|ensures|decreases|invariant|assert|snapshot)\b[^@]*\bthis\b/.test(member.getFullText());
+        const contracts = member.getFullText().match(contractText)?.join(' ') ?? '';
+        const receiver = usesReceiver(fn) || /\bthis\b/.test(contracts);
+        const ownName = ts.isFunctionExpression(fn) ? fn.name : undefined;
         const reason = receiver
           ? `${d.name.text}.${name.text} uses this, which depends on how it is called. Move the values that it needs to constants of the module, or declare a class`
-          : tags.includes('trusted')
-            ? '@trusted works only on a top-level function or a method of a class'
-            : text.includes(dot)
-              ? `The file contains the letter ${dot}, which the check of object methods reserves`
-              : replacement(d, object, name);
+          : ownName && (usesName(fn, ownName) || contracts.match(/[\w$\u0080-\uffff]+/g)?.includes(ownName.text))
+            ? `${d.name.text}.${name.text} uses its own name ${ownName.text}, which only that function expression declares. Write a top-level function, and use it in the object`
+            : tags.includes('trusted')
+              ? '@trusted works only on a top-level function or a method of a class'
+              : text.includes(dot)
+                ? `The file contains the letter ${dot}, which the check of object methods reserves`
+                : replacement(d, object, name);
         if (reason) {
           refuse(reason);
           continue;

@@ -155,6 +155,8 @@ A field with an arrow function or a function expression works too, and so does `
 
 - The method cannot use `this` or `super`, because `this` depends on the call. Move the values that it needs to constants of the module, or [declare a class](../classes.md).
 - The object is a `const`, and nothing in the file writes a field with the name of the method or a calculated field of the object. No later member can replace the method.
+- The check looks only for writes in the same file that use the name of the object or the name of the method. It does not find a replacement through another name of the object, as in `const other = P; Object.assign(other, more)`, or in another file.
+- A function expression cannot use its own name, as in `m: function inner(n) { return inner(n - 1); }`.
 - The name is written out, as in `clamp(lat)`. Getters, setters, generators, methods of an inner object and `@trusted` are rejected.
 - Checked code cannot call such a method. Write a top-level function for that, and use it in the object.
 - `vsc replay` and `vsc test` skip these methods.
