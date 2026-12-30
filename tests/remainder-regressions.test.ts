@@ -224,11 +224,14 @@ test.each(['mixed', 'float64'] as const)(
  */
 export function f${i}(x) { return ${facts.join(' && ')}; }`;
     });
-    const report = await verify([source(code.join('\n'))], { numericMode });
+    const queries: number[] = [];
+    const report = await verify([source(code.join('\n'))], { numericMode, onQuery: (q) => queries.push(q.resources) });
     expect(report.diagnostics).toEqual([]);
     expect(report.verified).toHaveLength(code.length);
+    // Unlike the time, the steps are the same on each computer. The timeout is only a safety net.
+    expect(queries.reduce((a, b) => a + b, 0)).toBeLessThan(15_000_000);
   },
-  120_000,
+  300_000,
 );
 
 test.each([
