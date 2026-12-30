@@ -12,7 +12,7 @@ import {
   type Sort,
   type Stmt,
 } from '@verifyscript/ir';
-import { fixedStep, linear } from './linear-invariants.js';
+import { counterStep, linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -95,8 +95,8 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
     update.right.value > 0
       ? BigInt(update.right.value)
       : 1n;
-  const total = fixedStep(body, left.name, sort);
-  const step = total && total > 0n ? total : lastStep;
+  const total = counterStep(body, left.name, sort);
+  const step = total && total.largest > 0n ? total.largest : lastStep;
   const other: Expr | undefined = startsAtZero(left.name) ? undefined : { kind: 'var', name: start, loc };
   const ahead = offset?.right.kind === 'literal' ? BigInt(offset.right.value!) : 0n;
   const lookahead = offset?.op === '-' ? -ahead : ahead;
@@ -121,7 +121,7 @@ function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, star
   let invariant = binary('&&', lower, below);
   bounds += ' && ' + belowText;
   const guesses = other ? [binary('<=', other, left)] : [];
-  if (step > 1n) {
+  if (step > 1n && total?.fixed) {
     const remainder = (e: Expr) => binary('%', e, literal(step));
     if (other) guesses.push(binary('===', remainder(left), remainder(other)));
     else {

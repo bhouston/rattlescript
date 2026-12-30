@@ -161,6 +161,10 @@ The first query is the only one here that should be satisfiable. It rejects cont
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
 - A pass that another one follows must preserve the invariants and decrease the measure. Under `while (true)` the measure must be at or above zero there. Any other loop checks that at the start of each pass.
 
+**Counter steps.** `counterStep` in `linear-invariants.ts` computes the largest advance when every path moves in the same direction. Guard inference uses it to bound overshoot. Only a fixed advance can generate an exact step relation. The engine checks progress and the proposed bounds on every path.
+
+**Exact array sums.** For a contract with a zero seed and a callback that just adds the next element, `reduce` in `lower-arrays.ts` sets the count to the array length. Loop inference substitutes the current index for that length. `Execution.prefix` gives the empty prefix its seed and relates each nonempty prefix to its predecessor using bigint or rounded float64 addition. The engine checks this relation as a candidate invariant for the loop. It assumes no associativity.
+
 **Repeated attempts.** `solveAlone` can check one function more than once:
 
 - `prove` checks guessed loop invariants like those a user wrote, drops the ones that fail and starts again, until a round drops none.

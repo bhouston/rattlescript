@@ -377,10 +377,10 @@ test('a counter that can start past the limit of !== is rejected', async () => {
   expect(report.diagnostics[0]?.message).toBe('Supply an explicit loop invariant (Loop invariant failed on entry)');
 });
 
-test('a counter that the body changes twice still needs clauses', async () => {
+test('a second conditional decrement invalidates an exact sum', async () => {
   const report = await check(body('while (i > 0n) { s = s + 3n; i = i - 1n; if (s > 10n) i = i - 1n; }'));
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]?.message).toMatch(/^Unsupported loop/);
+  expect(report.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
 });
 
 test('an int sum that can leave the safe integers is rejected', async () => {
@@ -537,4 +537,23 @@ export function fn(n) {
 }`;
   expect((await check(source)).diagnostics).toEqual([]);
   expect((await check(source.replace('2 * i - 1', '2 * i + 1'))).verified).toEqual([]);
+});
+
+test.each([
+  ['i > 0n', 'i--; if (i > 3n) i--;', 'result >= -1n && result <= 0n'],
+  ['0n < i', 'if (i === 1n) { i -= 2n; continue; } i--;', 'result >= -1n && result <= 0n'],
+  ['i < 10n', 'if (i === 9n) i += 3n; else i++;', 'result >= 10n && result <= 12n'],
+])('bounds unequal advances under %s with %s', async (guard, steps, claim) => {
+  const source = body('while (' + guard + ') { ' + steps + ' }', claim)
+    .replace('let s = 0n;', '')
+    .replace('return s;', 'return i;')
+    .replace('n >= 0n', 'n >= 0n && n <= 10n');
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace(claim, 'result === 42n'))).verified).toEqual([]);
+});
+
+test('a counter that can stall or pass an equality guard needs a proof', async () => {
+  for (const loop of ['while(i > 0n){ if(i > 1n) i--; }', 'while(i !== 0n){ if(i === 1n) i -= 2n; else i--; }']) {
+    expect((await check(body(loop, 'true'))).verified).toEqual([]);
+  }
 });

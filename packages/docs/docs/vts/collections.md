@@ -96,7 +96,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 - An invariant can refer to the accumulator, the index and captured bindings, but not to the current element.
 - Without an invariant, the only fact known about the result is that it equals the initial value for an empty array. Bounds on the elements alone are not enough.
 - In TypeScript and JavaScript, write the invariant in a [comment before the callback](../jsdoc.md#loop-invariants-and-assertions), as in `scores.reduce(/** @invariant 0 <= sum && sum <= 100 * i */ (sum, s, i) => sum + s, 0)`.
-- A `reduce` inside a `.vts` contract cannot have a block body, so it has no invariants. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
+- A `reduce` inside a `.vts` contract cannot have a block body, so it has no invariants. Except for [left-to-right sums from zero](loops.md#infer-invariants-for-sums-counts-maxima-and-searches), a caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
 - `reduceRight` is rejected.
 
 ## Search, copy and join arrays
