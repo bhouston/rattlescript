@@ -1119,6 +1119,24 @@ export class Methods {
     return m;
   }
 
+  /** Unary plus first consults Symbol.toPrimitive, even when valueOf is declared. */
+  numericConversion(type: ClassRef) {
+    const cls = this.resolve(type);
+    const target = this.method(type, 'valueOf', true);
+    if (
+      this.overriding(cls, target).length ||
+      cls.heritageClauses?.length ||
+      [...this.subclasses(cls, () => true)].length ||
+      this.program().some(
+        (file) =>
+          foreignWrites(file).computed.length ||
+          contains(file, (n) => ts.isComputedPropertyName(n) || (ts.isIdentifier(n) && n.text === 'Symbol')),
+      )
+    )
+      throw new Error('Cannot rule out a different primitive conversion');
+    return target;
+  }
+
   /** The constructor whose body runs for a direct `new C(...)` or `super(...)`.
    * An implicit derived constructor forwards all the arguments. It can also
    * install fields, so skip it only when it has no instance fields of its own.
@@ -1639,7 +1657,9 @@ export class Methods {
    * `member` count, also if `receiver` only inherits it: TypeScript accepts an object of another subclass there, because
    * the shape is the same.
    */
-  overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T): T[] {
+  // For a read of a constant getter, the receiver identity determines the value.
+  // The caller validates every implementation before using this exception.
+  overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T, literals = false): T[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
     const cls = member.parent as ts.ClassDeclaration;
     const key = memberKey(member.name)!;
@@ -1654,7 +1674,8 @@ export class Methods {
           `${label} is overridden in ${name}${reason && ', ' + reason}${this.sibling(cls, receiver, other)}`,
         );
       };
-      if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
+      if ((!literals && !hasContractTag(member)) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent))
+        return reject();
       const own = other.members.filter(declares);
       const getter = ts.isGetAccessorDeclaration(member);
       if (getter && own.every(ts.isSetAccessorDeclaration))
@@ -1662,7 +1683,8 @@ export class Methods {
       const [found, ...more] = own.filter((m) => m.kind === member.kind);
       const others = own.filter((m) => m !== found && !(getter && ts.isSetAccessorDeclaration(m)));
       if (more.length || others.length || !found || own.some((m) => memberKey(m.name!) !== key)) return reject();
-      if (!hasContractTag(found)) return reject(`where it has no contract. Give it one to check it against ${label}`);
+      if (!literals && !hasContractTag(found))
+        return reject(`where it has no contract. Give it one to check it against ${label}`);
       const chain = [...this.chain(other)];
       const at = chain.findIndex((c) => includesClass([cls], c));
       if (at < 0) return reject();
