@@ -57,6 +57,9 @@ test.each(['/\\08/', '/[\\09]/', '/\\q/', '/[\\q-z]/', '/[a-\\d]/', '/(?i:b)/', 
 // terminators, \s and Unicode spaces, case folding, empty and
 // negated classes, and repetition counts.
 const patterns = [
+  /ſ/i,
+  /[é]/i,
+  /[^é]/i,
   /a/,
   /^a/,
   /a$/,
