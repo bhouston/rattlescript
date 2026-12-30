@@ -807,6 +807,8 @@ export class Answering {
             for (const chosen of simpleValues(ctx, facts)) {
               if (left <= 0) break;
               const given = ctx.substitute(whole, ...chosen) as Bool;
+              // Z3 sees at once that a precondition excludes these values, and the walk over all terms is slow.
+              if (ctx.isFalse(await ctx.simplify(given))) continue;
               const known = restate(ctx, [given]) ?? { formulas: [given], safe: [] };
               const formula = (await ctx.simplify(ctx.And(...known.formulas, ...known.safe))) as Bool;
               if (ctx.isFalse(formula)) continue;
