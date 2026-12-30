@@ -251,6 +251,8 @@ The argument can be:
 
 A top-level function or a synchronous class method can read a rest parameter of scalars as an array of any length. In a method, use a concrete scalar element type and avoid overrides. A method call such as `this.count(1, ...xs)` packs the arguments into a fresh array.
 
+With `--isolated`, a constructor can take scalar rest arguments. For example, `new Color(v, v, v)` passes an array of length three to `constructor(...channels)`. If both the parameter and `this.channels` have type `readonly number[]`, a single assignment `this.channels = channels` preserves the length. The values of the stored elements are unknown. Supply constructor arguments individually, without spreads.
+
 ```ts
 /**
  * @requires xs.length >= 1
@@ -278,7 +280,7 @@ export function pick(a: bigint, b: bigint): bigint {
 
 - The call may throw if the argument list exceeds the engine limit.
 - Unsupported: a spread argument that supplies a fixed parameter, elements that are arrays, mixtures of record spreads and literals, and a change of the array, as in `xs.push(1)`.
-- Unsupported places: a constructor, a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
+- Unsupported places: a function inside a function, a function of a package, a function that [changes an object](../vts/records.md#change-a-record) and the type of a [function parameter](#function-parameters).
 - A function with a rest parameter cannot be [passed](#functions-as-arguments) to another one.
 
 ## Overloads
