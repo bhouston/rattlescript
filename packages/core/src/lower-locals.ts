@@ -14,7 +14,7 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
+import { aliasing, arrayValue, makesNewArray, mutableLocal, noteArrays } from './lower-arrays.js';
 import {
   checkLocal,
   fulfilled,
@@ -216,7 +216,18 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       else lowering.newArrays.add(name);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
+      const changes = !!symbol && lowering.sorted.has(symbol);
+      if (changes) {
+        if (replaceable)
+          fail(d, 'sort changes this array, so the local cannot also be assigned another one. Use a const');
+        if (!makesNewArray(lowering, array.expr))
+          fail(d, 'sort changes this array, which other code may hold. Start with a copy, as in const ys = xs.slice()');
+        lowering.mutable.add(name);
+      }
+      return [
+        ...before,
+        { loc: location(d), kind: changes || replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt,
+      ];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
@@ -436,19 +447,25 @@ export function assign(
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-  const set = setField(lowering, left, scope, (sort, read) => {
-    if (saved) return convert(saved, sort, left);
-    if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      return lowering.expected(assignment.right, scope, executable, sort);
-    if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
-    const { right } = assignment;
-    const value = lowering.expression(right, scope, executable);
-    return convert(
-      scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
-      sort,
-      update,
-    );
-  });
+  const set = setField(
+    lowering,
+    left,
+    scope,
+    (sort, read) => {
+      if (saved) return convert(saved, sort, left);
+      if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+        return lowering.expected(assignment.right, scope, executable, sort);
+      if (!assignment || !compound) return fail(update, `Write ${left.getText()} = ... with the new value`);
+      const { right } = assignment;
+      const value = lowering.expression(right, scope, executable);
+      return convert(
+        scalarBinary(update!, loc, compound, left, read(), right, value, float64, mixed, fail),
+        sort,
+        update,
+      );
+    },
+    !saved && assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken ? assignment.right : undefined,
+  );
   if (set) return [set];
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;

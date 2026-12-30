@@ -97,7 +97,8 @@ test('push changes the array that the field had before the arguments', async () 
 test.each([
   ['the result', 'f(): number { return this.scores.push(1); }', 'as a statement'],
   ['a spread', 'f(): void { this.scores.push(...[1, 2]); }', 'as a statement'],
-  ['another method', 'f(): void { this.scores.pop(); }', 'as a statement'],
+  ['another method', 'f(): void { this.scores.shift(); }', 'as a statement'],
+  ['the result of pop', 'f(): number { return this.scores.pop()!; }', 'as a statement'],
   ['a read-only array', 'f(xs: readonly number[]): void { this.scores.push(1); }', 'with a readonly array'],
   [
     'an unknown new element',
@@ -208,4 +209,55 @@ export class Best {
   // Such an object can have an id of any type, which its own type does not show.
   for (const body of ['this.items.push(scored);', 'this.items.push({ ...scored });'])
     expect((await add(body)).ok).toBe(false);
+});
+
+test.each([
+  ['a number', 'this.scores.pop();', 'this.scores.length === old(this.scores.length) - 1'],
+  ['an object', 'this.items.pop(); this.items.pop();', 'this.items.length === old(this.items.length) - 2'],
+  ['a local', 'const all = this.names; all.pop();', 'this.names.length === old(this.names.length) - 1'],
+  ['nothing', 'this.plain.length = 0; this.plain.pop();', 'this.plain.length === 0'],
+  ['a new element', 'this.plain.push(1); this.plain.pop();', 'this.plain.length === old(this.plain.length)'],
+  ['and keeps the others', 'this.scores.pop();', 'Object.is(this.scores[0], old(this.scores[0]))'],
+  [
+    'before a push',
+    'this.scores.pop(); this.scores.push(7);',
+    'this.scores.length === old(this.scores.length) && this.scores[this.scores.length - 1] === 7',
+  ],
+])('pop removes %s', async (_, body, post) => {
+  const text = (claim: string) => `/** @requires this.scores.length > 1 && this.scores.length < 9
+   * @requires this.items.length > 1 && this.names.length > 1 && this.plain.length > 1 && this.plain.length < 9
+   * @ensures ${claim} */
+  f(): void { ${body} }`;
+  expect(await check(text(post))).toEqual(proved);
+  expect(await check(text(`!(${post})`))).toEqual(refuted);
+});
+
+test.each([
+  ['an empty array', 'true', 'this.scores.pop();', 'this.scores.length === old(this.scores.length) - 1'],
+  [
+    'an array that two fields hold',
+    'this.scores.length > 1',
+    'this.scores.pop(); this.others.pop();',
+    'this.scores.length === old(this.scores.length) - 1',
+  ],
+])('pop with %s', async (_, pre, body, post) => {
+  expect(await check(`/** @requires ${pre}\n * @ensures ${post} */ f(): void { ${body} }`)).toEqual(refuted);
+});
+
+test('pop removes the element and keeps the class invariant', async () => {
+  const gone = `/** @requires this.scores.length > 1
+   * @ensures Object.is(this.scores[old(this.scores.length) - 1], 1) */ f(): void { this.scores.pop(); }`;
+  expect(await check(gone)).toEqual({ ok: false, messages: ['Array index out of bounds'] });
+  const text = (least: number) =>
+    run(`/** @invariant this.few.length <= 3 && this.few.length >= 0 && (this.full ? this.few.length === 3 : true) */
+export class Best {
+  few: Array<number>;
+  full: boolean;
+  constructor() { this.few = []; this.full = false; }
+  /** @requires ${least ? '!this.full' : 'true'}
+   * @ensures this.few.length <= 3 */
+  f(): void { this.few.pop(); }
+}`);
+  expect(await text(1)).toEqual(proved);
+  expect(await text(0)).toEqual({ ok: false, messages: ['Precondition failed calling Best invariant at exit'] });
 });

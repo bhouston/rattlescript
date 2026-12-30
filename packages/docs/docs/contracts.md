@@ -298,8 +298,9 @@ Omitting `@writes` promises no visible writes. Omitting `@reads` allows any read
 - It can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`.
 - `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. So is a write to an object of a module that a caller can have too, as in `items[0].id = 9` with `const items: Item[] = []`.
+- So is a call of a built-in method or function that changes such an object, as in `date.setTime(0)`, `map.set(key, value)` or `Object.assign(m, { id: 9 })`, and a write through a local name, as in `const items = m.items; items.push(x)`.
 - The function can change a constant that no other code can get, such as a cache: `cache.set(key, value)` is accepted with `const cache = new Map()` if the file does not export it, pass it on or return it.
-- A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
+- A write in a function that it calls or in a callback, as in `dates.forEach((d) => d.setTime(0))`, is not found.
 
 **Calls from a method.** A method can call a synchronous function declaration with `@trusted` in the same file.
 

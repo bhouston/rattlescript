@@ -1667,3 +1667,124 @@ test('a trusted method can list an opaque native field without exposing its impl
   expect(denied.verified).toEqual([]);
   expect(denied.problems.join(' ')).toContain('Undeclared read of this.native');
 });
+
+test('a trusted function cannot change an argument with a built-in method', async () => {
+  const cases: [body: string, target?: string][] = [
+    ['(x as Date).setTime(0);', '(x as Date)'],
+    ...['setFullYear', 'setUTCHours', 'setMinutes', 'setYear'].map((name): [string, string] => [
+      `(x as Date & { setYear(y: number): void }).${name}(0);`,
+      '(x as Date & { setYear(y: number): void })',
+    ]),
+    ['(x as Map<number, number>).set(1, 2);', '(x as Map<number, number>)'],
+    ['(x as Map<number, number>).delete(1);', '(x as Map<number, number>)'],
+    ['(x as Set<number>).add(1);', '(x as Set<number>)'],
+    ['(x as Set<number>).clear();', '(x as Set<number>)'],
+    ...['fill(1)', 'copyWithin(0, 1)', 'reverse()', 'sort()', 'push(1)', 'pop()', 'splice(0)'].map(
+      (call): [string, string] => [`(x as number[]).${call};`, '(x as number[])'],
+    ),
+    ...['set([1])', 'fill(1)', 'copyWithin(0, 1)', 'reverse()', 'sort()'].map((call): [string, string] => [
+      `(x as Float64Array).${call};`,
+      '(x as Float64Array)',
+    ]),
+    ['(x as Uint8Array).set([1]);', '(x as Uint8Array)'],
+    ['(x as DataView).setInt8(0, 1);', '(x as DataView)'],
+    // Another type that has the method.
+    ['(x as { setTime(time: number): void }).setTime(0);', '(x as { setTime(time: number): void })'],
+    ['class Day extends Date {} (x as Day).setTime(0);', '(x as Day)'],
+    ['(x as Date | Map<string, number>).valueOf(); if (x instanceof Date) x.setTime(0);', 'x'],
+    ['(x as any).setTime(0);', '(x as any)'],
+    ['(x as any).add(0);', '(x as any)'],
+    // Another way to call it.
+    ["(x as Date)['setTime'](0);", '(x as Date)'],
+    ['Date.prototype.setTime.call(x as Date, 0);', 'x as Date'],
+    ['Array.prototype.push.apply(x as number[], [1]);', 'x as number[]'],
+    ['Object.assign(x, { a: 1 });', 'x'],
+    ["Object.defineProperty(x, 'a', { value: 1 });", 'x'],
+    ["Reflect.set(x, 'a', 1);", 'x'],
+    ["Reflect.deleteProperty(x, 'a');", 'x'],
+    // Another name for the argument.
+    ['const d = x as Date; d.setTime(0);', 'd'],
+    ['const o = x as { at: Date }; const { at } = o; at.setTime(0);', 'at'],
+    ['for (const d of x as Date[]) d.setTime(0);', 'd'],
+    ['const o = x as { n: number }; o.n = 1;', 'o.n'],
+    // These change no argument.
+    ['new Date(+(x as Date)).setTime(0);'],
+    ['const d = new Date(x as Date); d.setTime(0);'],
+    ['const m = new Map(x as Map<number, number>); m.set(1, 2);'],
+    ['const xs = (x as number[]).slice(); xs.sort(); xs.push(1);'],
+    ['Object.assign({}, x);'],
+    ['class Own { n = 0; push(n: number) { this.n = n; } } new Own().push(1);'],
+    ['const o = { ...x } as { n: number }; o.n = 1;'],
+    ['let o = x as { n: number }; o = { n: 1 }; o.n = 2;'],
+    ['(x as Date).getTime(); (x as Map<number, number>).get(1); (x as number[]).concat(1);'],
+  ];
+  for (const [body, target] of cases) {
+    const { verified, problems } = await check(`/** @trusted
+ * @ensures true */
+export function zap(x: object): void { ${body} }
+/** @requires d.getTime() === 5
+ * @ensures result === 5 */
+export function keep(d: Date): number { zap(d); return d.getTime(); }
+`);
+    expect(verified, body).toEqual(target ? [] : ['keep']);
+    if (target)
+      expect(problems.join(), body).toContain(
+        `Cannot trust zap: it changes ${target}, and a trusted function cannot change an argument`,
+      );
+  }
+});
+
+test('a trusted function can change only its own objects of the module with a built-in method', async () => {
+  for (const [code, body, target] of [
+    ['export const day = new Date(0);', 'day.setTime(n);', 'day'],
+    ['const day = new Date(0);', 'day.setTime(n);'],
+    ['const day = new Date(0);\nexport const get = () => day;', 'day.setTime(n);', 'day'],
+    ['export const buffer = new Float64Array(8);', 'buffer.fill(n);', 'buffer'],
+    ['const buffer = new Float64Array(8);', 'buffer.fill(n); buffer.set([n]);'],
+    ['const all = new Uint8Array(8);\nconst buffer = new Uint8Array(all.buffer);', 'buffer.fill(n);', 'buffer'],
+  ]) {
+    const { trusted, problems } = await check(`${code}
+/** @trusted
+ * @ensures result === n */
+export function g(n: number): number { ${body} return n; }
+/** @ensures result === 1 */
+export function f(): number { return g(1); }
+`);
+    expect(trusted ?? [], code! + body).toEqual(target ? [] : ['g']);
+    if (target)
+      expect(problems.join(), code! + body).toContain(
+        `Cannot trust g: it changes ${target}, and a trusted function cannot change an object that a caller can have too`,
+      );
+  }
+});
+
+test('a trusted function of an isolated check cannot change an argument', async () => {
+  const run = (body: string, fn = `export function zap(x) { ${body} }`) =>
+    check(
+      {
+        'a.js': `/** @trusted
+ * @param {unknown} x
+ * @returns {void}
+ * @ensures true */
+${fn}
+/** @param {Date} d
+ * @returns {number}
+ * @requires d.getTime() === 5
+ * @ensures result === 5 */
+export function keep(d) { zap(d); return d.getTime(); }
+`,
+      },
+      { isolated: true },
+    );
+  expect(await run('new Date(Number(x)).setTime(0);')).toMatchObject({ verified: ['keep'], problems: [] });
+  for (const [result, target] of [
+    [await run('/** @type {Date} */ (x).setTime(0);'), '(x)'],
+    [await run('if (x instanceof Date) x.setTime(0);'), 'x'],
+    [await run('', 'export const zap = (x) => { const d = /** @type {any} */ (x); d.setTime(0); };'), 'd'],
+  ] as const) {
+    expect(result.verified).toEqual([]);
+    expect(result.problems.join()).toContain(
+      `Cannot trust zap: it changes ${target}, and a trusted function cannot change an argument`,
+    );
+  }
+});

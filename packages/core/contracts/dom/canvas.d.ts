@@ -3,13 +3,17 @@ interface OffscreenCanvas {
   readonly height: NonNegativeInteger;
 }
 
+// Opaque. Code can only pass them on to a context.
+interface CanvasGradient {}
+interface CanvasPattern {}
+
 interface CanvasRenderingContext2D {
   readonly canvas: HTMLCanvasElement;
 
   // The drawing state. A read of fillStyle or strokeStyle can give a gradient or a pattern, and some browsers lack a
   // field that has no `get`. Browsers can round a number to float32.
-  set fillStyle(value: string);
-  set strokeStyle(value: string);
+  set fillStyle(value: string | CanvasGradient | CanvasPattern);
+  set strokeStyle(value: string | CanvasGradient | CanvasPattern);
   get globalAlpha(): NormalizedFloat;
   set globalAlpha(value: float64);
   get lineWidth(): float64;
@@ -108,8 +112,8 @@ interface CanvasRenderingContext2D {
 interface OffscreenCanvasRenderingContext2D {
   readonly canvas: OffscreenCanvas;
 
-  set fillStyle(value: string);
-  set strokeStyle(value: string);
+  set fillStyle(value: string | CanvasGradient | CanvasPattern);
+  set strokeStyle(value: string | CanvasGradient | CanvasPattern);
   get globalAlpha(): NormalizedFloat;
   set globalAlpha(value: float64);
   get lineWidth(): float64;

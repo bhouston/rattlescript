@@ -38,6 +38,10 @@ function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[], opt
   targets.push(optional ? { kind: 'binary', op: '||', left: omitted, right: expr, loc } : expr);
 }
 
+/** The types of a union, or the type itself. */
+export const unionTypes = (type: ts.TypeNode | undefined): ts.TypeNode[] =>
+  !type ? [] : ts.isUnionTypeNode(type) ? [...type.types] : [type];
+
 export function externalMethod(
   name: string,
   member: ts.MethodSignature | ts.AccessorDeclaration,
@@ -49,7 +53,9 @@ export function externalMethod(
   const modes = tags.filter((tag) => tag.tagName.text === 'float64');
   if (modes.length && (!lib.intrinsics || modes.length > 1 || modes[0].comment))
     reject(member, 'Expected a single @float64 marker on a static method');
-  const types = [member.type, ...member.parameters.map((p) => p.type)].map((t) => primitive(t, modes.length === 1));
+  // A setter can take library objects too. They come after the scalar type.
+  const typeOf = (p: ts.ParameterDeclaration) => (ts.isSetAccessor(member) ? unionTypes(p.type)[0] : p.type);
+  const types = [member.type, ...member.parameters.map(typeOf)].map((t) => primitive(t, modes.length === 1));
   const float64 = modes.length === 1 || types.some((t) => t === 'float64' || t === 'float32');
   const mixed = types.includes('number') && float64;
   const sort =
@@ -59,7 +65,7 @@ export function externalMethod(
   if (!sort) return reject(member, 'Expected a scalar or void return type');
   const scope = new Map<string, Sort>();
   const params = member.parameters.map((p) => {
-    const type = primitive(p.type, modes.length === 1);
+    const type = primitive(typeOf(p), modes.length === 1);
     if (!type || !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || p.modifiers)
       return reject(p, 'Expected a simple scalar parameter');
     const key = p.name.text;
@@ -68,7 +74,7 @@ export function externalMethod(
     return { name: key, sort: type, ...(p.questionToken && { optional: true }) };
   });
   const spec: ExternalMethod = { name, params, sort, float64, fields: new Set(), requires: [], ensures: [] };
-  member.parameters.forEach((p, i) => refine(p.type, params[i].name, spec.requires, params[i].optional));
+  member.parameters.forEach((p, i) => refine(typeOf(p), params[i].name, spec.requires, params[i].optional));
   refine(member.type, 'result', spec.ensures);
   for (const tag of tags) {
     if (tag.tagName.text === 'float64') continue;

@@ -2,7 +2,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { replayArrays } from '@verifyscript/ir';
 import ts from 'typescript';
 import { isAsync } from './lower-await.js';
-import { literal } from './regression.js';
+import { literal, type ReplayPlan } from './regression.js';
 
 // Only print a small, pure expression language. Never splice the original
 // JSDoc into executable code. Snapshot old(field) before calling the method.
@@ -34,6 +34,10 @@ function predicate(text: string, bindings: Map<string, string>, fields: Set<stri
         setup.push('const ' + id + ' = ' + field + ';');
         return id;
       }
+      if (/^Number\.is(?:Finite|Integer|NaN|SafeInteger)$/.test(name) && node.arguments.length === 1) {
+        const value = print(node.arguments[0]!);
+        return value && `${name}(${value})`;
+      }
       if (node.arguments.length === 2) {
         const a = print(node.arguments[0]),
           b = print(node.arguments[1]);
@@ -45,8 +49,17 @@ function predicate(text: string, bindings: Map<string, string>, fields: Set<stri
   return print(stmt.expression);
 }
 
-/** `partial` says that the counterexample leaves out the values and the distinct objects that do not matter to it. */
-export function methodReplay(textSource: string, d: Diagnostic, specifier: string, index: number, partial = false) {
+const expressionOf = (clause: string) =>
+  clause
+    .trim()
+    .replace(/^[A-Za-z_]\w*\s*:\s*/, '')
+    .replace(/;$/, '');
+
+/**
+ * The call of a method that a counterexample describes. `partial` says that the counterexample leaves out the values
+ * and the distinct objects that do not matter to it.
+ */
+function methodCall(textSource: string, d: Diagnostic, partial: boolean) {
   const source = ts.createSourceFile(d.file, textSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const model = { ...d.counterexample };
   const offset = source.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
@@ -105,7 +118,7 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
           fields.add(key);
           values.push('[' + JSON.stringify(field) + ']: ' + value);
         }
-        if (!values.length) return;
+        if (!values.length && !partial) return;
         let ref = 'object' + i;
         for (const other of roots.slice(0, i))
           if (aliased(other, root)) ref = bindings.get(other)!;
@@ -132,22 +145,48 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
         );
       }
       if (unsupported(method.body)) return;
-      const text = tag.comment
-        .trim()
-        .replace(/^[A-Za-z_]\w*\s*:\s*/, '')
-        .replace(/;$/, '');
-      const check = predicate(text, bindings, fields, setup);
+      const check = predicate(expressionOf(tag.comment), bindings, fields, setup);
       if (!check) return;
-      const name = cls.name.text;
-      const member = method.name.text;
+      const requires = ts
+        .getJSDocTags(method)
+        .filter(({ tagName }) => tagName.text === 'requires')
+        .map(({ comment }) => predicate(expressionOf(String(comment)), bindings, fields, setup));
+      for (const { tagName, comment } of ts.getJSDocTags(cls))
+        if (tagName.text === 'invariant')
+          for (const root of roots) {
+            const own = [...fields].filter((key) => key.startsWith(root + '.'));
+            const names = new Set(own.map((key) => 'this' + key.slice(root.length)));
+            const holder = new Map([['this', bindings.get(root)!]]);
+            requires.push(predicate(expressionOf(String(comment)), holder, names, setup));
+          }
       const call = ['this', ...args].map((key) => bindings.get(key)).join(', ');
-      return `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
+      return { name: cls.name.text, member: method.name.text, code: method.getText(), setup, call, check, requires };
+    }
+  }
+}
+
+/** A test that calls the method of a counterexample. */
+export function methodReplay(textSource: string, d: Diagnostic, specifier: string, index: number, partial = false) {
+  const found = methodCall(textSource, d, partial);
+  if (!found) return;
+  const { name, member, setup, call, check } = found;
+  return `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
 test(${JSON.stringify(name + '.' + member)}, () => {
   ${setup.join('\n  ')}
   const result = subject${index}.prototype[${JSON.stringify(member)}].call(${call});
   assert.ok(${check});
 });
 `;
-    }
-  }
+}
+
+/** The same call for `vsc replay`. */
+export function methodPlan(textSource: string, d: Diagnostic): ReplayPlan {
+  // The call itself shows whether the values that are left out matter.
+  const found = methodCall(textSource, d, true);
+  if (!found) return { reason: 'unsupported-isolated-method' };
+  const { name, member, code, setup, call, check, requires } = found;
+  if (requires.includes(undefined)) return { reason: 'unsupported-precondition' };
+  const path = [name, 'prototype', member];
+  const guard = requires.join(' && ') || 'true';
+  return { name: `${name}.${member}`, path, code, setup: setup.join('\n  '), args: call, check, guard };
 }

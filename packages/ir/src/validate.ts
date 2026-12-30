@@ -74,6 +74,7 @@ const texts = new Set<string>([
   'fromCharCode',
   'decodeURIComponent',
   'encodeURIComponent',
+  'quote',
 ]);
 
 class Validator {
@@ -510,9 +511,10 @@ class Validator {
         this.array(scope, e.name, loc);
         return 'number[]';
       }
-      case 'sorted':
-        this.array(scope, e.name, loc);
-        return 'number[]';
+      case 'sorted': {
+        const sort = this.array(scope, e.name, loc);
+        return e.values ? sort : 'number[]';
+      }
       case 'pick':
         this.array(scope, e.at, loc);
         return this.array(scope, e.name, loc);
