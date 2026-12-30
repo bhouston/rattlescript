@@ -143,6 +143,7 @@ import {
   fieldPath,
   fieldValue,
   libraryInputs,
+  packageParameter,
   objectPath,
   presence,
   whole,
@@ -2959,6 +2960,7 @@ export function lower(
             (!!written && !!arrayUnion(written, checker.getTypeFromTypeNode(written), checker, float64Policy))
           );
         };
+        const approves = library?.approves ?? (() => true);
         // A pack describes its own type and the standard library's, not one of
         // the same name that the project declares, even in a `.d.ts` file.
         const libraryOf = (type: ts.TypeNode | undefined) =>
@@ -3280,6 +3282,16 @@ export function lower(
                 { name: id, sort: 'unknown', refinement: either.kinds },
                 { name: arrayIn(id), sort: either.sort, when: whenThere(id, 'unknown') },
               );
+              continue;
+            }
+            const described = external || trusted ? undefined : packageParameter(param, node, checker, approves);
+            if (described) {
+              firstOrder(param, 'Objects of a class of a package');
+              if (isAsync(node))
+                fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
+              if (float64 && !numericPolicy.mixed)
+                fail(param, 'Library object parameters are unsupported in float64 mode');
+              objects.set(id, described);
               continue;
             }
             if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);

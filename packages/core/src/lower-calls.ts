@@ -584,11 +584,20 @@ function checkObjectCall(lowering: Lowering, node: ts.CallExpression, target: Si
 }
 
 /** The path of a library object that a call passes for `input`. */
-function libraryArgument(lowering: Lowering, node: ts.CallExpression, arg: ts.Expression | undefined, input: string) {
+function libraryArgument(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  arg: ts.Expression | undefined,
+  target: Signature,
+  input: string,
+) {
   const path = arg && objectPath(lowering, arg);
   if (!path) return fail(arg ?? node, `Expected a library object, such as a parameter, for ${input}`);
   if (lowering.guards.get(path)?.length)
     fail(arg, `${path} can be null, so it cannot be passed. Use a parameter for the object`);
+  // The methods of an object without a contract can change what is known of another library object.
+  if (target.objects.get(input)!.unknown !== lowering.objects.get(path)!.unknown)
+    fail(arg, `${arg.getText()} has another type than ${input}, and no contract says what its methods change`);
   return { arg, input, path };
 }
 
@@ -1203,7 +1212,7 @@ export function functionCall(
   // The fields of a library object can stand anywhere between the other inputs, so each one is found by its name.
   if (target.objects.size) {
     const given = inputs.flatMap((input, i) =>
-      target.objects.has(input) ? [libraryArgument(lowering, node, node.arguments[i + offset], input)] : [],
+      target.objects.has(input) ? [libraryArgument(lowering, node, node.arguments[i + offset], target, input)] : [],
     );
     const others = args.splice(0);
     for (const param of target.fn.params) {

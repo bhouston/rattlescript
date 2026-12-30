@@ -143,6 +143,31 @@ export async function withShipping(id: string): Promise<bigint> {
 - **`@ensures` of a package function reads the arguments as they are at the call.** For a function with `@trusted`, write `old(o.x)` for a field or an element.
 - **The value** can be a number, a bigint, a boolean, a string, `null`, `undefined`, nothing, a `readonly` array of these, or an object whose type is written in place, as in `Promise<{ readonly status: number }>`. Other code can have the same array or object, so read it before the next `await`.
 
+### An object of a class without contracts
+
+A checked function can take an object of a class of a package that has no contracts, and call its methods:
+
+```ts
+import type { Decimal } from 'decimal.js';
+
+/** @ensures implies(digits === 0, result) */
+export function fits(value: Decimal, digits: number): boolean {
+  return digits === 0 || value.precision() <= digits;
+}
+```
+
+```text
+✓ fits
+  May throw. Its postconditions hold whenever it returns
+```
+
+VerifyScript trusts only the type of the result, and that the method does not run forever. Each call can give another value and can throw. Nothing says what a method changes, so these limits apply:
+
+- The other parameters are numbers, strings, booleans, bigints or more such objects. For another object or array, pass the values that the function needs.
+- A method takes only such scalars, and gives one, `null` or nothing. The result can have the type `number | null`, but not `any` or `undefined`.
+- The fields of the object, a chain such as `value.plus(1).precision()`, and a parameter that can be `null` or `undefined` are unsupported. So are async functions and class methods.
+- A contract cannot call the methods.
+
 ### Your own code is not trusted
 
 Only declaration files outside the code being checked are trusted, and the functions that you [mark with `@trusted`](#trust-a-function-of-your-own). The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
