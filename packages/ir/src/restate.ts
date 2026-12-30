@@ -10,7 +10,7 @@ import {
 } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import * as fp from './float64.js';
-import { isNumber, roundingFacts, type Operation } from './rounding-facts.js';
+import { isNumber, rootOfSquare, roundingFacts, type Operation } from './rounding-facts.js';
 import { safe } from './terms.js';
 
 // Z3 turns a float64 into bits and an operation on it into a circuit. The rules here say the same in terms that it
@@ -534,6 +534,21 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   return rangeOf;
 }
 
+/** The squares that a rounded sum adds, such as x * x and y * y in x * x + y * y. */
+function squaresIn(sum: Z3Expr): Z3Expr[] {
+  const found = new Set<number>();
+  const squares: Z3Expr[] = [];
+  const pending = [sum];
+  for (let t = pending.pop(); t; t = pending.pop()) {
+    const op = arithmetic.get(kindOf(t)!);
+    if (found.has(t.id()) || !op || !nearest(t)) continue;
+    found.add(t.id());
+    if (op === '+') pending.push(t.arg(1), t.arg(2));
+    if (op === '*' && t.arg(1).eqIdentity(t.arg(2))) squares.push(t);
+  }
+  return squares;
+}
+
 /** The most integers and literals for which the order as a float64 is stated. Each pair takes a fact. */
 const maxCompared = 12;
 
@@ -697,6 +712,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      if (op === 'sqrt')
+        for (const square of squaresIn(t.arg(1)))
+          result.push(rootOfSquare(z, x, visit(square) as Arith, visit(square.arg(1)) as Arith));
       const { min, max, mayNaN } = rangeOf(t);
       if (!mayNaN) result.push(isNumber(z));
       if (!Number.isNaN(min)) result.push(isNumber(z).implies(z.ge(placeOf(min)).and(z.le(placeOf(max)))));
