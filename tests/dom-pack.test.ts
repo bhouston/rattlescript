@@ -516,6 +516,15 @@ export function wrong(context) { context.lineWidth = 1; return context.lineWidth
       !verified.length,
     );
   });
+  test.each([
+    ['width', 'result >= 0', 'return ctx.canvas.width;'],
+    ['globalAlpha', 'result <= 1', 'return ctx.globalAlpha;'],
+  ])('an assignment to %s, which has facts, still counts', async (name, claim, body) => {
+    expect((await run(claim, body, 'number')).verified).toEqual(['f']);
+    const report = await run(claim, body, 'number', `export function g(o: any) { o.${name} = 5; o.x = 1; }`);
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain(`${name} may be replaced: code that is not checked writes to this name`);
+  });
   test('uses the contracts of get and set in a local file', async () => {
     const pack = join(dir, 'heater.d.ts');
     writeFileSync(
