@@ -29,7 +29,7 @@ interface Whole {
   when?: Bool;
 }
 type Comparison = '<' | '<=' | '>' | '>=';
-const comparisons = new Map<Op, Comparison>([
+export const comparisons = new Map<Op, Comparison>([
   [Op.Z3_OP_FPA_LT, '<'],
   [Op.Z3_OP_FPA_LE, '<='],
   [Op.Z3_OP_FPA_GT, '>'],
@@ -44,9 +44,9 @@ const integerComparisons = new Map<Op, Comparison | '==='>([
 ]);
 const mirrored: Record<Comparison, Comparison> = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' };
 
-const kindOf = (t: Z3Expr): Op | undefined => (t.ctx.isApp(t) ? t.decl().kind() : undefined);
-const isDouble = (t: Z3Expr): t is FP => t.ctx.isFP(t) && t.sort.ebits() === 11;
-const nearest = (t: Z3Expr) => t.arg(0).eqIdentity(t.ctx.FloatRM.RNE());
+export const kindOf = (t: Z3Expr): Op | undefined => (t.ctx.isApp(t) ? t.decl().kind() : undefined);
+export const isDouble = (t: Z3Expr): t is FP => t.ctx.isFP(t) && t.sort.ebits() === 11;
+export const nearest = (t: Z3Expr) => t.arg(0).eqIdentity(t.ctx.FloatRM.RNE());
 const compareInts = (op: Comparison, a: Arith, b: Arith): Bool =>
   op === '<' ? a.lt(b) : op === '<=' ? a.le(b) : op === '>' ? a.gt(b) : a.ge(b);
 
@@ -322,7 +322,7 @@ export interface Ordered {
   places: [value: FP, place: Arith][];
 }
 
-const arithmetic = new Map<Op, Operation>([
+export const arithmetic = new Map<Op, Operation>([
   [Op.Z3_OP_FPA_ADD, '+'],
   [Op.Z3_OP_FPA_SUB, '-'],
   [Op.Z3_OP_FPA_MUL, '*'],
@@ -332,7 +332,7 @@ const arithmetic = new Map<Op, Operation>([
 
 type Part = [part: Bool, holds: boolean];
 /** The parts of a formula that all have to hold, and those that must not. */
-function parts(t: Bool, holds = true): Part[] {
+export function parts(t: Bool, holds = true): Part[] {
   const kind = kindOf(t);
   if (kind === Op.Z3_OP_NOT) return parts(t.arg(0) as Bool, !holds);
   if (kind === (holds ? Op.Z3_OP_AND : Op.Z3_OP_OR)) return t.children().flatMap((each) => parts(each as Bool, holds));
@@ -359,29 +359,46 @@ function literal(t: Z3Expr): number | undefined {
 /** What a converted integer can be: an unsafe one gives the value of its last 54 bits. */
 const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false };
 
+/** How many comparisons in a row a limit goes through. */
+const maxPasses = 3;
+
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
-function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
+export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
-  for (const [part, holds] of facts) {
+  function add(t: Z3Expr, range: Binary64Range) {
+    given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
+    if (kindOf(t) === Op.Z3_OP_FPA_ABS) add(t.arg(0), { min: -range.max, max: range.max, mayNaN: range.mayNaN });
+  }
+  function compared([part, holds]: Part) {
+    if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
     const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
-    if (!op || op === '===') continue;
+    if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
       [part.arg(0), part.arg(1), op],
-      [part.arg(1), part.arg(0), mirrored[op]],
+      [part.arg(1), part.arg(0), op === '===' ? op : mirrored[op]],
     ] as const) {
-      const limit = literal(other);
-      if (limit === undefined || Number.isNaN(limit)) continue;
+      const value = literal(other);
+      // This is the equality of the values, which tells 0 from -0.
+      if (order === '===') {
+        if (value !== undefined && !Number.isNaN(value)) add(t, hull([value]));
+        continue;
+      }
       const below = (order === '<' || order === '<=') === holds;
       const strict = (order === '<' || order === '>') === holds;
+      // The other side can be NaN if the comparison does not hold, and then that says nothing.
+      const range = value === undefined && holds && isDouble(other) ? (given.get(other.id()) ?? anything) : undefined;
+      const limit = range ? (below ? range.max : range.min) : value;
+      if (limit === undefined || Number.isNaN(limit)) continue;
       // Comparisons take -0 for 0, so a limit of 0 includes both zeros, or none if it is strict.
       const end = limit === 0 ? (below === strict ? -0 : 0) : limit;
       const bound = strict ? valueAt(placeOf(end) + (below ? -1n : 1n)) : end;
       if (Number.isNaN(bound)) continue;
       // A comparison that does not hold can have NaN.
-      const range = { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds };
-      given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
+      add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
+  // A limit goes from one term to the next, as in a <= b && b <= c && c <= 1.
+  for (let pass = 0; pass < maxPasses; pass++) facts.forEach(compared);
   const found = new Map<number, Binary64Range>();
   function calculated(t: Z3Expr): Binary64Range {
     if (!isDouble(t)) return anything;
@@ -664,16 +681,22 @@ export function withoutCalls(ctx: Context, formulas: Bool[]): Bool[] | undefined
 
 /**
  * The formulas with an unknown value for each term that is calculated from a float. That only adds models, so `unsat`
- * is a proof. A quantifier about floats is one such term, because what it says can differ for each variable.
+ * is a proof. A quantifier about floats is one such term, because what it says can differ for each variable. For a term
+ * outside quantifiers, `known` can give more than an unknown value.
  */
-export function withoutFloats(ctx: Context, formulas: Bool[]): Bool[] | undefined {
+export function withoutFloats(
+  ctx: Context,
+  formulas: Bool[],
+  known?: (t: Z3Expr, visit: (t: Z3Expr) => Z3Expr) => Z3Expr | undefined,
+): Bool[] | undefined {
   if (!useFloats(formulas) || !termsOf(formulas)) return;
   const terms = new Map<number, Z3Expr>();
   function visit(t: Z3Expr): Z3Expr {
     let result = terms.get(t.id());
     if (!result) {
       const unknown = ctx.isApp(t) ? t.children().some(floats) : useFloats([t]);
-      result = unknown ? ctx.FreshConst(t.sort, '#float') : ctx.isApp(t) ? withChildren(t, visit) : t;
+      result = known?.(t, visit);
+      result ??= unknown ? ctx.FreshConst(t.sort, '#float') : ctx.isApp(t) ? withChildren(t, visit) : t;
       terms.set(t.id(), result);
     }
     return result;
