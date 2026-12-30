@@ -240,8 +240,8 @@ To keep the proofs of a class, give `build` a correct result type, for example w
 
 `vsc check` without file names checks only the functions with a contract, so it can accept a visible type error in other code. Such an error counts like a hidden one, with these exceptions:
 
-- A read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049) and an implicit `any` (TS7xxx) leave the classes that the code can reach alone. The read throws, or gives a value of the declared type.
-- In a project that turns `strictNullChecks` off, so does every error that `tsc` does not report there. No proof covers code that puts `null` or `undefined` in place of another value in such a project.
+- These errors do not reject the classes that the code can reach: a read through `null` or `undefined` (TS2531 to TS2533 and TS18047 to TS18049), an implicit `any` (TS7xxx) and a field without a value (TS2564).
+- In a project that turns `strictNullChecks` off, errors that TypeScript reports only with `strictNullChecks` do not reject them either. VerifyScript still rejects a class if it finds a store of `null` in one of its fields.
 
 **What else a comment stops**
 

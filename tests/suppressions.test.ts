@@ -623,11 +623,11 @@ test.each<[string, string, boolean, Options['compilerOptions']?]>([
   ['a string in the field', "(l: L): void { l.n = 'x'; }", false],
   ['a string in the field, without null checks', "(l: L): void { l.n = 'x'; }", false, { strictNullChecks: false }],
   ['undefined in the field', '(l: L, x?: number): void { l.n = x; }', false],
-  ['undefined in a variable', '(l: L, x?: string): void { const s: string = x; l.n = s ? 1 : 0; }', false],
+  ['undefined in a variable', '(l: L, x?: string): void { const s: string = x; l.n = 1; }', false],
   // The option says that null can stand anywhere, and no proof covers that.
   [
     'undefined in a variable, without null checks',
-    '(l: L, x?: string): void { const s: string = x; l.n = s ? 1 : 0; }',
+    '(l: L, x?: string): void { const s: string = x; l.n = 1; }',
     true,
     { strict: false },
   ],
