@@ -631,23 +631,40 @@ export function wrongStores(
     const computed = (reads.get('') ?? []).filter(
       (node) =>
         !ts.isElementAccessExpression(node) ||
-        checker.getPropertyOfType(checker.getApparentType(checker.getTypeAtLocation(node.expression)), name),
+        // An object that `o?.[key]` reads can be undefined.
+        checker.getPropertyOfType(
+          checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(node.expression))),
+          name,
+        ),
     );
     return [...(reads.get(name) ?? []), ...computed];
+  };
+  /** Whether an expression only asks for the names in an object, or whether it is there or the same as another one. */
+  const onlyAsks = (node: ts.Expression) => {
+    const { parent } = node;
+    if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+    if (ts.isForInStatement(parent)) return parent.expression === node;
+    if (ts.isCallExpression(parent)) return parent.arguments[0] === node && reflected(parent) === 'keys';
+    if (!ts.isBinaryExpression(parent)) return false;
+    const { kind } = parent.operatorToken;
+    if (kind === ts.SyntaxKind.InKeyword) return parent.right === node;
+    // `==` can call a function in the object.
+    return kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+  };
+  /** Whether a type such as `T` or `this['parts']` can be any type. */
+  const isOpen = (node: ts.Expression) => {
+    const type = checker.getTypeAtLocation(node);
+    return !!(type.flags & ts.TypeFlags.Instantiable) && !checker.getBaseConstraintOfType(type);
   };
   /** Whether code of the run reads the dictionary in a field, or a field with the same name, as an object that `fits`. */
   const readsAs = (dictionary: ts.Expression, fits: (node: ts.Expression) => boolean) =>
     readsOf((unwrap(dictionary) as ts.PropertyAccessExpression).name.text).some((read) => {
+      const casts = [read];
       let node = read;
-      let generic = false;
-      for (;;) {
-        if (fits(node)) {
-          if (!isParameter(node)) return true;
-          generic = true;
-        }
-        if (!wrapper(node.parent)) break;
-        node = node.parent as ts.Expression;
-      }
+      while (wrapper(node.parent)) casts.push((node = node.parent as ts.Expression));
+      if (onlyAsks(node)) return false;
+      const generic = (cast: ts.Expression) => isParameter(cast) || isOpen(cast);
+      if (casts.some((cast) => !generic(cast) && fits(cast))) return true;
       // Other code can use a value of the type `T` as any object. A read or a change of one of its members cannot.
       const { parent } = node;
       const member = isAccess(parent) && parent.expression === node;
@@ -655,7 +672,7 @@ export function wrongStores(
         ts.isBinaryExpression(parent) &&
         parent.left === node &&
         parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      return generic && !member && !replaced;
+      return !member && !replaced && casts.some((cast) => generic(cast) && (isOpen(cast) || fits(cast)));
     });
   const isApart = new Set(apart);
   const at = (node: ts.Node) => {
