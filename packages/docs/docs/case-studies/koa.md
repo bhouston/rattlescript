@@ -40,6 +40,8 @@ The verifier cannot handle a limit argument to `split` in this code. The proof c
 
 Keeping the two regex bindings private avoids the [exported pattern limitation](https://github.com/bhouston/verifyscript/issues/1415).
 
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 9 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 4 allow more than one result for some input.
+
 ## Run it yourself
 
 From the root of the [Koa study branch](https://github.com/bhouston/koa/tree/verifyscript-contracts), run the VerifyScript CLI.

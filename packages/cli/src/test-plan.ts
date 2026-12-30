@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { type Limit, limitOf } from '@verifyscript/core/generated-inputs';
 
 export type Shape =
   | 'number'
@@ -22,6 +23,9 @@ export interface Plan {
   requires: string[];
   ensures: string[];
   bounds: number[];
+  limits: Limit[];
+  /** Parameters that a precondition says are integers. */
+  integers: string[];
   bigints: string[];
   strings: string[];
   checks: string[];
@@ -78,6 +82,32 @@ function shape(node: Declaration, aliases: Map<string, Declaration>, depth = 0):
   )
     return text;
   throw new Error('unsupported parameter type ' + text);
+}
+
+/** The comparisons between parameters and numbers that every accepted input satisfies. */
+function limitsOf(requires: string[], parameters: string[]) {
+  const integers: string[] = [];
+  const side = (n: ts.Expression): string | number | undefined => {
+    if (ts.isParenthesizedExpression(n)) return side(n.expression);
+    if (ts.isNumericLiteral(n)) return Number(n.text);
+    if (ts.isIdentifier(n)) return parameters.includes(n.text) ? n.text : undefined;
+    const value =
+      ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken ? side(n.operand) : undefined;
+    return typeof value === 'number' ? -value : undefined;
+  };
+  const visit = (n: ts.Node): Limit[] => {
+    if (ts.isParenthesizedExpression(n)) return visit(n.expression);
+    if (ts.isCallExpression(n) && n.expression.getText() === 'Number.isInteger')
+      integers.push(...n.arguments.map((arg) => arg.getText()));
+    if (!ts.isBinaryExpression(n)) return [];
+    if (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return [...visit(n.left), ...visit(n.right)];
+    return limitOf(side(n.left), n.operatorToken.getText(), side(n.right));
+  };
+  const limits = requires.flatMap((clause) => {
+    const [statement] = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.Latest, true).statements;
+    return statement && ts.isExpressionStatement(statement) ? visit(statement.expression) : [];
+  });
+  return { limits, integers };
 }
 
 // Parse declarations alone. No import resolution or type checking of function bodies.
@@ -154,6 +184,7 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
           return !p.initializer && (p.questionToken || tag?.isBracketed) ? { one: ['undefined', value] } : value;
         });
         const bounds: number[] = [];
+        const { limits, integers } = limitsOf(requires, parameters);
         const bigints: string[] = [];
         const strings: string[] = [];
         const checks: string[] = [];
@@ -203,6 +234,8 @@ export function plans(file: string): Array<Plan | { file: string; name: string; 
           requires,
           ensures,
           bounds,
+          limits,
+          integers,
           bigints,
           strings,
           checks: checks.slice(requires.length),
