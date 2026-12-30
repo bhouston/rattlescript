@@ -783,6 +783,10 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     !config.projected && noUncheckedIndexedAccess
       ? programWith({ noUncheckedIndexedAccess }).getTypeChecker()
       : undefined;
+  // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
+  let loose: ts.Program | undefined;
+  const withoutNullChecks =
+    (strictNullChecks ?? strict) === false ? () => (loose ??= programWith({ strictNullChecks: false })) : undefined;
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
@@ -792,10 +796,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
-    // No proof covers null and undefined in place of another value if the project turns `strictNullChecks` off.
-    (strictNullChecks ?? strict) === false
-      ? () => programWith({ strictNullChecks: false }).getTypeChecker()
-      : () => checker,
+    () => withoutNullChecks?.().getTypeChecker() ?? checker,
     request.acceptErrors,
   );
   if (problems.length)
@@ -823,6 +824,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
         new Map(),
         [],
         (...field) => unsetField?.(...field),
+        withoutNullChecks,
       );
       return found(cls, key, isStatic);
     });
@@ -852,6 +854,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     untrusted,
     errorsBehind,
     unsetField,
+    withoutNullChecks,
     libs: contracts.libs,
     /** The sources of the packs that proofs may use. */
     contracts: contracts.declarations,

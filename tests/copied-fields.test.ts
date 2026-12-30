@@ -353,6 +353,48 @@ export class P {
     expect((await check(wide, 'ts', exact)).verified).toEqual(['C.ok']);
   });
 
+  test.each([
+    ['null', {}, []],
+    ["'a'", {}, []],
+    // No proof covers null in place of another value here.
+    ['null', { strictNullChecks: false }, ['A.claim']],
+    ["'a'", { strictNullChecks: false }, []],
+  ])('from an array that gets %s, with the options %o (#2168)', async (value, options, proved) => {
+    const code = `export class A {
+  xs: number[] = [1];
+  n: number = 0;
+  up(): void { this.n = this.xs[0]!; }
+  put(): void { (this.xs as any)[0] = ${value}; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}`;
+    expect((await check(code, 'ts', options)).verified).toEqual(proved);
+  });
+
+  test('a copy of the elements of an array that a tested cast gives stays accepted (#2168)', async () => {
+    const code = (cast: string) => `type P = { x: number; y: number };
+export class Polygon {
+  points: number[];
+  first: number = 0;
+  constructor(...points: number[] | P[] | (number[] | P[])[]) {
+    let flat = Array.isArray(points[0]) ? points[0] : points;
+    if (typeof flat[0] !== 'number') {
+      const p: number[] = [];
+      for (let i = 0; i < flat.length; i++) p.push((flat[i] as P).x, (flat[i] as P).y);
+      flat = p;
+    }
+    ${cast}
+  }
+  copy(from: Polygon): void { this.points = from.points.slice(); }
+  share(from: Polygon): void { this.points = from.points; }
+  read(): void { this.first = this.points[0]!; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.first === 'number'; }
+}`;
+    expect((await check(code('this.points = flat as number[];'), 'ts')).verified).toEqual(['Polygon.claim']);
+    expect((await check(code('this.points = points as number[];'), 'ts')).verified).toEqual([]);
+  });
+
   test('a member that a spread leaves undefined, on its way through other code (#2168)', async () => {
     // What a method runs with a value that has the type { size: number }, and the other code that it uses.
     const ways: [body: string, members?: string, code?: string][] = [

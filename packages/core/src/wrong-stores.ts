@@ -230,6 +230,11 @@ export function wrongStores(
   apart: ts.SourceFile[],
   /** Why `new` can leave a field without a value. */
   unset: UnsetField,
+  /**
+   * The same program without `strictNullChecks`, for a project that turns it off. No proof covers a null or undefined that
+   * such a project gives another place, so only the stores in the field and the direct copies of it count then.
+   */
+  withoutNullChecks?: () => ts.Program,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
@@ -1021,18 +1026,23 @@ export function wrongStores(
       const context = { checker, unset: () => undefined, wrong };
       const names = unsetNames(sources, checker, context.unset, wrong);
       const named = new Map<string, boolean>();
-      const copy = copied(exactly, (name) => {
-        if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => exactly(field)));
-        return named.get(name)!;
-      });
+      const copy = withoutNullChecks
+        ? () => undefined
+        : copied(exactly, (name) => {
+            if (!named.has(name)) named.set(name, !!fields.get(name)?.some((field) => exactly(field)));
+            return named.get(name)!;
+          });
       for (const { store, value, from, member, isElement } of stores) {
         const all = copies.get(store) ?? [];
         if (all.some((one) => one.member === member)) continue;
         const message =
           (from.length
             ? undefined
-            : wrongCopy(choosesPart(value) ? unwrap(value) : value, { ...context, passed: names })) ??
-          copy(value, from, isElement);
+            : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
+                ...context,
+                wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
+                passed: names,
+              })) ?? copy(value, from, isElement);
         if (!message) continue;
         copies.set(store, [...all, { member, message }]);
         isNew = true;
@@ -1051,9 +1061,13 @@ export function wrongStores(
       }
     } while (isNew);
   };
+  let inner: WrongStore | undefined;
   return (given, key, isStatic = false) => {
     if (!followed) follow();
-    return judge(given, key, isStatic);
+    const found = judge(given, key, isStatic);
+    if (found || !withoutNullChecks) return found;
+    inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);
+    return inner(given, key, isStatic);
   };
 }
 
