@@ -1,16 +1,24 @@
 const clidoc = require('@clidoc/docusaurus');
 
-function codeTheme(dark) {
-  return {
-    plain: { color: dark ? '#f9faff' : '#14162b', backgroundColor: dark ? '#212642' : '#edeffb' },
-    styles: [
-      { types: ['comment', 'prolog'], style: { color: dark ? '#aeb8d7' : '#59617b' } },
-      { types: ['keyword', 'boolean', 'number'], style: { color: dark ? '#b6afff' : '#5648bd' } },
-      { types: ['function', 'class-name', 'builtin'], style: { color: dark ? '#85baff' : '#2558b3' } },
-      { types: ['string', 'attr-value'], style: { color: dark ? '#83dbd3' : '#10685f' } },
-    ],
-  };
-}
+const codeTheme = {
+  plain: { color: '#fff3cf', backgroundColor: '#201b19' },
+  styles: [
+    { types: ['comment', 'prolog'], style: { color: '#d7c9ae' } },
+    { types: ['keyword', 'boolean', 'number'], style: { color: '#ffce36' } },
+    { types: ['function', 'class-name', 'builtin'], style: { color: '#ff9081' } },
+    { types: ['string', 'attr-value'], style: { color: '#bde4ad' } },
+  ],
+};
+
+const midnightCodeTheme = {
+  plain: { color: '#e5eaf2', backgroundColor: '#080f1b' },
+  styles: [
+    { types: ['comment', 'prolog'], style: { color: '#acbbcd' } },
+    { types: ['keyword', 'boolean', 'number'], style: { color: '#9ecbff' } },
+    { types: ['function', 'class-name', 'builtin'], style: { color: '#ffca39' } },
+    { types: ['string', 'attr-value'], style: { color: '#a8e1c0' } },
+  ],
+};
 
 const url = 'https://verifyscript.org';
 const title = 'VerifyScript';
@@ -36,8 +44,8 @@ module.exports = {
     { tagName: 'link', attributes: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/img/favicon-32x32.png' } },
     { tagName: 'link', attributes: { rel: 'apple-touch-icon', sizes: '180x180', href: '/img/apple-touch-icon.png' } },
     { tagName: 'link', attributes: { rel: 'manifest', href: '/site.webmanifest' } },
-    themeColor('light', '#f9faff'),
-    themeColor('dark', '#14162b'),
+    themeColor('light', '#ffce36'),
+    themeColor('dark', '#111928'),
     {
       tagName: 'script',
       attributes: { type: 'application/ld+json' },
@@ -85,7 +93,7 @@ module.exports = {
     [clidoc, { input: 'verifyscript.json', outputDir: 'docs/cli', basePath: '/cli' }],
   ],
   themeConfig: {
-    colorMode: { respectPrefersColorScheme: true },
+    colorMode: { defaultMode: 'light', respectPrefersColorScheme: false },
     image: 'img/social-card.png',
     metadata: [
       { property: 'og:site_name', content: title },
@@ -93,11 +101,12 @@ module.exports = {
       { name: 'twitter:site', content: '@BenHouston3D' },
       { name: 'twitter:image:alt', content: socialCardAlt },
     ],
-    prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
+    prism: { theme: codeTheme, darkTheme: midnightCodeTheme },
     navbar: {
       title: 'VerifyScript',
       logo: { alt: '', src: 'img/logo.svg' },
       items: [
+        { to: '/docs', label: 'Get Started', activeBaseRegex: '/docs/?$' },
         { to: '/docs/tutorial', label: 'Tutorial' },
         { to: '/playground', label: 'Playground' },
         { to: '/docs/case-studies', label: 'Case studies' },
