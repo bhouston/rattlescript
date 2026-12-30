@@ -32,7 +32,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { moduleSpecifier } from './module-scope.js';
-import { hasContractTag, trustedBody } from './contract-expression.js';
+import { bodyClause, bodyTags, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
   anyType,
@@ -2904,6 +2904,22 @@ export function reserved(code: ts.Node): boolean {
     ts.forEachChild(node, visit);
   };
   visit(code);
+  // A pattern anchor inside a contract is not a generated name. Parse
+  // each clause with its original offsets, keeping identifier checks.
+  if (chars.includes('$'))
+    for (const tag of bodyTags(code)) {
+      const clause = bodyClause(tag);
+      if (!clause.includes('$')) continue;
+      const parsed = ts.createSourceFile('clause.js', '(' + clause + ')', ts.ScriptTarget.ES2022, true);
+      const base = tag.tagName.end - start - 1;
+      function anchors(node: ts.Node) {
+        if (ts.isRegularExpressionLiteral(node)) {
+          for (let i = base + node.getStart(); i < base + node.end; i++) if (chars[i] === '$') chars[i] = '';
+        }
+        ts.forEachChild(node, anchors);
+      }
+      anchors(parsed);
+    }
   // Ask the parser about trivia. A slash pair inside a string, regex or
   // block comment must never hide an escaped identifier later on the line.
   if (chars.includes('\\')) {

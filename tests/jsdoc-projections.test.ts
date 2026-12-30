@@ -280,3 +280,26 @@ test.each(['const \\u0061 = s;', 'const a$ = s;', '/* // */ const \\u0061 = s;',
     expect((await check(code, { isolated: true })).verified).toEqual([]);
   },
 );
+
+test('a regular expression anchor is allowed in a loop invariant', async () => {
+  const code = `/**
+ * @param {string} s
+ * @returns {int}
+ * @ensures 0 <= result && result <= s.length
+ */
+function digits(s) {
+  /** @type {int} */
+  let n = 0;
+  /**
+   * @invariant 0 <= n && n <= s.length
+   * @invariant n === 0 || /^[0-9]$/.test(s.charAt(n - 1))
+   * @decreases s.length - n
+   */
+  while (n < s.length && /[0-9]/.test(s.charAt(n))) n += 1;
+  return n;
+}`;
+  expect(await check(code, { isolated: true })).toEqual({ verified: ['digits'], diagnostics: [] });
+  expect((await check(code.replace('n === 0', 'n$ === 0'), { isolated: true })).diagnostics[0]?.message).toContain(
+    'Names and comments',
+  );
+});

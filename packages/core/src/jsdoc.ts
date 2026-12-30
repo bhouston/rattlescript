@@ -1,5 +1,4 @@
-import { bindingsOf } from './scopes.js';
-import { contains, letProblem } from './var-scope.js';
+import { contains, stableModuleVar } from './var-scope.js';
 import { clauseSyntax } from './clause-syntax.js';
 import { callbackAlias, callbackTags } from './callback-contract.js';
 import { notificationTag } from './notifications.js';
@@ -664,21 +663,7 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
     const start = fn.getStart();
     const header = source.text.slice(start, fn.body.getStart());
     if (!/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,\s]*\)\s*$/.test(header) || /[\r\n]/.test(header)) continue;
-    if (!(list.flags & ts.NodeFlags.BlockScoped)) {
-      // A var reads as undefined before initialization. Only convert a
-      // unique, stable module binding before any code could have run.
-      if (
-        bindingsOf(d.name).length !== 1 ||
-        letProblem(d as typeof d & { name: ts.Identifier }) ||
-        source.statements.some(
-          (s) =>
-            ts.isImportDeclaration(s) ||
-            ts.isExportDeclaration(s) ||
-            (s.pos < statement.pos && !ts.isFunctionDeclaration(s)),
-        )
-      )
-        continue;
-    }
+    if (!(list.flags & ts.NodeFlags.BlockScoped) && !stableModuleVar(d)) continue;
     chars ??= source.text.split('');
     if (!(list.flags & ts.NodeFlags.BlockScoped)) chars.splice(list.getStart(), 3, 'l', 'e', 't');
     const arrow = (header.slice(header.indexOf('(')).trimEnd() + ' =>').padStart(header.length);
