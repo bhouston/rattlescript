@@ -120,6 +120,8 @@ An import or re-export names the compiled file, as in TypeScript:
 
 The last two need project options that allow them, as with `moduleResolution: bundler`.
 
+A JavaScript file can import a TypeScript file in the same ways, also a class whose methods it calls. `--isolated` reads only JavaScript files, so it refuses such an import where a contract needs it.
+
 An import is rejected as ambiguous if a tool could load another file, and the message names both:
 
 - the compiled file is next to the source file, because TypeScript and Node.js would then load different files

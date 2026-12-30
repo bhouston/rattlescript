@@ -72,6 +72,7 @@ import {
   packageProblem,
   relativePath,
   sourceCandidates,
+  typescriptFile,
   urlPaths,
 } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
@@ -828,7 +829,16 @@ export class Methods {
     const cached = this.files.get(path) ?? this.parsed.get(path);
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
-    if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
+    if (text === undefined) {
+      const source = path.replace(/\.js$/, '');
+      if (typescriptFile.test(source) && ts.sys.fileExists(source))
+        throw new Error(
+          this.checked?.generated
+            ? `Cannot use the import of ${source} here, because its classes have no contracts or cannot be checked`
+            : `--isolated reads only JavaScript files, and this import leads to ${source}. Check the file without --isolated`,
+        );
+      throw new Error('Cannot resolve method dependency ' + path);
+    }
     const kind = javascriptFile.test(path)
       ? ts.ScriptKind.JS
       : path.endsWith('.tsx')
