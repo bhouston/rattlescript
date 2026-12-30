@@ -295,7 +295,9 @@ For what this means to a user, see [what you still have to trust](../verificatio
 
 ### JavaScript bindings and isolated checks
 
-`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
+The scan for ignored tags skips a detached line comment with `@requires` followed by a dependency name, a comma and prose that fails to parse as an expression. A direct write to a module object keeps its values unknown. The diagnostic explains how to move the state into a parameter for a postcondition.
+
+`boundExpressions` in `jsdoc.ts` gives a top-level function expression the same contract handling as an arrow when it uses neither the receiver, the arguments object nor its private name. For a JavaScript default export of an arrow, the pass binds the arrow to an unused local name and appends its default export. The rewrite preserves the positions of the contract and body. It checks stability and declaration order before treating a module `var` as a lexical binding.
 
 `constants` in `isolated.ts` inspects the original file for references to private regular expressions. It copies a stateless literal only when every use calls its `test` method directly. A constant alias for `Array.isArray` keeps its initializer so the checker can resolve the platform binding. `namedWrites` keeps assignments to shadowing locals in `bindings` for field type checks. Only assignments that could affect the outer declaration enter `moduleBindings` for function stability checks. A numeric literal bound with `var` must pass the same module stability checks as a function expression. The reserved-name scan distinguishes regex anchors in parsed loop invariants from dollar signs in identifiers.
 
