@@ -210,6 +210,13 @@ const reads: Case[] = [
     "result.length === 2 * s.length && (s === '' || result.startsWith('ab'))",
     "return 'ab'.repeat(s.length);",
   ],
+  ['s: string', 'string', "result === 'x'", "const p = s.split(','); p[0] = 'x'; return p[0];"],
+  [
+    's: string',
+    'string',
+    "result === 'x'",
+    "if (s.length > 9) return 'x'; const p = s.split(','); p.push('x'); return p[p.length - 1];",
+  ],
 ];
 const refused: [...Case, message: string][] = [
   ['s: string', 'number', 'result <= 2', "return s.split(',').length;", 'Postcondition failed'],
@@ -269,8 +276,15 @@ const refused: [...Case, message: string][] = [
   ],
   ['s: string', 'string', 'true', "return s.split(',').at(-2)!;", 'The index is a literal from 0 to 8, or -1'],
   ['s: string', 'string', 'true', "let p = s.split(','); p = s.split(':'); return p[0];", 'Array locals must be const'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p[0] = 'x'; return p[0];", 'array literal'],
-  ['s: string', 'string', 'true', "const p = s.split(','); p.push('x'); return p[0];", 'array literal'],
+  ['s: string', 'string', 'result === s', "const p = s.split(','); p[0] = 'x'; return p[0];", 'Postcondition failed'],
+  ['s: string', 'string', 'true', "const p = s.split(','); p[1] = 'x'; return p[0];", 'Array index out of bounds'],
+  [
+    's: string',
+    'string',
+    "result === 'x'",
+    "if (s.length > 9) return 'x'; const p = s.split(','); p.push('x'); return p[0];",
+    'Postcondition failed',
+  ],
 ];
 
 test('proves reads of the array of a split, lastIndexOf, at and repeat', async () => {
