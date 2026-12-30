@@ -29,6 +29,8 @@ export interface Library {
   external: Map<string, ExternalMethod>;
   /** Fields with a value that code or the platform can change, declared by `get` and `set`. No proof keeps one. */
   accessors: Map<string, Accessors>;
+  /** The name of a class of a package that no contract describes. Only the types of its methods are known. */
+  unknown?: string;
 }
 interface LibraryField {
   sort: Exclude<Sort, 'bigint'>;
@@ -588,6 +590,9 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
 
 /** The global objects that the DOM pack declares as fields of `Window`, and that are never null. */
 export const pageObjects = ['document', 'history', 'location', 'navigator', 'performance', 'screen'];
+
+/** The global functions that every platform has and that change nothing for the caller. */
+export const timerFunctions = ['clearTimeout', 'clearInterval'];
 
 /** A variable that the platform declares and no code of the project does. */
 export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {

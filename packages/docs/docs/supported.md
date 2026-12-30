@@ -63,7 +63,7 @@ VerifyScript works best on small synchronous functions that compute a value, suc
 | `Date`                                    | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
 | Zod schemas                               | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
 | Effect 3 schemas                          | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
-| `as` casts                                | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
+| `as` casts                                | Partial     | On a value of type `unknown` or `any`, to a [list of literals](supported/values.md#literal-types), and `as const`                                                     |
 | Enums                                     | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 
 ### Arrays and collections
