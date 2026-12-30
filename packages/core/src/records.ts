@@ -815,8 +815,9 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
-  // A package function could change an object in the field, or call a function there.
-  if (anything(whole) && !reading?.all) return { name, sort: 'unknown', ...mark };
+  // A package function could change an object in the field, or call a function there. A field that the function does not
+  // read has no input, so that a caller can pass a value of any type there.
+  if (anything(whole) && !reading?.all && reading?.keys?.()?.has(name)) return { name, sort: 'unknown', ...mark };
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
     const map = mapShape(list, checker, policy);
