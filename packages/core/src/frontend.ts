@@ -2297,6 +2297,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     fn.params = [...fn.params.filter((p) => !isField(p)), ...fn.params.filter(isField)];
   }
   forgetPage(lowering, signature);
+  // The report of what a proof trusts also lists the objects in fields.
+  for (const [path, library] of objects) signature.objects.set(path, library);
 }
 
 /** The value of `@snapshot name = e` in the contract of a function whose calls do not run its body. */

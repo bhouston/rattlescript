@@ -548,7 +548,7 @@ export class Lowering {
       policy: this.policy,
     } = signature);
     // The body adds the objects in fields, and each attempt to lower it starts without them.
-    this.objects = new Map(signature.objects);
+    this.objects = new Map([...signature.objects].filter(([path]) => !path.includes('.')));
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
     this.nullable = this.methods?.nullable ?? true;
