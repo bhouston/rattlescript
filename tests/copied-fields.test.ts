@@ -271,6 +271,9 @@ export class P {
     ['another name', 'this.options = assign({}, this.options, x);', undefined, 'const { assign } = Object;'],
     ['a union', 'const q: U = { k: 1, size: 1, ...x }; if (q.k === 1) this.n = q.size;'],
     ['Object.freeze', 'this.options = Object.freeze({ ...this.options, ...x });'],
+    ['Object.assign', 'this.options = Object.assign({}, this.options, { size: 1 }, x);'],
+    ['Object.assign with a spread', 'this.options = Object.assign({}, this.options, x, { size: 1, ...x });'],
+    ['Object.assign of an object', 'this.options = Object.assign(this.options, x, { note: 1 });'],
     ['a generic function', 'this.options = id({ ...this.options, ...x });', undefined, 'const id = <T>(t: T): T => t;'],
     ['a default of a parameter', 'this.options = o;'],
     ['a Record', store, 'Record<string, number | undefined>'],
@@ -490,6 +493,11 @@ export class P {
       [`${given}, w?: number`, form(['(flat[i] as Q).x', 'w!'])],
       [given, form(['(flat[i] as Q).x', 'pick(flat)[0] as number'])],
       [given, form(['p.push(', "(flat[i] as any).x = 'a'; p.push("])],
+      [given, form(['(flat[i] as Q).x', '(flat[i + 1] as Q)?.x'])],
+      // An array inside another one stays, because only the first one is unpacked.
+      ['...v: (Q | number[])[] | number[]', form(undefined, unpacked)],
+      ['v: Q[][][] | Q[] | number[]', form(undefined, unpacked)],
+      ['v: [number, string][] | number[]', form(['(flat[i] as Q).x', '1'], unpacked)],
       // The array inside another one is not unpacked.
       ['v: (Q[] | number[])[] | Q[] | number[]', form()],
       // Another test.

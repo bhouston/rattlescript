@@ -487,3 +487,34 @@ export function g(b: Uint8Array): boolean { return b.every((x) => { b[0] = 1; re
   expect(verified).toEqual([]);
   expect(messages.length).toBeGreaterThan(1);
 });
+
+test('a function that writes to a typed array calls one with a quantifier over typed arrays', async () => {
+  const program = (claim: string, more = '') => `
+/** @ensures result === (a.length === b.length && forall(0, a.length, (i) => a[i] === b[i])) */
+function same(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  /** @invariant i >= 0 && i <= a.length
+   * @invariant forall(0, i, (k) => a[k] === b[k]) */
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+/** @ensures result === (a.length >= prefix.length && prefix.every((x, i) => a[i] === x)) */
+function starts(a: Uint8Array, prefix: readonly number[]): boolean {
+  return a.length >= prefix.length && prefix.every((x, i) => a[i] === x);
+}
+/** @requires a.length > 0 && b.length > 0
+ * @ensures ${claim} */
+export function first(a: Uint8Array, b: Uint8Array, prefix: readonly number[]): Uint8Array {
+  const out = new Uint8Array(4);
+  if (same(a, b)) out[0] = 1;
+  ${more}
+  return out;
+}`;
+  const right = 'result[0] === 0 || a[0] === b[0]';
+  expect(await checkPlain(program(right, 'if (starts(a, prefix)) out[1] = 1;'))).toEqual({
+    verified: ['same', 'starts', 'first'],
+    messages: [],
+  });
+  const wrong = await checkPlain(program('result[0] === 1 || a[0] !== b[0]'));
+  expect(wrong).toEqual({ verified: ['same', 'starts'], messages: ['Postcondition failed'] });
+});
