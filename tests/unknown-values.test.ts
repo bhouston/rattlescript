@@ -1086,8 +1086,8 @@ test.each([
   ['const p: { a: 0 | 1 } = o; return p.a;', 'The type of a is any, which TypeScript accepts for every other type'],
   ['return o.a as number;', 'o.a can be something other than number'],
   // The write can also change the field that the test has read.
-  ["if (typeof o.a !== 'number') return 0; o.a = 'x'; return o.a;", 'is not a data field with a type'],
-  ["if (typeof o.a !== 'number') return 0; q.a = 'x'; return o.a;", 'is not a data field with a type'],
+  ["if (typeof o.a !== 'number') return 0; o.a = 'x'; return o.a;", 'A field of type any is unsupported'],
+  ["if (typeof o.a !== 'number') return 0; q.a = 'x'; return o.a;", 'A field of type any is unsupported'],
 ])('proves the type of a field of the type any: %s', async (body, message) => {
   const { verified, messages } = await check(`${takes}
 export function f(o: Any, q: Any): number { ${body} }`);
