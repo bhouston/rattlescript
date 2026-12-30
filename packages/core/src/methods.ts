@@ -230,7 +230,8 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
-    if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
+    if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
+      return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
     if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
   }
@@ -264,10 +265,60 @@ export function iteratorKey(name: ts.ComputedPropertyName) {
   );
 }
 
-// A computed key may equal any name, except for the well-known iterator symbol.
+// Only literal arguments exclude user-defined conversions during class definition.
+function registrySymbol(name: ts.ComputedPropertyName) {
+  const call = name.expression;
+  if (
+    !ts.isCallExpression(call) ||
+    call.questionDotToken ||
+    call.arguments.length !== 1 ||
+    !ts.isStringLiteralLike(call.arguments[0]!)
+  )
+    return false;
+  const key = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(key) ||
+    key.questionDotToken ||
+    key.name.text !== 'for' ||
+    !ts.isIdentifier(key.expression) ||
+    key.expression.text !== 'Symbol' ||
+    !isGlobal(key.expression)
+  )
+    return false;
+  const writes = foreignWrites(name.getSourceFile());
+  return !writes.properties.has('for') && !writes.bindings.has('Symbol');
+}
+
+function freshObject(target: ts.Expression) {
+  if (!ts.isIdentifier(target) || target.text === 'prototype') return false;
+  const decl = bindingOf(target)?.parent;
+  return (
+    decl &&
+    ts.isVariableDeclaration(decl) &&
+    ts.isIdentifier(decl.name) &&
+    ts.isVariableDeclarationList(decl.parent) &&
+    !!(decl.parent.flags & ts.NodeFlags.Const) &&
+    !!decl.initializer &&
+    ts.isObjectLiteralExpression(unwrapped(decl.initializer))
+  );
+}
+
+function fromAny(value: ts.Expression): boolean {
+  const node = unwrapped(value);
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+  const object = unwrapped(node.expression);
+  if (!ts.isIdentifier(object)) return fromAny(object);
+  const declaration = bindingOf(object)?.parent;
+  if (!declaration || !(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration))) return false;
+  const type = ts.getJSDocType(declaration) ?? declaration.type;
+  return !!type && unionMembers(type).some((t) => typeof t !== 'string' && anyType(t));
+}
+
 function couldBe(name: ts.PropertyName, key: string) {
   const own = memberKey(name);
-  return own === undefined ? !iteratorKey(name as ts.ComputedPropertyName) : own === key;
+  return own === undefined
+    ? !iteratorKey(name as ts.ComputedPropertyName) && !registrySymbol(name as ts.ComputedPropertyName)
+    : own === key;
 }
 
 // Another member that could take the place of `member` when the class is
@@ -1692,7 +1743,8 @@ export class Methods {
       throw new Error('A static method using this or super is unsupported');
     this.checkMember(cls, member, cls, true);
     for (const { computed } of this.writers([cls]))
-      if (computed.length) throw new Error(label + ' may be replaced by a computed write');
+      if (computed.some((target) => !freshObject(target)))
+        throw new Error(label + ' may be replaced by a computed write');
     return member;
   }
 
@@ -2118,6 +2170,10 @@ export class Methods {
       types
         ? !types.every((t) => typeParameter(t) || this.numeric(t))
         : !!instance || (!!literal && !isNumeric(literal));
+    if (!node) {
+      const unsafe = [...own, ...held].find(fromAny);
+      if (unsafe) throw new Error(`Cannot infer a number for field ${key} from ${unsafe.getText()}. Declare its type`);
+    }
     const value = [...own, ...held].find((v) => (!node && notNumber(v)) || this.origins(v).some(wrong));
     if (value)
       throw new Error(
