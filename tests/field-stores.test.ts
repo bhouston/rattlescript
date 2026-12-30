@@ -646,6 +646,64 @@ export class Parts<T> {
   expect((await store('readonly parts = Object.create(null) as T;', ...optional)).verified).toEqual([]);
 });
 
+test.each([
+  ['an interface', 'export interface Size { width: number }', 'Size'],
+  ['an alias', 'export type Size = { width: number };', 'Size'],
+  ['a generic alias', 'export type Box<T> = { width: T };', 'Box<number>'],
+  ['an inline type', '', '{ width: number }'],
+])('counts a store under a cast to the object of a parameter with %s', async (_, declared, type) => {
+  const store = (change: string, given: string = type) =>
+    run({
+      'main.ts': `import './b.js';
+${declared}
+/** @ensures result === true */
+export function claim(s: ${type}): boolean { return typeof s.width === 'number'; }
+export class Reader {
+  /** @ensures result === true */
+  size(s: ${type}): boolean { return typeof s.width === 'number'; }
+}
+`,
+      'b.ts': `import ${declared ? `type { ${type.replace(/<.*/, '')} } from ` : ''}'./main.js';
+export function put(s: ${given}, name: string): void { ${change}; }
+`,
+    });
+  for (const change of [
+    "(s as any).width = 'a'",
+    "(s as any)[name] = 'a'",
+    "const t: any = s; t.width = 'a'",
+    "(s as unknown as { width: string }).width = 'a'",
+    "Object.assign(s, { width: 'a' })",
+  ])
+    expect((await store(change)).verified, change).toEqual([]);
+  // The object can be the one of the parameter under another type too.
+  for (const given of [`${type} | undefined`, `${type} & { depth: number }`, '{ width: number; depth: number }'])
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual([]);
+  expect((await store("s.width = 'a'", '{ width: unknown }')).verified).toEqual([]);
+  const all = ['claim', 'Reader.size'];
+  for (const change of ['s.width = 2', '(s as any).width = 2', "(s as any).other = 'a'"])
+    expect((await store(change)).verified, change).toEqual(all);
+  for (const given of ['{ width: string }', '{ width: string; name: string }'])
+    expect((await store("(s as any).width = 'a'", given)).verified, given).toEqual(all);
+});
+
+test.each([
+  ['a typedef', '/** @typedef {{ width: number }} Size */', 'Size'],
+  ['a typedef with properties', '/**\n * @typedef {object} Size\n * @property {number} width\n */', 'Size'],
+  ['an inline type', '', '{ width: number }'],
+])('counts a store under a cast to the object of a parameter with %s in JavaScript', async (_, declared, type) => {
+  const store = (value: string) =>
+    run({
+      'main.js': `${declared}
+/** @param {${type}} s @ensures result === true */
+export function claim(s) { return typeof s.width === 'number'; }
+/** @param {${type}} s */
+export function put(s) { /** @type {any} */ (s).width = ${value}; }
+`,
+    });
+  expect((await store("'a'")).verified).toEqual([]);
+  expect((await store('2')).verified).toEqual(['claim']);
+});
+
 test('counts a calculated key on a new dictionary if code reads the dictionary as an object with the field', async () => {
   const store = (use: string, own = '', other = '') =>
     run({

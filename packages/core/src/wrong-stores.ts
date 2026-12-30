@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
-import { hidesNil } from './class-fields.js';
+import { hidesNil, type ShapeDeclaration } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { calculates, fieldChanges, modifies, placesOf, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
@@ -34,11 +34,11 @@ import { element, hiddenIn, lostMember, typeErrors, unsetField, unsetNames, wron
 import type { Location } from '@verifyscript/ir';
 
 /**
- * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an
- * interface. Without a field, that of the invariants of the class.
+ * The problem of a field that some code gives a value of another type, for a class of the second pass, the name of an
+ * interface or the declaration of an object type. Without a field, that of the invariants of the class.
  */
 export type WrongStore = (
-  type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
+  type: ts.ClassDeclaration | ShapeDeclaration | ClassRef,
   key?: string,
   isStatic?: boolean,
 ) => string | undefined;
@@ -721,12 +721,20 @@ export function wrongStores(
     /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
     from?: readonly string[],
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
-    literal?: ts.Type,
+    inner?: ts.Type,
     /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
   ): string | undefined => {
     const path = from?.filter((step) => step !== element);
-    const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
+    const literal =
+      inner ??
+      (!('file' in given) && (ts.isTypeLiteralNode(given) || ts.isJSDocTypeLiteral(given))
+        ? checker.getTypeFromTypeNode(given)
+        : undefined);
+    const [file, name] =
+      'file' in given
+        ? [given.file, given.name]
+        : [given.getSourceFile(), 'name' in given ? given.name?.text : undefined];
     const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
     if (!source) return;
     const cls = literal
@@ -765,15 +773,8 @@ export function wrongStores(
       const from = ts.isClassLike(object) ? object : unwrap(object);
       return isParameter(from) && !checker.getTypeAtLocation(from).getConstraint();
     };
-    const mayBe = (object: FieldChange['object'], dynamic = false) => {
+    const mayBe = (object: FieldChange['object']) => {
       const from = ts.isClassLike(object) ? object : origin(object);
-      // A function reading an interface relies on stores through that same declaration.
-      if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
-        return (
-          checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name) ||
-          // The object of `(this.parts as any)[name] = 1` with `parts: T` can be of any type that fits T.
-          (dynamic && from !== object && isParameter(from) && shape!.fits(from))
-        );
       if (!cls) return shape!.fits(object) || (!ts.isClassLike(from) && from !== object && shape!.fits(from));
       return mayHold(object, cls, subclasses, checker) || (from !== object && mayHold(from, cls, subclasses, checker));
     };
@@ -794,7 +795,7 @@ export function wrongStores(
         const required = !!cls || (!!property && !(property.flags & ts.SymbolFlags.Optional));
         const fresh = dynamic && required && (!!cls || isUnknown(store.object)) && freshDictionary(store.object);
         if (fresh && !readsAs(store.object as ts.Expression, fits)) continue;
-        if (!mayBe(store.object, dynamic)) {
+        if (!mayBe(store.object)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);
