@@ -1156,6 +1156,21 @@ export class Answering {
           const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
           if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
             status = 'sat';
+          // The same goes for elements that are not all equal: 1, 2 and 1 again.
+          const elements = problem.free.flatMap(([i, sort]): [Z3Expr, Z3Expr][] => {
+            if (elementSort(sort) !== 'float64' || !problem.arrays.has(fn.params[Number(i)]?.name ?? '')) return [];
+            const double = this.ctx.Float.sort64();
+            const [position, one, two] = [
+              this.ctx.Int.sort(),
+              this.ctx.Float.val(1, double),
+              this.ctx.Float.val(2, double),
+            ];
+            return [
+              [this.ctx.Array.const('cells' + i, position, double), this.ctx.Array.K(position, one).store(1, two)],
+            ];
+          });
+          if (status === 'unknown' && elements.length)
+            if ((await search([...withValues(elements), ...few], fresh)) === 'sat') status = 'sat';
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
