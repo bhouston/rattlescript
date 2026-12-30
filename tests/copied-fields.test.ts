@@ -389,6 +389,7 @@ export class P {
       'let note; ({ note } = { ...base, ...y }); this.t = { note };',
       'this.s = c; this.t = { note: c.note };',
       'this.t = { ...this.t, ...(y as { note?: string }) };',
+      'const p: { t: { note?: string } } = this; p.t = c;',
     ])
       expect((await check(targets(body), 'ts')).verified, body).not.toContain('P.ok');
   });
@@ -400,6 +401,8 @@ export class P {
     ['a variable that a closure reads', 'let d: S; d = V; const g = () => d.size; this.n = g();'],
     ['a rest pattern', 'const c = V; const { ...r } = c; this.s = r;'],
     ['a calculated key', "const c = V; const k = 'size' as const; this.n = c[k];"],
+    ['another name with a wider type', 'const h: { s: { size?: number } } = this; h.s = V;'],
+    ['an argument', 'const c = V; this.put(c.size);'],
   ])('a new object that goes elsewhere is judged at its call: %s', async (_, body) => {
     const source = `interface S { size: number }
 export class P {
@@ -407,6 +410,7 @@ export class P {
   n: number = 0;
   list: S[] = [{ size: 1 }];
   set v(s: S) { this.s = s; }
+  put(n: number): void { this.n = n; }
   part(x: { size?: number }): void { ${body.replace('V', 'Object.assign({}, this.s, x)')} }
   /** @ensures result === true */
   ok(): boolean { return typeof this.s.size === 'number' && typeof this.n === 'number'; }
@@ -419,6 +423,10 @@ export class P {
     const chain = (rest: string) => targets(`const c0 = { ...base, ...y }; ${copies} ${rest}`);
     expect((await check(chain('this.s = c24;'), 'ts')).verified).toContain('P.ok');
     expect((await check(chain('this.t = c24;'), 'ts')).verified).not.toContain('P.ok');
+    // With `var`, the first object can copy the last one, which TypeScript refuses.
+    const cycle = `var c0: S = { ...base, ...y, ...c24 }; ${copies.replaceAll(/const (c\d+)/g, 'var $1: S')}`;
+    const { diagnostics } = await check(targets(`${cycle} this.s = c24;`), 'ts');
+    expect(diagnostics[0]!.message).toContain('used before being assigned');
   });
 
   test('the message about a spread says what to write', async () => {

@@ -179,17 +179,28 @@ interface Loss {
 /** The types without members of their own that a union can have next to an object. */
 const plain = ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never;
 
-/** What {@link lostMembers} finds, because a chain of copies can name each object many times. */
-const known = new WeakMap<ts.TypeChecker, Map<ts.Expression, ReturnType<typeof lostMembers>>>();
-/** How often a cycle ended {@link losses}. What it finds inside a cycle depends on where the search started. */
-let cycles = 0;
-function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]) {
-  const found = known.get(checker) ?? new Map<ts.Expression, ReturnType<typeof lostMembers>>();
-  known.set(checker, found);
-  const before = cycles;
-  const members = found.get(object) ?? lostMembers(object, checker, open);
-  if (cycles === before) found.set(object, members);
-  return members;
+type Members = ReturnType<typeof lostMembers>;
+/**
+ * What {@link lostMembers} finds, because a chain of copies can name each object many times. What it finds inside a
+ * cycle holds as long as the search is still at the values where the cycle ended.
+ */
+const known = new WeakMap<ts.TypeChecker, Map<ts.Expression, { members: Members; within: ts.Expression[] }>>();
+/** The values at which a cycle ended {@link losses}. */
+let ends = new Set<ts.Expression>();
+function membersOf(object: ts.Expression, checker: ts.TypeChecker, open: readonly ts.Expression[]): Members {
+  const all = known.get(checker) ?? new Map<ts.Expression, { members: Members; within: ts.Expression[] }>();
+  known.set(checker, all);
+  let found = all.get(object);
+  if (!found?.within.every((value) => open.includes(value))) {
+    const outer = ends;
+    ends = new Set();
+    const members = lostMembers(object, checker, open);
+    found = { members, within: [...ends] };
+    all.set(object, found);
+    ends = outer;
+  }
+  for (const value of found.within) ends.add(value);
+  return found.members;
 }
 
 /** Each {@link Loss} of what a path of members reads from a value, without those that the code has checked. */
@@ -201,12 +212,12 @@ function losses(
   open: readonly ts.Expression[] = [],
 ): Loss[] {
   if (open.includes(value)) {
-    cycles++;
+    ends.add(value);
     return [];
   }
   const [name, ...rest] = path;
   const inner = (next: ts.Expression, names: readonly string[]) => losses(next, names, checker, [...open, value]);
-  return sources(value, checker, undefined, undefined, undefined, (read) => !!checksOf(read)).flatMap((read) => {
+  const all = sources(value, checker, undefined, undefined, undefined, (read) => !!checksOf(read)).flatMap((read) => {
     const checks = ts.isIdentifier(read) ? checksOf(read) : undefined;
     const holder = checks && nameSymbol(read as ts.Identifier, checker)?.valueDeclaration;
     const start = holder && ts.isVariableDeclaration(holder) && !commentType(holder) ? holder.initializer : undefined;
@@ -228,6 +239,8 @@ function losses(
     ];
     return checks && !rest.length ? found.filter((loss) => !loss.unset || !checks(name ?? loss.name)) : found;
   });
+  ends.delete(value);
+  return all;
 }
 
 /**

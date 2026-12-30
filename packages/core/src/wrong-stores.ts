@@ -470,7 +470,10 @@ export function wrongStores(
     if (code && ts.isConstructorDeclaration(code)) return;
     const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
     if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
-    return given.map((type) => mismatch(type, target)).find((found) => found);
+    const wrong = given.map((type) => mismatch(type, target)).find((found) => found);
+    // The type of a new object does not say that a spread can make a member `undefined`.
+    const lost = !wrong && value && lostMember(value, [], checker, target);
+    return lost ? { message: lost } : wrong;
   };
   // A write to a prototype leaves an instance's own field alone. But in S.prototype.read()
   // the method reads the prototype itself.
