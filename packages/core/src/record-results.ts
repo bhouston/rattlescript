@@ -260,7 +260,9 @@ function inferredPair(node: ts.SignatureDeclaration, checker: ts.TypeChecker, po
   const rows = (result.isUnion() ? result.types : [result]).map((type) => {
     if (!checker.isTupleType(type)) return [];
     const { target } = type as ts.TupleTypeReference;
-    return target.fixedLength && target.minLength === target.fixedLength && !target.hasRestElement
+    return target.fixedLength &&
+      target.minLength === target.fixedLength &&
+      !(target.combinedFlags & ts.ElementFlags.Variable)
       ? checker.getTypeArguments(type as ts.TypeReference)
       : [];
   });
