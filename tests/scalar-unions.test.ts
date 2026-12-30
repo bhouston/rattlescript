@@ -331,7 +331,7 @@ test.each([
     'ps: readonly Props[]',
     'boolean',
     'return ps.length > 0 && ps[0].gap === 1;',
-    'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects',
+    'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object',
   ],
   ['', '{ readonly a: string | number }', 'return { a: 1 };', 'Expected a scalar field type'],
   [
@@ -745,7 +745,7 @@ test.each([
 });
 
 const element =
-  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
+  'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object';
 test('a returned or compared element has no value for a field with different types', async () => {
   const functions = `${classes}
 /** @ensures result === undefined || result.size > 1 */

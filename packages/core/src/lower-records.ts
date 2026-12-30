@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { allKinds, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
+import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
   collectionParts,
@@ -259,7 +259,7 @@ export function optionalPath(
   refuseKey(node, parent.sort, key);
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
-  if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
+  if (parent.index && type && (scalarUnion(type) || onlyNil(type) || anything(type))) return fail(node, mixedElement);
   const unread = type && resultArray(parent, key, type, checker);
   if (unread) return fail(node, unread);
   const tagged = parent.sort.some((f) => f.tag);
@@ -734,7 +734,7 @@ export function boundField(path: RecordPath, shape: Shape, element: ts.BindingEl
   refuseKey(element, shape, key);
   const symbol = checker.getTypeAtLocation(element.parent).getProperty(key);
   const type = symbol && checker.getTypeOfSymbol(symbol);
-  if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
+  if (path.index && type && (scalarUnion(type) || anything(type))) return fail(element, mixedElement);
   const unread = type && resultArray(path, key, type, checker);
   if (unread) return fail(element, unread);
   return missing(element, symbol, checker);

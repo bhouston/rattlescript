@@ -814,6 +814,8 @@ function recordField(
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  // A package function could change an object in the field, or call a function there.
+  if (anything(whole) && !reading?.all) return { name, sort: 'unknown', ...mark };
   const list = names ? presentType(propType, checker) : propType;
   if (written && reading?.arrays && reading.keys && !isClassField(prop) && !indexed) {
     const map = mapShape(list, checker, policy);
@@ -1258,7 +1260,7 @@ export function patternInputs(
 }
 
 export const mixedElement =
-  'A field with different scalar types, such as string | number, or with only null or undefined is unsupported in an array of objects';
+  'A field with different scalar types, such as string | number, of the type unknown or any, or with only null or undefined is unsupported in an array of objects and in a new object';
 /** The fields of an element. An array has no input for a field with different scalar types. See `recordPath`. */
 export function elementFields(shape: Shape, element: ts.Node): Shape {
   const known = (fields: Shape): Shape =>
