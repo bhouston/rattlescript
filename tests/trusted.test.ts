@@ -1689,6 +1689,7 @@ test('a trusted function cannot change an argument with a built-in method', asyn
     ['(x as Uint8Array).set([1]);', '(x as Uint8Array)'],
     ['(x as DataView).setInt8(0, 1);', '(x as DataView)'],
     // Another type that has the method.
+    ['(x as { setTime(time: number): void }).setTime(0);', '(x as { setTime(time: number): void })'],
     ['class Day extends Date {} (x as Day).setTime(0);', '(x as Day)'],
     ['(x as Date | Map<string, number>).valueOf(); if (x instanceof Date) x.setTime(0);', 'x'],
     ['(x as any).setTime(0);', '(x as any)'],
@@ -1712,6 +1713,7 @@ test('a trusted function cannot change an argument with a built-in method', asyn
     ['const m = new Map(x as Map<number, number>); m.set(1, 2);'],
     ['const xs = (x as number[]).slice(); xs.sort(); xs.push(1);'],
     ['Object.assign({}, x);'],
+    ['class Own { n = 0; push(n: number) { this.n = n; } } new Own().push(1);'],
     ['const o = { ...x } as { n: number }; o.n = 1;'],
     ['let o = x as { n: number }; o = { n: 1 }; o.n = 2;'],
     ['(x as Date).getTime(); (x as Map<number, number>).get(1); (x as number[]).toSorted();'],

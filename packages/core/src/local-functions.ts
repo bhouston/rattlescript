@@ -98,7 +98,7 @@ const collects = (node: ts.Expression) =>
   ts.isIdentifier(node.expression) &&
   (/^(Weak)?(Map|Set)$|^Date$/.test(node.expression.text) ||
     // `new Float64Array(8)`, and not a view of the memory of something else.
-    (/Array$/.test(node.expression.text) && !!node.arguments?.every(ts.isNumericLiteral)));
+    (node.expression.text.endsWith('Array') && !!node.arguments?.every(ts.isNumericLiteral)));
 
 /** Whether a method of a built-in interface changes its object. Checked code cannot look into a weak collection. */
 function changesOwner(owner: string, method: string): boolean {
@@ -132,16 +132,19 @@ function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Exp
   const name = accessName(callee);
   if (!name || !object) return;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
-  if (type.flags & ts.TypeFlags.Any) {
-    // Many other objects have an `add` or a `set`, such as the class list in a field of an element.
-    const owners = isAccess(unwrap(callee.expression)) ? ['Array', 'Date'] : ['Array', 'Date', 'Map'];
-    return owners.some((owner) => changesOwner(owner, name)) ? object : undefined;
-  }
-  const declarations = checker.getPropertyOfType(checker.getApparentType(type), name)?.declarations;
-  const changes = declarations?.some(
-    (d) =>
-      ts.isInterfaceDeclaration(d.parent) && platformFile(d.getSourceFile()) && changesOwner(d.parent.name.text, name),
-  );
+  // Without the built-in type only the name says it. Many other objects have an `add` or a `set`, such as the class list
+  // in a field of an element.
+  const owners = isAccess(unwrap(callee.expression)) ? ['Array', 'Date'] : ['Array', 'Date', 'Map'];
+  const named = () => owners.some((owner) => changesOwner(owner, name));
+  const changes =
+    type.flags & ts.TypeFlags.Any
+      ? named()
+      : checker.getPropertyOfType(checker.getApparentType(type), name)?.declarations?.some((d) => {
+          if (platformFile(d.getSourceFile()))
+            return ts.isInterfaceDeclaration(d.parent) && changesOwner(d.parent.name.text, name);
+          // `(x as { setTime(time: number): void }).setTime(0)`
+          return (ts.isInterfaceDeclaration(d.parent) || ts.isTypeLiteralNode(d.parent)) && named();
+        });
   return changes ? object : undefined;
 }
 
