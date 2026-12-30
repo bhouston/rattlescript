@@ -172,7 +172,7 @@ test.each(patterns)('the facts about /%s/ have one solution, the match in Node.j
 test.each([
   ['^(a+)$', 2],
   ['^b(.*)c$', 2],
-  ['^([ab]{2})c?(a*)$', 1],
+  ['^([ab]{2})c?(a*)$', 2],
   ['^([ab]{2})(c?)a$', 3],
   ['(a)(b)$', 3],
   ['(a*)b$', 0],
