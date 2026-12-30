@@ -202,9 +202,19 @@ export function setField(
   left: ts.Expression,
   scope: Scope,
   value: (sort: Sort, read: () => Typed) => Expr,
+  given?: ts.Expression,
 ): ExternalCall | undefined {
   if (!ts.isPropertyAccessExpression(left) || left.questionDotToken) return;
   const call = accessorCall(lowering, left, 'set', executable, []);
+  const object = call && given && objectPath(lowering, given);
+  if (object) {
+    const { objects, libs } = lowering;
+    const types = objects.get(call.receiver)!.accessors.get(left.name.text)!.objects ?? [];
+    if (!types.some((type) => libs.get(type) === objects.get(object))) whole(lowering, given);
+    // The clauses describe a scalar.
+    const spec = { ...call.spec, params: [], requires: [] };
+    return { ...call, spec, guard: [...call.guard!, ...guardOf(lowering, object)] };
+  }
   if (call)
     return { ...call, args: [value(call.spec.params[0]!.sort, () => lowering.expression(left, scope, executable))] };
   if (fieldPath(lowering, left))

@@ -88,7 +88,7 @@ Two more forms cover a single view:
 - A loop such as `for (let i = 0; i !== stride; ++i)` needs no invariant if it runs at most 64 times and literal equalities give the values that decide this. It cannot use `break` or `continue`.
 - If a loop with an invariant writes a view, the invariant must also state the elements of the input, for example with `Object.is(this.input[0], first)` and `const first = this.input[0]` before the loop.
 - If an untyped field can hold either an ordinary `Array` or a `Float64Array` and the class stores both, `float64View` limits the proof to calls with a `Float64Array`. A caller must establish the same layout with an explicit precondition.
-- Other typed arrays and conflicting declarations are unsupported.
+- These contract functions accept no other typed arrays, and conflicting declarations are unsupported. Without them, a method can [use the elements of any typed array in a field](fields.md#use-a-typed-array-in-a-field).
 
 ## Check interleaved views and update ranges
 

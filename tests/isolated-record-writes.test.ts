@@ -128,3 +128,122 @@ test('a recursive function changes its parameter (#1877)', async () => {
     messages: ['Recursive call did not strictly decrease'],
   });
 });
+
+test('a write cannot break the type of a class field (#1918)', async () => {
+  const box = (type: string, value: string) => `export class Box {
+    constructor() {
+      ${type && `/** @type {${type}} */`}
+      this.x = ${value};
+    }
+    /** @returns {boolean}
+     * @ensures result === true */
+    get() { return true; }
+  }`;
+  const write = (type: string, body: string, name = 'write') => `
+  /**
+   * @param {${type}} p
+   * @returns {void}
+   * @ensures true
+   */
+  export function ${name}(p) { ${body} }`;
+  const breaks = [expect.stringContaining('is changed here, which can break the type')];
+  for (const [declared, value, type, body] of [
+    ['uint8', '0', '{x: number}', 'p.x = 300;'],
+    ['uint8', '0', '{x: number}', 'p.x += 1;'],
+    ['uint8', '0', '{x: number}', "const q = p; q['x'] = -1;"],
+    ['int', '0', '{x: number}', 'p.x = 0.5;'],
+    ['number', '0', '{x: number|null}', 'p.x = null;'],
+    ['number', '0', '{x?: number}', 'p.x = undefined;'],
+    ['', '0', '{x: number|null}', 'p.x = null;'],
+    ["('a'|'b')", "'a'", '{x: string}', "p.x = 'c';"],
+    ['{x: uint8}', '{ x: 0 }', '{x: number}', 'p.x = 300;'],
+  ] as const) {
+    const { verified, messages } = await run(box(declared, value) + write(type, body));
+    expect([declared, body, messages.filter((m) => m.includes('is changed here'))]).toEqual([declared, body, breaks]);
+    expect(verified).not.toContain('write');
+  }
+  for (const [declared, value, type, body] of [
+    ['uint8', '0', '{x: number}', 'p.x = 255;'],
+    ['uint8', '0', '{x: uint8}', 'p.x = 1;'],
+    ['int', '0', '{x: uint8}', 'p.x = p.x;'],
+    ['number', '0', '{x: number}', 'p.x += 0.5;'],
+    ['number|null', '0', '{x: number|null}', 'p.x = null;'],
+    ['', '0', '{x: number}', 'p.x = 0.5;'],
+    ["('a'|'b')", "'a'", '{x: string}', "p.x = 'b';"],
+    ["('a'|'b')", "'a'", '{x: number}', 'p.x = 300;'],
+    ['uint8', '0', '{y: number}', 'p.y = 300;'],
+  ] as const)
+    expect([declared, body, await run(box(declared, value) + write(type, body))]).toEqual([
+      declared,
+      body,
+      { verified: expect.arrayContaining(['write']), messages: [] },
+    ]);
+  // The parameter then has to keep the range itself.
+  expect((await run(box('uint8', '0') + write('{x: uint8}', 'p.x = 300;'))).verified).not.toContain('write');
+  const named = '\n/** @typedef {{x: number}} P */' + write('P', 'p.x = 300;');
+  expect((await run(box('uint8', '0') + named)).verified).not.toContain('write');
+  expect((await run(box('number', '0') + named)).verified).toContain('write');
+});
+
+test('a method and a helper cannot break the type of a class field either (#1918)', async () => {
+  const source = (type: string, value: string) => `export class Box {
+    constructor() {
+      /** @type {uint8} */
+      this.x = 0;
+      /** @type {{x: ${type}}} */
+      this.at = { x: 0 };
+    }
+    /**
+     * @param {{x: ${type}}} p
+     * @returns {void}
+     * @ensures p.x === ${value}
+     */
+    put(p) { p.x = ${value}; }
+    /**
+     * @returns {void}
+     * @ensures this.at.x === ${value}
+     */
+    inner() { this.at.x = ${value}; }
+  }`;
+  expect(await run(source('number', '300'))).toEqual({
+    verified: [],
+    messages: Array(2).fill(expect.stringContaining('which can break the type uint8 that Box gives x')),
+  });
+  expect(await run(source('number', '30'))).toEqual({ verified: ['Box.put', 'Box.inner'], messages: [] });
+});
+
+test('an array of class instances keeps the types of their fields (#1918)', async () => {
+  const source = (type: string) => `export class Spot {
+    constructor() {
+      /** @type {number} */
+      this.x = 1;
+    }
+  }
+  export class User {
+    /**
+     * @param {Spot[]} spots
+     * @returns {number}
+     * @requires spots.length > 0
+     * @ensures typeof result === 'number'
+     */
+    first(spots) { return spots[0].x; }
+  }
+  /**
+   * @param {{x: ${type}}} p
+   * @returns {void}
+   * @ensures p.x === 2
+   */
+  export function set(p) { p.x = 2; }
+  /**
+   * @param {{x: ${type}}} p
+   * @returns {void}
+   * @requires p.x === ${type === 'number' ? '3' : 'null'}
+   * @ensures p.x === ${type === 'number' ? '3' : 'null'}
+   */
+  export function same(p) { p.x = ${type === 'number' ? '3' : 'null'}; }`;
+  expect((await run(source('number'))).verified).toEqual(expect.arrayContaining(['set', 'same']));
+  expect(await run(source('number|null'))).toEqual({
+    verified: expect.not.arrayContaining(['same']),
+    messages: expect.arrayContaining([expect.stringContaining('p.x is changed here, which can break the type')]),
+  });
+});

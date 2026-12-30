@@ -18,6 +18,7 @@ import { privateRows, tableOf, tableProblem, type Table } from './constant-table
 import { viewClause } from './lower-views.js';
 import {
   classInvariants,
+  elementType,
   Methods,
   reserved,
   reservedNames,
@@ -537,11 +538,31 @@ function fromParameter(node: ts.Node, seen = new Set<ts.Node>()): boolean {
     : false;
 }
 
+/** The type of a parameter or of a field of one, as a comment gives it. */
+function objectType(node: ts.Expression, methods: Methods): ts.TypeNode | undefined {
+  if (wrapper(node)) return objectType(node.expression, methods);
+  if (isAccess(node)) {
+    const type = objectType(node.expression, methods);
+    const name = ts.isElementAccessExpression(node) ? node.argumentExpression : node.name;
+    const known = ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(name);
+    return type && known ? methods.memberType(type, (name as ts.Identifier).text)?.type : type && elementType(type);
+  }
+  const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
+  if (!declaration) return;
+  if (ts.isParameter(declaration)) return ts.getJSDocType(declaration);
+  return ts.isVariableDeclaration(declaration) &&
+    declaration.parent.flags & ts.NodeFlags.Const &&
+    declaration.initializer &&
+    declaration.end <= node.pos
+    ? objectType(declaration.initializer, methods)
+    : undefined;
+}
+
 /**
- * Refuse a function that changes a field which the invariant of a class reads. The type of its parameter names no
- * class, so nothing else checks that an instance of the class keeps its invariant.
+ * Refuse a function that changes a field which the invariant of a class reads, or which can get a value that the class
+ * does not allow. The type of its parameter names no class, so nothing else checks an instance of the class.
  */
-function keepInvariants(fn: CheckedFunction, methods: Methods) {
+function keepClasses(fn: CheckedFunction, methods: Methods) {
   const changes: { node: ts.Node; key: string | undefined }[] = [];
   const visit = (node: ts.Node): void => {
     const target = written(node);
@@ -553,6 +574,8 @@ function keepInvariants(fn: CheckedFunction, methods: Methods) {
           ? (name as ts.Identifier).text
           : undefined;
       changes.push({ node: target, key });
+      const problem = key !== undefined && methods.narrowerField(target, key, objectType(target.expression, methods));
+      if (problem) fail(target, problem);
     }
     // Any array can be the one in a field.
     if (
@@ -735,7 +758,7 @@ function project(
     standardCalls(statement, moduleWrites(source).properties);
     const lost = lostType(fn);
     if (lost) fail(lost.node, lost.message);
-    keepInvariants(fn, methods);
+    keepClasses(fn, methods);
     if (reserved(statement)) throw new Error(`${reservedNames} in an isolated function`);
     const origin = statement.getFullStart();
     const bindings = constants(statement, fn, methods);

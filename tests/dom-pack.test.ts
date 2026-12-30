@@ -525,6 +525,22 @@ export function wrong(context) { context.lineWidth = 1; return context.lineWidth
     expect(report.verified).toEqual([]);
     expect(report.messages).toContain(`${name} may be replaced: code that is not checked writes to this name`);
   });
+  test('takes a gradient or a pattern as a style', async () => {
+    const paint = (type: string, field: string, claim = 'true') =>
+      run(
+        claim,
+        'ctx.lineWidth = 1;',
+        'void',
+        `/** @ensures ${claim} */
+export function paint(ctx: ${type.startsWith('Off') ? 'Offscreen' : ''}CanvasRenderingContext2D, style: ${type.replace('Off ', '')}): void { ctx.${field} = style; }`,
+      );
+    for (const type of ['CanvasGradient', 'CanvasPattern', 'Off CanvasGradient'])
+      for (const field of ['fillStyle', 'strokeStyle'])
+        expect(await paint(type, field)).toEqual({ verified: ['f', 'paint'], messages: [] });
+    expect((await paint('CanvasGradient', 'fillStyle', 'false')).verified).toEqual([]);
+    expect((await paint('CanvasGradient', 'shadowColor')).verified).not.toContain('paint');
+    expect((await paint('HTMLElement', 'fillStyle')).verified).not.toContain('paint');
+  });
   test('uses the contracts of get and set in a local file', async () => {
     const pack = join(dir, 'heater.d.ts');
     writeFileSync(
