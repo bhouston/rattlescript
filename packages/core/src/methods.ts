@@ -29,7 +29,9 @@ import {
   globalObject,
   memberKey,
   moduleWrites,
+  literalKey,
   namedWrites,
+  unwrap,
   reflected,
   refuseTrustedCode,
   instanceClass,
@@ -3491,9 +3493,13 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.E
   const whole = around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
+  // What the calls in the file give the parameters in this code, or a call without the argument.
+  const args = new Set<ts.Node>();
+  let inArgument = false;
   const add = (giver: ts.Node): void => {
     if (giver === whole || givers.has(giver)) return;
     givers.add(giver);
+    if (inArgument) args.add(giver);
     const { parent } = ts.isVariableDeclaration(giver) ? giver.parent : giver;
     if (ts.isForOfStatement(parent)) add(parent.expression);
     follow(giver);
@@ -3503,6 +3509,13 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.E
     if (binding)
       for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
         if (use === binding || (bindingOf(use) === binding && fills(use))) add(around(use));
+    if (binding && ts.isParameter(binding.parent))
+      for (const arg of argumentsFor(binding.parent, inner)) {
+        const outer = inArgument;
+        inArgument = true;
+        add(arg);
+        inArgument = outer;
+      }
     ts.forEachChild(inner, (child) =>
       ts.isFunctionLike(child) && !(whole.pos <= child.pos && child.end <= whole.end) ? undefined : follow(child),
     );
@@ -3523,8 +3536,73 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.E
     (misfit) =>
       !(proven && misfit.provable) &&
       !(alias && misfit.parameter) &&
-      (within(whole, misfit) || [...givers].some((giver) => given(giver, misfit))),
+      ((!misfit.argument && within(whole, misfit)) ||
+        [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit))),
   );
+}
+
+const callsIn = new WeakMap<ts.SourceFile, (ts.CallExpression | ts.NewExpression)[]>();
+/**
+ * What the calls of functions with the same name in the file give a parameter, or the stores that run a setter. A call
+ * without a value for the parameter counts itself.
+ */
+function argumentsFor(param: ts.ParameterDeclaration, use: ts.Node): ts.Node[] {
+  const fn = param.parent;
+  const source = param.getSourceFile();
+  // The callback of a call such as `xs.forEach((x) => { … })` gets what the object and the other arguments hold.
+  if (ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn as ts.Expression))
+    return [fn.parent.expression, ...fn.parent.arguments.filter((arg) => arg !== fn)];
+  const owner = ts.isConstructorDeclaration(fn) || ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
+  const { name } = owner as ts.NamedDeclaration;
+  if (!name || !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name))) return [];
+  if (ts.isSetAccessor(fn))
+    return fieldChanges(source).flatMap(({ key, node }) => (key === undefined || key === name.text ? node.parent : []));
+  let calls = callsIn.get(source);
+  if (!calls) {
+    const found: (ts.CallExpression | ts.NewExpression)[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) found.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    callsIn.set(source, (calls = found));
+  }
+  // `args[1]` with `...args`
+  const element = ts.isElementAccessExpression(use.parent) && literalKey(use.parent.argumentExpression);
+  const at = fn.parameters.indexOf(param) + (param.dotDotDotToken ? Number(element || 0) : 0);
+  // The code can give the parameter a value of its own, as in `if (x === undefined) x = 0`.
+  const tested = namesOf(source)
+    .get(use.getText())
+    ?.some(
+      (id) =>
+        bindingOf(id) === param.name &&
+        (ts.isTypeOfExpression(id.parent) ||
+          ts.isPrefixUnaryExpression(id.parent) ||
+          ts.isIfStatement(id.parent) ||
+          ts.isConditionalExpression(id.parent) ||
+          (ts.isBinaryExpression(id.parent) &&
+            /^(?:[!=]==?|\|\|=?|&&|\?\?=?)$/.test(id.parent.operatorToken.getText()))),
+    );
+  return calls.flatMap((call): ts.Node[] => {
+    const callee = unwrap(call.expression);
+    const called = ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : ts.isElementAccessExpression(callee)
+        ? literalKey(callee.argumentExpression)
+        : ts.isIdentifier(callee)
+          ? callee.text
+          : undefined;
+    const fits =
+      called === name.text ||
+      (ts.isElementAccessExpression(callee) && called === undefined) ||
+      (callee.kind === ts.SyntaxKind.SuperKeyword && ts.isConstructorDeclaration(fn));
+    if (!fits) return [];
+    const given = call.arguments ?? [];
+    const spread = given.findIndex(ts.isSpreadElement);
+    if (spread >= 0 && spread <= at) return given.slice(spread);
+    if (param.dotDotDotToken && !element) return given.slice(at);
+    return given[at] ? [given[at]] : tested ? [] : [call];
+  });
 }
 
 /** Whether code gives a variable or a part of the object in it another value, as in `o.a.b = 1`. */

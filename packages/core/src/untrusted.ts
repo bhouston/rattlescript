@@ -5,7 +5,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
 import { modifies } from './field-types.js';
-import { isNewObject, namedWrites, unwrap } from './module-writes.js';
+import { isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -167,6 +167,18 @@ function readsField(code: ts.Node, key: string, checker: ts.TypeChecker): boolea
     if (!(ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || ts.isStringLiteralLike(node))) return;
     if (node.text !== key) return;
     const { parent } = node;
+    const member =
+      !ts.isIdentifier(node) ||
+      (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+      ts.isShorthandPropertyAssignment(parent);
+    const declared = member ? undefined : symbolAt(node, checker)?.valueDeclaration;
+    // A variable or a parameter of the same name, unless a pattern reads the field into it.
+    if (
+      declared &&
+      (ts.isVariableDeclaration(declared) ||
+        (ts.isParameter(declared) && !ts.isParameterPropertyDeclaration(declared, declared.parent)))
+    )
+      return;
     const store = ts.isBinaryExpression(parent.parent) && parent.parent.left === parent;
     found ||=
       !(store && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) &&
@@ -1214,7 +1226,13 @@ function lentClasses(
  * that are private and start as a literal or as a new Map or Set whose keys and values can have any type. The class gives
  * such a field only literals, counts it or adds text to it, and nothing else writes to a member of that name.
  */
-function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: readonly ts.SourceFile[]): boolean {
+function keepsFields(
+  cls: ts.ClassDeclaration,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  /** What all other code gives to the members of any object. */
+  gifts: Iterable<Gifts>,
+): boolean {
   if (
     !typescriptFile.test(cls.getSourceFile().fileName) ||
     cls.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) ||
@@ -1282,6 +1300,10 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
       for (const object of [...(foreign.get(name) ?? []), ...(redefined.get(name) ?? [])])
         if (!ts.findAncestor(object, (node) => node === cls) && mayBe(object)) kept.delete(name);
   }
+  for (const { names, anyName } of gifts) {
+    if (anyName) return false;
+    for (const name of names) kept.delete(name);
+  }
   return cls.members.filter(hasContractTag).every((member) => {
     let own = ts.isMethodDeclaration(member) || ts.isAccessor(member);
     visitAll(member, (node) => {
@@ -1307,6 +1329,173 @@ function keepsFields(cls: ts.ClassDeclaration, checker: ts.TypeChecker, files: r
     });
     return own;
   });
+}
+
+/**
+ * What code gives a value that can be wrong: the names of members, a member with a calculated name, and the elements of
+ * collections, by their declared types.
+ */
+type Gifts = { names: Set<string>; anyName: boolean; elements: Set<ts.Type> };
+
+/** The declared types of what an array, a dictionary, a Map or another collection of the platform holds. */
+function heldTypes(given: ts.Type, checker: ts.TypeChecker): ts.Type[] {
+  const type = checker.getBaseConstraintOfType(given) ?? given;
+  if (type.isUnionOrIntersection()) return type.types.flatMap((part) => heldTypes(part, checker));
+  if (!(type.flags & ts.TypeFlags.Object)) return [];
+  const index = type.getStringIndexType();
+  if (index) return [index];
+  const collection =
+    checker.isTupleType(type) || !!type.symbol?.declarations?.some((d) => platformFile(d.getSourceFile()));
+  return collection && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
+    ? [...checker.getTypeArguments(type as ts.TypeReference)]
+    : [];
+}
+const adding = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
+
+/** Whether an expression makes a new object, with nothing in it that other code has. */
+function isFresh(given: ts.Expression, checker: ts.TypeChecker): boolean {
+  const node = unwrap(given);
+  const fresh = (value: ts.Expression) => scalarType(checker.getTypeAtLocation(value)) || isFresh(value, checker);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every(fresh);
+  if (ts.isObjectLiteralExpression(node))
+    return node.properties.every((p) => ts.isPropertyAssignment(p) && fresh(p.initializer));
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1) return false;
+  const call = node.expression.getText();
+  return call === 'JSON.parse' || (call === 'Object.create' && node.arguments[0]!.kind === ts.SyntaxKind.NullKeyword);
+}
+
+/** The types that a cast, a type guard or a value of the type `any` can give to an object of another type. */
+function disguises(files: readonly ts.SourceFile[], checker: ts.TypeChecker): Set<ts.Type> {
+  const found = new Set<ts.Type>();
+  const written = (type: ts.TypeNode | undefined) => {
+    if (type)
+      visitAll(type, (node) => {
+        if (ts.isTypeNode(node)) found.add(checker.getTypeFromTypeNode(node));
+      });
+  };
+  const hides = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Any | ts.TypeFlags.Never));
+  for (const file of files)
+    visitAll(file, (node) => {
+      if (ts.isTypePredicateNode(node)) written(node.type);
+      else if (ts.isAssertionExpression(node)) {
+        const from = checker.getTypeAtLocation(unwrap(node));
+        const fits = !hides(from) && checker.isTypeAssignableTo(from, checker.getTypeAtLocation(node));
+        if (!fits && !isFresh(node, checker)) written(node.type);
+      }
+      if (!ts.isExpression(node) || ts.isPartOfTypeNode(node) || !hides(checker.getTypeAtLocation(node))) return;
+      const wanted = checker.getContextualType(node);
+      if (wanted && !isFresh(node, checker)) found.add(checker.getNonNullableType(wanted));
+    });
+  return found;
+}
+
+/**
+ * The members that code gives a value from elsewhere. The object can be one of any class with such a member, except where
+ * its type is another class or a dictionary that no object of another type gets. With `everywhere` the names of those count
+ * too, because a method of a class can run with any object as `this`.
+ */
+function giftsOf(code: ts.Node, checker: ts.TypeChecker, disguised: ReadonlySet<ts.Type>, everywhere: boolean): Gifts {
+  const gifts: Gifts = { names: new Set(), anyName: false, elements: new Set() };
+  const isOwn = (given: ts.Expression | undefined): boolean => {
+    if (!given) return false;
+    if (ts.isParenthesizedExpression(given)) return isOwn(given.expression);
+    const wanted = checker.getContextualType(given);
+    if (wanted && !checker.isTypeAssignableTo(checker.getTypeAtLocation(given), wanted)) return false;
+    if (ts.isConditionalExpression(given)) return isOwn(given.whenTrue) && isOwn(given.whenFalse);
+    if (ts.isArrayLiteralExpression(given)) return given.elements.every(isOwn);
+    if (ts.isBinaryExpression(given)) {
+      const operator = given.operatorToken.getText();
+      const sides = [given.left, given.right];
+      if (operator === '+') return sides.every(isOwn) || sides.some((side) => ts.isStringLiteralLike(side));
+      return !['&&', '||', '??', ',', '='].includes(operator);
+    }
+    return (
+      literalValue(given) ||
+      ts.isPrefixUnaryExpression(given) ||
+      ts.isTemplateExpression(given) ||
+      ts.isNewExpression(given) ||
+      ts.isFunctionLike(given) ||
+      ts.isObjectLiteralExpression(given)
+    );
+  };
+  /** Whether a variable of the code itself holds a new collection. What the code then does with it counts instead. */
+  const isLocal = (object: ts.Expression) => {
+    const d = ts.isIdentifier(object) && symbolAt(object, checker)?.valueDeclaration;
+    const value = d && ts.isVariableDeclaration(d) && ts.findAncestor(d, (n) => n === code) && d.initializer;
+    return !!value && d !== code.parent && (ts.isNewExpression(value) || isFresh(value, checker));
+  };
+  const hold = (object: ts.Expression) => {
+    if (!isLocal(object))
+      for (const type of heldTypes(checker.getTypeAtLocation(object), checker)) gifts.elements.add(type);
+  };
+  const give = (object: ts.Expression, key: string | undefined) => {
+    if (everywhere && key !== undefined) {
+      gifts.names.add(key);
+      return;
+    }
+    if (object.kind === ts.SyntaxKind.ThisKeyword && key !== undefined) return;
+    hold(object);
+    const given = checker.getTypeAtLocation(object);
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    for (const part of type.isUnionOrIntersection() ? type.types : [type]) {
+      if (scalarType(part)) continue;
+      const opaque = !!(part.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive));
+      const declared = part.symbol?.declarations ?? [];
+      const dictionary = part.getStringIndexType();
+      const isClass = declared.some(ts.isClassLike);
+      if (!opaque && !dictionary && declared.some((d) => platformFile(d.getSourceFile()))) continue;
+      const fits = (other: ts.Type) =>
+        !(other.flags & ts.TypeFlags.Any) && (other.symbol === part.symbol || checker.isTypeAssignableTo(other, part));
+      if ((isClass || (dictionary && key === undefined)) && ![...disguised].some(fits)) continue;
+      if (key !== undefined) gifts.names.add(key);
+      else if (opaque || dictionary || given.flags & ts.TypeFlags.TypeParameter) gifts.anyName ||= !isNewObject(object);
+      else for (const { name } of part.getProperties()) gifts.names.add(name);
+    }
+  };
+  visitAll(
+    code,
+    (node) => {
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        if (!assigned(node)) return;
+        let target: ts.Node = node;
+        while (ts.isExpression(target.parent) && unwrap(target.parent) === node) target = target.parent;
+        const { parent } = target;
+        const counts = ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
+        const value = ts.isBinaryExpression(parent) && parent.left === target ? parent.right : undefined;
+        if (counts || isOwn(value) || ts.isDeleteExpression(parent)) return;
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+        give(node.expression, key);
+      } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+        if (assigned(node) || (ts.isPropertyAssignment(node) && isOwn(node.initializer))) return;
+        const key = memberKey(node.name);
+        if (key === undefined) gifts.anyName = true;
+        else gifts.names.add(key);
+      } else if (
+        everywhere &&
+        (ts.isPropertyDeclaration(node) || ts.isParameterPropertyDeclaration(node, node.parent))
+      ) {
+        if (node.initializer && isOwn(node.initializer)) return;
+        if (ts.isPropertyDeclaration(node) ? node.initializer : true) gifts.names.add(node.name.getText());
+      } else if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if (ts.isPropertyAccessExpression(callee) && adding.has(callee.name.text) && !node.arguments.every(isOwn))
+          hold(callee.expression);
+        const name = reflected(node);
+        const [object, key, ...rest] = node.arguments;
+        if (!object || !key || !name) return;
+        if (name === 'set' || name === 'defineProperty') give(object, literalKey(key));
+        else if (name === 'assign')
+          for (const from of [key, ...rest])
+            if (!ts.isObjectLiteralExpression(from) && !isNewObject(object)) {
+              const type = checker.getTypeAtLocation(from);
+              if (type.getStringIndexType() || !type.getProperties().length) give(object, undefined);
+              else for (const property of type.getProperties()) give(object, property.name);
+            }
+      }
+    },
+    unreadCode(code),
+  );
+  return gifts;
 }
 
 /** Whether a statement makes an object or a variable that all code of the program shares. */
@@ -1675,7 +1864,58 @@ export function untrustedStatements(
     (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && hasContractTag(s),
   );
   const lent = lentClasses(classesWithProofs, checker, files);
-  const open = classesWithProofs.filter((s) => lent.has(s) || !keepsFields(s, checker, files));
+  const disguised = disguises(classesWithProofs.length ? files : [], checker);
+  // An object of a class also fits another class with the same public members.
+  for (const cls of classesWithProofs) disguised.add(checker.getTypeAtLocation(cls));
+  const statements = classesWithProofs.length ? files.flatMap((file) => [...file.statements]) : [];
+  const given = new Map(statements.map((s) => [s as ts.Node, giftsOf(s, checker, disguised, true)]));
+  const others = (cls: ts.Node) => [...given].flatMap(([node, gifts]) => (node === cls ? [] : [gifts]));
+  const open = classesWithProofs.filter((s) => lent.has(s) || !keepsFields(s, checker, files, others(s)));
+  const known = new Map<ts.Node, Gifts>();
+  const giftsIn = (code: ts.Node) => {
+    const gifts = known.get(code) ?? giftsOf(code, checker, disguised, false);
+    known.set(code, gifts);
+    return gifts;
+  };
+  /** Whether a class has a field of this name that its code or its contracts read. */
+  const readsMember = (cls: ts.ClassDeclaration, name: string) =>
+    !!checker.getPropertyOfType(checker.getTypeAtLocation(cls), name) &&
+    cls.members.some(
+      (m) =>
+        readsField(m, name, checker) ||
+        ts.getJSDocCommentsAndTags(m).some((doc) =>
+          doc
+            .getText()
+            .split(/[^\w$]+/)
+            .includes(name),
+        ),
+    );
+  const sameType = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
+  /** The declared types of what the collections hold that code names. */
+  const heldIn = new Map<ts.Node, Set<ts.Type>>();
+  const namesElement = (code: ts.Node, element: ts.Type) => {
+    const known = heldIn.get(code) ?? new Set<ts.Type>();
+    if (!heldIn.has(code)) {
+      heldIn.set(code, known);
+      visitAll(code, (node) => {
+        if (
+          !ts.isPartOfTypeNode(node) &&
+          (ts.isIdentifier(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node))
+        )
+          for (const type of heldTypes(checker.getTypeAtLocation(node), checker)) known.add(type);
+      });
+    }
+    return [...known].some((type) => sameType(type, element));
+  };
+  /** Whether a class has a field with a collection of such elements that its code or its contracts read. */
+  const readsElement = (cls: ts.ClassDeclaration, element: ts.Type) =>
+    checker
+      .getPropertiesOfType(checker.getTypeAtLocation(cls))
+      .some(
+        (field) =>
+          heldTypes(checker.getTypeOfSymbol(field), checker).some((type) => sameType(type, element)) &&
+          readsMember(cls, field.name),
+      );
   const shared = new Map<ts.Node, Set<ts.Node>>();
   const sharedBy = (cls: ts.Node) => {
     const known =
@@ -1694,14 +1934,15 @@ export function untrustedStatements(
     // reads it. The objects that this code names still have their other fields.
     const stores = new Set<Part>();
     const readers = new Set<Part>();
-    const readNames = new Set<string>();
-    const follow = (key: string, origin: Part) => {
-      if (readNames.has(key)) return;
-      readNames.add(key);
+    const followed = new Set<string | ts.Type>();
+    /** Follows the code that reads a member of this name, or a collection of such elements. */
+    const follow = (key: string | ts.Type, origin: Part) => {
+      if (followed.has(key)) return;
+      followed.add(key);
       for (const statement of files.flatMap((file) => [...file.statements]))
         for (const node of [statement, ...innerTypes(statement)])
           for (const code of ts.isClassDeclaration(node) ? node.members : [node]) {
-            if (!readsField(code, key, checker)) continue;
+            if (typeof key === 'string' ? !readsField(code, key, checker) : !namesElement(code, key)) continue;
             const part = memberParts.get(code) ?? node;
             const { name } = code as ts.ClassElement;
             // Any code can use a member with a calculated name.
@@ -1717,6 +1958,27 @@ export function untrustedStatements(
               readers.add(part);
             }
           }
+    };
+    const reject = (cls: ts.ClassDeclaration, origin: Part) => {
+      const { reach, value } = partsOf(cls);
+      stop(cls, origin);
+      for (const to of [cls, reach, value]) if (!wrongValues.has(to)) wrongValues.set(to, origin);
+      checked.delete(cls);
+    };
+    /** The code gives members a wrong value. Any object can have such a member, so all code that reads one can get it. */
+    const spreadGifts = ({ names, anyName, elements }: Gifts, origin: Part) => {
+      if (!names.size && !anyName && !elements.size) return;
+      // Unlike the code that has the error, the code that reads a member can copy the value without a further name.
+      const from = stores.has(origin) || !('kind' in origin) ? origin : partsOf(origin).reach;
+      stores.add(from);
+      for (const cls of checked)
+        if (
+          anyName ||
+          [...names].some((name) => readsMember(cls, name)) ||
+          [...elements].some((element) => readsElement(cls, element))
+        )
+          reject(cls, from);
+      for (const key of [...names, ...elements]) follow(key, from);
     };
     for (const [key, origin] of checked.size ? storesOf : []) {
       stores.add(origin);
@@ -1743,12 +2005,10 @@ export function untrustedStatements(
               ? all.has(cls) || [...sharedBy(cls)].some((statement) => all.has(statement))
               : lent.has(cls) && all.has(cls)
           ) {
-            const { reach, value } = partsOf(cls);
-            stop(cls, origin);
-            for (const to of [cls, reach, value]) if (!wrongValues.has(to)) wrongValues.set(to, origin);
-            checked.delete(cls);
+            reject(cls, origin);
           }
       }
+      for (const code of node ? [node, ...(changes ? reachable(part) : [])] : []) spreadGifts(giftsIn(code), origin);
       // An object that all code shares can now hold the value, for all code that names it.
       for (const statement of changes ? (named.get(part) ?? []) : [])
         if (!wrongValues.has(statement) && sharesObject(statement, checker)) wrongValues.set(statement, origin);

@@ -554,8 +554,18 @@ export function wrongStores(
     const cls = literal
       ? undefined
       : source.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name);
+    // `Box<number>` does not fit the declaration `Box<T>`, so only the name of the type counts there.
+    const generic = !!literal?.symbol?.declarations?.some((d) =>
+      ts.findAncestor(d, (n) => (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) && !!n.typeParameters),
+    );
     const shape = literal
-      ? { type: literal, fits: (object: FieldChange['object']) => mayFit(object, literal, checker) }
+      ? {
+          type: literal,
+          fits: (object: FieldChange['object']) =>
+            generic
+              ? partsOf(checker.getTypeAtLocation(object)).some(({ symbol }) => symbol === literal.symbol)
+              : mayFit(object, literal, checker),
+        }
       : cls || !name
         ? undefined
         : shapeOf(source, name);
@@ -627,16 +637,18 @@ export function wrongStores(
               misfits.filter((misfit) => !unread(misfit, store.node)),
               placeValue(store),
             )
-          : (misfitOf(store.node, misfits) ?? (target && widerStore(store, key, target)));
+          : (misfitOf(store.node, misfits) ?? (target && !generic ? widerStore(store, key, target) : undefined));
         const value = placeValue(store);
         // An object of a generic class says which types its parameters stand for.
-        const instance = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
+        const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;
+        const instance = checker.getPropertyOfType(checker.getNonNullableType(checker.getTypeAtLocation(object)), key);
         const given =
-          cls?.typeParameters && instance && instance.valueDeclaration === property?.valueDeclaration
+          (cls?.typeParameters || generic) && instance && instance.valueDeclaration === property?.valueDeclaration
             ? checker.getTypeOfSymbol(instance)
             : undefined;
         const hidden =
           target &&
+          (given || !generic) &&
           !ts.isClassLike(store.object) &&
           ((value && ts.isAssertionExpression(value)) ||
             wrapper(store.object) ||
@@ -719,16 +731,25 @@ export function wrongStores(
       before = copies.size;
       const known = new Map<string, Map<ts.Node, string | undefined>>();
       const wrong = ({ valueDeclaration: d, name }: ts.Symbol, path: readonly string[]) => {
-        const cls = d && ts.findAncestor(d, ts.isClassLike);
-        if (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent)) return;
+        if (!d) return;
+        // A field of an interface or of a type that is written out can belong to any object of that shape.
+        const shape = ts.isPropertySignature(d) && sources.includes(d.getSourceFile()) ? d.parent : undefined;
+        const cls = ts.findAncestor(d, ts.isClassLike);
+        if (!shape && (!cls || !ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent))) return;
         // A field, and not a method or a member of an object in it.
         const field = ts.isPropertyDeclaration(d) ? d.parent === cls : ts.isBinaryExpression(d) || isAccess(d);
-        if (!field) return;
+        if (!shape && !field) return;
         const at = path.join('.');
         const found = known.get(at) ?? new Map<ts.Node, string | undefined>();
         known.set(at, found);
         const isStatic = !!(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Static);
-        if (!found.has(d)) found.set(d, judge(cls, name, isStatic, path));
+        if (!found.has(d))
+          found.set(
+            d,
+            shape
+              ? judge({ file: d.getSourceFile(), name: '' }, name, false, path, checker.getTypeAtLocation(shape))
+              : judge(cls as ts.ClassDeclaration, name, isStatic, path),
+          );
         return found.get(d);
       };
       const context = { checker, unset: () => undefined, wrong };

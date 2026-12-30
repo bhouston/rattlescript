@@ -17,6 +17,8 @@ export interface HiddenMisfit {
   by?: ts.Node;
   /** Whether the check only excludes null. */
   nullable: boolean;
+  /** Whether the value is an argument of a call. */
+  argument?: boolean;
 }
 
 interface Context {
@@ -736,6 +738,16 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
   return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
 }
 
+/** The calls behind a value that can return another type than the declared one. */
+const wrongResults = (store: ts.Node, value: ts.Expression, context: Context, added = false): HiddenMisfit[] =>
+  results(value, context.checker, { defined: added, awaited: false }).flatMap((result) => {
+    const type = wrongResult(result, context);
+    if (!type) return [];
+    const declared = context.checker.typeToString(context.checker.getTypeAtLocation(result.value));
+    const message = `${result.value.getText()} has the type ${declared}, but the function can return a value of type ${type}`;
+    return [{ store, message, nullable: false }];
+  });
+
 /** How a value that TypeScript accepts for a type can be wrong. */
 export function hiddenIn(
   node: ts.Node,
@@ -754,15 +766,7 @@ export function hiddenIn(
       message: `a value of type ${checker.typeToString(plain)} is no object of type ${checker.typeToString(target)}`,
       nullable: false,
     });
-  for (const result of results(value, checker, { defined: added, awaited: false })) {
-    const type = wrongResult(result, context);
-    if (type)
-      found.push({
-        store: node,
-        message: `${result.value.getText()} has the type ${checker.typeToString(checker.getTypeAtLocation(result.value))}, but the function can return a value of type ${type}`,
-        nullable: false,
-      });
-  }
+  found.push(...wrongResults(node, value, context, added));
   const unset =
     !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context);
   if (unset) found.push({ store: node, message: unset, nullable: false });
@@ -808,7 +812,7 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
     }
     for (const { target, message } of unsetStores(node, context))
       if (target.parent !== node && changed(target)) found.push({ store: target, message, nullable: false });
-    if (ts.isPropertyDeclaration(node) && node.initializer)
+    if ((ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.initializer)
       store(node, node.initializer, checker.getTypeAtLocation(node));
     if (ts.isBinaryExpression(node) && changed(node.left)) {
       // The other operators give a number for any operand, or a type error.
@@ -820,6 +824,28 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
       if (type && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !checker.isTypeAssignableTo(value, type)) {
         const message = `the base class gives it the type ${checker.typeToString(type)}, not ${checker.typeToString(value)}`;
         found.push({ store: node.left, message, nullable: false });
+      }
+    }
+    // `passed` follows a field without a value through a parameter.
+    const argument = (value: ts.Expression) => {
+      for (const misfit of wrongResults(value, value, context)) found.push({ ...misfit, argument: true });
+    };
+    if (ts.isArrayLiteralExpression(node))
+      for (const item of node.elements) if (!ts.isSpreadElement(item)) argument(item);
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const code = checker.getResolvedSignature(node)?.declaration;
+      const params = !code || builtIn(code) ? [] : code.parameters.filter(ts.isParameter);
+      for (const arg of node.arguments ?? []) if (params.length && !ts.isSpreadElement(arg)) argument(arg);
+      const missing = params[node.arguments?.length ?? 0];
+      if (
+        missing &&
+        !missing.dotDotDotToken &&
+        !checker.isOptionalParameter(missing) &&
+        missing.name.getText() !== 'this' &&
+        !node.arguments?.some(ts.isSpreadElement)
+      ) {
+        const message = `the call gives no value for ${missing.name.getText()}`;
+        found.push({ store: node, message, nullable: false, argument: true });
       }
     }
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
