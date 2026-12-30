@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile, relativePath } from './extensions.js';
-import { isNative } from './syntax.js';
+import { commentType, isNative } from './syntax.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { fail, findJsx, location } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -284,8 +284,10 @@ function calculatesNumber(given: ts.Expression, own: ts.Node, seen: readonly ts.
     d.name === name &&
     !!(d.parent.flags & ts.NodeFlags.Const) &&
     !!d.initializer &&
-    // The initializer of a `declare const` never runs. Other code gives the value.
+    // The initializer of a `declare const` never runs. Other code gives the value. `bindingsOf` also finds the names in
+    // `declare global` and in a namespace, which can be other variables.
     emitted(d) &&
+    !ts.findAncestor(d, ts.isModuleBlock) &&
     !seen.includes(d) &&
     calculatesNumber(d.initializer, own, [...seen, d])
   );
@@ -331,7 +333,7 @@ export function numberVariable(d: ts.Node, checker?: ts.TypeChecker): string | f
     isNative(d.getSourceFile()) ||
     d.getSourceFile().isDeclarationFile ||
     !emitted(d) ||
-    (d.type ?? ts.getJSDocType(d) ?? { kind: ts.SyntaxKind.NumberKeyword }).kind !== ts.SyntaxKind.NumberKeyword ||
+    (d.type ?? commentType(d) ?? { kind: ts.SyntaxKind.NumberKeyword }).kind !== ts.SyntaxKind.NumberKeyword ||
     !d.initializer ||
     !calculatesNumber(d.initializer, d.name)
   )

@@ -652,6 +652,9 @@ test.each([
   ['declare global { const start = 5; } let count = start;'],
   ['declare namespace N { const start = 5; } let count = N.start;'],
   ["import { start } from './ambient-start.js'; let count = start;"],
+  // A global `start`, not the one of the namespace.
+  ['// @ts-nocheck\ndeclare namespace N { const start = 5; } let count = start;'],
+  ['// @ts-nocheck\nnamespace N { export const start = 5; } let count = start;'],
   ['// @ts-nocheck\ndeclare let count = 5;'],
   ["// @ts-nocheck\nimport { count } from './ambient-start.js';"],
 ])('a module variable does not start with an ambient value: %s (#2166)', async (code) => {
