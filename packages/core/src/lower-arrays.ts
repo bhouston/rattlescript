@@ -31,6 +31,7 @@ import {
   statements,
 } from '@verifyscript/ir';
 import { unsupportedMethod } from './array-reads.js';
+import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { frozenValue } from './constant-tables.js';
@@ -105,8 +106,12 @@ export function countElements({ numbers }: Lowering, d: Counted, name: string, s
 }
 
 /** Note that an array gets these values. If one is no integer by its type, the elements hold any number. See `inferNumbers`. */
-export function noteElements({ numbers }: Lowering, name: string, values: readonly Expr[]) {
-  if (values.some(narrowed)) for (const [d, id] of numbers.names) if (id === name) numbers.widened.add(d);
+export function noteElements(lowering: Lowering, name: string, values: readonly Expr[]) {
+  if (values.some(narrowed)) widenElements(lowering, name);
+}
+
+function widenElements({ numbers }: Lowering, name: string) {
+  for (const [d, id] of numbers.names) if (id === name) numbers.widened.add(d);
 }
 
 // Lower a pure callback block to a conditional expression. Sequencing the
@@ -1042,7 +1047,7 @@ export function arrayValue(
     ts.isCallExpression(node) &&
     !lowering.chains(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    ['map', 'flatMap', 'filter', 'slice'].includes(node.expression.name.text)
+    ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
     // The elements of filter and slice are those of the array before it.
@@ -1080,7 +1085,12 @@ export function arrayValue(
     }
     if (records && method !== 'map') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
-    else {
+    else if (method === 'sort' || method === 'toSorted') {
+      if (Object.values(mode).some(Boolean)) fail(node, `${method} is unsupported in a contract or a callback`);
+      const call = node as Parameters<typeof sortedNumbers>[1];
+      if (method === 'sort') ownsReceiver(lowering, call, name);
+      result = { sort, expr: sortedNumbers(lowering, call, name, scope) };
+    } else {
       const mapped = iterate(lowering, node, scope, mode, name, sort, method, target && elementSort(target), records);
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
@@ -1104,10 +1114,31 @@ export function arrayValue(
     for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
-  if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
+  if (!wide) {
+    // The same expression gives any number if its array holds any.
+    if (target === 'float64[]' && result.sort === 'number[]' && 'name' in result.expr)
+      widenElements(lowering, result.expr.name);
+    return fail(original, `Expected readonly ${target}, got ${result.sort}`);
+  }
   // The caller gets the array itself, not the copy that the checker makes.
   if (returning && !isNewArray(lowering, result.expr)) refuseSharedArray(lowering, node);
   return { sort: target, expr: wide };
+}
+
+/**
+ * `sort` changes its array and returns it. So as a value it needs an array that has no name, or a local that nothing
+ * reads after the return.
+ */
+function ownsReceiver(lowering: Lowering, call: Parameters<typeof sortedNumbers>[1], name: string) {
+  const last = ts.isReturnStatement(call.parent) && !ts.findAncestor(call, ts.isTryStatement);
+  const named = lowering.isName(plainName(call.expression.expression));
+  if (named ? last && lowering.mutable.has(name) : lowering.newArrays.has(name)) return;
+  fail(
+    call,
+    named && lowering.mutable.has(name)
+      ? 'sort returns the same array, which cannot get another name. Call sort as a statement'
+      : 'sort changes its array, which other code may hold. Sort a copy, as in xs.slice().sort((a, b) => a - b)',
+  );
 }
 
 /** The elements of an array under a name for a place where they can also be null or undefined, no value or no integer. */
@@ -1129,6 +1160,10 @@ export function widened(
   if (lowering.isSet(node)) return;
   return convertedArray(lowering, node, name, given, wanted);
 }
+
+/** Whether an expression makes an array itself. The array of a name or of a choice between names can have that name too. */
+export const makesNewArray = (lowering: Lowering, expr: Expr) =>
+  expr.kind !== 'array' && expr.kind !== 'conditional' && isNewArray(lowering, expr);
 
 /** Whether the function made the array that an expression gives, so that nothing else holds it. */
 export function isNewArray(lowering: Lowering, expr: Expr): boolean {
@@ -1264,10 +1299,14 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   if (callee.name.text !== 'push') {
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
+    if (callee.name.text === 'sort' && mutable.has(name) && !ts.isOptionalChain(call)) {
+      const expr = sortedNumbers(lowering, call as Parameters<typeof sortedNumbers>[1], name, scope);
+      return [{ loc: location(call), kind: 'assign', name, expr }];
+    }
     if (isArray(scope.get(name)))
       fail(
         call,
-        `Unsupported array method ${callee.name.text}. Only push, or shift on the array of a split, can change a local array`,
+        `Unsupported array method ${callee.name.text}. Only push, sort with a comparator, or shift on the array of a split, can change a local array`,
       );
     return;
   }

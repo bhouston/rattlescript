@@ -1042,7 +1042,7 @@ const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Ex
 export const dataFields = (literal: ts.ObjectLiteralExpression) => literal.properties.map(namedField);
 
 /** The values in a new array with a fixed length, by index. */
-const pairValues = (literal: ts.ArrayLiteralExpression) =>
+export const pairValues = (literal: ts.ArrayLiteralExpression) =>
   literal.elements.map((value, i): [name: string, value: ts.Expression] =>
     ts.isSpreadElement(value) || ts.isOmittedExpression(value)
       ? fail(value, 'Write each element of an array with a fixed length, as in [a, b]')
@@ -1721,7 +1721,8 @@ export function arraysFor(
   node: ts.Expression,
   { name, sort }: RecordPath,
   wanted: Shape,
-  missing: (field: string, sort: ArraySort) => never,
+  /** Gives the array for a field that has none of this sort, or fails. */
+  missing: (field: string, sort: ArraySort) => Expr,
 ): Expr[] {
   const loc = location(node);
   const given = fieldArrays(name, sort as Shape);

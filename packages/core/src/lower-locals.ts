@@ -14,7 +14,15 @@ import {
 } from '@verifyscript/ir';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, countElements, mutableLocal, noteArrays, noteElements } from './lower-arrays.js';
+import {
+  aliasing,
+  arrayValue,
+  countElements,
+  makesNewArray,
+  mutableLocal,
+  noteArrays,
+  noteElements,
+} from './lower-arrays.js';
 import {
   checkLocal,
   fulfilled,
@@ -207,22 +215,33 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       symbol &&
       lowering.assigned(symbol).length > 0;
     const target =
-      wide || replaceable
-        ? (plain ?? (lowering.numbers.floats.has(d) ? 'float64[]' : undefined))
-        : arraySort(note, checker, policy);
+      (wide || replaceable ? plain : arraySort(note, checker, policy)) ??
+      (lowering.numbers.floats.has(d) ? 'float64[]' : undefined);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
       if (!replaceable) checkArrayBinding(d);
-      else {
-        lowering.newArrays.add(name);
-        if (!note) countElements(lowering, d, name, array.sort);
-      }
+      else lowering.newArrays.add(name);
+      const { expr } = array;
+      const counts =
+        expr.kind === 'elements' || ('name' in expr && [...lowering.numbers.names.values()].includes(expr.name));
+      if (!note && counts) countElements(lowering, d, name, array.sort);
       if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
-      return [...before, { loc: location(d), kind: replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt];
+      const changes = !!symbol && lowering.sorted.has(symbol);
+      if (changes) {
+        if (replaceable)
+          fail(d, 'sort changes this array, so the local cannot also be assigned another one. Use a const');
+        if (!makesNewArray(lowering, array.expr))
+          fail(d, 'sort changes this array, which other code may hold. Start with a copy, as in const ys = xs.slice()');
+        lowering.mutable.add(name);
+      }
+      return [
+        ...before,
+        { loc: location(d), kind: changes || replaceable ? 'let' : 'const', name, expr: array.expr } as Stmt,
+      ];
     }
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,

@@ -29,13 +29,21 @@ test('an array that starts with integers gets any number', async () => {
     export function spread(): number { const a = [1]; const b = [0.5]; const c = [...a, ...b]; return c[1]!; }
     /** @ensures result.length === 2 && result[0] === 1 && result[1] === 2 */
     export function returned(): number[] { const a = [1]; a.push(2); return a; }
+    /** @ensures result.length === 1 && result[0] === 1 */
+    export function sliced(): number[] { const a = [3, 1]; const b = a.slice(1); return b; }
+    /** @ensures result.length === 3 && result[0]! <= result[1]! */
+    export function sorted(): number[] { const a = [3, 1]; a.push(0.5); a.sort((x, y) => x - y); return a; }
+    /** @ensures result[0]! <= result[1]! */
+    export function sortedValue(): number[] { const a = [3, 1]; return a.sort((x, y) => x - y); }
+    /** @ensures result === 0.5 */
+    export function row(): number { const a = [[1, 2]]; a.push([0.5, 1]); return a[1]![0]!; }
     export class Box {
       /** @ensures Object.is(result, x) */
       method(x: number): number { const a = [1]; a.push(x); return a[1]!; }
     }
   `);
   expect(report.messages).toEqual([]);
-  expect(report.verified).toHaveLength(11);
+  expect(report.verified).toHaveLength(15);
 });
 
 test('a field of new objects that starts at an integer gets any number', async () => {
@@ -73,9 +81,13 @@ test('claims that hold only for integers fail for such an array', async () => {
     export function snapshot(): number { const a = [1]; const b = [...a, 0.5]; a[0] = 7; return b[0]!; }
     /** @ensures result[1] === 1 */
     export function returned(): number[] { const a = [1]; a.push(2); return a; }
+    /** @ensures result[0] === 3 */
+    export function sorted(): number[] { const a = [3, 1]; return a.sort((x, y) => x - y); }
+    /** @ensures result === 1 */
+    export function row(): number { const a = [[1, 2]]; a.push([0.5, 1]); return a[1]![0]!; }
   `);
   expect(report.verified).toEqual([]);
-  expect(report.messages).toHaveLength(6);
+  expect(report.messages).toHaveLength(8);
   for (const message of report.messages) expect(message).toMatch(/^Postcondition failed/);
 });
 
