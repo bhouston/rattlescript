@@ -43,12 +43,12 @@ test.each([
 });
 
 test('an impossible model is no failure', async () => {
-  // Each claim is true, and the checker does not know why.
+  // Each claim is true. The checker can prove it or not, but it must not report a failure.
   for (const claim of [
     "implies(text.length === 1 && text.startsWith('5'), result === 5)",
     "implies(text.length === 2 && text.startsWith('-') && text.endsWith('7'), result === -7)",
   ])
-    expect(await check(claim)).toBe('Inconclusive');
+    expect(await check(claim)).toMatch(/^(subject|Inconclusive)$/);
   expect(await check("implies(text.length === 1 && text.startsWith('5'), result === 6)")).toBe('Postcondition failed');
   expect(await check('result >= 0')).toMatch(/^(Postcondition failed|Inconclusive)$/);
 });

@@ -207,7 +207,7 @@ export interface HostCall {
 }
 
 /** The right results of the calls that a model has wrong. Each holds only for the input that the model has. */
-function hostFacts(ctx: Context, calls: HostCall[], model: Model): Bool[] {
+function hostFacts(ctx: Context, calls: HostCall[], model: Model): { is: Bool; right: Bool }[] {
   const read = (z: Seq | FP) => (ctx.isFP(z) ? fp.modelFloat(ctx, model, z) : textOf(model.eval(z, true) as Seq));
   const is = (z: Seq | FP, value: string | number): Bool =>
     ctx.isFP(z)
@@ -217,7 +217,7 @@ function hostFacts(ctx: Context, calls: HostCall[], model: Model): Bool[] {
     const given = read(input);
     const right = given === undefined ? undefined : value(given);
     if (given === undefined || right === undefined || Object.is(read(result), right)) return [];
-    return [is(input, given).implies(is(result, right))];
+    return [{ is: is(input, given), right: is(result, right) }];
   });
 }
 
@@ -328,7 +328,7 @@ export interface Problem {
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
-  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith])[];
+  relaxed: ([Bool, Bool] | [FP, FP] | [Arith, Arith] | [Seq, Seq])[];
   relaxFacts: Bool[];
   /** Where the facts about some value admit states that no execution reaches, so that a model shows no failure. */
   vague: Bool[];
@@ -1203,9 +1203,15 @@ export class Answering {
           found = undefined;
           retry?.release();
           retry = undefined;
-          known.push(...right);
+          known.push(...right.map((call) => call.is.implies(call.right)));
           const real = [...solver.assertions(), ...known, ...(vague ? [vague.not()] : [])];
-          if (round < 8 && (await search(real, Math.min(budget, resourceLimits.fresh))) === 'sat')
+          // The same inputs often show a failure with the right results too, and the solver finds that in few steps.
+          const same = right.flatMap((call) => [call.is, call.right]);
+          const steps = Math.min(budget, resourceLimits.fresh);
+          if (
+            round < 8 &&
+            ((await search([...same, ...real], steps)) === 'sat' || (await search(real, steps)) === 'sat')
+          )
             found = modelOf(retry!);
         }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {

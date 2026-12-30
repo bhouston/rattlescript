@@ -701,7 +701,8 @@ interface Live {
 type Numeric = fp.FloatTerm | IntegerTerm;
 /** A call of a numeric format. `text` is what an uninterpreted function gives for `args`: the number and the digits. */
 interface Formatted {
-  format: (typeof numberFormats)[number];
+  /** The text for constants, or undefined where JavaScript does not say it. It can throw a RangeError. */
+  print: (value: number, digits?: number) => string | undefined;
   args: Numeric[];
   text: Seq;
   assumption: Assumption;
@@ -2178,20 +2179,32 @@ class Execution {
     const base = Number(ctx.isIntVal(radix.z) && radix.z.value());
     const print = (text: string) => (upper ? text.toUpperCase() : text);
     const literal = (text: string) => ctx.String.val(print(text));
-    const integer = { sort: 'number' as const, z: this.projected(x) };
-    const lemma = (assume: Bool) => {
-      if (!this.quantifierDepth) this.queries.push({ assume });
-    };
-    const args = upper ? [integer, radix, upper] : [integer, radix];
-    const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
     const any = ctx.Function.declare(print('#digits' + base), z.sort, ctx.String.sort()).call(z.abs()) as Seq;
-    const digits = ctx.If(z.isInf(), literal('Infinity'), ctx.If(any.length().gt(0), any, literal('0'))) as Seq;
-    const signed = ctx.If(z.isNegative(), literal('-').concat(digits), digits) as Seq;
-    const rest = ctx.If(z.isNaN(), literal('NaN'), signed) as Seq;
-    const text = ctx.If(this.isSafe(x), exact.z, rest) as Seq;
+    const digits = ctx.If(any.length().gt(0).and(literal('-').prefixOf(any).not()), any, literal('0'));
+    const magnitude = ctx.If(z.isInf(), literal('Infinity'), digits) as Seq;
+    const signed = ctx.If(z.lt(0), literal('-').concat(magnitude), magnitude);
+    let text = ctx.If(z.isNaN(), literal('NaN'), ctx.If(z.isZero(), literal('0'), signed)) as Seq;
+    // The exact digits make a query slow, so they are only for a value that the program tests or that is known.
+    if (this.checked(z) || Number.isSafeInteger(fp.constant(z))) {
+      const lemma = (fact: Bool) => {
+        if (!this.quantifierDepth) this.queries.push({ assume: fact });
+      };
+      const integer = { sort: 'number' as const, z: this.projected(x) };
+      const args = upper ? [integer, radix, upper] : [integer, radix];
+      const exact = stringOperation(ctx, 'radixText', args, () => {}, lemma, lemma) as StringTerm;
+      text = ctx.If(this.isSafe(x), exact.z, text) as Seq;
+    } else if (!this.quantifierDepth) {
+      this.relaxed.push([any, ctx.String.const('#digits' + any.id())]);
+      const assumption = { assume: ctx.Bool.val(true) };
+      this.queries.push(assumption);
+      const whole = (value: number) => (Number.isSafeInteger(value) ? print(value.toString(base)) : undefined);
+      this.formatted.push({ print: whole, args: [x], text, assumption });
+    }
     this.fresh++;
-    if (!this.quantifierDepth)
+    if (!this.quantifierDepth) {
+      this.queries.push({ assume: text.eq(ctx.String.val('')).not() });
       this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
+    }
     return { sort: 'string', z: text };
   }
 
@@ -2225,7 +2238,7 @@ class Execution {
       this.queries.push({ assume: z.eq(stringLiteral(ctx, known)).implies(same) });
     }
     // Text without anything but white space is 0.
-    const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('^\\s*$')));
+    const blank = ctx.InRe(z, regexTerm(ctx, parseRegex('/^\\s*$/')));
     const number = ctx.If(blank, ctx.Float.zero(ctx.Float.sort64()), result.z) as FP;
     this.hosted.push({ input: z, result: number, value: (input) => numberOf(String(input)) });
     return { ...fp.floating(number), parsed: true };
@@ -4438,7 +4451,12 @@ class Execution {
           if (!this.quantifierDepth) {
             const assumption = { assume: ctx.Bool.val(true) };
             this.queries.push(assumption);
-            this.formatted.push({ format, args: digits ? [x, digits] : [x], text: z, assumption });
+            this.formatted.push({
+              print: (value, places) => value[format](places),
+              args: digits ? [x, digits] : [x],
+              text: z,
+              assumption,
+            });
           }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
@@ -6073,17 +6091,18 @@ class Execution {
       return value === 0 ? z.isZero() : z.eq(ctx.Float.val(value, ctx.Float.sort64()));
     };
     const unknown = new Set<Query | Assumption>();
-    for (const { format, args, text, assumption } of this.formatted) {
+    for (const { print, args, text, assumption } of this.formatted) {
       const [x, digits] = args as [Numeric, Numeric?];
       const facts: Bool[] = [];
       for (const value of this.constantsOf(x))
         for (const precision of digits ? this.constantsOf(digits) : [undefined]) {
-          let known: string;
+          let known: string | undefined;
           try {
-            known = value[format](precision);
+            known = print(value, precision);
           } catch {
             continue; // A RangeError. The query for the digits fails too.
           }
+          if (known === undefined) continue;
           const guard = digits ? equals(x, value).and(equals(digits, precision!)) : equals(x, value);
           facts.push(guard.implies(text.eq(stringLiteral(ctx, known))));
         }
@@ -6500,7 +6519,10 @@ const narrowing = new WeakMap<Fn, boolean>();
 function narrowsNumbers(fn: Fn) {
   const known = narrowing.get(fn);
   if (known !== undefined) return known;
-  const narrows = (e: Expr): boolean => (e.kind === 'convert' && e.target === 'number') || children(e).some(narrows);
+  const narrows = (e: Expr): boolean =>
+    (e.kind === 'convert' && e.target === 'number') ||
+    (e.kind === 'string' && e.method === 'radixText') ||
+    children(e).some(narrows);
   const found = [...statements(fn.body)].some((s) => expressions(s).some(narrows));
   narrowing.set(fn, found);
   return found;
