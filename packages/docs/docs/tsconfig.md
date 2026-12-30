@@ -125,6 +125,8 @@ An import is rejected as ambiguous if a tool could load another file, and the me
 - for `./math`, another `index` file, or a `package.json`, in the folder `math`
 - a `browser`, `react-native` or `alias` map in the `package.json` of a parent folder names the source or compiled file, because a bundler can then load another file. A package name such as `"fs": false` does not count
 
+A declaration file next to a script, such as `math.d.ts` next to `math.js`, is no other meaning. An import that loads code uses `math.js`, with its JSDoc types and contracts, and its functions are checked. Types and contracts in `math.d.ts` do not count there, also if they differ. An import of types only, such as `import type` or `@import`, reads `math.d.ts`, as in TypeScript. If a file imports both code and types from `./math.js`, both come from `math.js`.
+
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first. VerifyScript does not read the configuration of the bundler, so check separately that it loads the same files.
 
 ### Files that are not code
