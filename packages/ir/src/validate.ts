@@ -380,6 +380,10 @@ class Validator {
       case 'lengthOf':
         this.expr(e.operand, scope);
         return 'unknown';
+      case 'elementOf':
+        this.expr(e.operand, scope);
+        this.expect(e.index, 'number', scope, 'an index');
+        return 'unknown';
       case 'date':
         this.expr(e.operand, scope);
         if ('args' in e) all(e.args);

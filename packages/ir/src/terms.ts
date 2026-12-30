@@ -148,6 +148,17 @@ export function lengthOf(value: UnknownTerm): UnknownTerm {
   return { ...held, tag };
 }
 
+/**
+ * What `x[i]` gives for an array x of which nothing else is known: any value, also undefined where x has no such
+ * element. Checked code cannot change x, so the same array and index always give the same.
+ */
+export function elementOf({ tag: { ctx }, identity = ctx.Int.val(0) }: UnknownTerm, index: Arith): UnknownTerm {
+  const { Int } = ctx;
+  return unknownOf(ctx, (part, sort) =>
+    ctx.Function.declare('#element ' + part, Int.sort(), Int.sort(), sort).call(identity, index),
+  );
+}
+
 export type AnyTerm = Term | NullableTerm | UnknownTerm;
 
 /** The parts of a value as one that could be null or undefined. */

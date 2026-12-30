@@ -42,7 +42,8 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   collection: { sort: 'Set<number>' },
   external: { receiver: 'e', spec: { ...spec, sort: 'void' }, args: [a, b], guard: [], date: c },
   date: { of: 'time', operand: a },
-  lengthOf: { operand: a },
+  lengthOf: { operand: a, array: true },
+  elementOf: { operand: a, index: b },
   math: { method: 'max', args: [a, b], quotient: false, spread: c },
   string: { method: 'slice', args: [a, b], regex: '' },
   call: {

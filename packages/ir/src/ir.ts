@@ -280,8 +280,11 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
-  // `x.length` of an unknown value. Oblige it not to be null or undefined.
-  | { kind: 'lengthOf'; operand: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined. After Array.isArray(x), `array` is set, and the
+  // length is that of an array where x is one.
+  | { kind: 'lengthOf'; operand: Expr; array?: true }
+  // `x[index]` of an unknown value, which can be any value again. Oblige it to be an array.
+  | { kind: 'elementOf'; operand: Expr; index: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
@@ -479,6 +482,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'matchLengths':
     case 'parts':
       return { ...e, operand: f(e.operand) };
+    case 'elementOf':
+      return { ...e, operand: f(e.operand), index: f(e.index) };
     case 'test':
       return e.operand ? { ...e, operand: f(e.operand) } : e;
     case 'binary':

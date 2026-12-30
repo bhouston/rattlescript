@@ -229,7 +229,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownLength } from './lower-unknown.js';
+import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
 import { search } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -1025,8 +1025,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
   }
-  const length = unknownLength(lowering, node, scope, mode);
-  if (length) return length;
+  const part = unknownRead(lowering, node, scope, mode);
+  if (part) return part;
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !lowering.skips(node)
       ? objectPath(lowering, node.expression)

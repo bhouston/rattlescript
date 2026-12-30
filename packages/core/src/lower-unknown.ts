@@ -77,18 +77,31 @@ function equalSort(lowering: Lowering, node: ts.Expression) {
   }
 }
 
-/** `x.length` where x can be any value. */
-export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || node.questionDotToken) return;
+/** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
+export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const length = ts.isPropertyAccessExpression(node) && node.name.text === 'length';
+  const element = ts.isElementAccessExpression(node) && node;
+  if (!(length || element) || node.questionDotToken) return;
   let object = inner(node.expression);
   while (ts.isAsExpression(object)) object = inner(object.expression);
   if (!ts.isIdentifier(object) || scope.get(lowering.nameOf(object)) !== 'unknown') return;
   if (lowering.unionArray(object)) return;
   const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
   if (sort !== 'unknown') return;
+  const array = lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression));
+  if (element) {
+    if (!array) return;
+    // A method can change an array that another value holds too.
+    if (lowering.methods) fail(node, 'An element of a value of any type can be read only in a top-level function');
+    const index = lowering.expected(element.argumentExpression, scope, mode, 'number');
+    return known(lowering, node, { sort, expr: { kind: 'elementOf', operand, index, loc: location(node) } });
+  }
   if (!plain(lowering.checker.getTypeAtLocation(node), true))
     fail(node, 'The checker cannot prove that the length has this type. Declare it as number');
-  return known(lowering, node, { sort, expr: { kind: 'lengthOf', operand, loc: location(node) } });
+  return known(lowering, node, {
+    sort,
+    expr: { kind: 'lengthOf', operand, ...(array && { array }), loc: location(node) },
+  });
 }
 
 /** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
