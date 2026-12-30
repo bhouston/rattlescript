@@ -93,6 +93,7 @@ import {
   narrowTo,
   marker,
   generated,
+  hasCall,
   nothing,
   postcondition,
   type CheckedSignature,
@@ -3088,8 +3089,8 @@ function lowerWith(
 
     /**
      * A call of a function that the ordinary pass has verified. The JavaScript form of a TypeScript file does not lead to
-     * it. Only scalars and arrays of scalars that it reads go to the function, and only a scalar comes back, so it cannot
-     * change an object of the method.
+     * it. Only scalars, arrays of scalars that it reads and the values that an object has now go to the function, and only
+     * a scalar comes back, so it cannot change an object of the method.
      */
     function linkedCall(
       lowering: Lowering,
@@ -3105,9 +3106,9 @@ function lowerWith(
       if (typeof found === 'string') return fail(node, found);
       const { fn, returnsVoid } = found.target;
       if (returnsVoid && !isStatement) fail(node, 'Void functions cannot be used as values');
-      if (given.length > fn.params.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
+      const inputs = found.parameters.map((param) => param.name.getText());
+      if (given.length > inputs.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
       const loc = location(node);
-      const inputs = fn.params.map((param) => param.name);
       // Elsewhere in a method, null stands for an object.
       for (const arg of given) {
         const isNull = arg.kind === ts.SyntaxKind.NullKeyword;
@@ -3116,9 +3117,24 @@ function lowerWith(
       const { types, lowered: known, sortOf } = instantiation(lowering, node, fn, inputs, -1, 0, scope, mode);
       if (Object.values(types ?? {}).some((sort) => recordFields(sort)))
         fail(node, 'An object cannot be an argument of ' + callee.text + ' here');
-      const args = fn.params.map((param, i): Expr => {
+      const args = fn.params.map((param): Expr => {
         const sort = sortOf(param.sort) as Sort | ArraySort;
+        const record = fn.records?.find(({ name }) => param.name.startsWith(name + '.'));
+        const i = inputs.indexOf(record?.name ?? param.name);
         const arg = given[i];
+        if (record) {
+          if (!arg) return fail(node, 'Wrong argument count');
+          // The function reads the fields after the code has the values of all arguments.
+          const other = given.find((one) => hasCall(one, checker));
+          if (other) fail(other, `Store the result in a const, and pass that to ${callee.text}`);
+          const key = param.name.slice(record.name.length + 1);
+          const object = lowering.expression(arg, scope, mode);
+          if (!object.object) return fail(arg, `Expected an object with the field ${key}`);
+          const declared = data(object, key, arg, undefined, views);
+          const slot = field(key, declared, arg);
+          access(object, key, 'read', arg, mode);
+          return convert(load(object, slot, declared, location(arg)), sort as Sort, arg);
+        }
         if (isArray(sort)) {
           // An array parameter of the method or a local array. No code here can write to it through a field.
           if (!arg || arrayArgument(lowering, arg, scope) !== sort)
