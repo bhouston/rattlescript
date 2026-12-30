@@ -575,10 +575,8 @@ export class Answering {
           else other.release();
           return outcome;
         };
-        // A goal may not depend on float values, but they would still become bits. Unknown values in their place only add
-        // models, so unsat proves the goal.
-        const apart = async (facts: Bool[]): Promise<Answer> => {
-          const rest = withoutFloats(this.ctx, facts);
+        // A weaker formula can add models. Never retain its solver or use its model as a witness.
+        const weaker = async (rest: Bool[] | undefined, strategy: 'boolean' | 'restated'): Promise<Answer> => {
           if (!rest) return 'unknown';
           const other = new this.ctx.Solver();
           try {
@@ -586,13 +584,15 @@ export class Answering {
             limitSolver(other, most, timeoutMs);
             other.add(...rest);
             const originalLimit = limit;
-            const outcome = await attempt('boolean', most, () => other.check(), other);
+            const outcome = await attempt(strategy, most, () => other.check(), other);
             limit = originalLimit;
             return outcome === 'unsat' ? outcome : 'unknown';
           } finally {
             other.release();
           }
         };
+        // A goal may not depend on float values, but they would still become bits.
+        const apart = (facts: Bool[]) => weaker(withoutFloats(this.ctx, facts), 'boolean');
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
@@ -801,7 +801,9 @@ export class Answering {
             if (outcome !== 'unknown') return outcome;
             // Constants can hide that a rule applies, but simpler formulas can also lose the form that a rule needs.
             const simple = (await ctx.simplify(whole)) as Bool;
-            return rules([simple]);
+            const simplified = await rules([simple]);
+            if (simplified !== 'unknown' || q.expectSat) return simplified;
+            return weaker(ordered(ctx, facts, true)?.formulas, 'restated');
           };
           const answer = await all();
           limit = originalLimit;
