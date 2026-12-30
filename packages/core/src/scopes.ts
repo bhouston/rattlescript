@@ -102,11 +102,13 @@ export function bindingsFrom(text: string, from: ts.Node, inside: ts.Node): ts.I
   return [];
 }
 
-/** Whether a name denotes a global where it is used, also one that the file describes with `declare`. */
-export const isGlobal = (use: ts.Identifier) =>
-  bindingsOf(use).every(
-    (name) => ts.getCombinedModifierFlags(name.parent as ts.Declaration) & ts.ModifierFlags.Ambient,
-  );
+/** Whether a file only describes a declaration, with `declare` or in `declare global`. */
+export const isAmbient = (d: ts.Node) =>
+  !!(ts.getCombinedModifierFlags(d as ts.Declaration) & ts.ModifierFlags.Ambient) ||
+  !!ts.findAncestor(d, ({ flags }) => !!(flags & ts.NodeFlags.GlobalAugmentation));
+
+/** Whether a name denotes a global where it is used, also one that the file only describes. */
+export const isGlobal = (use: ts.Identifier) => bindingsOf(use).every((name) => isAmbient(name.parent));
 
 /** Whether an expression is `void 0`, which gives undefined. Any other operand of `void` could run code. */
 export function isVoidZero(node: ts.Node): boolean {

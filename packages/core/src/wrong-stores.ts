@@ -22,7 +22,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
+import { element, hiddenIn, typeErrors, unsetField, unsetNames, wrongCopy } from './undone-checks.js';
 import type { Location } from '@verifyscript/ir';
 
 /**
@@ -252,6 +252,31 @@ export function wrongStores(
       );
       if (found) return own ? found : mismatch(part, wanted);
     }
+  };
+  /**
+   * Whether a cast picks some types of a union, as in `flat as number[]` for an array of numbers or of points. TypeScript
+   * accepts it, and the code can have tested the value in a way that its type does not show.
+   */
+  const choosesPart = (value: ts.Expression | undefined) => {
+    let node = value;
+    while (node && ts.isParenthesizedExpression(node) && !ts.getJSDocType(node)) node = node.expression;
+    if (!node || !(ts.isAssertionExpression(node) || ts.isParenthesizedExpression(node))) return false;
+    // Another cast in it, such as one to unknown, can hide the type of the value.
+    let operand = node.expression;
+    while (ts.isParenthesizedExpression(operand) && !ts.getJSDocType(operand)) operand = operand.expression;
+    if (operand !== unwrap(operand)) return false;
+    const [given, chosen] = [operand, node].map((at) => partsOf(checker.getTypeAtLocation(at)));
+    const isNil = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    // The type any says nothing about what the cast leaves out.
+    const written = [operand, node].map((at) =>
+      checker.typeToString(checker.getTypeAtLocation(at), at, ts.TypeFormatFlags.NoTruncation),
+    );
+    return (
+      given!.length > 1 &&
+      !written.some((type) => /\bany\b/.test(type)) &&
+      chosen!.every((part) => given!.includes(part)) &&
+      given!.every((part) => !isNil(part) || chosen!.includes(part))
+    );
   };
   const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
   const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
@@ -537,15 +562,16 @@ export function wrongStores(
     given: Parameters<WrongStore>[0],
     key: string | undefined,
     isStatic: boolean,
-    /** For a copy, the members that it reads from the object in the field. Only the types of the stores count then. */
-    path?: readonly string[],
+    /** For a copy, the members and the elements that it reads from the field. Only the types of the stores count then. */
+    from?: readonly string[],
     /** A type that is written out in a field of the class, as in `size: { width: number }`. The key is then one of its members. */
     literal?: ts.Type,
-    /** The types that the walk through such members has seen. With a `path`, each step can need the same type again. */
+    /** The types that the walk through such members has seen. With a path, each step can need the same type again. */
     seen = new Set<ts.Type>(),
   ): string | undefined => {
-    const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
-    const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
+    const path = from?.filter((step) => step !== element);
+    const [file, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
+    const source = program.getSourceFile(resolve(written(resolve(file.fileName))));
     if (!source) return;
     const cls = literal
       ? undefined
@@ -577,14 +603,18 @@ export function wrongStores(
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
     const subclasses = cls ? extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker)) : [];
-    const mayBe = (object: FieldChange['object']) => {
+    const mayBe = (object: FieldChange['object'], anyKey = false) => {
+      // `(this.parts as any)[name] = 1` with `parts: T` names neither the object nor the field of an interface.
+      const from = ts.isClassLike(object) ? object : origin(object);
+      const type = checker.getTypeAtLocation(from);
+      // The type of `this` is a type parameter too, with the class as its constraint.
+      const unknown = !cls && !!(type.flags & ts.TypeFlags.TypeParameter) && !type.getConstraint();
+      const hidden = from !== object && !(anyKey && unknown);
       // A function reading an interface relies on stores through that same declaration.
       if (!literal && !('file' in given) && ts.isInterfaceDeclaration(given))
         return checker.getTypeAtLocation(object).getSymbol() === checker.getSymbolAtLocation(given.name);
-      if (!cls) return shape!.fits(object) || (!ts.isClassLike(object) && shape!.fits(origin(object)));
-      if (mayHold(object, cls, subclasses, checker)) return true;
-      const from = ts.isClassLike(object) ? object : origin(object);
-      return from !== object && mayHold(from, cls, subclasses, checker);
+      if (!cls) return shape!.fits(object) || (hidden && shape!.fits(from));
+      return mayHold(object, cls, subclasses, checker) || (hidden && mayHold(from, cls, subclasses, checker));
     };
     for (const found of all)
       for (const store of found.stores) {
@@ -599,7 +629,7 @@ export function wrongStores(
         // Such a store can be to any field of any object, so it says too little about a copy.
         if (store.key === undefined && path) continue;
         if (dynamic && cls && freshDictionary(store.object)) continue;
-        if (!mayBe(store.object)) {
+        if (!mayBe(store.object, dynamic)) {
           // A caller can pass a wider interface on to another one that no longer fits the class.
           if (!target || !cls || !widerStore(store, key, target)) continue;
           const through = checker.getTypeAtLocation(store.object);
@@ -645,10 +675,18 @@ export function wrongStores(
             ? hiddenMismatch(store, given && !holdsAny(given) ? given : target)
             : undefined;
         const misfit =
-          wrong ??
-          override ??
-          hidden ??
-          (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
+          from?.[0] === element &&
+          value &&
+          target &&
+          choosesPart(value) &&
+          checker.isTypeAssignableTo(checker.getTypeAtLocation(value), target)
+            ? undefined
+            : (wrong ??
+              override ??
+              hidden ??
+              (hiding(store)
+                ? { message: `${placeValue(store)!.getText()} hides that the value is missing` }
+                : undefined));
         const copy = path?.length ? undefined : copies.get(store.node);
         // The error of a value does not say which of its members is wrong.
         const read =
@@ -671,7 +709,7 @@ export function wrongStores(
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
-        const found = judge(given, member, false, path?.slice(1), type, path ? undefined : seen);
+        const found = judge(given, member, false, from?.slice(from.indexOf(member) + 1), type, path ? undefined : seen);
         // The name of the member alone does not tell whose field it is.
         if (found) return found.replace(/^Field /, `Field ${key}.`);
       }
@@ -697,7 +735,11 @@ export function wrongStores(
     const stores = changed.flatMap((store) => {
       const { node } = changedElement(store);
       const values = addedValues(node) ?? [placeValue({ node, object: store.object }) ?? []].flat();
-      return values.map((value) => ({ store, value: ts.isSpreadElement(value) ? value.expression : value }));
+      return values.map((given) => {
+        const value = ts.isSpreadElement(given) ? given.expression : given;
+        // The cast hides nothing else that is wrong with the value.
+        return { store, value: choosesPart(value) ? unwrap(value) : value };
+      });
     });
     let before: number;
     do {

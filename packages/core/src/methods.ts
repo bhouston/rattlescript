@@ -1036,7 +1036,7 @@ export class Methods {
       if (ts.isExportAssignment(s) && !s.isExportEquals && name === 'default')
         return ts.isIdentifier(s.expression)
           ? this.moduleNumber(source, s.expression.text, inner, new Set())
-          : numericExpression(s.expression);
+          : this.closedImport(s.expression);
       if (!ts.isExportDeclaration(s) || !s.exportClause || !ts.isNamedExports(s.exportClause)) continue;
       const item = s.exportClause.elements.find((e) => e.name.text === name);
       if (!item) continue;
@@ -1045,6 +1045,12 @@ export class Methods {
       const module = ts.isStringLiteral(s.moduleSpecifier) && importedScript(path, s.moduleSpecifier.text);
       return module ? this.exportedNumber(module, local, inner) : undefined;
     }
+  }
+
+  // A name in a type can only stand for a number, so a text or a boolean does not count while `consulting`.
+  private closedImport(node: ts.Expression | undefined): string {
+    if (node && !this.consulting && (ts.isStringLiteralLike(node) || isBoolean(node))) return node.getText();
+    return numericExpression(node);
   }
 
   // The value of a module-level name. Only a const, or a var that nothing changes, can be trusted to keep its
@@ -1067,8 +1073,8 @@ export class Methods {
       const value =
         decl.initializer && ts.isIdentifier(decl.initializer)
           ? this.moduleNumber(source, decl.initializer.text, modules, aliases)
-          : numericExpression(decl.initializer);
-      if (value === undefined) throw new Error('Expected a closed numeric import');
+          : this.closedImport(decl.initializer);
+      if (value === undefined) throw new Error(openImport);
       // Without a use of the value, only its being a number matters.
       const claim = this.consulting ? undefined : constantClaim(decl, value);
       if (claim) throw new Error(claim);
@@ -3560,8 +3566,13 @@ function around(node: ts.Node) {
   return whole;
 }
 
+export const isBoolean = (node: ts.Node) =>
+  node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
+
+const openImport = 'Expected a closed numeric import, or one that is a string or boolean literal';
+
 function numericExpression(node: ts.Expression | undefined): string {
-  if (!node) throw new Error('Expected a closed numeric import');
+  if (!node) throw new Error(openImport);
   if (ts.isNumericLiteral(node)) return node.getText();
   const constant = mathConstant(node);
   if (constant !== undefined) return String(constant);
@@ -3578,7 +3589,7 @@ function numericExpression(node: ts.Expression | undefined): string {
       numericExpression(node.right) +
       ')'
     );
-  throw new Error('Expected a closed numeric import');
+  throw new Error(openImport);
 }
 
 // Entry contracts observe parameters after default evaluation. Restrict

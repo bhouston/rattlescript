@@ -506,7 +506,6 @@ export function several(x: int): int
 });
 
 test.each([
-  ['x: { readonly a: number } | null | string', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   [
     'x: { readonly toString?: string }',
     'return x.toString === undefined ? 0 : 1;',

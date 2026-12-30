@@ -30,6 +30,7 @@ import {
   namedType,
   isBuiltin,
   type Overridable,
+  isBoolean,
 } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
@@ -136,8 +137,6 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
 }
 
 const plainTypes = new Set([ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword]);
-const isBoolean = (node: ts.Node) =>
-  node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
 /** Whether code has a name with a $ or an escape, which a projection reserves. A text can have both. */
 const hasReservedName = (node: ts.Node): boolean =>
   (ts.isIdentifier(node) && /[$\\]/.test(node.getText())) || !!ts.forEachChild(node, hasReservedName);
@@ -420,7 +419,7 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
 // `own` has the members of imported namespaces, which no code can replace.
 export function standardCalls(
   node: ts.Node,
-  written: ReadonlySet<string>,
+  written: { has(name: string): boolean },
   own?: { has(node: ts.PropertyAccessExpression): boolean },
   where = 'in this file',
 ): void {
