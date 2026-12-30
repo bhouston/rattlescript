@@ -16,6 +16,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
+import { isAccess, reflected } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { resultAnnotation } from './lower-await.js';
@@ -90,22 +91,83 @@ function keepsObject(at: ts.VariableDeclaration, checker: ts.TypeChecker): boole
   return !leaves(at.getSourceFile());
 }
 
-const collectionWrites = new Set(['set', 'add', 'delete', 'clear']);
+const collectionWrites = new Set(['set', 'add', 'delete', 'clear', 'getOrInsert', 'getOrInsertComputed']);
 
 const collects = (node: ts.Expression) =>
-  ts.isNewExpression(node) && ts.isIdentifier(node.expression) && /^(Weak)?(Map|Set)$/.test(node.expression.text);
+  ts.isNewExpression(node) &&
+  ts.isIdentifier(node.expression) &&
+  (/^(Weak)?(Map|Set)$|^Date$/.test(node.expression.text) ||
+    // `new Float64Array(8)`, and not a view of the memory of something else.
+    (node.expression.text.endsWith('Array') && !!node.arguments?.every(ts.isNumericLiteral)));
+
+/** Whether a method of a built-in interface changes its object. Checked code cannot look into a weak collection. */
+function changesOwner(owner: string, method: string): boolean {
+  if (owner === 'Map' || owner === 'Set') return collectionWrites.has(method);
+  if (owner === 'Date' || owner === 'DataView') return method.startsWith('set');
+  if (owner.endsWith('ArrayBuffer')) return /^(?:resize|grow|transfer)/.test(method);
+  // A typed array also has `set` and `setFromBase64`.
+  return owner.endsWith('Array') && (arrayWrites.has(method) || method.startsWith('set'));
+}
+
+/** The functions of `Object` and `Reflect` that change their first argument. */
+const reflectedWrites = new Set([
+  'assign',
+  'defineProperties',
+  'defineProperty',
+  'deleteProperty',
+  'set',
+  'setPrototypeOf',
+]);
+
+/** The object that a call of a built-in function changes, as in `d.setTime(0)` and `Object.assign(o, p)`. */
+function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Expression | undefined {
+  if (reflectedWrites.has(reflected(node) ?? '')) return node.arguments[0];
+  const called = unwrap(node.expression);
+  if (!isAccess(called)) return;
+  // `Date.prototype.setTime.call(d, 0)`
+  const inner = unwrap(called.expression);
+  const passed = ['call', 'apply'].includes(accessName(called) ?? '') && isAccess(inner);
+  const callee = passed ? inner : called;
+  const object = passed ? node.arguments[0] : called.expression;
+  const name = accessName(callee);
+  if (!name || !object) return;
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
+  // Without the built-in type only the name says it. Many other objects have an `add` or a `set`, such as the class list
+  // in a field of an element.
+  const owners = isAccess(unwrap(callee.expression)) ? ['Array', 'Date'] : ['Array', 'Date', 'Map'];
+  const named = () => owners.some((owner) => changesOwner(owner, name));
+  const changes =
+    type.flags & ts.TypeFlags.Any
+      ? named()
+      : checker.getPropertyOfType(checker.getApparentType(type), name)?.declarations?.some((d) => {
+          if (platformFile(d.getSourceFile()))
+            return ts.isInterfaceDeclaration(d.parent) && changesOwner(d.parent.name.text, name);
+          // `(x as { setTime(time: number): void }).setTime(0)`
+          return (ts.isInterfaceDeclaration(d.parent) || ts.isTypeLiteralNode(d.parent)) && named();
+        });
+  return changes ? object : undefined;
+}
+
+const accessName = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
+  ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isStringLiteralLike(node.argumentExpression)
+      ? node.argumentExpression.text
+      : undefined;
 
 /**
  * What a function writes to in an argument, unless the parameter itself gets another value, or in an object of the
  * module that a caller can have too.
  */
-export function changedObject(
+function changedObject(
   fn: CheckedFunction,
   checker: ts.TypeChecker,
 ): { target: ts.Expression; argument: boolean } | undefined {
   const { body, parameters } = fn;
-  const found: [of: ts.Symbol | undefined, target: ts.Expression, whole: boolean][] = [];
+  const found: [object: ts.Expression, target: ts.Expression, whole: boolean][] = [];
   const replaced = new Set<ts.Symbol | undefined>();
+  /** The variables that code gives another value after their declaration. */
+  const reassigned = new Set<ts.Symbol | undefined>();
   const symbol = (node: ts.Node) =>
     ts.isShorthandPropertyAssignment(node.parent)
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -128,17 +190,29 @@ export function changedObject(
     if (!whole && platform && platformFile(platform.getSourceFile()) && !type.getNumberIndexType()) return false;
     return from !== of || !ts.isIdentifier(direct) || !ts.isVariableDeclaration(at) || !keepsObject(at, checker);
   };
-  const root = (node: ts.Expression): ts.Expression => {
+  const root = (node: ts.Expression, seen: readonly ts.Node[] = []): ts.Expression => {
     const at = unwrap(node);
-    if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) return root(at.expression);
+    if (isAccess(at)) return root(at.expression, seen);
     const method = ts.isCallExpression(at) && unwrap(at.expression);
     // `map.get(k).id = 9`
     return method &&
       ts.isPropertyAccessExpression(method) &&
       /^(get|at|find|findLast|pop|shift)$/.test(method.name.text) &&
       builtIn(checker.getSymbolAtLocation(method.name)?.valueDeclaration)
-      ? root(method.expression)
-      : at;
+      ? root(method.expression, seen)
+      : (heldBy(at, seen) ?? at);
+  };
+  /** Where the object in a local comes from, as in `const d = x as Date`, `const { next } = m` and `for (const x of xs)`. */
+  const heldBy = (at: ts.Expression, seen: readonly ts.Node[]): ts.Expression | undefined => {
+    if (ts.isBinaryExpression(at) && passesLeft.has(at.operatorToken.kind)) return root(at.left, seen);
+    const own = ts.isIdentifier(at) ? symbol(at) : undefined;
+    let from: ts.Node | undefined = own?.valueDeclaration;
+    if (!from || reassigned.has(own) || !ts.findAncestor(from, (node) => node === fn)) return;
+    while (from && ts.isBindingElement(from)) from = from.dotDotDotToken ? undefined : from.parent.parent;
+    if (!from || !ts.isVariableDeclaration(from)) return;
+    const loop = from.parent.parent;
+    const value = ts.isForOfStatement(loop) ? loop.expression : from.initializer;
+    return value && !seen.includes(from) ? root(value, [...seen, from]) : undefined;
   };
   /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
   const targets = (node: ts.Expression): ts.Expression[] => {
@@ -174,33 +248,37 @@ export function changedObject(
     }
     const target = written(node);
     for (const to of target ? targets(target) : []) {
-      if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to, false]);
+      if (!ts.isIdentifier(to)) found.push([to, to, false]);
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.
       else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
         replaced.add(symbol(to));
+      if (ts.isIdentifier(to)) reassigned.add(symbol(to));
     }
-    const called = ts.isCallExpression(node) && unwrap(node.expression);
-    if (called && ts.isPropertyAccessExpression(called)) {
-      const { text } = called.name;
-      const { expression: array } = called;
-      const type = checker.getNonNullableType(checker.getTypeAtLocation(array));
-      const list = checker.isArrayType(type) || checker.isTupleType(type);
-      const changes = list
-        ? arrayWrites.has(text)
-        : /^(Map|Set)$/.test(type.symbol?.name) && collectionWrites.has(text);
-      if (changes) found.push([symbol(root(array)), array, true]);
-    }
+    const object = ts.isCallExpression(node) && changedByCall(node, checker);
+    if (object) found.push([object, object, true]);
     ts.forEachChild(node, visit);
   };
   if (body) visit(body);
-  for (const [of, target, whole] of found) {
+  for (const [object, target, whole] of found) {
+    const of = symbol(root(object));
     const argument = inParameter(of);
     if (argument ? !replaced.has(of) : shared(of, target, whole)) return { target, argument };
   }
   return;
 }
 
+const passesLeft = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken]);
 const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);
+
+/** Reject a function with `@trusted` that changes an object of its caller. */
+export function refuseChanges(fn: CheckedFunction, checker: ts.TypeChecker, start = '') {
+  const change = changedObject(fn, checker);
+  if (change)
+    fail(
+      change.target,
+      `${start}it changes ${change.target.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change ${change.argument ? 'an argument' : 'an object that a caller can have too'}`,
+    );
+}
 
 /** Reject what no function inside a function can have, whatever its body is. */
 function checkHead(fn: Inner) {

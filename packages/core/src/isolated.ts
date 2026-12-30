@@ -29,6 +29,7 @@ import {
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { written } from './object-writes.js';
+import { refuseChanges } from './local-functions.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { boundArrow, importsOne, mathPattern, unstableArrow, type CheckedFunction } from './module-scope.js';
@@ -715,11 +716,16 @@ function project(
     if (ts.isFunctionDeclaration(statement)) stable(statement);
     const lost = lostSignature(fn);
     if (lost) fail(fn, lost);
+    // The projection has no body, so look for changes here.
+    const { source: read, checker } = methodSources.read(source);
+    const copy = read.statements[source.statements.indexOf(statement)]!;
+    const own = ts.isFunctionDeclaration(copy) ? copy : boundArrow(copy)!.fn;
+    refuseChanges(own, checker, `Cannot trust ${calleeName(ts.isFunctionDeclaration(own) ? own : own.parent)}: `);
     const origin = statement.getFullStart();
     const text = source.text.slice(origin, body.getStart());
     const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
-    const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
-    if (reserved(read!)) throw new Error(`${reservedNames} in an isolated function`);
+    const [kept] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
+    if (reserved(kept!)) throw new Error(`${reservedNames} in an isolated function`);
     checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
     return [
       { origin, text },
