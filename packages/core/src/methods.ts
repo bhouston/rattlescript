@@ -2632,7 +2632,10 @@ export class Methods {
   /** Why a field can have no value in a new object, although its type does not say so. */
   unset(type: ClassRef, key: string) {
     const cls = this.classDeclaration(type);
-    return cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
+    const problem = cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
+    // A base class that cannot be told is the cause of the problem, and its message is more exact.
+    if (problem) Array.from(this.chain(cls));
+    return problem;
   }
 
   // A field holds null or undefined only if its declaration says so.
