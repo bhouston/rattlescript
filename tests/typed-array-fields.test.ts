@@ -193,3 +193,22 @@ export class Pool {
   expect(await check(text(16))).toEqual({ verified: ['Pool.constructor', 'Pool.mark'], messages: [] });
   expect((await check(text(15))).verified).not.toContain('Pool.constructor');
 });
+
+test('a loop that changes the length of an array keeps that of a typed array', async () => {
+  const text = (at: number) => `import type { int } from '@verifyscript/core';
+export class Mix {
+  view: Float64Array;
+  list: Array<number> = [];
+  constructor() { this.view = new Float64Array(3); }
+  /** @requires this.view.length === 3 && k >= 0 && k < 9
+   * @ensures result === result || result !== result */
+  read(k: int): number {
+    for (let i = 0; i < k; i++) if (this.list.length < 99) this.list.push(1);
+    return this.view[${at}]!;
+  }
+}`;
+  expect((await check(text(1))).verified).toContain('Mix.read');
+  const { verified, messages } = await check(text(3));
+  expect(verified).not.toContain('Mix.read');
+  expect(messages).toEqual(['Array index out of bounds']);
+});
