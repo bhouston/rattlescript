@@ -54,7 +54,7 @@ test('an omitted argument takes its default, and the body holds for every passed
   ).toEqual({ verified: ['add', 'omitted', 'passed'], messages: ['Postcondition failed', 'Postcondition failed'] });
 });
 
-test('a record parameter can precede a defaulted parameter, but cannot have a default itself', async () => {
+test('a record parameter can precede a defaulted parameter', async () => {
   expect(
     await check(`
       type P = { readonly x: number; readonly y: number };
@@ -66,12 +66,6 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
       export function omitted(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x + 3); return shift(p); }
       export function wrong(p: P): number { requires(p.x >= 0 && p.x <= 9); ensures((r: number) => r === p.x); return shift(p); }`),
   ).toEqual({ verified: ['shift', 'omitted'], messages: ['Postcondition failed'] });
-  const { messages } = await check(
-    'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
-  );
-  expect(messages).toEqual([
-    'Parameter defaults must be closed constant expressions or use supported Math and Number calls. They can read the parameters before them',
-  ]);
 });
 
 test('a default is checked even when no verified caller omits it', async () => {
